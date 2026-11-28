@@ -116,8 +116,34 @@ def sse(url, want, seconds=30):
     raise SystemExit("FAIL: timed out reading " + url)
 
 
+def ear(self_url):
+    """A body's self once its ear has a hearing session behind it, else None."""
+    s = get(self_url)
+    return s if s["ears"] and s["ears"][0]["sense"] else None
+
+
+def pair(host, speaker, listener, ear_at):
+    """Space's act: the speaker's mouth paired with the listener's ear (host:port)."""
+    code, out = send("PUT", f"{host}/bodies/{speaker}/mouth/targets/{listener}", {"to": ear_at})
+    check(code in (200, 201) and out["targets"].get(listener) == ear_at,
+          f"space pairs {speaker}'s mouth with {listener}'s ear ({ear_at})")
+
+
+def voice(body_id):
+    """A body's mouth's SSRC as hearing names a source: 8 lower-case hex (body CONTRACT §2.7)."""
+    import hashlib
+    return hashlib.sha256(("urn:units:body:voice:" + body_id).encode()).hexdigest()[:8]
+
+
+CONTRACTIONS = (("n't", " not"), ("'s", " is"), ("'re", " are"), ("'m", " am"), ("'ll", " will"), ("'ve", " have"))
+
+
 def words(s):
-    return set(re.findall(r"[a-z']+", (s or "").lower()))
+    """The words of s, contractions spelled out: STT writes "who's" for "who is"."""
+    s = (s or "").lower().replace("’", "'")
+    for short, full in CONTRACTIONS:
+        s = s.replace(short, full)
+    return set(re.findall(r"[a-z']+", s))
 
 
 def heard(entries, said, at_least=0.6):

@@ -1,5 +1,9 @@
 # body — contract
 
+Revision 4 (UNIT-138, UNIT-139, UNIT-140): the body has organs — an ear, an eye, a mouth
+(§2.7). Everything that reaches a sense or leaves the ability goes through one: its
+addresses, not its senses', are what it tells; they stay put while sessions come and go.
+The mouth sends to whatever it is paired with; earshot is gone — who hears whom is space's.
 Revision 3 (UNIT-122): one process carries many bodies, made, changed and let go through an
 API (§2.6); each lives under `/bodies/<name>/`. A body named in the env is made at start as
 before.
@@ -8,11 +12,11 @@ Revision 1 (UNIT-119): the body, a socket between the world and a head. It sees,
 and does what it is given — today two things: speak aloud, and skip the turn.
 
 ```
-senses' streams ─(its own sessions only)─▶ body's stream ◀─ its acts
-        ▲                                                     │
-  hearing / sight open                       MCP tools for a head
-  (its ears, its eyes: GET /body)            speak_aloud → speaking → the ears in earshot
-                                             GET /bodies/<name>/events: the stream, over HTTP
+ sound, light ──▶ ear / eye ──relay──▶ hearing / sight session ─events─▶ body's stream ◀─ its acts
+ (RTP, SenML)     (its organs:                                                            │
+                   GET /body)                                             MCP tools for a head
+ targets ◀──────── mouth ◀──RTP── speaking ◀── speak_aloud ◀──────────────────────────────┘
+ (paired by space)                               GET /bodies/<name>/events: the stream, over HTTP
 ```
 
 A head is whoever drives it — a model through `brain/`, Claude as a puppet, a person
@@ -30,10 +34,12 @@ for a body made through the API.
 - **Self.** What an observer perceives of this subject, `BODY_DESCRIPTION`, served with
   its id, name and where its senses take input (§2.4). The world will later hand this to
   other bodies' senses; nothing reads it for perception yet.
+- **Organs** (§2.7). An ear with hearing, an eye with sight, a mouth with a voice: each a
+  place of its own, and nothing reaches a sense, or leaves the ability, past one.
 - **Senses.** On start the body opens one hearing session and one sight session, each
-  only when its URL is configured. What they answer — `audio_in`, `video_in`/`sight_in` —
-  are its ears and eyes: whatever sends there is heard or seen. In "nowhere" that is
-  another body's mouth; later, the world. An ear and an eye are opened never to idle out:
+  only when its URL is configured. What they answer — `audio_in`/`hearing_in`,
+  `video_in`/`sight_in` — is where its ear and eye pass on what reaches them; nobody
+  else is told. A session is opened never to idle out:
   silence is heard and darkness seen too, so a body left in silence keeps its ear and eye
   where they are. A session that closes by itself (a failure) is opened again; a sense that will not open is asked again every `BODY_RETRY`. On
   shutdown the body closes its sessions.
@@ -67,7 +73,7 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 - One of its sessions', of a type in the table below: republished (§2.2).
 - One of its sessions', of any other type: counted (`dropped`), not republished.
 - `*.session-closed` of its session: republished, then the session is forgotten and its
-  sense opened again; the new address replaces the old in `GET /body`.
+  sense opened again; its organ passes on to the new session, its own address unchanged.
 
 | Republished `ce_type` |
 |---|
@@ -106,24 +112,20 @@ time: a second call waits for the first (one body, one mouth). A call's `_meta.t
 is passed on to speaking and onto the act's event.
 
 **`speak_aloud(text)`** → `{spoken, completion_cause?, listeners}` — only on a body with a
-mouth (`SPEAKING_MCP_URL`). The body says it to whoever is within earshot:
+mouth (a voice). The body says it through its mouth (§2.7):
 
-1. For each entry in its earshot, the listener's self (§2.4) for its `ears[0].audio_in` now:
-   an entry `…/bodies/<name>` (a body on a host) is read as it is, `GET {entry}`; a bare base
-   URL (a body run alone, by env) at `GET {entry}/body`. A body that does not answer, or has no ear open, does not hear this phrase.
-2. One speaking session per listener, aimed at its ear: `open {to: audio_in, voice_name:
-   BODY_VOICE}` once, kept while the ear stays where it was; when the ear has moved, the
-   old session is closed and a new one opened. A session speaking closed on its own
-   (`speechsynth.session-closed` on its stream, or `speak` answering `unknown_session`) is
-   opened again, once per phrase.
-3. `speak {session_id, text}` to each, then wait for each phrase's
-   `speechsynth.speak-complete` (`speech_events`, the same group; `request_id`, `spoken`,
-   `completion_cause` read) — at most `BODY_SPEAK_TIMEOUT` for all of them.
+1. Nobody paired with the mouth, or the mouth closed: nothing is said, nothing opened —
+   `{spoken: "", listeners: 0}`, not an error.
+2. One speaking session per body, aimed at the mouth: `open {to: <mouth>, voice_name}`
+   once, kept; a session speaking closed on its own (`speechsynth.session-closed` on its
+   stream, or `speak` answering `unknown_session`) is opened again, once per phrase.
+3. `speak {session_id, text}`, then wait for its `speechsynth.speak-complete`
+   (`speech_events`, the same group; `request_id`, `spoken`, `completion_cause` read) — at
+   most `BODY_SPEAK_TIMEOUT`.
 
-`spoken` is the most of the text that went out to any listener, `completion_cause`
-speaking's for that phrase (`normal`: all of it); `listeners` how many ears it was sent
-to. Nobody in earshot is not an error: `{spoken: "", listeners: 0}`, nothing opened. Every
-listener's speaking failing is `speaking: …`; no phrase reported in time is `timeout: …`.
+`spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it);
+`listeners` how many targets the mouth had when it was said. Speaking failing is
+`speaking: …`; no phrase reported in time is `timeout: …`.
 
 What speaking reports is what it *sent*, not what anyone heard: whether a listener heard
 it is that listener's own perception, on its own stream.
@@ -137,18 +139,17 @@ next batch of perception. Answers at once.
 
 ```json
 {"id": "0f6b…", "name": "a", "description": "a tall woman in a grey coat",
- "ears": [{"audio_in": "hearing:44017"}],
- "eyes": [{"video_in": "sight:45000", "sight_in": "http://sight:8080/in/sg-7d02c1aa"}]}
+ "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true}],
+ "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true}],
+ "mouth": {"open": true, "targets": {"b": "body:46004"}}}
 ```
 
-The body as an observer perceives it and where its senses take input. The env's body
-answers at `GET /body` too, as a body run alone always did.
-
-`ears` and `eyes` are where its senses take input now: empty while a sense is not open (or
-not configured). RTP sent to an ear is heard in the formats hearing takes (speaking's L16
-among them). Every mouth that sends there is heard, each as a source of its own (hearing
-§4: its `source` in the events), so the bodies in each other's earshot share one ear
-each, and a mouth that reopens is heard again.
+The body as an observer perceives it and its organs: where each takes input (§2.7),
+whether it is open, whether a sense session is behind it now (`sense`), and whom the
+mouth is paired with. An organ is there from the body's making, with a sense or without;
+`ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
+given with `BODY_URL`, absent when it is empty. The env's body answers at `GET /body`
+too, as a body run alone always did.
 
 ### 2.5 `GET /bodies/<name>/events`
 
@@ -190,7 +191,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 
 ```json
 {"id": "0f6b…", "description": "a tall woman in a grey coat", "senses": ["hearing", "sight"],
- "voice": "piper_lessac", "language": "en", "earshot": ["http://bodies:8080/bodies/b"]}
+ "voice": "piper_lessac", "language": "en"}
 ```
 
 | Field | Meaning | Absent |
@@ -200,39 +201,82 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
-| `earshot` | the bodies that hear it: `…/bodies/<name>` URLs, or a body run alone by its base URL (§2.3) | nobody |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes. Another
 spec: the body is let go and made anew, `200` — its sessions closed and opened again, its
-stream the same. A spec refused: `400`, `bad_spec: …`.
+organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`.
 
 The answer, and each item of `GET /bodies` (by name):
 
 ```json
 {"name": "a", "id": "0f6b…", "spec": {…},
- "body": "/bodies/a", "mcp": "/bodies/a/mcp", "events": "/bodies/a/events"}
+ "body": "/bodies/a", "mcp": "/bodies/a/mcp", "events": "/bodies/a/events", "organs": "/bodies/a/organs"}
 ```
 
 Its addresses are relative to the host. Under them: its self (§2.4), its MCP (§2.3, the
 same tools and resource), its stream (§2.5).
 
-**`DELETE /bodies/{name}`** — lets it go: its senses' sessions and its mouths closed; `204`,
+**`DELETE /bodies/{name}`** — lets it go: its senses' sessions, its speaking session and its
+organs closed; `204`,
 or `404`.
 
 The env's body (`BODY_NAME`) is made by the same `PUT` at start, its MCP also at `/mcp`.
 
+### 2.7 Organs
+
+Each organ is a place of its own: UDP ports from the host's `BODY_ORGAN_PORT_MIN..MAX`, given
+out as `BODY_ORGAN_HOST:<port>` — the ear one, the eye a pair (an even port for RTP, the one
+above for RTCP), the mouth one. They are bound when the body is made and given back when it
+is let go; a host with no ports left refuses the body (`503`).
+
+**The ear and the eye relay.** What arrives on an organ's port goes on, byte for byte, to
+the same port of its sense's session input (`audio_in`; `video_in` and the one above) from
+the organ's own port: an RTP source keeps its SSRC, so hearing still tells sources apart.
+Their **ready bus** — `POST /bodies/{name}/ear/in`, `/eye/in`, a SenML pack — is passed as it
+came, with its `Content-Type`, to the session's `hearing_in` or `sight_in`, and the sense's
+answer is the answer. What an organ cannot pass on is dropped and counted: closed
+(`dropped_closed`; on the ready bus `409 closed`), no session behind it (`dropped_no_sense`;
+`503 no_sense`).
+
+**The mouth sends.** Speaking's session sends into the mouth's port; the mouth sends each
+packet on to every target paired with it, under its own SSRC — from the body's id, the
+same on every start — with sequence and timestamp going on across speaking's sessions (a
+new incoming SSRC continues at the next sequence number, the timestamp moved by the wall
+time since the last packet, at 48 kHz). So the body's voice is one source to whoever
+hears it, and a device line that keeps its first SSRC does not lose it. Not RTP (no
+version 2, under 12 bytes): dropped (`dropped_bad`). No targets: `dropped_no_target`.
+
+**Open and closed.** `PUT /bodies/{name}/ear` (`/eye`, `/mouth`) `{"open": bool}` → `200` the
+organ as `GET …/organs` tells it; an organ the body has not is `404`. A change is recorded
+on the body's stream: `body.organ-opened` / `body.organ-closed`, `data` `{"organ": "ear"}`.
+A closed mouth sends nothing, and `speak_aloud` says nothing through it.
+
+**Pairing the mouth** is done by whoever plays space — who hears whom is not the body's
+to know: `PUT /bodies/{name}/mouth/targets/{id}` `{"to": "host:port"}` → `201` (`200` when
+that id is moved, or already there), the mouth's view; `{id}` as a body's name; a `to` that is
+no `host:port`, or does not resolve, is `400`. `DELETE …/targets/{id}` → `204`, or `404`. Each
+change is recorded: `body.organ-paired` / `body.organ-unpaired`, `data` `{"organ": "mouth",
+"target": id, "to": "host:port"}`. A target is another body's ear, a device's downlink (a
+web call's `audio_in`), anything that takes speaking's L16.
+
+`GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
+(ear, eye), `targets` (mouth), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
+in `GET /health` under each body's `organs`.
+
 ## 3. The log
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
-closed, opening again`, `mouth: aimed` / `spoken` per listener, `act` (tool, args, result,
+closed, opening again`, `organ: opened` / `closed` / `paired` / `unpaired`, `mouth: speaking
+aimed at it` / `spoken`, `act` (tool, args, result,
 is_error, act_ms), and every failure with its `err`.
 
 ## 4. What it does not do
 
 - think, or know there is a head: it waits to be told;
 - read what its senses recognised: it carries it;
-- know devices: in "nowhere" there are none, and the body is described by words alone;
-- hear itself: its mouth is aimed only at the ears in its earshot.
+- know devices or other bodies: its organs have addresses, and whoever plays space points
+  sources at them and pairs its mouth;
+- hear itself, unless space pairs its mouth with its own ear.
 
 ## 5. Config
 
@@ -249,22 +293,27 @@ is_error, act_ms), and every failure with its `err`.
 | `SPEAKING_MCP_URL` | speaking's MCP, for every body here | — (no mouth, no `speak_aloud`) |
 | `BODY_VOICE` | speaking's `voice_name` | — (required with a mouth) |
 | `BODY_LANGUAGE` | the senses' session language, ISO 639-1 | — (they guess) |
-| `BODY_EARSHOT` | the bodies that hear it, comma-separated: `…/bodies/<name>` URLs, or bare base URLs of bodies run alone | — (nobody) |
+| `BODY_ORGAN_HOST` | the host the organs' addresses are given out with | `body` |
+| `BODY_ORGAN_PORT_MIN`, `BODY_ORGAN_PORT_MAX` | the organs' UDP ports, for every body here (4 a body with all its organs) | `46000`, `46199` |
+| `BODY_URL` | the base the organs' ready buses are given out with in `GET /body` | `http://body:<PORT>` |
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again | `2s` |
 | `PORT` | `/bodies`, each body's MCP, self and events, `/mcp` and `GET /body` for the env's, `GET /health` | `8080` |
 
-`BODY_ID`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE`, `BODY_LANGUAGE` and
-`BODY_EARSHOT` make the env's body only; the rest are the host's. A malformed value stops
+`BODY_ID`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`
+make the env's body only; the rest are the host's. A malformed value stops
 the start.
 
 ## 6. Open
 
-- **The world** hands bodies to each other's senses: who is in earshot or in sight,
-  and what an observer perceives of them (`description`), instead of earshot lists.
+- **The world** (UNIT-125) plays space: pairs mouths with ears and points sources at
+  organs by its laws, and hands what an observer perceives of a body (`description`) to
+  other bodies' senses.
+- **Organs for the head**: opening, closing and pairing as MCP tools (close the eyes,
+  pick up a phone), and the mouth's ready bus (words to a target that takes text).
+- **Devices paired with organs** (UNIT-123): a device's functions offered to the organs.
 - **A changed spec in place** — today another spec makes the body anew (its sessions
   reopened), acceptable while bodies are few.
 - **More acts**: the tools that are the body's extensions (a phone, a chat).
-- **Devices** described in `GET /body` once there are any.
 - **A sense lost without a word** (it restarted) is not noticed until it sends one;
-  the ear then points nowhere.
+  the ear then relays into nothing.

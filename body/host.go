@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -29,6 +30,14 @@ type HostConfig struct {
 	Group        string
 	SpeakTimeout time.Duration
 	Retry        time.Duration
+	// OrganHost is the host the organs' addresses are given out with;
+	// OrganPortMin..Max the UDP ports they take (Min 0: any free port, on
+	// 127.0.0.1 — tests).
+	OrganHost                  string
+	OrganPortMin, OrganPortMax int
+	// URL is the base the host is reached by from outside (the organs'
+	// ready buses); empty: not told in GET /body.
+	URL string
 }
 
 // Spec is what PUT /bodies/{name} says a body is (CONTRACT §2.6). The units
@@ -44,9 +53,6 @@ type Spec struct {
 	Voice string `json:"voice,omitempty"`
 	// Language is the senses' session language, ISO 639-1; empty: they guess.
 	Language string `json:"language,omitempty"`
-	// Earshot is the bodies that hear it: their URLs, /bodies/<name> on a
-	// host, or a body run alone by its base URL.
-	Earshot []string `json:"earshot,omitempty"`
 }
 
 // ErrSpec is a spec the host refuses (400).
@@ -61,6 +67,7 @@ type Listed struct {
 	Body   string `json:"body"`
 	MCP    string `json:"mcp"`
 	Events string `json:"events"`
+	Organs string `json:"organs"`
 }
 
 type hosted struct {
@@ -91,6 +98,8 @@ type Host struct {
 	Foreign atomic.Int64 // entries about nobody's session here
 	Errors  atomic.Int64 // reads and acks that failed
 
+	pool *portPool
+
 	mu     sync.Mutex
 	bodies map[string]*hosted
 	ctx    context.Context
@@ -108,7 +117,12 @@ func NewHost(cfg HostConfig, rdb *redis.Client, client *http.Client, log *slog.L
 	if cfg.Group == "" {
 		cfg.Group = DefaultHostGroup
 	}
-	return &Host{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, bodies: map[string]*hosted{}, ready: make(chan struct{})}
+	if cfg.OrganHost == "" {
+		cfg.OrganHost = "127.0.0.1"
+	}
+	cfg.URL = strings.TrimRight(cfg.URL, "/")
+	return &Host{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, bodies: map[string]*hosted{}, ready: make(chan struct{}),
+		pool: newPortPool(cfg.OrganHost, cfg.OrganPortMin, cfg.OrganPortMax)}
 }
 
 // Ready is closed once the host reads its streams and takes bodies.
@@ -162,7 +176,8 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		return Config{}, spec, fmt.Errorf("%w: name: %v", ErrSpec, err)
 	}
 	cfg := Config{Name: name, Description: strings.TrimSpace(spec.Description), Language: spec.Language,
-		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry}
+		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry,
+		URL: h.Cfg.URL, pool: h.pool}
 	spec.Description = cfg.Description
 	cfg.ID = DerivedID(name)
 	if spec.ID != "" {
@@ -194,11 +209,6 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		}
 		cfg.SpeakingURL, cfg.Voice = h.Cfg.SpeakingURL, spec.Voice
 	}
-	earshot, err := ParseEarshot(strings.Join(spec.Earshot, ","))
-	if err != nil {
-		return Config{}, spec, fmt.Errorf("%w: earshot: %v", ErrSpec, err)
-	}
-	cfg.Earshot, spec.Earshot = earshot, earshot
 	if h.Overrides != nil && name == h.Default {
 		h.Overrides(&cfg)
 	}
@@ -228,6 +238,12 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 		h.Log.Info("host: a body made anew", "body", name)
 	}
 	b := New(cfg, h.Redis, h.HTTP, h.Log.With("body", name))
+	if err := b.makeOrgans(); err != nil {
+		if old != nil {
+			delete(h.bodies, name)
+		}
+		return Listed{}, false, fmt.Errorf("organs: %w", err)
+	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	x := &hosted{body: b, spec: spec, mcp: b.mcpHandler(), cancel: cancel, done: make(chan struct{})}
 	go func() { defer close(x.done); b.live(ctx) }()
@@ -235,7 +251,7 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 	h.bodies[name] = x
 	if old == nil {
 		h.Log.Info("host: a body made", "body", name, "id", cfg.ID.String(), "senses", spec.Senses,
-			"mouth", cfg.SpeakingURL != "", "earshot", spec.Earshot)
+			"mouth", cfg.SpeakingURL != "", "organs", b.Organs())
 	}
 	return listed(name, x), old == nil, nil
 }
@@ -284,7 +300,7 @@ func (h *Host) List() []Listed {
 
 func listed(name string, x *hosted) Listed {
 	at := "/bodies/" + name
-	return Listed{Name: name, ID: x.body.Cfg.ID.String(), Spec: x.spec, Body: at, MCP: at + "/mcp", Events: at + "/events"}
+	return Listed{Name: name, ID: x.body.Cfg.ID.String(), Spec: x.spec, Body: at, MCP: at + "/mcp", Events: at + "/events", Organs: at + "/organs"}
 }
 
 // owner is the body whose session an entry is about, or nil.
@@ -414,11 +430,102 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		notHere(w)
 	})
+	mux.HandleFunc("GET /bodies/{name}/organs", func(w http.ResponseWriter, r *http.Request) {
+		if b := h.Body(r.PathValue("name")); b != nil {
+			writeJSON(w, http.StatusOK, b.Organs())
+			return
+		}
+		notHere(w)
+	})
+	for _, kind := range []string{"ear", "eye", "mouth"} {
+		mux.HandleFunc("PUT /bodies/{name}/"+kind, func(w http.ResponseWriter, r *http.Request) {
+			b := h.Body(r.PathValue("name"))
+			if b == nil {
+				notHere(w)
+				return
+			}
+			var in struct {
+				Open *bool `json:"open"`
+			}
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&in); err != nil || in.Open == nil {
+				http.Error(w, `bad_argument: {"open": true|false}`, http.StatusBadRequest)
+				return
+			}
+			if _, err := b.SetOpen(r.Context(), kind, *in.Open); err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, b.Organ(kind).view())
+		})
+	}
+	for _, kind := range []string{"ear", "eye"} {
+		mux.HandleFunc("POST /bodies/{name}/"+kind+"/in", func(w http.ResponseWriter, r *http.Request) {
+			b := h.Body(r.PathValue("name"))
+			if b == nil {
+				notHere(w)
+				return
+			}
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+			if err != nil {
+				http.Error(w, "too_large: "+err.Error(), http.StatusRequestEntityTooLarge)
+				return
+			}
+			code, out, err := b.ReadyIn(r.Context(), kind, r.Header.Get("Content-Type"), raw)
+			if err != nil {
+				http.Error(w, "sense: "+err.Error(), http.StatusBadGateway)
+				return
+			}
+			w.WriteHeader(code)
+			_, _ = w.Write(out)
+		})
+	}
+	mux.HandleFunc("PUT /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in struct {
+			To string `json:"to"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		created, err := b.Pair(r.Context(), r.PathValue("id"), in.To)
+		switch {
+		case err != nil && strings.HasPrefix(err.Error(), "not_found"):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case created:
+			writeJSON(w, http.StatusCreated, b.Organ("mouth").view())
+		default:
+			writeJSON(w, http.StatusOK, b.Organ("mouth").view())
+		}
+	})
+	mux.HandleFunc("DELETE /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil || !b.Unpair(r.Context(), r.PathValue("id")) {
+			http.Error(w, "not_found: no such body or target here", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		bodies := map[string]map[string]int64{}
+		bodies := map[string]map[string]any{}
 		for _, l := range h.List() {
 			if b := h.Body(l.Name); b != nil {
-				bodies[l.Name] = b.Counts.Snapshot()
+				counts := map[string]any{}
+				for k, v := range b.Counts.Snapshot() {
+					counts[k] = v
+				}
+				counts["organs"] = b.Organs()
+				bodies[l.Name] = counts
 			}
 		}
 		out := map[string]any{"status": "ok", "version": Version, "bodies": bodies,

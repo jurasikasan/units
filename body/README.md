@@ -1,11 +1,14 @@
 # body
 
-A body (`CONTRACT.md`): one subject, a socket between the world and a head. It opens its
-own hearing and sight sessions and serves where they take input as its ears and eyes
-(`GET /body`, with its description); it republishes its own perception — only its own —
-onto its stream; it offers its acts as MCP tools to whoever drives it: `speak_aloud`,
-said through `abilities/speaking` to the ears of the bodies in its earshot, and
-`skip_turn`; each act is recorded on the same stream, which a head outside reads over
+A body (`CONTRACT.md`): one subject, a socket between the world and a head. It has organs
+— an ear, an eye, a mouth — each a UDP place of its own that everything passes through:
+the ear and the eye relay sound, light and ready signals (SenML) to its own hearing and
+sight sessions and can be closed; the mouth sends what `abilities/speaking` says to every
+target it is paired with, under the body's own SSRC. Who hears whom is not the body's:
+whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
+sources at the organs, whose addresses `GET /body` gives with its description. It
+republishes its own perception — only its own — onto its stream; it offers its acts as MCP
+tools to whoever drives it: `speak_aloud` and `skip_turn`; each act is recorded on the same stream, which a head outside reads over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
@@ -20,12 +23,15 @@ working inside it.
   nothing, another makes the body anew), `Delete`, one reader for every body's sessions,
   the `/bodies` API, `/mcp` and `GET /body` for the env's body, `GET /health`.
 - `body.go` — `Body`, `Self` (what `GET /bodies/{name}` answers), the counts, `live`.
-- `senses.go` — one session per sense, kept open: opened (ear and eye never to idle out),
-  reopened when it closes by itself, closed on the way out.
+- `organs.go` — the organs: the host's port pool, the ear's and the eye's relay to their
+  sense's session, the mouth's fan-out under its own SSRC (`voiceState`), open/closed,
+  pairing, the ready buses, the organs' events.
+- `senses.go` — one session per sense, kept open: opened (never to idle out), its organ
+  pointed at it, reopened when it closes by itself, closed on the way out.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished; speaking's `speak-complete` to the act waiting.
-- `acts.go` — `speak_aloud` (the listeners' ears by their self, a speaking session per
-  ear) and the act's record on the stream.
+- `acts.go` — `speak_aloud` (one speaking session aimed at the mouth) and the act's
+  record on the stream.
 - `server.go` — the MCP tools and `body://self` (official Go SDK, streamable HTTP,
   stateless), `GET /body`.
 - `events.go` — `GET /bodies/<name>/events`: the body's stream as server-sent events, each
@@ -33,17 +39,19 @@ working inside it.
 - `door.go` — an MCP client to a unit, one session kept, dropped on a failure below the tool.
 
 Tests: hearing, sight and speaking are fakes built with the MCP SDK (`httptest`),
-answering only the tools the contract names; speaking's fake reports `speak-complete` on
+answering only the tools the contract names, the senses' inputs real UDP sockets and a
+ready input that records what is posted; speaking's fake reports `speak-complete` on
 `speech_events` as speaking does. The streams are a real Redis (`BODY_TEST_REDIS_ADDR`),
 which `check.sh` starts in docker. The host is tested through its HTTP API
 (`host_test.go`): bodies made, kept, made anew and let go, specs refused, two bodies on one
-host hearing each other.
+host, A's mouth paired with B's ear, speaking's packets coming out in B's hearing session.
 
 ```bash
 bash check.sh
 ```
 
-`showcase/` — "nowhere": bodies A and B in each other's earshot, real hearing (silero
+`showcase/` — "nowhere": bodies A and B, each mouth paired with the other's ear by the
+demo, which plays space; real hearing (silero
 VAD, whisper) and speaking (piper), one of each shared by both, and Redis. `demo.sh`
 plays A's head: it calls A's `speak_aloud("hello, who is there?")` over MCP and checks
 that B's stream carries a `recognition-complete` with those words, A's stream the
@@ -73,8 +81,8 @@ docker compose -f showcase/compose.yaml -f showcase/conversation.yaml down -v
 
 The third step, `showcase/hosts.yaml` on top of both: the same conversation, its bodies and
 brains made through the hosts' APIs — one body host, one brain host, the env's containers
-left out. `hosts.sh` is the application: it `PUT`s both bodies (each in the other's earshot
-by its `/bodies/<name>` URL) and both brains (by the body's URL, the scripted model as
+left out. `hosts.sh` is the application: it `PUT`s both bodies, pairs each mouth with the
+other's ear, and both brains (by the body's URL, the scripted model as
 policy), speaks once as A, hands B to another model after B's first line
 (`PUT /brains/b/policy`) and checks that B's next line came from B's memory under the new
 policy, then lets everything go and checks the hosts carry nothing:

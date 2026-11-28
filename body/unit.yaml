@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Opens its own hearing and sight sessions and serves where they take input as its ears and eyes (GET /body, with its description); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud through speaking to the ears of the bodies in its earshot, skip_turn — as MCP tools to whoever drives it, and records each act beside its percepts.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its description (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts.
 contract: CONTRACT.md
 maturity: probe
 
@@ -26,15 +26,27 @@ provides:
       - sightrecog.recognition-complete
       - sightrecog.session-closed
       - body.act-complete
+      - body.organ-opened       # /bodies/{name}: {organ}
+      - body.organ-closed
+      - body.organ-paired       # {organ: mouth, target, to}
+      - body.organ-unpaired
   http:
     port: 8080
     calls:
-      - PUT /bodies/{name}        # a spec: id, description, senses, voice, language, earshot; declarative, kept nowhere
+      - PUT /bodies/{name}        # a spec: id, description, senses, voice, language; declarative, kept nowhere
       - GET /bodies
       - DELETE /bodies/{name}
       - GET /bodies/{name}        # who it is, its description, its ears and eyes now
       - GET /body                 # the same, for the env's body
       - GET /bodies/{name}/events # its stream as server-sent events, CloudEvents JSON; from now, ?from=<id>, Last-Event-ID
+      - GET /bodies/{name}/organs # each organ: address, open, sense attached, targets, packet counts
+      - PUT /bodies/{name}/ear    # {open: bool}; the same for /eye and /mouth
+      - PUT /bodies/{name}/eye
+      - PUT /bodies/{name}/mouth
+      - POST /bodies/{name}/ear/in   # the ear's ready bus: SenML, passed to hearing_in
+      - POST /bodies/{name}/eye/in   # the eye's ready bus: SenML, passed to sight_in
+      - PUT /bodies/{name}/mouth/targets/{id}     # {to: host:port}: the mouth paired with one more target
+      - DELETE /bodies/{name}/mouth/targets/{id}
   health: GET :8080/health
 
 consumes:
@@ -44,6 +56,9 @@ consumes:
       env: HEARING_MCP_URL
       tools: [open, close]      # open with idle_timeout_ms 0: an ear in silence stays
     - unit: senses/hearing
+      via: http                 # the ear's ready bus, to the hearing_in open answered
+      calls: ["POST /in/{session_id}"]
+    - unit: senses/hearing
       via: events
       stream: hearing_events
       types: [speechrecog.start-of-input, speechrecog.recognition-complete, speechrecog.session-closed]
@@ -51,6 +66,9 @@ consumes:
       via: mcp
       env: SIGHT_MCP_URL
       tools: [open, close]      # open with idle_timeout_ms 0: an eye in the dark stays
+    - unit: senses/sight
+      via: http                 # the eye's ready bus, to the sight_in open answered
+      calls: ["POST /in/{session_id}"]
     - unit: senses/sight
       via: events
       stream: sight_events
@@ -63,15 +81,13 @@ consumes:
       via: events
       stream: speech_events
       types: [speechsynth.speak-complete, speechsynth.session-closed]
-    - unit: body              # the bodies in earshot: where their ears are now
-      via: http
-      env: BODY_EARSHOT       # or a spec's earshot
-      calls: ["GET /bodies/{name}", GET /body]
   infra: [redis]              # REDIS_ADDR, through units/shared/redis
 
-# No port of its own for sound or light: its ears and eyes are its senses'
-# sessions, and speaking sends from speaking.
-wire: []
+# The organs: each body's ear takes one port, its eye a pair (RTP, RTCP),
+# its mouth one (speaking sends into it, and it sends on from there).
+wire:
+  - 46000-46199/udp     # organs (BODY_ORGAN_PORT_MIN..MAX)
+  - 8080/tcp            # the organs' ready buses, beside the API
 
 config:
   required:
@@ -79,9 +95,9 @@ config:
   optional:
     PORT: "8080"
     # A body made from the env at start when BODY_NAME is set; BODY_ID,
-    # BODY_DESCRIPTION(_FILE), BODY_STREAM, BODY_VOICE, BODY_LANGUAGE and
-    # BODY_EARSHOT are its. The units' URLs, BODY_GROUP and the timings are
-    # the host's, for every body.
+    # BODY_DESCRIPTION(_FILE), BODY_STREAM, BODY_VOICE and BODY_LANGUAGE
+    # are its. The units' URLs, BODY_GROUP, the organs' ports and the timings
+    # are the host's, for every body.
     BODY_NAME: ""                 # the env's body's name, lower-case letters, digits, '_' and '-'; empty: only bodies PUT
     BODY_ID: ""                   # the subject's uuid; empty: derived from BODY_NAME, the same on every start
     BODY_DESCRIPTION: ""          # what an observer perceives of this body, in words
@@ -93,7 +109,10 @@ config:
     SPEAKING_MCP_URL: ""          # speaking's MCP, e.g. http://speaking:8080/; empty: no mouth, no speak_aloud
     BODY_VOICE: ""                # speaking's voice_name, e.g. piper_lessac; required with a mouth
     BODY_LANGUAGE: ""             # ISO 639-1, the senses' session language; empty: they guess
-    BODY_EARSHOT: ""              # the bodies within earshot: their base URLs, comma-separated
+    BODY_ORGAN_HOST: body         # the host the organs' addresses are given out with
+    BODY_ORGAN_PORT_MIN: "46000"  # the organs' UDP ports: an ear 1, an eye 2, a mouth 1 per body
+    BODY_ORGAN_PORT_MAX: "46199"
+    BODY_URL: http://body:8080    # the base the organs' ready buses are given out with in GET /body
     BODY_SPEAK_TIMEOUT: 60s       # how long speak_aloud waits for its phrase to be spoken
     BODY_RETRY: 2s                # the pause before a sense that would not open is asked again
   secrets: {}

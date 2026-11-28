@@ -6,7 +6,6 @@ package body
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -38,13 +37,17 @@ const (
 	DefaultPort         = 8080
 	DefaultSpeakTimeout = 60 * time.Second
 	DefaultRetry        = 2 * time.Second
+	// The organs' ports and the host they are given out with.
+	DefaultOrganHost    = "body"
+	DefaultOrganPortMin = 46000
+	DefaultOrganPortMax = 46199
 	// DefaultHostGroup is a host's consumer group when it carries bodies
 	// made only through its API; one made from the env keeps body_{name}.
 	DefaultHostGroup = "bodies"
 )
 
 // Config is a body's: who it is, what it is to an observer, its senses, its
-// mouth and who is within earshot.
+// mouth and where it is reached.
 type Config struct {
 	ID          uuid.UUID
 	Name        string
@@ -59,8 +62,11 @@ type Config struct {
 	Language string
 	// Voice is speaking's voice_name; required with a mouth.
 	Voice string
-	// Earshot is other bodies' base URLs: who hears what this one says.
-	Earshot []string
+	// URL is the base its host is reached by from outside, for the organs'
+	// ready buses in GET /body; empty: they are not told.
+	URL string
+	// pool is the host's organ ports.
+	pool *portPool
 	// SpeakTimeout bounds how long speak_aloud waits for its phrase to be spoken.
 	SpeakTimeout time.Duration
 	// Retry is the pause before a sense that would not open is asked again.
@@ -88,21 +94,4 @@ func GroupFor(name string) string  { return fill(groupTemplate, name) }
 // DerivedID is a body's id when none is configured: the same on every start.
 func DerivedID(name string) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("urn:units:body:"+name))
-}
-
-// ParseEarshot reads BODY_EARSHOT: other bodies' base URLs, comma-separated.
-func ParseEarshot(s string) ([]string, error) {
-	var out []string
-	for _, item := range strings.Split(s, ",") {
-		item = strings.TrimRight(strings.TrimSpace(item), "/")
-		if item == "" {
-			continue
-		}
-		u, err := url.Parse(item)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("%q is not an http(s) base URL", item)
-		}
-		out = append(out, item)
-	}
-	return out, nil
 }

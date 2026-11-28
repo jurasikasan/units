@@ -1,0 +1,571 @@
+package body
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jurasikasan/units/shared/events"
+)
+
+// Organs (CONTRACT §1, §2.7): the body's ear, eye and mouth. Each is a
+// place of its own, a UDP port (the eye a pair: RTP, RTCP above) from the
+// host's range, and everything that reaches a sense, or leaves the ability,
+// goes through one. The ear and the eye relay what arrives to their sense's
+// session, unchanged; the mouth takes what speaking sends and copies it to
+// every target paired with it, under its own SSRC.
+
+// Event types of the organs, on the body's stream.
+const (
+	organOpened   = "body.organ-opened"
+	organClosed   = "body.organ-closed"
+	organPaired   = "body.organ-paired"
+	organUnpaired = "body.organ-unpaired"
+)
+
+// rtpClock is the mouth's clock rate: speaking's L16 at 48 kHz.
+const rtpClock = 48000
+
+// ErrNoPorts is an organ that found no free port in the host's range.
+var ErrNoPorts = errors.New("no_ports")
+
+// portPool hands out the host's organ ports. min 0: any free port the
+// system gives (tests), on 127.0.0.1.
+type portPool struct {
+	host     string // the host the addresses are given out with
+	min, max int
+
+	mu   sync.Mutex
+	used map[int]bool
+}
+
+func newPortPool(host string, min, max int) *portPool {
+	return &portPool{host: host, min: min, max: max, used: map[int]bool{}}
+}
+
+// take binds n consecutive UDP ports (n 2: an even one and the one above,
+// RTP and RTCP) and gives their sockets.
+func (p *portPool) take(n int) ([]*net.UDPConn, error) {
+	if p.min == 0 {
+		return takeAny(n)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	step := 1
+	start := p.min
+	if n == 2 {
+		step = 2
+		start += start % 2
+	}
+	for base := start; base+n-1 <= p.max; base += step {
+		if p.used[base] || (n == 2 && p.used[base+1]) {
+			continue
+		}
+		conns, err := bindAt("", base, n)
+		if err != nil {
+			continue // taken by someone else on the box
+		}
+		for i := 0; i < n; i++ {
+			p.used[base+i] = true
+		}
+		return conns, nil
+	}
+	return nil, fmt.Errorf("%w: no %d free in %d-%d", ErrNoPorts, n, p.min, p.max)
+}
+
+func (p *portPool) give(conns []*net.UDPConn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range conns {
+		delete(p.used, c.LocalAddr().(*net.UDPAddr).Port)
+		_ = c.Close()
+	}
+}
+
+func (p *portPool) address(c *net.UDPConn) string {
+	return net.JoinHostPort(p.host, strconv.Itoa(c.LocalAddr().(*net.UDPAddr).Port))
+}
+
+func bindAt(ip string, base, n int) ([]*net.UDPConn, error) {
+	var conns []*net.UDPConn
+	for i := 0; i < n; i++ {
+		c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP(ip), Port: base + i})
+		if err != nil {
+			for _, c := range conns {
+				_ = c.Close()
+			}
+			return nil, err
+		}
+		conns = append(conns, c)
+	}
+	return conns, nil
+}
+
+func takeAny(n int) ([]*net.UDPConn, error) {
+	for try := 0; try < 64; try++ {
+		c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			return nil, err
+		}
+		if n == 1 {
+			return []*net.UDPConn{c}, nil
+		}
+		port := c.LocalAddr().(*net.UDPAddr).Port
+		_ = c.Close()
+		if port%2 == 1 || port+1 > 65535 {
+			continue
+		}
+		if conns, err := bindAt("127.0.0.1", port, 2); err == nil {
+			return conns, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: no free pair", ErrNoPorts)
+}
+
+// organCounts are an organ's packets: in, out, and dropped by reason.
+type organCounts struct {
+	In, Out                   atomic.Int64
+	Closed, NoSense, NoTarget atomic.Int64
+	Bad, Errors               atomic.Int64
+}
+
+func (c *organCounts) snapshot() map[string]int64 {
+	return map[string]int64{"in": c.In.Load(), "out": c.Out.Load(),
+		"dropped_closed": c.Closed.Load(), "dropped_no_sense": c.NoSense.Load(),
+		"dropped_no_target": c.NoTarget.Load(), "dropped_bad": c.Bad.Load(), "errors": c.Errors.Load()}
+}
+
+// organ is an ear, an eye or a mouth.
+type organ struct {
+	kind  string         // ear, eye, mouth
+	conns []*net.UDPConn // the eye's: RTP, RTCP
+	addr  string         // where it is reached: the first port's host:port
+	n     organCounts
+
+	mu      sync.Mutex
+	open    bool
+	dest    []*net.UDPAddr    // the ear's and the eye's: their sense session's input, one per port
+	targets map[string]target // the mouth's: id → where it sends
+	voice   voiceState        // the mouth's rewriting state
+}
+
+type target struct {
+	to   string
+	addr *net.UDPAddr
+}
+
+// voiceState carries the mouth's own stream across speaking's sessions: one
+// SSRC, its sequence and timestamp going on where they were.
+type voiceState struct {
+	ssrc            uint32
+	started         bool
+	inSSRC          uint32
+	seqOff          uint16
+	tsOff           uint32
+	lastSeq, lastTS uint32
+	lastAt          time.Time
+}
+
+// OrganView is an organ as GET /bodies/<name>/organs and health tell it.
+type OrganView struct {
+	Address string            `json:"address"`
+	Open    bool              `json:"open"`
+	Sense   bool              `json:"sense,omitempty"`
+	Targets map[string]string `json:"targets,omitempty"`
+	Counts  map[string]int64  `json:"counts"`
+}
+
+func (o *organ) view() OrganView {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	v := OrganView{Address: o.addr, Open: o.open, Sense: o.dest != nil, Counts: o.n.snapshot()}
+	if o.kind == "mouth" {
+		v.Sense = false
+		v.Targets = map[string]string{}
+		for id, t := range o.targets {
+			v.Targets[id] = t.to
+		}
+	}
+	return v
+}
+
+// attach points the ear or the eye at its sense's session input (host:port;
+// the eye's RTCP goes to the port above), or at nothing.
+func (o *organ) attach(at string) error {
+	if at == "" {
+		o.mu.Lock()
+		o.dest = nil
+		o.mu.Unlock()
+		return nil
+	}
+	first, err := net.ResolveUDPAddr("udp", at)
+	if err != nil {
+		o.mu.Lock()
+		o.dest = nil
+		o.mu.Unlock()
+		return err
+	}
+	dest := []*net.UDPAddr{first}
+	for i := 1; i < len(o.conns); i++ {
+		next := *first
+		next.Port = first.Port + i
+		dest = append(dest, &next)
+	}
+	o.mu.Lock()
+	o.dest = dest
+	o.mu.Unlock()
+	return nil
+}
+
+// relay forwards what arrives on port i to the sense, while the organ is
+// open and has a sense; until the socket closes.
+func (o *organ) relay(i int) {
+	buf := make([]byte, 65536)
+	for {
+		n, _, err := o.conns[i].ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		o.n.In.Add(1)
+		o.mu.Lock()
+		open, dest := o.open, o.dest
+		o.mu.Unlock()
+		switch {
+		case !open:
+			o.n.Closed.Add(1)
+		case dest == nil:
+			o.n.NoSense.Add(1)
+		default:
+			if _, err := o.conns[i].WriteToUDP(buf[:n], dest[i]); err != nil {
+				o.n.Errors.Add(1)
+			} else {
+				o.n.Out.Add(1)
+			}
+		}
+	}
+}
+
+// speak copies what speaking sends to every target, under the mouth's own
+// SSRC, its sequence and timestamp continuous across speaking's sessions.
+func (o *organ) speak() {
+	buf := make([]byte, 65536)
+	for {
+		n, _, err := o.conns[0].ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		o.n.In.Add(1)
+		pkt := buf[:n]
+		if n < 12 || pkt[0]>>6 != 2 {
+			o.n.Bad.Add(1)
+			continue
+		}
+		o.mu.Lock()
+		o.voice.rewrite(pkt, time.Now())
+		open := o.open
+		ts := make([]*net.UDPAddr, 0, len(o.targets))
+		for _, t := range o.targets {
+			ts = append(ts, t.addr)
+		}
+		o.mu.Unlock()
+		switch {
+		case !open:
+			o.n.Closed.Add(1)
+		case len(ts) == 0:
+			o.n.NoTarget.Add(1)
+		default:
+			for _, to := range ts {
+				if _, err := o.conns[0].WriteToUDP(pkt, to); err != nil {
+					o.n.Errors.Add(1)
+				} else {
+					o.n.Out.Add(1)
+				}
+			}
+		}
+	}
+}
+
+// rewrite puts pkt under the mouth's SSRC. A new incoming SSRC (speaking
+// opened another session) goes on from where the last one ended: the next
+// sequence number, the timestamp moved on by the wall time between them.
+func (v *voiceState) rewrite(pkt []byte, now time.Time) {
+	inSSRC := binary.BigEndian.Uint32(pkt[8:12])
+	inSeq := binary.BigEndian.Uint16(pkt[2:4])
+	inTS := binary.BigEndian.Uint32(pkt[4:8])
+	if !v.started || inSSRC != v.inSSRC {
+		if v.started {
+			gap := uint32(now.Sub(v.lastAt).Seconds() * rtpClock)
+			if gap == 0 {
+				gap = rtpClock / 50
+			}
+			v.seqOff = uint16(v.lastSeq) + 1 - inSeq
+			v.tsOff = v.lastTS + gap - inTS
+		}
+		v.started, v.inSSRC = true, inSSRC
+	}
+	seq := inSeq + v.seqOff
+	ts := inTS + v.tsOff
+	binary.BigEndian.PutUint16(pkt[2:4], seq)
+	binary.BigEndian.PutUint32(pkt[4:8], ts)
+	binary.BigEndian.PutUint32(pkt[8:12], v.ssrc)
+	v.lastSeq, v.lastTS, v.lastAt = uint32(seq), ts, now
+}
+
+// voiceSSRC is a body's mouth's SSRC: from its id, the same on every start,
+// so its voice stays one source to whoever hears it.
+func voiceSSRC(id string) uint32 {
+	sum := sha256.Sum256([]byte("urn:units:body:voice:" + id))
+	return binary.BigEndian.Uint32(sum[:4])
+}
+
+// newOrgan binds an organ's ports and starts it, open.
+func newOrgan(pool *portPool, kind string, ports int) (*organ, error) {
+	conns, err := pool.take(ports)
+	if err != nil {
+		return nil, err
+	}
+	o := &organ{kind: kind, conns: conns, addr: pool.address(conns[0]), open: true, targets: map[string]target{}}
+	if kind == "mouth" {
+		go o.speak()
+	} else {
+		for i := range conns {
+			go o.relay(i)
+		}
+	}
+	return o, nil
+}
+
+// organs is a body's set: an ear with hearing, an eye with sight, a mouth
+// with a voice.
+type organs struct {
+	pool            *portPool
+	ear, eye, mouth *organ
+}
+
+func (b *Body) makeOrgans() error {
+	pool := b.Cfg.pool
+	if pool == nil {
+		pool = newPortPool("127.0.0.1", 0, 0)
+	}
+	b.organs.pool = pool
+	var err error
+	if b.hearing != nil {
+		if b.organs.ear, err = newOrgan(pool, "ear", 1); err != nil {
+			b.closeOrgans()
+			return err
+		}
+		b.hearing.organ = b.organs.ear
+	}
+	if b.sight != nil {
+		if b.organs.eye, err = newOrgan(pool, "eye", 2); err != nil {
+			b.closeOrgans()
+			return err
+		}
+		b.sight.organ = b.organs.eye
+	}
+	if b.speaking != nil {
+		if b.organs.mouth, err = newOrgan(pool, "mouth", 1); err != nil {
+			b.closeOrgans()
+			return err
+		}
+		b.organs.mouth.voice.ssrc = voiceSSRC(b.Cfg.ID.String())
+	}
+	return nil
+}
+
+func (b *Body) closeOrgans() {
+	for _, o := range []*organ{b.organs.ear, b.organs.eye, b.organs.mouth} {
+		if o != nil {
+			b.organs.pool.give(o.conns)
+		}
+	}
+}
+
+// Organ is the body's organ of that kind, or nil.
+func (b *Body) Organ(kind string) *organ {
+	switch kind {
+	case "ear":
+		return b.organs.ear
+	case "eye":
+		return b.organs.eye
+	case "mouth":
+		return b.organs.mouth
+	}
+	return nil
+}
+
+// Organs is every organ it has, as told.
+func (b *Body) Organs() map[string]OrganView {
+	out := map[string]OrganView{}
+	for _, k := range []string{"ear", "eye", "mouth"} {
+		if o := b.Organ(k); o != nil {
+			out[k] = o.view()
+		}
+	}
+	return out
+}
+
+// SetOpen opens or closes an organ; a change is recorded on the body's
+// stream. changed: it was not so already.
+func (b *Body) SetOpen(ctx context.Context, kind string, open bool) (bool, error) {
+	o := b.Organ(kind)
+	if o == nil {
+		return false, fmt.Errorf("not_found: this body has no %s", kind)
+	}
+	o.mu.Lock()
+	changed := o.open != open
+	o.open = open
+	o.mu.Unlock()
+	if changed {
+		typ := organClosed
+		if open {
+			typ = organOpened
+		}
+		b.record(ctx, typ, map[string]any{"organ": kind})
+		b.Log.Info("organ: "+map[bool]string{true: "opened", false: "closed"}[open], "organ", kind)
+	}
+	return changed, nil
+}
+
+// Pair aims the mouth at one more target (host:port), or moves the target
+// of that id. created: there was none of that id.
+func (b *Body) Pair(ctx context.Context, id, to string) (bool, error) {
+	o := b.organs.mouth
+	if o == nil {
+		return false, errors.New("not_found: this body has no mouth")
+	}
+	if err := CheckName(id); err != nil {
+		return false, fmt.Errorf("bad_argument: target id: %v", err)
+	}
+	host, port, err := net.SplitHostPort(to)
+	if err != nil || host == "" || port == "" {
+		return false, fmt.Errorf("bad_argument: to %q is not host:port", to)
+	}
+	addr, err := net.ResolveUDPAddr("udp", to)
+	if err != nil {
+		return false, fmt.Errorf("bad_argument: to %q: %v", to, err)
+	}
+	o.mu.Lock()
+	old, had := o.targets[id]
+	o.targets[id] = target{to: to, addr: addr}
+	o.mu.Unlock()
+	if had && old.to == to {
+		return false, nil
+	}
+	b.record(ctx, organPaired, map[string]any{"organ": "mouth", "target": id, "to": to})
+	b.Log.Info("organ: paired", "organ", "mouth", "target", id, "to", to)
+	return !had, nil
+}
+
+// Unpair takes a target from the mouth. false: there was none of that id.
+func (b *Body) Unpair(ctx context.Context, id string) bool {
+	o := b.organs.mouth
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	t, had := o.targets[id]
+	delete(o.targets, id)
+	o.mu.Unlock()
+	if had {
+		b.record(ctx, organUnpaired, map[string]any{"organ": "mouth", "target": id, "to": t.to})
+		b.Log.Info("organ: unpaired", "organ", "mouth", "target", id)
+	}
+	return had
+}
+
+// listeners is how many targets the mouth has now.
+func (b *Body) listeners() int {
+	o := b.organs.mouth
+	if o == nil {
+		return 0
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.open {
+		return 0
+	}
+	return len(o.targets)
+}
+
+// targetIDs is the mouth's targets, sorted, for the log.
+func (o *organ) targetIDs() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	ids := make([]string, 0, len(o.targets))
+	for id := range o.targets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// record puts an organ's event on the body's stream.
+func (b *Body) record(ctx context.Context, typ string, data map[string]any) {
+	pub := events.Redis{Client: b.Redis, Stream: b.Cfg.Stream, Source: SourceFor(b.Cfg.Name)}
+	if err := pub.Publish(context.WithoutCancel(ctx), events.Event{Type: typ, Subject: b.Cfg.ID.String(), Data: data}); err != nil {
+		b.Counts.Errors.Add(1)
+		b.Log.Warn("organ: not recorded on the stream", "type", typ, "err", err.Error())
+	}
+}
+
+// ReadyIn is an organ's ready bus (§2.7): a SenML pack, already worded,
+// passed to its sense's ready input (hearing_in, sight_in) as it came. It
+// answers the sense's status and body; 409 closed, 503 no sense attached.
+func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byte) (int, []byte, error) {
+	o := b.Organ(kind)
+	var s *sense
+	switch kind {
+	case "ear":
+		s = b.hearing
+	case "eye":
+		s = b.sight
+	}
+	if o == nil || s == nil {
+		return http.StatusNotFound, []byte("not_found: this body has no " + kind + "\n"), nil
+	}
+	o.n.In.Add(1)
+	o.mu.Lock()
+	open := o.open
+	o.mu.Unlock()
+	if !open {
+		o.n.Closed.Add(1)
+		return http.StatusConflict, []byte("closed: the " + kind + " is closed\n"), nil
+	}
+	url := s.address()[s.ready]
+	if url == "" {
+		o.n.NoSense.Add(1)
+		return http.StatusServiceUnavailable, []byte("no_sense: no " + s.channel + " session with a ready input is attached\n"), nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := b.HTTP.Do(req)
+	if err != nil {
+		o.n.Errors.Add(1)
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		o.n.Errors.Add(1)
+		return 0, nil, err
+	}
+	if resp.StatusCode < 300 {
+		o.n.Out.Add(1)
+	}
+	return resp.StatusCode, raw, nil
+}

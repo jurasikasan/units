@@ -14,6 +14,9 @@ type sense struct {
 	closed  string         // its session-closed type
 	door    *Door          // its MCP
 	args    map[string]any // open's arguments
+	organ   *organ         // the ear or the eye its input comes through
+	input   string         // the key of open's answer the organ relays to: audio_in, video_in
+	ready   string         // the key of its ready bus: hearing_in, sight_in
 
 	mu      sync.Mutex
 	session string            // the open session; empty while there is none
@@ -72,6 +75,12 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 		s.mu.Unlock()
 		b.Counts.Opened.Add(1)
 		b.Log.Info("sense: opened", "sense", s.channel, "session", id, "at", at)
+		if s.organ != nil {
+			if err := s.organ.attach(at[s.input]); err != nil {
+				b.Counts.Errors.Add(1)
+				b.Log.Warn("organ: its sense's input does not resolve", "organ", s.organ.kind, "at", at[s.input], "err", err.Error())
+			}
+		}
 
 		select {
 		case <-ctx.Done():
@@ -81,6 +90,9 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 		s.mu.Lock()
 		s.session, s.at = "", nil
 		s.mu.Unlock()
+		if s.organ != nil {
+			_ = s.organ.attach("")
+		}
 		if ctx.Err() != nil {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			if err := s.door.Call(cctx, "close", map[string]any{"session_id": id}, "", nil); err != nil {

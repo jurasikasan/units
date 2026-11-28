@@ -1,7 +1,7 @@
 name: body-showcase
 
-# "Nowhere": two bodies, A and B, each in the other's earshot, and nothing
-# else — no world, no devices, no head. Real hearing (silero VAD, whisper STT)
+# "Nowhere": two bodies, A and B, and nothing else — no world, no devices,
+# no head. The demo plays space: it pairs each mouth with the other's ear. Real hearing (silero VAD, whisper STT)
 # and real speaking (piper TTS), one of each, shared by both bodies: each
 # body opens its own sessions and keeps only its own perception.
 #
@@ -75,7 +75,8 @@ services:
       SPEAKING_MCP_URL: http://speaking:8080/
       BODY_VOICE: piper_lessac
       BODY_LANGUAGE: en
-      BODY_EARSHOT: http://body_b:8080
+      BODY_ORGAN_HOST: body_a       # its organs' addresses, as speaking and the other body reach them
+      BODY_URL: http://body_a:8080
     depends_on:
       redis: {condition: service_healthy}
       hearing: {condition: service_started}
@@ -91,7 +92,8 @@ services:
       <<: *body
       BODY_NAME: b
       BODY_DESCRIPTION: a small man in a yellow raincoat
-      BODY_EARSHOT: http://body_a:8080
+      BODY_ORGAN_HOST: body_b
+      BODY_URL: http://body_b:8080
     depends_on:
       body_a: {condition: service_started}   # built there
       redis: {condition: service_healthy}

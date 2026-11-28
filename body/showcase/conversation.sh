@@ -17,7 +17,7 @@ set -eu
 exec python3 -u - <<'EOF'
 import sys
 sys.path.insert(0, "/")
-from lib import Redis, acts, check, get, heard, tool, wait
+from lib import Redis, acts, check, ear, get, heard, pair, tool, wait
 
 A, B, THREADS, MODEL = "http://body_a:8080", "http://body_b:8080", "http://threads:8085", "http://fake_model:8000"
 BRAIN_A, BRAIN_B = "00000000-0000-0000-0000-00000000a0a1", "00000000-0000-0000-0000-00000000b0b1"
@@ -25,8 +25,10 @@ OPENING = "hello, who is there?"
 B_LINES = ["It is me, B. Who are you?", "Nice to meet you, A."]
 A_LINES = ["Hello, I am the one holding an umbrella."]
 
-wait("A's ear", lambda: get(A + "/body")["ears"])
-wait("B's ear", lambda: get(B + "/body")["ears"])
+a = wait("A's ear", lambda: ear(A + "/body"))
+b = wait("B's ear", lambda: ear(B + "/body"))
+pair(A, "a", "b", b["ears"][0]["audio_in"])   # the demo plays space
+pair(B, "b", "a", a["ears"][0]["audio_in"])
 print("A's head speaks once:", tool(A + "/mcp", "speak_aloud", {"text": OPENING}))
 
 r = Redis()

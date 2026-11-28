@@ -11,16 +11,31 @@ import (
 	"github.com/go-redis/redis/v8"
 )
 
-// Ear is where a hearing session takes sound in: send RTP to audio_in.
+// Ear is the body's ear (§2.7): RTP sound to audio_in, words already heard
+// (SenML) to hearing_in. Its address stays while hearing's sessions come
+// and go; sense says whether one is attached now, open whether the ear lets
+// anything through.
 type Ear struct {
-	AudioIn string `json:"audio_in"`
+	AudioIn   string `json:"audio_in"`
+	HearingIn string `json:"hearing_in,omitempty"`
+	Open      bool   `json:"open"`
+	Sense     bool   `json:"sense"`
 }
 
-// Eye is where a sight session takes light in: RTP video to video_in,
-// worded observations (SenML) to sight_in.
+// Eye is the body's eye: RTP video to video_in (RTCP to the port above),
+// worded observations and single frames (SenML) to sight_in.
 type Eye struct {
 	VideoIn string `json:"video_in"`
 	SightIn string `json:"sight_in,omitempty"`
+	Open    bool   `json:"open"`
+	Sense   bool   `json:"sense"`
+}
+
+// Mouth is the body's mouth as an observer may know it: open, and the
+// targets it is paired with (id → host:port).
+type Mouth struct {
+	Open    bool              `json:"open"`
+	Targets map[string]string `json:"targets"`
 }
 
 // Self is what GET /body and the resource body://self answer: who this body
@@ -31,6 +46,7 @@ type Self struct {
 	Description string `json:"description"`
 	Ears        []Ear  `json:"ears"`
 	Eyes        []Eye  `json:"eyes"`
+	Mouth       *Mouth `json:"mouth,omitempty"`
 }
 
 // Counts are what GET /health reports.
@@ -57,16 +73,17 @@ func (c *Counts) Snapshot() map[string]int64 {
 type Body struct {
 	Cfg    Config
 	Redis  *redis.Client
-	HTTP   *http.Client // for GET /body of the bodies in earshot
+	HTTP   *http.Client // for the ready buses: what goes to hearing_in and sight_in
 	Log    *slog.Logger
 	Counts *Counts
 
 	hearing, sight *sense
 	speaking       *Door
+	organs         organs
 
 	mu      sync.Mutex
 	mine    map[string]*sense              // a sense session id → its sense
-	mouths  map[string]*mouth              // a listener's base URL → the speaking session aimed at its ear
+	voice   string                         // the speaking session aimed at the mouth; empty while there is none
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	ready   chan struct{}
@@ -84,12 +101,13 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 		cfg.SpeakTimeout = DefaultSpeakTimeout
 	}
 	b := &Body{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, Counts: &Counts{},
-		mine: map[string]*sense{}, mouths: map[string]*mouth{}, spoken: map[string]chan map[string]any{},
+		mine: map[string]*sense{}, spoken: map[string]chan map[string]any{},
 		ready: make(chan struct{})}
 	// A sense's session may wait on a door for as long as an act does.
 	doorClient := &http.Client{Timeout: cfg.SpeakTimeout + 10*time.Second}
 	if cfg.HearingURL != "" {
 		b.hearing = &sense{channel: "hearing", stream: HearingStream, closed: "speechrecog.session-closed",
+			input: "audio_in", ready: "hearing_in",
 			door: &Door{Name: "hearing", URL: cfg.HearingURL, HTTP: doorClient}}
 		// An ear in the air is always there: silence is heard, so the
 		// session never idles out and the ear keeps its address (UNIT-131).
@@ -100,6 +118,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	}
 	if cfg.SightURL != "" {
 		b.sight = &sense{channel: "sight", stream: SightStream, closed: "sightrecog.session-closed",
+			input: "video_in", ready: "sight_in",
 			door: &Door{Name: "sight", URL: cfg.SightURL, HTTP: doorClient}}
 		// An eye that sees nothing is still an eye: it never idles out
 		// either, and keeps its address.
@@ -114,20 +133,32 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	return b
 }
 
-// Self is the body as GET /body tells it, its senses as they are now.
+// Self is the body as GET /body tells it: its organs' addresses, which
+// stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
 	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Description: b.Cfg.Description, Ears: []Ear{}, Eyes: []Eye{}}
-	if b.hearing != nil {
-		if at := b.hearing.address(); at["audio_in"] != "" {
-			s.Ears = append(s.Ears, Ear{AudioIn: at["audio_in"]})
-		}
+	if o := b.organs.ear; o != nil {
+		v := o.view()
+		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense})
 	}
-	if b.sight != nil {
-		if at := b.sight.address(); at["video_in"] != "" {
-			s.Eyes = append(s.Eyes, Eye{VideoIn: at["video_in"], SightIn: at["sight_in"]})
-		}
+	if o := b.organs.eye; o != nil {
+		v := o.view()
+		s.Eyes = append(s.Eyes, Eye{VideoIn: v.Address, SightIn: b.readyURL("eye"), Open: v.Open, Sense: v.Sense})
+	}
+	if o := b.organs.mouth; o != nil {
+		v := o.view()
+		s.Mouth = &Mouth{Open: v.Open, Targets: v.Targets}
 	}
 	return s
+}
+
+// readyURL is where an organ's ready bus is reached from outside: empty
+// when the host was given no URL of its own.
+func (b *Body) readyURL(kind string) string {
+	if b.Cfg.URL == "" {
+		return ""
+	}
+	return b.Cfg.URL + "/bodies/" + b.Cfg.Name + "/" + kind + "/in"
 }
 
 // Ready is closed once the body is alive in its host, whose reader is
@@ -147,8 +178,9 @@ func (b *Body) live(ctx context.Context) {
 		go func(s *sense) { defer wg.Done(); b.keep(ctx, s) }(s)
 	}
 	<-ctx.Done()
-	b.closeMouths()
+	b.closeVoice()
 	wg.Wait()
+	b.closeOrgans()
 }
 
 // owns reports whether an entry of stream about subject (a session) is this
@@ -160,12 +192,7 @@ func (b *Body) owns(stream, subject string) bool {
 		if _, ok := b.spoken[subject]; ok {
 			return true
 		}
-		for _, m := range b.mouths {
-			if m.session == subject {
-				return true
-			}
-		}
-		return false
+		return b.voice != "" && b.voice == subject
 	}
 	return b.senseOf(subject) != nil
 }

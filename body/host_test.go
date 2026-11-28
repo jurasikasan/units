@@ -3,12 +3,15 @@ package body
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -64,10 +67,10 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	var l Listed
 	_ = json.Unmarshal(raw, &l)
 	if code != http.StatusCreated || l.ID != DerivedID("a").String() || l.MCP != "/bodies/a/mcp" ||
-		l.Events != "/bodies/a/events" || l.Body != "/bodies/a" {
+		l.Events != "/bodies/a/events" || l.Body != "/bodies/a" || l.Organs != "/bodies/a/organs" {
 		t.Fatalf("made: %d %s", code, raw)
 	}
-	eventually(t, "a's ear", func() bool { return len(r.host.Body("a").Self().Ears) == 1 })
+	eventually(t, "a's ear", func() bool { return senseOn(r.host.Body("a"), "ear") })
 	first := r.host.Body("a")
 
 	// The same spec again changes nothing.
@@ -90,7 +93,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	if code, raw := do(t, http.MethodPut, base+"/bodies/a", spec); code != http.StatusOK {
 		t.Fatalf("another spec: %d %s", code, raw)
 	}
-	eventually(t, "a new ear", func() bool { b := r.host.Body("a"); return b != first && len(b.Self().Ears) == 1 })
+	eventually(t, "a new ear", func() bool { b := r.host.Body("a"); return b != first && senseOn(b, "ear") })
 	if !equal(hearing.closed(), []string{"hs-1"}) || hearing.openCount() != 2 {
 		t.Fatalf("made anew: closed %v, opened %d", hearing.closed(), hearing.openCount())
 	}
@@ -119,7 +122,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	}
 
 	// DELETE lets it go: its session closed, gone from the list.
-	eventually(t, "b's ear", func() bool { return len(r.host.Body("b").Self().Ears) == 1 })
+	eventually(t, "b's ear", func() bool { return senseOn(r.host.Body("b"), "ear") })
 	if code, _ := do(t, http.MethodDelete, base+"/bodies/b", nil); code != http.StatusNoContent {
 		t.Fatalf("delete: %d", code)
 	}
@@ -150,7 +153,7 @@ func TestHostRefusesASpec(t *testing.T) {
 		"no such sense":            {"/bodies/a", Spec{Senses: []string{"smell"}}},
 		"a voice, no speaking":     {"/bodies/a", Spec{Voice: "piper_lessac"}},
 		"not a uuid":               {"/bodies/a", Spec{ID: "x"}},
-		"earshot not a URL":        {"/bodies/a", Spec{Earshot: []string{"body_b"}}},
+		"earshot, gone to space":   {"/bodies/a", `{"earshot": ["http://bodies:8080/bodies/b"]}`},
 		"a name out of rule":       {"/bodies/A", Spec{}},
 		"an unknown field":         {"/bodies/a", `{"descripton": "typo"}`},
 	} {
@@ -163,8 +166,9 @@ func TestHostRefusesASpec(t *testing.T) {
 	}
 }
 
-// Two bodies in one host: each perceives only its own sessions' events, and
-// one speaks to the other through an earshot entry that is /bodies/<name>.
+// Two bodies in one host: each perceives only its own sessions' events;
+// paired by whoever plays space — here the test — A's mouth reaches B's ear,
+// and through it B's hearing session.
 func TestHostBodiesHearEachOther(t *testing.T) {
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
@@ -177,28 +181,44 @@ func TestHostBodiesHearEachOther(t *testing.T) {
 	r.srv = httptest.NewServer(r.host.Handler())
 	base := r.srv.URL
 
-	do(t, http.MethodPut, base+"/bodies/a", Spec{Senses: []string{"hearing"}, Voice: "piper_lessac", Earshot: []string{base + "/bodies/b"}})
+	do(t, http.MethodPut, base+"/bodies/a", Spec{Senses: []string{"hearing"}, Voice: "piper_lessac"})
 	do(t, http.MethodPut, base+"/bodies/b", Spec{Senses: []string{"hearing"}})
-	eventually(t, "ears", func() bool {
-		return len(r.host.Body("a").Self().Ears) == 1 && len(r.host.Body("b").Self().Ears) == 1
-	})
-	bEar := r.host.Body("b").Self().Ears[0].AudioIn
-	bSession := r.host.Body("b").hearing.session
+	eventually(t, "ears", func() bool { return senseOn(r.host.Body("a"), "ear") && senseOn(r.host.Body("b"), "ear") })
+	var b Self
+	_, raw := do(t, http.MethodGet, base+"/bodies/b", nil)
+	_ = json.Unmarshal(raw, &b)
+	if code, raw := do(t, http.MethodPut, base+"/bodies/a/mouth/targets/b", map[string]any{"to": b.Ears[0].AudioIn}); code != http.StatusCreated {
+		t.Fatalf("pair a's mouth with b's ear: %d %s", code, raw)
+	}
 
 	out := call(t, clientAt(t, base+"/bodies/a/mcp"), "speak_aloud", map[string]any{"text": "hi b"})
 	if out["listeners"] != float64(1) || out["spoken"] != "hi b" {
 		t.Fatalf("speak_aloud: %v", out)
 	}
-	opens, _, _ := speaking.snapshot()
-	if len(opens) != 1 || opens[0]["to"] != bEar {
-		t.Fatalf("aimed at %v, b's ear is %s", opens, bEar)
+	mouth := r.host.Body("a").organs.mouth.addr
+	if opens, _, _ := speaking.snapshot(); len(opens) != 1 || opens[0]["to"] != mouth {
+		t.Fatalf("speaking aimed at %v, a's mouth is %s", opens, mouth)
+	}
+	// What speaking sends into a's mouth comes out of b's ear into b's
+	// hearing session (the second one hearing opened), under a's voice.
+	sendUDP(t, mouth, rtp(0x5eed, 1, 960, "hi b"))
+	var bSink *sink
+	for i := 0; i < 2; i++ {
+		if r.host.Body("b").hearing.session == fmt.Sprintf("hs-%d", i+1) {
+			bSink = hearing.sinkOf(i)
+		}
+	}
+	p := bSink.next(2 * time.Second)
+	if p == nil || binary.BigEndian.Uint32(p[9:13]) != voiceSSRC(DerivedID("a").String()) || string(p[13:]) != "hi b" {
+		t.Fatalf("b's hearing got %x", p)
 	}
 
+	bSession := r.host.Body("b").hearing.session
 	publish(t, rdb, HearingStream, "/senses/hearing", "speechrecog.recognition-complete", bSession,
 		map[string]any{"session_id": bSession, "text": "hi b"})
 	eventually(t, "b heard", func() bool { return len(entries(t, rdb, "body_b_events")) == 1 })
 	for _, e := range entries(t, rdb, "body_a_events") {
-		if e["ce_type"] != actComplete {
+		if typ := fmt.Sprint(e["ce_type"]); typ != actComplete && typ != organPaired {
 			t.Fatalf("a's stream has b's perception: %v", e)
 		}
 	}

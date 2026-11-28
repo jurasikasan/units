@@ -21,6 +21,8 @@ services:
       REDIS_ADDR: redis:6379
       HEARING_MCP_URL: http://hearing:8080/mcp
       SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
     depends_on:
       redis: {condition: service_healthy}
       hearing: {condition: service_started}

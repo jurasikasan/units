@@ -30,6 +30,13 @@ func main() {
 		Group:        envStr("BODY_GROUP", body.DefaultHostGroup),
 		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
 		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
+		OrganHost:    envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
+		OrganPortMin: envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),
+		OrganPortMax: envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),
+		URL:          envStr("BODY_URL", "http://body:"+strconv.Itoa(envInt("PORT", body.DefaultPort))),
+	}
+	if hc.OrganPortMax < hc.OrganPortMin+3 {
+		log.Fatalf("body: BODY_ORGAN_PORT_MIN..MAX (%d-%d) has no room for one body's organs (4 ports)", hc.OrganPortMin, hc.OrganPortMax)
 	}
 
 	// A body named in the env is made at start, as a body run alone always
@@ -54,9 +61,6 @@ func main() {
 			must(err, "BODY_DESCRIPTION_FILE")
 			spec.Description = strings.TrimSpace(string(raw))
 		}
-		earshot, err := body.ParseEarshot(envStr("BODY_EARSHOT", ""))
-		must(err, "BODY_EARSHOT")
-		spec.Earshot = earshot
 		if hc.HearingURL != "" {
 			spec.Senses = append(spec.Senses, "hearing")
 		}
@@ -92,7 +96,7 @@ func main() {
 	if name != "" {
 		l, _, err := h.Put(name, spec)
 		must(err, "the body of the env")
-		logger.Info("body: the env's body made", "name", name, "id", l.ID, "earshot", spec.Earshot)
+		logger.Info("body: the env's body made", "name", name, "id", l.ID, "organs", l.Organs)
 	}
 
 	srv := &http.Server{Addr: ":" + strconv.Itoa(envInt("PORT", body.DefaultPort)), Handler: h.Handler(), ReadHeaderTimeout: 5 * time.Second}

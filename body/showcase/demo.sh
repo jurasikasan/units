@@ -1,7 +1,8 @@
 #!/bin/sh
-# "Nowhere", step one: the demo is A's head. It checks:
+# "Nowhere", step one: the demo is A's head, and space. It checks:
 #   - GET /body of each body: its id, its description, and an ear — the
-#     audio_in of its own hearing session;
+#     body's own organ, a hearing session behind it;
+#   - playing space, it pairs each mouth with the other's ear;
 #   - A's speak_aloud("hello, who is there?") over MCP answers what was
 #     spoken, to one listener;
 #   - B heard it: B's stream carries a speechrecog.recognition-complete with
@@ -9,7 +10,10 @@
 #   - A's stream records the act (body.act-complete, speak_aloud, the text
 #     and what was spoken), and carries no recognition: A did not hear
 #     itself, and B's perception is not A's;
-#   - B's percept names its source (the sender's SSRC);
+#   - B's percept names its source: A's voice, the SSRC of A's mouth;
+#   - B's ear closed, A's next words are not heard; open again, they are;
+#   - B's ear's ready bus: words already heard (SenML) come out as B's
+#     recognition through hearing, the sender named;
 #   - a head outside sees the same over HTTP: GET /bodies/<name>/events
 #     from the start carries B's percept and A's act, as CloudEvents;
 #   - silence is heard: past hearing's idle timeout the ears stay put and
@@ -18,19 +22,26 @@ set -eu
 exec python3 -u - <<'EOF'
 import sys
 sys.path.insert(0, "/")
-from lib import Redis, acts, check, get, heard, sse, tool, wait
+from lib import Redis, acts, check, ear, get, heard, pair, send, sse, tool, voice, wait
 
 A, B = "http://body_a:8080", "http://body_b:8080"
 SAID = "hello, who is there?"
 
-a = wait("A's ear", lambda: (lambda s: s if s["ears"] else None)(get(A + "/body")))
-b = wait("B's ear", lambda: (lambda s: s if s["ears"] else None)(get(B + "/body")))
+a = wait("A's ear", lambda: ear(A + "/body"))
+b = wait("B's ear", lambda: ear(B + "/body"))
 print("A:", a)
 print("B:", b)
 check(a["name"] == "a" and "grey coat" in a["description"], "A describes itself")
 check(b["name"] == "b" and "yellow raincoat" in b["description"], "B describes itself")
 check(all(":" in x["ears"][0]["audio_in"] for x in (a, b))
       and a["ears"][0]["audio_in"] != b["ears"][0]["audio_in"], "each has an ear of its own")
+check(a["ears"][0]["audio_in"].startswith("body_a:") and b["ears"][0]["audio_in"].startswith("body_b:"),
+      "an ear is the body's own organ, not its hearing session")
+
+out = tool(A + "/mcp", "speak_aloud", {"text": "is anyone there?"})
+check(out["listeners"] == 0 and out["spoken"] == "", "A's mouth paired with nobody: nothing said")
+pair(A, "a", "b", b["ears"][0]["audio_in"])
+pair(B, "b", "a", a["ears"][0]["audio_in"])
 
 out = tool(A + "/mcp", "speak_aloud", {"text": SAID})
 print("speak_aloud:", out)
@@ -43,11 +54,10 @@ print("B heard:", e["data"])
 check(e["ce_source"] == "/bodies/b/hearing" and e["ce_subject"] == b["id"],
       "B's stream carries the words, from B's hearing, about B")
 src = e["data"].get("source", "")
-check(len(src) == 8 and all(c in "0123456789abcdef" for c in src),
-      f"B's percept names its source, the sender's SSRC: {src!r}")
+check(src == voice(a["id"]), f"B's percept names its source, A's voice (the SSRC of A's mouth): {src!r}")
 
 mine = r.entries("body_a_events")
-done = acts(mine, "speak_aloud")
+done = [x for x in acts(mine, "speak_aloud") if x["data"]["args"]["text"] == SAID]
 check(len(done) == 1 and done[0]["data"]["args"]["text"] == SAID
       and done[0]["data"]["result"]["spoken"] == SAID and done[0]["ce_subject"] == a["id"],
       "A's stream records the act")
@@ -60,15 +70,37 @@ print("B's percept over HTTP:", p)
 check(p["event"]["type"] == "speechrecog.recognition-complete" and p["event"]["source"] == "/bodies/b/hearing"
       and p["event"]["subject"] == b["id"] and p["event"]["data"]["text"] == e["data"]["text"],
       "a head outside sees B's percept on GET /bodies/b/events, as a CloudEvent")
-seen = sse(A + "/bodies/a/events?from=0", lambda es: any(x["event"]["type"] == "body.act-complete" for x in es))
-act = next(x for x in seen if x["event"]["type"] == "body.act-complete")
-check(act["event"]["data"]["tool"] == "speak_aloud" and act["event"]["id"] == done[0]["ce_id"]
+seen = sse(A + "/bodies/a/events?from=0", lambda es: any(x["event"]["id"] == done[0]["ce_id"] for x in es))
+act = next(x for x in seen if x["event"]["id"] == done[0]["ce_id"])
+check(act["event"]["type"] == "body.act-complete" and act["event"]["data"]["tool"] == "speak_aloud"
       and act["event"]["source"] == "/bodies/a",
       "a head outside sees A's act on GET /bodies/a/events")
 
+# B's ear closed: A's words do not get through; open again, they do.
+import time
+check(send("PUT", B + "/bodies/b/ear", {"open": False})[0] == 200, "B's ear closed")
+CLOSED, AGAIN = "can you hear me now?", "the weather is lovely today, is it not?"
+tool(A + "/mcp", "speak_aloud", {"text": CLOSED})
+time.sleep(8)
+check(not heard(r.entries("body_b_events"), CLOSED), "B's ear closed: A's words are not heard")
+check(get(B + "/bodies/b/organs")["ear"]["counts"]["dropped_closed"] > 0, "B's closed ear counted what it dropped")
+check(send("PUT", B + "/bodies/b/ear", {"open": True})[0] == 200, "B's ear open again")
+tool(A + "/mcp", "speak_aloud", {"text": AGAIN})
+wait("B to hear A again", lambda: heard(r.entries("body_b_events"), AGAIN), seconds=60)
+check([x["ce_type"] for x in r.entries("body_b_events") if x["ce_type"].startswith("body.organ-")]
+      == ["body.organ-paired", "body.organ-closed", "body.organ-opened"], "B's stream records its organs' acts")
+
+# The ready bus: words already heard go through B's ear to hearing, and come
+# back as B's recognition, the sender named.
+LINE = "this came in already worded"
+code, _ = send("POST", B + "/bodies/b/ear/in", [{"bn": "urn:dev:line7:", "n": "speech", "vs": LINE}])
+check(code == 202, "B's ear takes words already heard")
+w = wait("B's worded percept", lambda: heard(r.entries("body_b_events"), LINE, at_least=1.0), seconds=20)
+check(w["ce_source"] == "/bodies/b/hearing" and w["data"]["source"] == "urn:dev:line7:",
+      "words already heard are B's recognition through hearing, the sender named")
+
 # Silence is heard (UNIT-131): past hearing's idle timeout (10 s here) the
 # ears stay where they were and nobody's stream says a session closed.
-import time
 time.sleep(15)
 check(get(A + "/body")["ears"] == a["ears"] and get(B + "/body")["ears"] == b["ears"],
       "after a silence longer than hearing's idle timeout each ear is where it was")

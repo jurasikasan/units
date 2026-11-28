@@ -19,7 +19,7 @@ exec python3 -u - <<'PY'
 import json, sys, time
 import urllib.request as u
 sys.path.insert(0, "/")
-from lib import Redis, acts, check, get, heard, send, tool, wait
+from lib import Redis, acts, check, ear, get, heard, pair, send, tool, wait
 
 BODIES, BRAINS, THREADS, MODEL, SEAT = ("http://bodies:8080", "http://brains:8080", "http://threads:8085",
                                         "http://fake_model:8000", "http://seat:8080")
@@ -49,12 +49,12 @@ def next_turn(seat, seconds=120):
     raise SystemExit("FAIL: no turn in seat " + seat)
 
 
-spec = lambda d, other: {"description": d, "senses": ["hearing"], "voice": "piper_lessac", "language": "en",
-                         "earshot": [f"{BODIES}/bodies/{other}"]}
-check(send("PUT", f"{BODIES}/bodies/a", spec("a tall woman in a grey coat", "b"))[0] == 201, "body a made")
-check(send("PUT", f"{BODIES}/bodies/b", spec("a small man in a yellow raincoat", "a"))[0] == 201, "body b made")
-for name in ("a", "b"):
-    wait(f"{name}'s ear", lambda: get(f"{BODIES}/bodies/{name}")["ears"])
+spec = lambda d: {"description": d, "senses": ["hearing"], "voice": "piper_lessac", "language": "en"}
+check(send("PUT", f"{BODIES}/bodies/a", spec("a tall woman in a grey coat"))[0] == 201, "body a made")
+check(send("PUT", f"{BODIES}/bodies/b", spec("a small man in a yellow raincoat"))[0] == 201, "body b made")
+selves = {name: wait(f"{name}'s ear", lambda: ear(f"{BODIES}/bodies/{name}")) for name in ("a", "b")}
+pair(BODIES, "a", "b", selves["b"]["ears"][0]["audio_in"])
+pair(BODIES, "b", "a", selves["a"]["ears"][0]["audio_in"])
 for name, subject in (("a", BRAIN_A), ("b", BRAIN_B)):
     code, _ = send("PUT", f"{BRAINS}/brains/{name}", {"subject": subject, "body": f"{BODIES}/bodies/{name}",
                                                       "policy": {"model_url": MODEL + "/v1", "model": name}})

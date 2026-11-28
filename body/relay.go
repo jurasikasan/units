@@ -105,11 +105,9 @@ func (b *Body) heardFromMouth(typ, session, data string) {
 		}
 	case speakingClosed:
 		b.mu.Lock()
-		for url, m := range b.mouths {
-			if m.session == session {
-				delete(b.mouths, url)
-				b.Log.Info("mouth: its speaking session closed", "listener", url, "session", session)
-			}
+		if b.voice == session {
+			b.voice = ""
+			b.Log.Info("mouth: its speaking session closed", "session", session)
 		}
 		b.mu.Unlock()
 	}

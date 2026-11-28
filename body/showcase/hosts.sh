@@ -1,8 +1,8 @@
 #!/bin/sh
 # "Nowhere", step three: the application makes the bodies and the brains
 # through the hosts' APIs and lets them go at the end. It checks:
-#   - PUT /bodies/a and /bodies/b make them (201, their addresses), each in
-#     the other's earshot by its /bodies/<name> URL; the same PUT again
+#   - PUT /bodies/a and /bodies/b make them (201, their addresses), then,
+#     playing space, it pairs each mouth with the other's ear; the same PUT again
 #     changes nothing (200);
 #   - PUT /brains/a and /brains/b make a brain behind each, by the body's
 #     URL, with a policy: the scripted model, a and b; A is told who it is
@@ -17,7 +17,7 @@ set -eu
 exec python3 -u - <<'PY'
 import sys
 sys.path.insert(0, "/")
-from lib import Redis, acts, check, get, heard, send, tool, wait
+from lib import Redis, acts, check, ear, get, heard, pair, send, tool, wait
 
 BODIES, BRAINS, THREADS, MODEL = "http://bodies:8080", "http://brains:8080", "http://threads:8085", "http://fake_model:8000"
 BRAIN_A, BRAIN_B = "00000000-0000-0000-0000-00000000a0a1", "00000000-0000-0000-0000-00000000b0b1"
@@ -29,9 +29,9 @@ SELF = {"a": "You are Ann, a tall woman in a grey coat, holding an umbrella. You
 
 bodies = {
     "a": {"description": "a tall woman in a grey coat, holding an umbrella", "senses": ["hearing"],
-          "voice": "piper_lessac", "language": "en", "earshot": [BODIES + "/bodies/b"]},
+          "voice": "piper_lessac", "language": "en"},
     "b": {"description": "a small man in a yellow raincoat", "senses": ["hearing"],
-          "voice": "piper_lessac", "language": "en", "earshot": [BODIES + "/bodies/a"]},
+          "voice": "piper_lessac", "language": "en"},
 }
 for name, spec in bodies.items():
     code, out = send("PUT", f"{BODIES}/bodies/{name}", spec)
@@ -40,8 +40,9 @@ for name, spec in bodies.items():
           f"body {name} made, its addresses under /bodies/{name}/")
 code, _ = send("PUT", f"{BODIES}/bodies/a", bodies["a"])
 check(code == 200, "the same spec again changes nothing")
-for name in bodies:
-    wait(f"{name}'s ear", lambda: get(f"{BODIES}/bodies/{name}")["ears"])
+selves = {name: wait(f"{name}'s ear", lambda: ear(f"{BODIES}/bodies/{name}")) for name in bodies}
+pair(BODIES, "a", "b", selves["b"]["ears"][0]["audio_in"])
+pair(BODIES, "b", "a", selves["a"]["ears"][0]["audio_in"])
 
 for name, subject in (("a", BRAIN_A), ("b", BRAIN_B)):
     spec = {"subject": subject, "body": f"{BODIES}/bodies/{name}", "policy": dict(POLICY, model=name)}
