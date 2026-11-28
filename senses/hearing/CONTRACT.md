@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 6 (UNIT-138): words already heard come in as SenML on the session's `hearing_in`
+(§4.2) and go out as hearing's own recognitions, `source` the sender's base name.
 Revision 5 (UNIT-131): `open` may set the session's idle timeout, `0` for never (§2.1).
 Revision 4 (UNIT-121): an ear hears every sender in it, each a source of its own (§4);
 events name their `source`. Revision 3 (UNIT-49): the ear and the turn timings may be the session's own, asked for
@@ -22,8 +24,12 @@ so that other recognisers come as resources of their own — as MRCP has `dtmfre
 beside it — instead of bending these.
 
 - **Tools** over MCP, through mcp-hub under the server name `hearing`: `open`, `close`.
-- **Audio** comes in as RTP to the session's `audio_in` (§4). hearing does not know what
+- **Audio** comes in as RTP to the session's `audio_in` (§4.1). hearing does not know what
   sends it.
+- **Words already heard** — a line that transcribes itself, a device with an ear of its
+  own — come in as SenML to the session's `hearing_in` (§4.2) and are reported as
+  hearing's own recognitions, so what was recognised is always said by the sense, never
+  by whoever forwarded it.
 - **Events** on the Redis stream `hearing_events`, in the envelope of
   [`contracts/events.md`](../../contracts/events.md).
   `ce_source` is `/senses/hearing` (the sense), `ce_type` is the MRCP resource's
@@ -52,18 +58,18 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `session_id`, `audio_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `recognize` | no | what to recognise in the sound: a list; default and only value in this step `["speech"]` |
-| `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. What goes in it is the opener's business: the number called, the subject, a constant |
+| `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
 | `onset_ms` | no | this session's `HEARING_ONSET` (§3); default the deployment's |
 | `merge_window_ms` | no | this session's `HEARING_MERGE_WINDOW`: the pause that ends an utterance; default the deployment's |
 | `preroll_ms` | no | this session's `HEARING_PREROLL`; `0` is none; default the deployment's |
-| `idle_timeout_ms` | no | this session's `HEARING_IDLE_TIMEOUT`: how long without a packet closes it; `0` is never — silence is heard, the ear stays where it is until `close`; default the deployment's |
+| `idle_timeout_ms` | no | this session's `HEARING_IDLE_TIMEOUT`: how long without a packet or a pack closes it; `0` is never — silence is heard, the ear stays where it is until `close`; default the deployment's |
 
 Who picked the ear and the timings — a person in a page, a subject's preferences, a
 call's protocol (OpenAI Realtime's `audio.input.transcription` and `turn_detection`) — is
@@ -77,19 +83,20 @@ otherwise close every `HEARING_IDLE_TIMEOUT` and come back at another address.
 {"recognize": ["speech"], "speech_language": "ru"}
 ```
 ```json
-{"session_id": "hr-7d02c1aa", "audio_in": "hearing:44017"}
+{"session_id": "hr-7d02c1aa", "audio_in": "hearing:44017", "hearing_in": "http://hearing:8080/in/hr-7d02c1aa"}
 ```
 
-From now until `close`, RTP sent to `audio_in` is listened to. Over the session limit, or
+From now until `close`, RTP sent to `audio_in` is listened to, and SenML packs posted to
+`hearing_in` are taken (§4.2). `hearing_in` is `{HEARING_IN_URL}/in/{session_id}`. Over the session limit, or
 with no free port in the `audio_in` range, `open` fails at once with `capacity`.
 
 ### 2.2 `close(session_id)`
 
-Stops listening and frees `audio_in`. Speech that is in progress is cut: if a
+Stops listening and frees `audio_in`; `hearing_in` answers `410` from now on. Speech that is in progress is cut: if a
 `start-of-input` was reported, its `recognition-complete` follows with what there is. Then
 `speechrecog.session-closed`. Closing a closed session is `{"ok": true}`, no second event.
 
-A session that receives no packets for its idle timeout (`idle_timeout_ms`, or
+A session that receives no packets and no packs for its idle timeout (`idle_timeout_ms`, or
 `HEARING_IDLE_TIMEOUT`) closes by itself (reason `idle`); one opened with `0` never does.
 Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 
@@ -108,15 +115,17 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
-| `speechrecog.start-of-input` | speech has gone on for `HEARING_ONSET`; or a shorter burst was transcribed to words (then late, with its `recognition-complete`, see Short) | `request_id`, `source`, `input_type` (`speech`), `started_at` |
-| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `started_at`, `ended_at` |
+| `speechrecog.start-of-input` | speech has gone on for `HEARING_ONSET`; or a shorter burst was transcribed to words (then late, with its `recognition-complete`, see Short); or words came on `hearing_in` (with their `recognition-complete`, §4.2) | `request_id`, `source`, `input_type` (`speech`), `started_at` |
+| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `started_at`, `ended_at` |
 
 `source` is the sender the utterance came from (§4): its RTP SSRC as 8 lowercase hex
 digits (`000a11ce`). It is the sender's own name for its stream (RFC 3550), not one
 hearing makes up, so whoever knows a sender's SSRC can tell its utterances, and it stays
 the same as long as the sender keeps its stream — one that goes quiet past
 `HEARING_IDLE_TIMEOUT` and comes back under the same SSRC is the same `source`. A mouth
-that reopens its stream comes back under another SSRC, so another `source`.
+that reopens its stream comes back under another SSRC, so another `source`. Words that
+came on `hearing_in` carry the sender's SenML base name instead (`urn:dev:line7:`, §4.2):
+the sender's own name again, and never 8 hex digits, since it ends in a separator.
 | `speechrecog.session-closed` | the session is over | `reason`: `closed` / `idle` / `failed` |
 
 Guarantees:
@@ -177,7 +186,9 @@ packets, so jitter on the way does not move them. The timestamps are read past t
 times going forward; the arrival clock only tells which wrap a timestamp is in, so a
 silence longer than half a wrap still reads forward.
 
-## 4. Audio in
+## 4. Input
+
+### 4.1 `audio_in`: sound as RTP
 
 RTP over UDP to `audio_in`. One port per session from `44000–44199`, on the internal
 network only.
@@ -210,6 +221,55 @@ Opus (111) when a browser line needs it.
 
 Inside, everything is brought to 16 kHz mono for the detector and for STT.
 
+### 4.2 `hearing_in`: words already heard, as SenML
+
+Some ears transcribe for themselves: a phone line whose provider sends a transcript, a
+device with its own recogniser. Their words come to hearing so that hearing, and only
+hearing, says what was heard — whoever forwards them (a body's ear) does not report them
+itself.
+
+`POST {hearing_in}` with a SenML pack (RFC 8428), `Content-Type: application/senml+json`
+(`application/json` is taken too), on the same `PORT` as MCP. A record is known by the last
+segment of its resolved name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself
+in `bn` and the record in `n`:
+
+| `n` | value | becomes |
+|---|---|---|
+| `speech` | `vs`: the words heard ("Is anyone there?") | `start-of-input` and its `recognition-complete`, together |
+
+```json
+[{"bn": "urn:dev:line7:", "bt": 1795813200, "n": "speech", "t": 14.25, "vs": "Is anyone there?"},
+ {"n": "speech", "t": 16, "vs": "Hello?"}]
+```
+
+Each record is one utterance with its own `request_id`, reported as a short burst's is
+(§3, Short): its `start-of-input` and `recognition-complete` together, in the pack's order.
+Packs of one session are reported whole and do not interleave. The events are those of
+§3, with:
+
+- `source` — the record's name without its last segment: the sender's `bn`
+  (`urn:dev:line7:`), so a consumer tells senders apart, and tells them from RTP sources.
+  A record whose name has no sender part is refused.
+- `input_type` — `speech`: the words were said; MRCP's Input-Type is what the person did
+  (speech or DTMF), not how hearing got it (§7).
+- `completion_cause` — `success`; `text` — `vs` as sent; `language` — the session's
+  `speech_language` (empty when none).
+- `started_at` and `ended_at` — the record's time, both: SenML has no duration, and its
+  `ut` is how often a sensor updates, not when an utterance ended. **Time** is SenML's:
+  `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time); below, relative to the
+  pack's arrival (RFC 8428 §4.5.3) — read once when the request comes. No time is the
+  arrival. Base fields carry on to the records after them, as SenML says. Times are kept
+  to the millisecond.
+- The whole pack is checked before any of it is taken: a record of another name, a
+  record with no sender, missing or blank words, a must-understand field (`…_`) is `400`
+  and nothing of the pack is heard.
+- Answers: `202 {"accepted": n}` once its events are out; `400`/`413`/`415` bad input; `404`
+  unknown session; `410` closed. A pack is at most 1 MiB. A pack is input: it keeps a
+  session from idling out as a packet does.
+
+Why SenML here, as sight's `sight_in`: words already heard have no stream; a record with
+a name, a time and a string is what they are.
+
 ## 5. Limits and config
 
 | Variable | Meaning | Default |
@@ -229,8 +289,9 @@ Inside, everything is brought to 16 kHz mono for the detector and for STT.
 | `HEARING_IDLE_TIMEOUT` | no packets this long closes a session (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session | `2m` |
 | `AUDIO_IN_HOST` | the name senders reach hearing by | `hearing` |
 | `AUDIO_IN_PORT_MIN` / `MAX` | the `audio_in` range | `44000` / `44199` |
+| `HEARING_IN_URL` | the base senders reach hearing by; `hearing_in` is `{HEARING_IN_URL}/in/{session_id}` | `http://hearing:8080` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |
-| `PORT` | MCP and `GET /health` | `8080` |
+| `PORT` | MCP, `hearing_in` and `GET /health` | `8080` |
 
 The defaults for onset and merge were paid for in real calls
 (200 ms to send to STT, 400 ms of silence to end a turn).
@@ -260,6 +321,10 @@ Completion-Cause. The sense that hosts it is named for the persona (`senses/hear
   result is plain text, not NLSML. What NLSML's `<input mode="speech">` would say rides
   on RECOGNITION-COMPLETE as `input_type` (`speech`), the same word START-OF-INPUT
   carries, so a reader of the recognition alone knows the words were said (UNIT-128).
+  Words that came on `hearing_in` are `speech` too: they were said, only recognised
+  elsewhere; Input-Type names the person's mode (speech or DTMF), and a reader that quotes
+  what was said quotes them. Their `source` (a base name, not an SSRC) tells where they
+  came from.
 - A client's answer to START-OF-INPUT — BARGE-IN-OCCURRED to the synthesizer (§8.8) — is
   not hearing's: hearing decides nothing.
 - Sessions are opened and closed over MCP, not as MRCP channels over SIP/SDP;

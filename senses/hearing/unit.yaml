@@ -3,7 +3,7 @@
 
 unit: senses/hearing
 kind: sense             # a sense: the ear is the device on the wire, RTP the nerve
-summary: The sense of hearing. Takes RTP speech in, finds the utterances, transcribes them, reports the text. Decides nothing.
+summary: The sense of hearing. Takes RTP speech in, finds the utterances, transcribes them, reports the text; takes words already heard as SenML and reports them the same way. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 
@@ -34,9 +34,11 @@ consumes:
       calls: ["POST /vad/{id}", "DELETE /vad/{id}"]
   infra: [redis]        # REDIS_ADDR, through units/shared/redis
 
-# A sound stream arrives here, one UDP port per open session.
+# A sound stream arrives here, one UDP port per open session; words already
+# heard (a line that transcribes itself) as SenML packs on one URL per session.
 wire:
   - 44000-44199/udp     # RTP audio_in (PT 0/8/96)
+  - 8080/tcp            # hearing_in: POST /in/{session_id}, application/senml+json
 
 config:
   required:
@@ -60,3 +62,4 @@ config:
     AUDIO_IN_HOST: hearing
     AUDIO_IN_PORT_MIN: "44000"
     AUDIO_IN_PORT_MAX: "44199"
+    HEARING_IN_URL: http://hearing:8080   # the base senders reach hearing by; hearing_in is {HEARING_IN_URL}/in/{session_id}

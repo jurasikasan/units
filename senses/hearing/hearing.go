@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -42,6 +43,7 @@ const (
 	DefaultPortMin         = 44000
 	DefaultPortMax         = 44199
 	DefaultPort            = 8080
+	DefaultInURL           = "http://hearing:8080"
 )
 
 // What becomes of a burst of speech shorter than HEARING_ONSET (C5 §3, Short).
@@ -115,6 +117,7 @@ type Config struct {
 	AudioInHost     string
 	PortMin         int
 	PortMax         int
+	InURL           string // the base senders reach hearing by; hearing_in is {InURL}/in/{session_id}
 	HTTPClient      *http.Client
 }
 
@@ -175,6 +178,9 @@ func NewService(cfg Config) *Service {
 	}
 	if cfg.PortMax == 0 {
 		cfg.PortMax = DefaultPortMax
+	}
+	if cfg.InURL == "" {
+		cfg.InURL = DefaultInURL
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
@@ -356,6 +362,11 @@ type session struct {
 	srcMu    sync.Mutex
 	sources  map[uint32]*source
 	emitters sync.WaitGroup
+
+	// inMu keeps hearing_in's packs whole and in order (§4.2); lastPack is
+	// when the last one came, in Unix nanoseconds, input as a packet is.
+	inMu     sync.Mutex
+	lastPack atomic.Int64
 }
 
 // source is one sender on the session's audio_in: one RTP SSRC, heard as a
@@ -505,8 +516,11 @@ func (se *session) worker(ctx context.Context) {
 			}
 		case <-idle.C:
 			ref := se.created
-			if lp := se.in.LastPacket(); !lp.IsZero() {
+			if lp := se.in.LastPacket(); lp.After(ref) {
 				ref = lp
+			}
+			if n := se.lastPack.Load(); n != 0 && time.Unix(0, n).After(ref) {
+				ref = time.Unix(0, n)
 			}
 			if se.cfg.IdleTimeout > 0 && time.Since(ref) >= se.cfg.IdleTimeout {
 				se.beginClose("idle")

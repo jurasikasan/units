@@ -2,13 +2,15 @@
 
 The sense of hearing (contract C5, `CONTRACT.md`): it listens to a stream of RTP
 audio, decides where speech starts and ends, transcribes each utterance, and
-publishes what it heard as events. It decides nothing else — acting on the
+publishes what it heard as events. Words already heard elsewhere (a line that
+transcribes itself) come in as SenML on `hearing_in` and are reported the same
+way, so what is recognised is always said by the sense. It decides nothing else — acting on the
 words is someone else's job.
 
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
     `recognize` is a list; the only supported value is `"speech"` (also the
     default). Over the session limit → tool error `capacity…`; an unknown
@@ -23,6 +25,16 @@ words is someone else's job.
   events as `source`. At most `HEARING_MAX_SOURCES` (default 8) at once; a
   source silent for `HEARING_IDLE_TIMEOUT` leaves the session and frees its
   place. A source keeps its first payload type; another SSRC may use another.
+- Serves `hearing_in` on the same `PORT`: `POST /in/{session_id}` with a
+  SenML pack (RFC 8428, `application/senml+json`; `application/json` too) of
+  records named `speech`, `vs` the words, the sender named in `bn`
+  (`urn:dev:line7:`), the time in `bt`+`t` (absolute at or above 2^28, else
+  relative to arrival; none is arrival). Each record becomes a
+  `start-of-input` and its `recognition-complete` (`input_type: speech`,
+  `source` = the sender's name, `started_at` = `ended_at` = its time,
+  `language` = the session's). The whole pack is checked first: `202
+  {"accepted": n}`, `400`/`413`/`415`, `404` unknown session, `410` closed. A
+  pack keeps an idle session awake as a packet does (CONTRACT §4.2).
 - Accepts payload types 0 (PCMU 8 kHz), 8 (PCMA 8 kHz) and 96
   (L16 48 kHz mono, network byte order). A 60 ms sequence-ordered jitter
   buffer tolerates reordering; a lost packet becomes silence. Internally
@@ -75,7 +87,8 @@ recognizer's (RFC 6787 §9; CONTRACT.md §7):
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` |
 
 Ids are `hr-`/`utt-` plus 8 hex digits; `source` is the sender's RTP SSRC as
-8 hex digits.
+8 hex digits, or, for words that came on `hearing_in`, the sender's SenML base
+name (`urn:dev:line7:`).
 
 ## Run
 
@@ -89,14 +102,15 @@ docker run --rm -p 8080:8080 \
   hearing
 ```
 
-Then `GET :8080/health` returns `{"status":"ok"}` and MCP speaks on
-`POST/GET :8080/mcp` (stateless, JSON).
+Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
+`POST/GET :8080/mcp` (stateless, JSON) and `hearing_in` takes packs on
+`POST :8080/in/{session_id}`.
 
 ## Configuration (C5 §5)
 
 | env | default | meaning |
 |---|---|---|
-| `PORT` | `8080` | HTTP port for MCP and `/health` |
+| `PORT` | `8080` | HTTP port for MCP, `hearing_in` and `/health` |
 | `REDIS_ADDR` | — | Redis for `hearing_events` (required; boot fails without it) |
 | `STT_URL` | `http://litellm:4000/v1` | an OpenAI-shaped audio base: `POST /audio/transcriptions` (multipart `file`, WAV, `model`, `language`) |
 | `STT_KEY` | — | the router's bearer; empty for an engine |
@@ -114,6 +128,7 @@ Then `GET :8080/health` returns `{"status":"ok"}` and MCP speaks on
 | `HEARING_IDLE_TIMEOUT` | `2m` | silent-for-this-long sessions close with `reason: idle` (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session |
 | `AUDIO_IN_HOST` | `hearing` | host advertised in `audio_in` |
 | `AUDIO_IN_PORT_MIN` / `AUDIO_IN_PORT_MAX` | `44000` / `44199` | UDP port range for `audio_in` |
+| `HEARING_IN_URL` | `http://hearing:8080` | the base advertised in `hearing_in` |
 
 ## Not here
 

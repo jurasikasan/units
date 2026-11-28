@@ -1,0 +1,192 @@
+package hearing
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// inServer serves hearing_in the way cmd/hearing mounts it.
+func inServer(t *testing.T, svc *Service) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle("POST /in/{session_id}", svc.InputHandler())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func post(t *testing.T, url, contentType, body string) (int, map[string]any) {
+	t.Helper()
+	resp, err := http.Post(url, contentType, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+// open answers hearing_in beside audio_in: {HEARING_IN_URL}/in/{session_id}.
+func TestMCPOpenAnswersHearingIn(t *testing.T) {
+	h := newHarness(t, nil)
+	cs := connectMCP(t, h.svc)
+	res := callTool(t, cs, "open", map[string]any{})
+	if res.IsError {
+		t.Fatalf("open: %q", toolText(t, res))
+	}
+	out := res.StructuredContent.(map[string]any)
+	sid := out["session_id"].(string)
+	if got, want := out["hearing_in"], "http://hearing:8080/in/"+sid; got != want {
+		t.Errorf("hearing_in = %v, want %s", got, want)
+	}
+	h2 := newHarness(t, func(c *Config) { c.InURL = "http://ear.local:9000/" })
+	if got := h2.svc.HearingIn("hr-1"); got != "http://ear.local:9000/in/hr-1" {
+		t.Errorf("HearingIn = %s", got)
+	}
+}
+
+// UNIT-138: words already heard come in as SenML and go out as the sense's
+// own recognitions — a start-of-input and its recognition-complete per
+// record, in order, the sender's bn as source, SenML's time as perception
+// time, the session's language.
+func TestHearingInReportsWordsHeard(t *testing.T) {
+	h := newHarness(t, nil)
+	srv := inServer(t, h.svc)
+	id, _, err := h.svc.Open(context.Background(), nil, "en", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC().Truncate(time.Millisecond)
+	status, out := post(t, srv.URL+"/in/"+id, "application/senml+json",
+		`[{"bn":"urn:dev:line7:","bt":1795813200,"n":"speech","t":14.25,"vs":"Is anyone there?"},
+		  {"bn":"urn:dev:door:","bt":0,"n":"speech","t":-0.5,"vs":"Come in."}]`)
+	after := time.Now().UTC()
+	if status != http.StatusAccepted || out["accepted"] != float64(2) {
+		t.Fatalf("answer %d %v", status, out)
+	}
+	h.sink.mu.Lock()
+	evs := append([]Event(nil), h.sink.Events...)
+	h.sink.mu.Unlock()
+	if len(evs) != 4 {
+		t.Fatalf("got %d events: %+v", len(evs), evs)
+	}
+	types := []string{TypeStartOfInput, TypeRecognitionComplete, TypeStartOfInput, TypeRecognitionComplete}
+	for i, ev := range evs {
+		if ev.Type != types[i] || ev.Subject != id || ev.Data["session_id"] != id || ev.Data["input_type"] != "speech" {
+			t.Errorf("event %d: %+v", i, ev)
+		}
+		if ev.Traceparent == "" {
+			t.Errorf("event %d has no traceparent", i)
+		}
+	}
+	if evs[0].Data["request_id"] != evs[1].Data["request_id"] || evs[0].Data["request_id"] == evs[2].Data["request_id"] {
+		t.Errorf("request ids: %v %v %v", evs[0].Data["request_id"], evs[1].Data["request_id"], evs[2].Data["request_id"])
+	}
+	rc := evs[1].Data
+	if rc["source"] != "urn:dev:line7:" || rc["text"] != "Is anyone there?" || rc["completion_cause"] != CauseSuccess ||
+		rc["language"] != "en" || rc["started_at"] != "2026-11-27T21:00:14.250Z" || rc["ended_at"] != rc["started_at"] {
+		t.Errorf("first recognition: %v", rc)
+	}
+	if evs[0].Data["source"] != "urn:dev:line7:" || evs[0].Data["started_at"] != rc["started_at"] {
+		t.Errorf("first start: %v", evs[0].Data)
+	}
+	if evs[3].Data["source"] != "urn:dev:door:" {
+		t.Errorf("second source: %v", evs[3].Data["source"])
+	}
+	at, err := time.Parse(time.RFC3339Nano, evs[3].Data["started_at"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// bt 0: relative to the arrival, read once when the request came
+	if at.Before(before.Add(-500*time.Millisecond)) || at.After(after.Add(-500*time.Millisecond)) {
+		t.Errorf("relative time %s not half a second before arrival (%s–%s)", at, before, after)
+	}
+}
+
+// A pack is checked whole: one bad record and none of it is heard.
+func TestHearingInRefusesBadPacksWhole(t *testing.T) {
+	h := newHarness(t, nil)
+	srv := inServer(t, h.svc)
+	id, _ := h.open(t)
+	url := srv.URL + "/in/" + id
+	for name, body := range map[string]string{
+		"not a pack":      `{"n":"speech","vs":"x"}`,
+		"empty":           `[]`,
+		"another kind":    `[{"bn":"urn:dev:a:","n":"speech","vs":"fine"},{"n":"description","vs":"a room"}]`,
+		"empty words":     `[{"bn":"urn:dev:a:","n":"speech","vs":"fine"},{"n":"speech","vs":" "}]`,
+		"no words":        `[{"bn":"urn:dev:a:","n":"speech","v":1}]`,
+		"no sender":       `[{"n":"speech","vs":"who said it"}]`,
+		"must-understand": `[{"bn":"urn:dev:a:","n":"speech","vs":"x","lang_":"en"}]`,
+	} {
+		if status, _ := post(t, url, "application/json", body); status != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", name, status)
+		}
+	}
+	if status, _ := post(t, url, "text/plain", `[{"bn":"urn:dev:a:","n":"speech","vs":"x"}]`); status != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain: %d, want 415", status)
+	}
+	big := `[{"bn":"urn:dev:a:","n":"speech","vs":"` + string(bytes.Repeat([]byte("a"), MaxPack)) + `"}]`
+	if status, _ := post(t, url, "application/senml+json", big); status != http.StatusRequestEntityTooLarge {
+		t.Errorf("too big: %d, want 413", status)
+	}
+	if status, _ := post(t, srv.URL+"/in/hr-00000000", "application/senml+json", `[{"bn":"urn:dev:a:","n":"speech","vs":"x"}]`); status != http.StatusNotFound {
+		t.Errorf("unknown session: %d, want 404", status)
+	}
+	h.sink.mu.Lock()
+	n := len(h.sink.Events)
+	h.sink.mu.Unlock()
+	if n != 0 {
+		t.Errorf("refused packs made %d events", n)
+	}
+}
+
+// A closed session takes nothing more; its session-closed stays its last event.
+func TestHearingInClosed(t *testing.T) {
+	h := newHarness(t, nil)
+	srv := inServer(t, h.svc)
+	id, _ := h.open(t)
+	pack := `[{"bn":"urn:dev:a:","n":"speech","vs":"before"}]`
+	if status, _ := post(t, srv.URL+"/in/"+id, "application/senml+json", pack); status != http.StatusAccepted {
+		t.Fatalf("open session: %d", status)
+	}
+	if err := h.svc.Close(id); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := post(t, srv.URL+"/in/"+id, "application/senml+json", pack); status != http.StatusGone {
+		t.Errorf("closed session: %d, want 410", status)
+	}
+	h.waitType(t, TypeSessionClosed, 1, 2*time.Second)
+	h.sink.mu.Lock()
+	evs := append([]Event(nil), h.sink.Events...)
+	h.sink.mu.Unlock()
+	if len(evs) != 3 || evs[2].Type != TypeSessionClosed {
+		t.Errorf("events: %+v", evs)
+	}
+}
+
+// Words coming in are input: a session that hears them does not idle out.
+func TestHearingInKeepsTheSessionAwake(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.IdleTimeout = 400 * time.Millisecond })
+	srv := inServer(t, h.svc)
+	id, _ := h.open(t)
+	for range 6 {
+		if status, _ := post(t, srv.URL+"/in/"+id, "application/senml+json", `[{"bn":"urn:dev:a:","n":"speech","vs":"still here"}]`); status != http.StatusAccepted {
+			t.Fatalf("post: %d", status)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if evs := h.events(TypeSessionClosed); len(evs) != 0 {
+		t.Fatalf("closed while hearing words: %+v", evs)
+	}
+	evs := h.waitType(t, TypeSessionClosed, 1, 2*time.Second)
+	if evs[0].Data["reason"] != "idle" {
+		t.Errorf("reason %v", evs[0].Data["reason"])
+	}
+}

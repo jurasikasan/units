@@ -1,5 +1,6 @@
 // Command hearing runs the sense of hearing (C5): MCP tools open/close
-// over streamable HTTP, RTP/UDP audio in, events on Redis.
+// over streamable HTTP, RTP/UDP audio in, SenML packs of words heard on
+// hearing_in, events on Redis.
 package main
 
 import (
@@ -36,6 +37,7 @@ func main() {
 		AudioInHost:     envStr("AUDIO_IN_HOST", hearing.DefaultAudioInHost),
 		PortMin:         envInt("AUDIO_IN_PORT_MIN", hearing.DefaultPortMin),
 		PortMax:         envInt("AUDIO_IN_PORT_MAX", hearing.DefaultPortMax),
+		InURL:           envStr("HEARING_IN_URL", hearing.DefaultInURL),
 	}
 	// Create the sink first: a Redis outage fails the service fast.
 	svc := hearing.NewService(appendSink(cfg, hearing.NewRedisSink(context.Background())))
@@ -49,9 +51,10 @@ func main() {
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return mcpSrv
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
+	mux.Handle("POST /in/{session_id}", svc.InputHandler())
 
 	addr := ":" + strconv.Itoa(port)
-	log.Printf("hearing: listening on %s (health on GET /health, MCP on /mcp)", addr)
+	log.Printf("hearing: listening on %s (health on GET /health, MCP on /mcp, hearing_in on POST /in/{session_id})", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatalf("hearing: %v", err)
 	}

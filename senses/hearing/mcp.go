@@ -13,11 +13,11 @@ func NewMCPServer(svc *Service) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "hearing", Version: "0.1.0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "open",
-		Description: "Open a hearing session and get its audio_in address (\"host:port\", RTP/UDP). Optional argument recognize: list of recognizers to enable; the only value this step supports is \"speech\" (the default). Optional speech_language: the session's language (ISO 639-1, e.g. \"ru\", MRCP Speech-Language), a hint passed to STT with every utterance; empty lets STT guess. Optional, the session's own instead of the deployment's: stt_model (OpenAI's model, e.g. the router's group), stt_prompt (OpenAI's prompt), onset_ms, merge_window_ms, preroll_ms (0 is none), idle_timeout_ms (how long without a packet closes the session; 0 is never).",
+		Description: "Open a hearing session and get its audio_in address (\"host:port\", RTP/UDP), and its hearing_in URL: POST SenML packs (RFC 8428, application/senml+json) there of words already heard, records named speech (vs: the words) with the sender in bn and the time in t. Optional argument recognize: list of recognizers to enable; the only value this step supports is \"speech\" (the default). Optional speech_language: the session's language (ISO 639-1, e.g. \"ru\", MRCP Speech-Language), a hint passed to STT with every utterance; empty lets STT guess. Optional, the session's own instead of the deployment's: stt_model (OpenAI's model, e.g. the router's group), stt_prompt (OpenAI's prompt), onset_ms, merge_window_ms, preroll_ms (0 is none), idle_timeout_ms (how long without a packet closes the session; 0 is never).",
 	}, openTool(svc))
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "close",
-		Description: "Close a hearing session: it stops listening, ends any in-progress utterance and frees audio_in.",
+		Description: "Close a hearing session: it stops listening, ends any in-progress utterance and frees audio_in; hearing_in stops taking packs.",
 	}, closeTool(svc))
 	return srv
 }
@@ -36,6 +36,7 @@ type openIn struct {
 type openOut struct {
 	SessionID string `json:"session_id"`
 	AudioIn   string `json:"audio_in"`
+	HearingIn string `json:"hearing_in"`
 }
 
 type closeIn struct {
@@ -62,7 +63,7 @@ func openTool(svc *Service) mcp.ToolHandlerFor[openIn, openOut] {
 		if err != nil {
 			return nil, openOut{}, err
 		}
-		return nil, openOut{SessionID: sessionID, AudioIn: audioIn}, nil
+		return nil, openOut{SessionID: sessionID, AudioIn: audioIn, HearingIn: svc.HearingIn(sessionID)}, nil
 	}
 }
 
