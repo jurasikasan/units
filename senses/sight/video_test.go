@@ -248,6 +248,34 @@ func TestVideoSampling(t *testing.T) {
 	}
 }
 
+// Within describe_every of the last description a change of the stream
+// waits: it opens at once and is described at the first picture past the
+// limit, on the stream's clock, spanning the pictures between.
+func TestVideoDescriptionsAreRateLimited(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.NewDecoder = newFakeDecoder; c.DescribeEvery = time.Second })
+	id := h.open(t, Options{})
+	cam := newCamera(t, h.videoIn, 6)
+	cam.report(0, t0)
+	for i := range 3 {
+		cam.picture(20, i == 0)
+	}
+	for i := range 10 { // 300 ms to 1.2 s
+		cam.picture(220, i == 0)
+	}
+	evs := h.close(t, id)
+	if types(evs) != TypeStartOfInput+" "+TypeRecognitionComplete+" "+TypeStartOfInput+" "+TypeRecognitionComplete+" "+TypeSessionClosed {
+		t.Fatalf("events: %s", types(evs))
+	}
+	held := data(evs[3])
+	if data(evs[2])["started_at"] != "2026-11-27T21:00:00.300Z" || held["started_at"] != "2026-11-27T21:00:00.300Z" ||
+		held["ended_at"] != "2026-11-27T21:00:01.000Z" || held["request_id"] != data(evs[2])["request_id"] {
+		t.Errorf("held observation: %v / %v", data(evs[2]), held)
+	}
+	if h.vision.count() != 2 {
+		t.Errorf("vision asked %d times", h.vision.count())
+	}
+}
+
 // A session without a decoder (no ffmpeg) still takes words.
 func TestNoDecoderStillTakesWords(t *testing.T) {
 	h := newHarness(t, func(c *Config) { c.FFmpeg = "/nonexistent/ffmpeg" })
