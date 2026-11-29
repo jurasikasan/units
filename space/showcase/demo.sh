@@ -120,9 +120,12 @@ es = wait("a to hear the bard and see the painting", lambda: (lambda es: es if s
           and seen(es, PAINTING) else None)(entries_after("a", marks["a"])), seconds=60)
 print("a heard:", speech_from(es, "urn:space:tavern:bard:")[0]["data"])
 check(True, "a's stream: the bard's words, a speech recognition from urn:space:tavern:bard:")
-check(True, "a's stream: the painting, a sight recognition, input_type description")
+painted = seen(es, PAINTING)
+check(painted[0]["data"].get("source") == "urn:space:tavern:painting:",
+      "a's stream: the painting, a sight recognition, input_type description, from urn:space:tavern:painting: (UNIT-147)")
 wait("a to see b come in", lambda: seen(entries_after("a", marks["a"]), DESC["b"]), seconds=30)
-check(True, "a, there before, sees b come in: b's description on a's eye")
+check(seen(entries_after("a", marks["a"]), DESC["b"])[0]["data"].get("source") == "urn:space:tavern:body:b:",
+      "a, there before, sees b come in: b's description on a's eye, from urn:space:tavern:body:b:")
 wait("b to see a there", lambda: seen(entries_after("b", marks["b"]), DESC["a"]), seconds=30)
 check(True, "b sees a there")
 time.sleep(2)
