@@ -88,7 +88,13 @@ not `DONE`/`CANCELLED`. A stored copy would need waking every dependent when a
 blocker closes, and a missed wake-up there fails silently. `ready=true` is the same
 predicate negated, plus no open subtask (a parent is done by its children).
 
-`PUT /tasks/{id}/dependencies` replaces the whole set. A ring is refused.
+`PUT /tasks/{id}/dependencies` replaces the whole set. `POST
+/tasks/{id}/dependencies` (`{"depends_on": "<uuid>"}`) adds one link and
+`DELETE /tasks/{id}/dependencies/{dep}` removes one, each leaving the rest as it
+is — "X also waits for Y" is an add, and sent as a PUT of `[Y]` it drops X's
+other links. Adding a link already there or removing one that is not is not an
+error. A ring is refused, whichever verb would close it; an add on work in
+progress parks it like the PUT does.
 
 ## Redis: `board_events`
 

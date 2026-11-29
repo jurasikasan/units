@@ -54,6 +54,8 @@ func RegisterRoutes(r *mux.Router, h *Handler) {
 	r.HandleFunc("/api/v1/tasks/{id}/status", h.SetStatus).Methods(http.MethodPut)
 	r.HandleFunc("/api/v1/tasks/{id}/return", h.Return).Methods(http.MethodPost)
 	r.HandleFunc("/api/v1/tasks/{id}/dependencies", h.SetDependencies).Methods(http.MethodPut)
+	r.HandleFunc("/api/v1/tasks/{id}/dependencies", h.AddDependency).Methods(http.MethodPost)
+	r.HandleFunc("/api/v1/tasks/{id}/dependencies/{dep}", h.RemoveDependency).Methods(http.MethodDelete)
 	r.HandleFunc("/api/v1/tasks/{id}/assignee", h.SetAssignee).Methods(http.MethodPut)
 	r.HandleFunc("/api/v1/tasks/{id}/summary", h.SetSummary).Methods(http.MethodPut)
 }
@@ -454,6 +456,63 @@ func (h *Handler) SetDependencies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := h.svc.SetDependencies(r.Context(), id, req)
+	h.respondTask(w, t, err)
+}
+
+// AddDependency godoc
+// @Summary      Add one dependency
+// @Description  Adds one link and leaves the rest of the set as it is; a link
+// @Description  already there is not an error. A link to an unknown task, to the
+// @Description  task itself, or into a longer cycle is a 400. Work IN_PROGRESS
+// @Description  given an open dependency is parked, as with the PUT.
+// @Tags         tasks
+// @Accept       json
+// @Produce      json
+// @Param        id          path  string             true  "Task UUID"
+// @Param        depends_on  body  DependencyRequest  true  "The one task to wait on"
+// @Success      200         {object}  Task
+// @Failure      400         {object}  map[string]string  "unknown task, self-link or cycle"
+// @Failure      404         {object}  map[string]string  "no such task"
+// @Failure      500         {object}  map[string]string  "internal error"
+// @Router       /api/v1/tasks/{id}/dependencies [post]
+func (h *Handler) AddDependency(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	var req DependencyRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		badRequest(w, "invalid request body: "+err.Error())
+		return
+	}
+	t, err := h.svc.AddDependency(r.Context(), id, req)
+	h.respondTask(w, t, err)
+}
+
+// RemoveDependency godoc
+// @Summary      Remove one dependency
+// @Description  Removes one link and leaves the rest of the set as it is; a link
+// @Description  that is not there is not an error. Answers the task.
+// @Tags         tasks
+// @Produce      json
+// @Param        id   path  string  true  "Task UUID"
+// @Param        dep  path  string  true  "UUID of the task no longer waited on"
+// @Success      200  {object}  Task
+// @Failure      400  {object}  map[string]string  "invalid id"
+// @Failure      404  {object}  map[string]string  "no such task"
+// @Failure      500  {object}  map[string]string  "internal error"
+// @Router       /api/v1/tasks/{id}/dependencies/{dep} [delete]
+func (h *Handler) RemoveDependency(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	dep, err := uuid.Parse(mux.Vars(r)["dep"])
+	if err != nil {
+		badRequest(w, "invalid dependency id")
+		return
+	}
+	t, err := h.svc.RemoveDependency(r.Context(), id, dep)
 	h.respondTask(w, t, err)
 }
 

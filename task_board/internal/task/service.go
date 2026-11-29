@@ -335,6 +335,56 @@ func (s *Service) SetDependencies(ctx context.Context, id uuid.UUID, req Depende
 	return s.repo.SetDependencies(ctx, id, deps)
 }
 
+// AddDependency makes a task wait on one more task, leaving the rest of its set
+// as it is. It is the write behind the sentence "X also waits for Y": with
+// only the whole-set PUT, a caller who meant that and sent [Y] dropped every
+// other link without a word (UNIT-156).
+//
+// The new set is composed here and goes through SetDependencies, so the ring
+// check and the parking of work in progress have one definition, not two.
+// Adding a link already there changes nothing and is not an error: the caller
+// asked for a state that holds.
+func (s *Service) AddDependency(ctx context.Context, id uuid.UUID, req DependencyRequest) (*Task, error) {
+	dep, err := uuid.Parse(strings.TrimSpace(req.DependsOn))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q in depends_on is not a valid UUID",
+			ErrInvalid, req.DependsOn)
+	}
+	current, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	set := make([]string, 0, len(current.DependsOn)+1)
+	for _, d := range current.DependsOn {
+		set = append(set, d.String())
+	}
+	set = append(set, dep.String())
+	return s.SetDependencies(ctx, id, DependenciesRequest{DependsOn: set})
+}
+
+// RemoveDependency stops a task waiting on one task, leaving the rest of its
+// set as it is. Removing a link that is not there changes nothing and is not
+// an error, like DELETE anywhere: a retry after a lost answer must not fail.
+//
+// It writes through the repository directly rather than SetDependencies,
+// because taking a link away never adds a wait, so it never parks.
+func (s *Service) RemoveDependency(ctx context.Context, id, dep uuid.UUID) (*Task, error) {
+	current, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rest := make([]uuid.UUID, 0, len(current.DependsOn))
+	for _, d := range current.DependsOn {
+		if d != dep {
+			rest = append(rest, d)
+		}
+	}
+	if len(rest) == len(current.DependsOn) {
+		return current, nil
+	}
+	return s.repo.SetDependencies(ctx, id, rest)
+}
+
 // Patch edits what was decided about a task — its goal, its context, its
 // definition of done. Not what the task is: project, handle, origin chat and
 // reporter have no endpoint, deliberately.

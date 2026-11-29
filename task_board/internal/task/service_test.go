@@ -119,6 +119,7 @@ func (f *fakeRepo) withDerived(id uuid.UUID) (*Task, error) {
 	if out.Labels == nil {
 		out.Labels = []string{}
 	}
+	out.DependsOn = append([]uuid.UUID{}, f.deps[id]...)
 	out.BlockedBy = f.blockedBy(id)
 	out.Blocks = f.blocking(id)
 	return &out, nil
