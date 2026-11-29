@@ -1,5 +1,8 @@
 # brain — contract
 
+Revision 7 (UNIT-142): a percept's line names its sender within the sense (`data.source`):
+a named sender by its own name, a sender with no name as `voice N`, stable within the
+thread (§2.3).
 Revision 6 (UNIT-134): a policy change ends the thought in flight — its request withdrawn,
 its percepts given back to their buffers — and the next thought goes to the new policy
 (§2.7).
@@ -76,7 +79,7 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT` |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `frame`, `frame_error` | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error` | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -141,9 +144,30 @@ default, `auto`) — some models hang on `required`, some ignore it:
   `data:` URL, so the model's side never reaches our stores. A frame not fetched is the
   text part `(the frame of this could not be fetched)` instead.
 
-A percept's line: `[HH:MM:SS.mmm channel] what` — `started_at` in UTC; `what` is `text`,
+A percept's line: `[HH:MM:SS.mmm channel] what`, or `[HH:MM:SS.mmm channel, sender] what`
+when the event names its `source` — `started_at` in UTC; `what` is `text`,
 quoted when `input_type` is `speech` (words as said), then `read: "…"` when `read` is set;
 with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
+
+The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
+`sight_in`), as a model can use it, stable per source within the brain's thread:
+
+- a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
+  gave itself, its last segment: `bard`. A second source of the same name on the channel
+  (`urn:zone:hall:bard:`), or a name that would read as a number below, goes by its whole
+  name;
+- a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
+  voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
+  (anything else), numbered from 1 in the order first heard; the same source again is the
+  same number. Numbering goes on past the highest `voice N` / `source N` in recall, so a
+  brain made anew (a restart, another spec) never gives another sender a number its
+  memory holds; a source heard before and again after is a new number then — the brain
+  does not pretend to know it is the same.
+
+So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
+`[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
+`[06:21:40.100 hearing, voice 1] "hello?"`. The same line goes to memory (§2.4) and to a
+seat as the policy, which shows what a model would get.
 
 Read from the answer: `choices[0].message.content`, trimmed — the thought — and
 `choices[0].message.tool_calls` (§2.5). A model that fails or times out

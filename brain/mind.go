@@ -96,6 +96,7 @@ type Mind struct {
 	own       *recent // traceparents of the brain's own acts
 	buffered  atomic.Int64
 	bufs      *Buffers
+	sources   Sources              // who sent what, as the model reads it
 	opens     map[string]time.Time // channel + request_id of a start-of-input → when it came
 	seen      *recent
 	// Since the last tick: a recognition came; when the last event came;
@@ -280,7 +281,7 @@ func (m *Mind) take(ev Event) {
 	}
 	delete(m.opens, key)
 	p := *ev.Percept
-	m.Log.Info("percept", "channel", p.Channel, "type", p.Type, "request_id", p.RequestID,
+	m.Log.Info("percept", "channel", p.Channel, "source", p.From, "type", p.Type, "request_id", p.RequestID,
 		"started_at", p.Started, "ended_at", p.Ended, "ce_time", p.Sent, "received", p.Received,
 		"lag_ms", p.Received.Sub(p.Ended).Milliseconds(), "frame", p.Frame != nil, "empty", p.Empty())
 	if p.Empty() {
@@ -319,7 +320,6 @@ func (m *Mind) due() bool {
 // next thought. The act and memory run on ctx, the brain's: an answer in is
 // acted on and remembered whatever happens to the policy after it.
 func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (back []Percept) {
-	moments := Bind(ps, m.Cfg.Bind)
 	start, end := Span(ps)
 	withdrawn := func() bool {
 		if !errors.Is(context.Cause(thought), errPolicyChanged) {
@@ -341,6 +341,11 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (bac
 		m.Log.Warn("memory: recall failed, thinking without it", "err", err.Error())
 	}
 	msgs = append(msgs, m.recallMessages(recall)...)
+	m.sources.Floor(entryTexts(recall))
+	for i := range ps {
+		ps[i].Label = m.sources.Label(ps[i])
+	}
+	moments := Bind(ps, m.Cfg.Bind)
 	images := 0
 	for _, moment := range moments {
 		var parts []openai.ChatCompletionContentPartUnionParam
@@ -636,6 +641,19 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 	return nil
 }
 
+// entryTexts is the text blocks of entries.
+func entryTexts(es []Entry) []string {
+	var out []string
+	for _, e := range es {
+		for _, b := range e.Content {
+			if b.Type == "text" {
+				out = append(out, b.Text)
+			}
+		}
+	}
+	return out
+}
+
 func argsText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "{}"
@@ -645,7 +663,9 @@ func argsText(raw json.RawMessage) string {
 
 // Line is a percept in words for the model and for memory:
 // [21:00:12.500 sight] a person in the corridor — perception time in UTC,
-// the channel, what was perceived. Words that came as speech (MRCP's
+// the channel, the sender within it when the sense names one (its Label:
+// [21:00:12.500 hearing, voice 1], [21:00:12.500 hearing, bard]), what was
+// perceived. Words that came as speech (MRCP's
 // input_type) are quoted, as said; text read in a scene follows as read: "…".
 func Line(p Percept) string {
 	var what []string
@@ -666,7 +686,11 @@ func Line(p Percept) string {
 		}
 		what = append(what, w+")")
 	}
-	return "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + "] " + strings.Join(what, "; ")
+	from := ""
+	if p.Label != "" {
+		from = ", " + p.Label
+	}
+	return "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + from + "] " + strings.Join(what, "; ")
 }
 
 func channels(ps []Percept) []string {

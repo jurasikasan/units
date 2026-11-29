@@ -132,11 +132,52 @@ func TestLine(t *testing.T) {
 		{Percept{Channel: "hearing", Started: ms(0), Text: "stop", InputType: "speech"}, `[21:00:12.500 hearing] "stop"`},
 		{Percept{Channel: "sight", Started: ms(0), Text: "a person in the corridor", InputType: "video"}, `[21:00:12.500 sight] a person in the corridor`},
 		{Percept{Channel: "sight", Started: ms(0), Text: "a door", Read: "EXIT"}, `[21:00:12.500 sight] a door; read: "EXIT"`},
+		{Percept{Channel: "hearing", Label: "voice 1", Started: ms(0), Text: "hi", InputType: "speech"}, `[21:00:12.500 hearing, voice 1] "hi"`},
 		{Percept{Channel: "sight", Started: ms(0), Cause: "recognizer-error", Frame: &Frame{}}, `[21:00:12.500 sight] (no words: recognizer-error)`},
 	}
 	for _, tc := range cases {
 		if got := Line(tc.p); got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
 		}
+	}
+}
+
+func TestSources(t *testing.T) {
+	var s Sources
+	at := func(ch, from, input string) string {
+		return s.Label(Percept{Channel: ch, From: from, InputType: input})
+	}
+	cases := []struct{ ch, from, input, want string }{
+		{"hearing", "", "speech", ""},
+		{"hearing", "urn:zone:tavern:bard:", "speech", "bard"},
+		{"hearing", "85705989", "speech", "voice 1"},
+		{"hearing", "urn:zone:tavern:fire:", "speech", "fire"},
+		{"hearing", "85705989", "speech", "voice 1"},
+		{"hearing", "0000abcd", "speech", "voice 2"},
+		{"hearing", "urn:zone:hall:bard:", "speech", "urn:zone:hall:bard:"}, // a second bard: by its whole name
+		{"hearing", "urn:zone:tavern:bard:", "speech", "bard"},
+		{"sight", "urn:dev:cam:", "frame", "cam"},
+		{"sight", "1234", "video", "source 1"},
+		{"hearing", "urn:x:voice 9:", "speech", "urn:x:voice 9:"}, // a name that would pass for a number
+	}
+	for _, c := range cases {
+		if got := at(c.ch, c.from, c.input); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.ch, c.from, got, c.want)
+		}
+	}
+
+	// A restarted brain numbers on after what its memory holds.
+	var r Sources
+	r.Floor([]string{`[21:00:12.500 hearing, voice 3] "hi"`, `[21:00:13.000 hearing, bard] "x"`})
+	if got := r.Label(Percept{Channel: "hearing", From: "abcd0001", InputType: "speech"}); got != "voice 4" {
+		t.Fatalf("after recall of voice 3: %q", got)
+	}
+}
+
+func TestParseSource(t *testing.T) {
+	ev, err := ParseEvent(fields(t, "/bodies/a/hearing", "speechrecog.recognition-complete", map[string]any{
+		"request_id": "r", "text": "hi", "source": "urn:zone:tavern:bard:", "started_at": "2026-11-29T06:21:38.862Z"}), ms(0))
+	if err != nil || ev.Percept.From != "urn:zone:tavern:bard:" {
+		t.Fatalf("%+v %v", ev.Percept, err)
 	}
 }

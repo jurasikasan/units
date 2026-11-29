@@ -12,6 +12,8 @@
 #     the brain with occurred = the span it is about;
 #   - recall: a second utterance's request carries the first moment back,
 #     the percepts as user messages and the thought as the assistant's;
+#   - who: two named senders and one RTP voice heard in one tick come to the
+#     model as three lines telling them apart (bard, fire, voice 1);
 #   - the log: a thought line with the thought, its perception span, the
 #     lag behind it and the model's latency, and percept lines with both
 #     times; and GET /health counts a type the brain does not read.
@@ -162,8 +164,27 @@ percepts = [l for l in lines if l.get("msg") == "percept"]
 check(len(percepts) == 3 and all(p.get("ce_time") and p.get("started_at") for p in percepts),
       "each percept logged with its perception time and its transport time")
 
+# Who (UNIT-142): two senders named on hearing's ready bus and one RTP voice.
+t2 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+for i, (src, text) in enumerate([("urn:zone:tavern:bard:", "Once there lived Ragnar the Red"),
+                                 ("urn:zone:tavern:fire:", "The fire crackles in the hearth."),
+                                 ("85705989", "hello?")]):
+    at = t2 + timedelta(milliseconds=300 * i)
+    publish("hearing_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-demo",
+            {"session_id": "hs-demo", "request_id": f"who-{i}", "completion_cause": "success", "text": text,
+             "language": "en", "input_type": "speech", "source": src,
+             "started_at": iso(at), "ended_at": iso(at + timedelta(milliseconds=200))})
+thread_entries(3)
+third = get(MODEL + "/requests")[2]["messages"][-3:]
+lines = [m["texts"][0] for m in third]
+print("third request, new moments:", lines)
+check(lines == [f'[{t2:%H:%M:%S}.000 hearing, bard] "Once there lived Ragnar the Red"',
+                f'[{t2:%H:%M:%S}.300 hearing, fire] "The fire crackles in the hearth."',
+                f'[{t2:%H:%M:%S}.600 hearing, voice 1] "hello?"'],
+      "three sources told apart: two by the names they gave, a voice by a number")
+
 counts = get(BRAIN + "/health")["counts"]
 print("health counts:", counts)
-check(counts["thoughts"] == 2 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+check(counts["thoughts"] == 3 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
 print("OK")
 EOF
