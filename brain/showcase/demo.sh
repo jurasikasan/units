@@ -205,7 +205,10 @@ time.sleep(4)  # past settle and max wait: a tick would have fired
 check(len(get(MODEL + "/requests")) == 4 and get(BRAIN + "/health")["counts"]["repeats"] == 1,
       "the same scene seen again: a repeat, counted, no new thought")
 _, es = thread_entries(4)
-check(sum(1 for e in es for b in e.get("content", []) if "a shop, shelves" in (b.get("text") or "")) == 1,
+# a percept is remembered as its line, "[time sense, sender] …"; the fake
+# model's thought echoes the lines it was given, so it is not counted
+check(sum(1 for e in es for b in e.get("content", []) if (b.get("text") or "").startswith("[")
+          and "a shop, shelves" in b["text"]) == 1,
       "the scene remembered once")
 
 counts = get(BRAIN + "/health")["counts"]
