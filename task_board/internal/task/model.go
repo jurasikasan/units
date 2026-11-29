@@ -465,6 +465,13 @@ type DependenciesRequest struct {
 	DependsOn []string `json:"depends_on"`
 }
 
+// DependencyRequest names one task to wait on, added to the set already there
+// (POST /tasks/{id}/dependencies). The natural sentence "make X depend on Y" is
+// an add; DependenciesRequest is the replace.
+type DependencyRequest struct {
+	DependsOn string `json:"depends_on"`
+}
+
 var (
 	// ErrNotFound is returned when a task id matches nothing.
 	ErrNotFound = errors.New("task not found")

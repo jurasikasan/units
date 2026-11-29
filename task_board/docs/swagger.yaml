@@ -63,6 +63,11 @@ definitions:
           type: string
         type: array
     type: object
+  task.DependencyRequest:
+    properties:
+      depends_on:
+        type: string
+    type: object
   task.Handle:
     properties:
       number:
@@ -799,6 +804,54 @@ paths:
       tags:
       - tasks
   /api/v1/tasks/{id}/dependencies:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Adds one link and leaves the rest of the set as it is; a link
+        already there is not an error. A link to an unknown task, to the
+        task itself, or into a longer cycle is a 400. Work IN_PROGRESS
+        given an open dependency is parked, as with the PUT.
+      parameters:
+      - description: Task UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The one task to wait on
+        in: body
+        name: depends_on
+        required: true
+        schema:
+          $ref: '#/definitions/task.DependencyRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/task.Task'
+        "400":
+          description: unknown task, self-link or cycle
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: no such task
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: internal error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Add one dependency
+      tags:
+      - tasks
     put:
       consumes:
       - application/json
@@ -843,6 +896,50 @@ paths:
               type: string
             type: object
       summary: Replace a task's dependency set
+      tags:
+      - tasks
+  /api/v1/tasks/{id}/dependencies/{dep}:
+    delete:
+      description: |-
+        Removes one link and leaves the rest of the set as it is; a link
+        that is not there is not an error. Answers the task.
+      parameters:
+      - description: Task UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: UUID of the task no longer waited on
+        in: path
+        name: dep
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/task.Task'
+        "400":
+          description: invalid id
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: no such task
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: internal error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Remove one dependency
       tags:
       - tasks
   /api/v1/tasks/{id}/return:

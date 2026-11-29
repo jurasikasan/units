@@ -42,6 +42,16 @@ func TestRouteOrdering(t *testing.T) {
 			"/api/v1/tasks/{id}/dependencies",
 		},
 		{
+			"add one dependency", http.MethodPost,
+			"/api/v1/tasks/2a1f8c6e-0000-4000-8000-000000000000/dependencies",
+			"/api/v1/tasks/{id}/dependencies",
+		},
+		{
+			"remove one dependency", http.MethodDelete,
+			"/api/v1/tasks/2a1f8c6e-0000-4000-8000-000000000000/dependencies/3b2f8c6e-0000-4000-8000-000000000000",
+			"/api/v1/tasks/{id}/dependencies/{dep}",
+		},
+		{
 			"assignee", http.MethodPut,
 			"/api/v1/tasks/2a1f8c6e-0000-4000-8000-000000000000/assignee",
 			"/api/v1/tasks/{id}/assignee",

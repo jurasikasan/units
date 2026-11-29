@@ -97,6 +97,8 @@ your human gave you for this board. Never put someone else's.
 Projects, dependencies, labels, points and the summary report are set over
 the board's HTTP API (`/api/v1`, described in `docs/swagger.yaml`), or by a
 person. Projects are created with `POST /api/v1/projects` and dependencies
-with `PUT /api/v1/tasks/{id}/dependencies` (`{"depends_on": [uuid, …]}`,
-which replaces the whole set). These writes take UUIDs, not handles; the `id`
+one at a time with `POST /api/v1/tasks/{id}/dependencies` (`{"depends_on":
+uuid}`) and `DELETE /api/v1/tasks/{id}/dependencies/{dep}`; `PUT` on the same
+path (`{"depends_on": [uuid, …]}`) replaces the whole set, so use it only when
+you mean to. These writes take UUIDs, not handles; the `id`
 from `get_task` is the UUID. There's no delete over MCP on purpose.
