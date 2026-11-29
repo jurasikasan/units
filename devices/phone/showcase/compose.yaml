@@ -1,0 +1,31 @@
+name: phone-showcase
+
+# A real Matrix homeserver (tuwunel v2.1.0, edits bundled), the phone host as
+# its appservice, and the demo: a plain MCP client of the phones (raw JSON-RPC
+# over streamable HTTP, no SDK), a person on the network the way Element is,
+# and the homeserver's setup. Every token here is the showcase's own, good
+# for nothing else.
+services:
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.0
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+    volumes:
+      - ./tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
+      - ./appservices:/etc/tuwunel/appservices:ro
+
+  phone:
+    build: ..
+    environment:
+      MATRIX_HOMESERVER_URL: http://tuwunel:8008
+      MATRIX_SERVER_NAME: units.test
+      PHONE_AS_TOKEN: showcase-as-token
+      PHONE_HS_TOKEN: showcase-hs-token
+    depends_on: [tuwunel]
+
+  demo:
+    image: python:3.12-alpine
+    depends_on: [tuwunel, phone]
+    volumes:
+      - ./demo.sh:/demo.sh:ro
+    command: ["sh", "/demo.sh"]

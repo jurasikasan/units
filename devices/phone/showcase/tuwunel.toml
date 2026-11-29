@@ -1,0 +1,21 @@
+# The showcase's homeserver: a fresh database each run (no volume).
+[global]
+server_name = "units.test"
+database_path = "/var/lib/tuwunel"
+appservice_dir = "/etc/tuwunel/appservices"
+
+[global.http.listen]
+address = ["0.0.0.0"]
+port = 8008
+
+# A person joins the way Element does, with a registration token; the
+# shared secret makes the server admin that makes the phone host's sender
+# one (delete_group calls the admin API as it).
+[global.registration]
+enable = true
+token = "showcase-registration"
+shared_secret = "showcase-shared-secret"
+
+# Edits bundled on the original, as Synapse does by default.
+[global.rooms.relations]
+bundle_edits = true

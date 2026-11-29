@@ -1,0 +1,14 @@
+# The phone host's registration: it owns @phone_*:units.test and is pushed
+# to at the phone service. The tokens are the showcase's own.
+id: phonehost
+url: http://phone:8080
+as_token: showcase-as-token
+hs_token: showcase-hs-token
+sender_localpart: phonehost
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: true
+      regex: '@phone_.*:units\.test'
+  aliases: []
+  rooms: []
