@@ -1,0 +1,106 @@
+name: space-phones
+
+# Phones in the world (UNIT-152): space, bodies and devices/phone together,
+# none of them knowing the others. One body host with sight only (words, no
+# vision model), space on its own Postgres and Redis, the phone host built
+# from devices/phone, and its network: tuwunel v2.1.0 set up as in the
+# phone's own showcase (its config and the host's appservice registration
+# are that showcase's files). No hearing, no speaking, no model.
+#
+# phones.sh is the application and the heads: it makes two phones on the
+# host, registers each in space by a server.json pointing at its MCP, and
+# has the bodies pick them up, write, switch off and give away.
+#   docker compose -f space/showcase/phones.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f space/showcase/phones.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  space_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: space
+      POSTGRES_PASSWORD: space
+      POSTGRES_DB: space
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "space"]
+      interval: 1s
+      retries: 30
+
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.0
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+    volumes:
+      - ../../devices/phone/showcase/tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
+      - ../../devices/phone/showcase/appservices:/etc/tuwunel/appservices:ro
+
+  phone:   # the name the appservice registration pushes to
+    build: ../../devices/phone
+    image: units-phone:${UNITS_TAG:-local}
+    environment:
+      MATRIX_HOMESERVER_URL: http://tuwunel:8008
+      MATRIX_SERVER_NAME: units.test
+      PHONE_AS_TOKEN: showcase-as-token   # not secrets: the phone showcase's own registration
+      PHONE_HS_TOKEN: showcase-hs-token
+    depends_on: [tuwunel]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  bodies:
+    build: ../../body
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+      BODY_THING_CHECK: 2s
+    depends_on:
+      redis: {condition: service_healthy}
+      sight: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  space:
+    build: ..
+    image: units-space:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://space:space@space_db:5432/space?sslmode=disable
+      REDIS_ADDR: redis:6379
+      SEED_FILE: /seed.json
+      SPACE_RECONCILE: 5s
+    volumes: [./seed.json:/seed.json:ro]
+    depends_on:
+      redis: {condition: service_healthy}
+      space_db: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      space: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+      phone: {condition: service_healthy}
+    volumes: [./phones.sh:/phones.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/phones.sh"]

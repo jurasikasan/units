@@ -59,3 +59,16 @@ no hearing or speaking, no model:
 docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f space/showcase/things.yaml down -v
 ```
+
+Phones in the world (UNIT-152) is that scene with real phones: the phone
+host built from `devices/phone` on tuwunel v2.1.0, set up from the phone's
+own showcase. Two phones registered as things by their `server.json`, held
+by bodies in the tavern and the square; a message from one reaches the
+other's screen and so its holder's eye (`urn:thing:<id>:`); switched off, it
+waits and is seen on glance once on; given away, the chats and the tools go
+to the new holder. It pulls tuwunel and builds four images: a heavy run.
+
+```bash
+docker compose -f space/showcase/phones.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f space/showcase/phones.yaml down -v
+```
