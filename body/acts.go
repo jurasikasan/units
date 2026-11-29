@@ -36,6 +36,14 @@ type Looked struct {
 	Asked []string `json:"asked"`
 }
 
+// Handed is pick_up's, drop's and give's answer: what was asked, at once.
+// Whether the thing comes to the body's hands, or leaves them, is the
+// world's: it shows as its tools appearing among the body's, or going.
+type Handed struct {
+	Thing string `json:"thing"`
+	To    string `json:"to,omitempty"`
+}
+
 // perceiving is the perceiving organs named, in the body's order (ear, eye),
 // each once; none named, every one the body has. A mouth perceives nothing;
 // an organ the body has not, or no organ at all, is bad_argument.
@@ -174,6 +182,12 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 
 // act runs one act under the body's one lock and reports it on its stream.
 func (b *Body) act(ctx context.Context, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
+	return b.actOn(ctx, "", tool, args, traceparent, do)
+}
+
+// actOn is an act; through a held thing when thing is not empty, recorded
+// with the thing beside the tool's own name.
+func (b *Body) actOn(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
 	started := time.Now()
@@ -184,12 +198,19 @@ func (b *Body) act(ctx context.Context, tool string, args any, traceparent strin
 		"tool": tool, "args": args, "result": result, "is_error": err != nil,
 		"started_at": stamp(started), "ended_at": stamp(ended),
 	}
+	if thing != "" {
+		data["thing"] = thing
+	}
 	if err != nil {
 		b.Counts.ActErrs.Add(1)
 		data["result"] = nil
 		data["error"] = err.Error()
 	}
-	b.Log.Info("act", "tool", tool, "args", args, "result", result, "is_error", err != nil, "act_ms", ended.Sub(started).Milliseconds())
+	attrs := []any{"tool", tool, "args", args, "result", result, "is_error", err != nil, "act_ms", ended.Sub(started).Milliseconds()}
+	if thing != "" {
+		attrs = append([]any{"thing", thing}, attrs...)
+	}
+	b.Log.Info("act", attrs...)
 	pub := events.Redis{Client: b.Redis, Stream: b.Cfg.Stream, Source: SourceFor(b.Cfg.Name)}
 	if perr := pub.Publish(context.WithoutCancel(ctx), events.Event{Type: actComplete, Subject: b.Cfg.ID.String(),
 		Data: data, Traceparent: traceparent, Time: ended}); perr != nil {

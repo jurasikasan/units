@@ -100,7 +100,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 
 	// Its MCP under its name: a body with a voice has a mouth.
 	res, err := clientAt(t, base+"/bodies/a/mcp").ListTools(context.Background(), nil)
-	if err != nil || len(res.Tools) != 3 { // speak_aloud, skip_turn, look_around (it has an ear)
+	if err != nil || len(res.Tools) != 6 { // speak_aloud, skip_turn, look_around (it has an ear), pick_up, drop, give
 		t.Fatalf("tools: %v %v", res, err)
 	}
 	if code, _ := do(t, http.MethodGet, base+"/bodies/zz", nil); code != http.StatusNotFound {

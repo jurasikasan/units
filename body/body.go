@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-redis/redis/v8"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Ear is the body's ear (§2.7): RTP sound to audio_in, words already heard
@@ -47,6 +48,8 @@ type Self struct {
 	Ears        []Ear  `json:"ears"`
 	Eyes        []Eye  `json:"eyes"`
 	Mouth       *Mouth `json:"mouth,omitempty"`
+	// Held is what is in its hands (§2.8): by id, never its headers.
+	Held []Held `json:"held"`
 }
 
 // Counts are what GET /health reports.
@@ -87,6 +90,11 @@ type Body struct {
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	ready   chan struct{}
+
+	srv     *mcp.Server // what a head sees; a held thing's tools come and go on it
+	lifeCtx context.Context
+	handsMu sync.Mutex
+	held    map[string]*thing // what is in its hands, by id
 }
 
 // New builds a body from its config; Run brings it to life.
@@ -100,9 +108,12 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	if cfg.SpeakTimeout <= 0 {
 		cfg.SpeakTimeout = DefaultSpeakTimeout
 	}
+	if cfg.ThingCheck <= 0 {
+		cfg.ThingCheck = DefaultThingCheck
+	}
 	b := &Body{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, Counts: &Counts{},
 		mine: map[string]*sense{}, spoken: map[string]chan map[string]any{},
-		ready: make(chan struct{})}
+		ready: make(chan struct{}), held: map[string]*thing{}}
 	// A sense's session may wait on a door for as long as an act does.
 	doorClient := &http.Client{Timeout: cfg.SpeakTimeout + 10*time.Second}
 	if cfg.HearingURL != "" {
@@ -136,7 +147,8 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // Self is the body as GET /body tells it: its organs' addresses, which
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
-	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Description: b.Cfg.Description, Ears: []Ear{}, Eyes: []Eye{}}
+	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Description: b.Cfg.Description, Ears: []Ear{}, Eyes: []Eye{},
+		Held: b.HeldThings()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
 		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense})
@@ -168,6 +180,9 @@ func (b *Body) Ready() <-chan struct{} { return b.ready }
 // live keeps the senses open until ctx ends, then closes its sessions and
 // its mouths. The host reads the streams and hands the body what is its.
 func (b *Body) live(ctx context.Context) {
+	b.handsMu.Lock()
+	b.lifeCtx = ctx
+	b.handsMu.Unlock()
 	close(b.ready)
 	var wg sync.WaitGroup
 	for _, s := range []*sense{b.hearing, b.sight} {
@@ -178,6 +193,7 @@ func (b *Body) live(ctx context.Context) {
 		go func(s *sense) { defer wg.Done(); b.keep(ctx, s) }(s)
 	}
 	<-ctx.Done()
+	b.dropAll()
 	b.closeVoice()
 	wg.Wait()
 	b.closeOrgans()

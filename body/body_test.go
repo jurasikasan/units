@@ -287,7 +287,7 @@ type running struct {
 func startHost(t *testing.T, rdb *redis.Client, group string, hc HostConfig) *running {
 	t.Helper()
 	hc.Group = group
-	hc.Retry, hc.SpeakTimeout = 50*time.Millisecond, 5*time.Second
+	hc.Retry, hc.SpeakTimeout, hc.ThingCheck = 50*time.Millisecond, 5*time.Second, 200*time.Millisecond
 	hc.URL = "http://body.test"
 	h := NewHost(hc, rdb, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -935,10 +935,10 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 		return out
 	}
 	cs := client(t, a.srv.URL)
-	if got := names(cs); !equal(got, []string{"skip_turn", "speak_aloud"}) {
+	if got := names(cs); !equal(got, []string{"drop", "give", "pick_up", "skip_turn", "speak_aloud"}) {
 		t.Fatalf("tools: %v", got)
 	}
-	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"skip_turn"}) {
+	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"drop", "give", "pick_up", "skip_turn"}) {
 		t.Fatalf("a body without a mouth: %v", got)
 	}
 

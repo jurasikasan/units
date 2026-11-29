@@ -30,6 +30,7 @@ func main() {
 		Group:        envStr("BODY_GROUP", body.DefaultHostGroup),
 		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
 		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
+		ThingCheck:   envDur("BODY_THING_CHECK", body.DefaultThingCheck),
 		OrganHost:    envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
 		OrganPortMin: envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),
 		OrganPortMax: envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),

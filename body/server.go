@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -19,13 +20,23 @@ type speakIn struct {
 
 type skipIn struct{}
 
+type thingIn struct {
+	Thing string `json:"thing" jsonschema:"the thing, by its id: what space calls it, the part of urn:thing:<id>: you perceived it by"`
+}
+
+type giveIn struct {
+	Thing string `json:"thing" jsonschema:"the thing, by its id"`
+	To    string `json:"to" jsonschema:"whom to give it to: another body, by its name"`
+}
+
 type lookIn struct {
 	Organs []string `json:"organs,omitempty" jsonschema:"which senses to take in anew through: ear, eye; none named, all you have"`
 }
 
 // MCPServer is what a head sees of the body: its acts as tools — the list is
 // the body's to declare, so a head lists them — and itself as a resource.
-// speak_aloud is offered only by a body with a mouth.
+// speak_aloud is offered only by a body with a mouth, look_around by one
+// with an ear or an eye. A held thing's tools come and go on it (hands.go).
 func (b *Body) MCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Title: "Body " + b.Cfg.Name, Version: Version}, nil)
 	if b.speaking != nil {
@@ -58,6 +69,40 @@ func (b *Body) MCPServer() *mcp.Server {
 			return nil, l, err
 		})
 	}
+	hands := func(tool *mcp.Tool) {
+		mcp.AddTool(srv, tool, func(ctx context.Context, req *mcp.CallToolRequest, in thingIn) (*mcp.CallToolResult, Handed, error) {
+			if err := CheckThing(in.Thing); err != nil {
+				return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
+			}
+			res, err := b.act(ctx, tool.Name, in, traceparent(req), func() (any, error) { return Handed{Thing: in.Thing}, nil })
+			h, _ := res.(Handed)
+			return nil, h, err
+		})
+	}
+	hands(&mcp.Tool{
+		Name: "pick_up",
+		Description: "Pick up a thing you perceive around you. Whether it comes to your hands is the world's: " +
+			"when it does, its tools appear among yours as <thing>__<tool>, and what it shows comes to your eyes. Answers at once.",
+	})
+	hands(&mcp.Tool{
+		Name:        "drop",
+		Description: "Put down a thing you hold. When it leaves your hands, its tools are gone from yours. Answers at once.",
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "give",
+		Description: "Give a thing you hold to another body. Whether they take it is the world's: " +
+			"when it leaves your hands, its tools are gone from yours. Answers at once.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in giveIn) (*mcp.CallToolResult, Handed, error) {
+		if err := CheckThing(in.Thing); err != nil {
+			return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
+		}
+		if err := CheckName(in.To); err != nil {
+			return nil, Handed{}, fmt.Errorf("bad_argument: to: %v", err)
+		}
+		res, err := b.act(ctx, "give", in, traceparent(req), func() (any, error) { return Handed(in), nil })
+		h, _ := res.(Handed)
+		return nil, h, err
+	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "skip_turn",
 		Description: "Do nothing this turn, on purpose: wait for what comes next.",
@@ -78,9 +123,12 @@ func (b *Body) MCPServer() *mcp.Server {
 	return srv
 }
 
-// mcpHandler serves the body's MCP: streamable HTTP, stateless, JSON responses.
+// mcpHandler serves the body's MCP: streamable HTTP, stateless, JSON
+// responses. Its server is the body's one: a held thing's tools are put on it
+// and taken off.
 func (b *Body) mcpHandler() http.Handler {
 	srv := b.MCPServer()
+	b.srv = srv
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }

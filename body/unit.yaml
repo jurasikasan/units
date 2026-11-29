@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its description (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its description (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
 contract: CONTRACT.md
 maturity: probe
 
@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: body      # one per body; a head lists the tools, never assumes them
     port: 8080          # streamable HTTP, stateless, on /bodies/{name}/mcp (the env's body also on /mcp)
-    tools: [speak_aloud, look_around, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye
+    tools: [speak_aloud, look_around, pick_up, drop, give, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye; plus <thing>__<tool> of each held thing
     resources: ["body://self"]
   events:
     stream: body_{name}_events    # {name} is the body's; BODY_STREAM names another for the env's body
@@ -51,6 +51,8 @@ provides:
       - POST /bodies/{name}/eye/in   # the eye's ready bus: SenML, passed to sight_in
       - PUT /bodies/{name}/mouth/targets/{id}     # {to: host:port}: the mouth paired with one more target
       - DELETE /bodies/{name}/mouth/targets/{id}
+      - PUT /bodies/{name}/held/{thing}           # {mcp: URL, headers?}: a thing put into its hands, by whoever plays space
+      - DELETE /bodies/{name}/held/{thing}
   health: GET :8080/health
 
 consumes:
@@ -85,6 +87,11 @@ consumes:
       via: events
       stream: speech_events
       types: [speechsynth.speak-complete, speechsynth.session-closed]
+    # A held thing: any MCP server over streamable HTTP, at the URL its PUT names
+    # (no env). Its tools are listed and called, its resources subscribed and read.
+    - unit: any streamable-HTTP MCP server
+      via: mcp
+      calls: [tools/list, tools/call, resources/list, resources/subscribe, resources/read]
   infra: [redis]              # REDIS_ADDR, through units/shared/redis
 
 # The organs: each body's ear takes one port, its eye a pair (RTP, RTCP),
@@ -118,5 +125,6 @@ config:
     BODY_ORGAN_PORT_MAX: "46199"
     BODY_URL: http://body:8080    # the base the organs' ready buses are given out with in GET /body
     BODY_SPEAK_TIMEOUT: 60s       # how long speak_aloud waits for its phrase to be spoken
-    BODY_RETRY: 2s                # the pause before a sense that would not open is asked again
+    BODY_RETRY: 2s                # the pause before a sense that would not open, or a held thing that does not answer, is asked again
+    BODY_THING_CHECK: 10s         # how often a held thing is asked for its tools: how soon one gone silent is noticed
   secrets: {}

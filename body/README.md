@@ -8,12 +8,16 @@ target it is paired with, under the body's own SSRC. Who hears whom is not the b
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
 sources at the organs, whose addresses `GET /body` gives with its description. It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
-tools to whoever drives it: `speak_aloud`, `look_around` and `skip_turn`; each act is recorded on the same stream, beside the
+tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give` and
+`skip_turn`, and the tools of the things in its hands; each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
 whoever plays space read over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
+Its hands carry what whoever plays space puts into them (`PUT /bodies/{name}/held/{thing}`
+with an MCP URL): the thing's tools on the body's `/mcp` as `<thing>__<tool>`, every call
+its act, what the thing shows (its resources, updated) on its eye as `urn:thing:<id>:`.
 
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.
@@ -32,13 +36,15 @@ working inside it.
   pointed at it (`body.sense-attached`), reopened when it closes by itself
   (`body.sense-detached` meanwhile), closed on the way out.
 - `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
-  that records each on the stream.
+  (and `actOn`, through a held thing) that records each on the stream.
+- `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
+  asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
+  as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
+  subscribed, an updated one read and posted to the eye's ready bus as SenML.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished; speaking's `speak-complete` to the act waiting.
-- `acts.go` — `speak_aloud` (one speaking session aimed at the mouth) and the act's
-  record on the stream.
-- `server.go` — the MCP tools and `body://self` (official Go SDK, streamable HTTP,
-  stateless), `GET /body`.
+- `server.go` — the MCP tools (`pick_up`, `drop`, `give` among them) and `body://self`
+  (official Go SDK, streamable HTTP, stateless), `GET /body`.
 - `events.go` — `GET /bodies/<name>/events`: the body's stream as server-sent events, each
   entry a CloudEvent in JSON, from now, from an id, or after `Last-Event-ID`.
 - `door.go` — an MCP client to a unit, one session kept, dropped on a failure below the tool.
@@ -50,6 +56,10 @@ ready input that records what is posted; speaking's fake reports `speak-complete
 which `check.sh` starts in docker. The host is tested through its HTTP API
 (`host_test.go`): bodies made, kept, made anew and let go, specs refused, two bodies on one
 host, A's mouth paired with B's ear, speaking's packets coming out in B's hearing session.
+Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
+and audio resources, a header it checks) held by `PUT`, its tools called through the
+body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
+and a closed eye dropped, the thing taken down and back up.
 
 ```bash
 bash check.sh
@@ -111,4 +121,18 @@ B's memory holds the model's line, the page's, its body's act and the MCP answer
 ```bash
 docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcase/hosts.yaml -f showcase/seat.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcase/hosts.yaml -f showcase/seat.yaml down -v
+```
+
+Hands on their own, `showcase/hands.yaml` (no hearing, speaking or models): one body with
+an eye and real sight, and `showcase/phone/` — a small MCP server standing in for a third
+party's thing (tools `dial`, `hang_up`; a subscribable `screen://main`; it takes only
+requests with its token). `hands.sh` is A's head and space: A's `pick_up("phone")` is an
+act, space puts the phone into A's hands by `PUT /bodies/a/held/phone` (URL and token),
+`phone__dial` appears on A's MCP and is called through it (an act with `thing: phone`), the
+screen it changed comes back as A's `sightrecog.recognition-complete` with `source`
+`urn:thing:phone:`; A's `drop` is an act, space `DELETE`s the hold, and the tools are gone:
+
+```bash
+docker compose -f showcase/hands.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/hands.yaml down -v
 ```

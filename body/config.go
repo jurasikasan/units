@@ -69,8 +69,11 @@ type Config struct {
 	pool *portPool
 	// SpeakTimeout bounds how long speak_aloud waits for its phrase to be spoken.
 	SpeakTimeout time.Duration
-	// Retry is the pause before a sense that would not open is asked again.
+	// Retry is the pause before a sense that would not open is asked again,
+	// and a held thing that does not answer.
 	Retry time.Duration
+	// ThingCheck is how often a held thing is asked for its tools.
+	ThingCheck time.Duration
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)

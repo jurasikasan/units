@@ -30,6 +30,8 @@ type HostConfig struct {
 	Group        string
 	SpeakTimeout time.Duration
 	Retry        time.Duration
+	// ThingCheck is how often a held thing is asked for its tools.
+	ThingCheck time.Duration
 	// OrganHost is the host the organs' addresses are given out with;
 	// OrganPortMin..Max the UDP ports they take (Min 0: any free port, on
 	// 127.0.0.1 — tests).
@@ -176,7 +178,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		return Config{}, spec, fmt.Errorf("%w: name: %v", ErrSpec, err)
 	}
 	cfg := Config{Name: name, Description: strings.TrimSpace(spec.Description), Language: spec.Language,
-		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry,
+		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
 		URL: h.Cfg.URL, pool: h.pool}
 	spec.Description = cfg.Description
 	cfg.ID = DerivedID(name)
@@ -521,6 +523,39 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in Hold
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		created, err := b.Hold(r.PathValue("thing"), in)
+		switch {
+		case err != nil && strings.HasPrefix(err.Error(), "bad_argument"):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		case created:
+			writeJSON(w, http.StatusCreated, b.HeldThing(r.PathValue("thing")))
+		default:
+			writeJSON(w, http.StatusOK, b.HeldThing(r.PathValue("thing")))
+		}
+	})
+	mux.HandleFunc("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil || !b.LetGo(r.PathValue("thing")) {
+			http.Error(w, "not_found: no such body here, or it holds no such thing", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		bodies := map[string]map[string]any{}
 		for _, l := range h.List() {
@@ -530,6 +565,7 @@ func (h *Host) Handler() *http.ServeMux {
 					counts[k] = v
 				}
 				counts["organs"] = b.Organs()
+				counts["held"] = b.HeldThings()
 				bodies[l.Name] = counts
 			}
 		}
