@@ -24,8 +24,10 @@ working inside it.
 - `mind.go` — the loop: gate, buffers, tick (settle, max wait, one thought in flight), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
-  name, an SSRC as `voice N`, in `percept.go`) beside its channel; `SetPolicy`, which withdraws the thought in
-  flight and gives its percepts back to the buffers (`policy_test.go`).
+  name, an SSRC as `voice N`, in `percept.go`) beside its channel; `SetPolicy`, which
+  withdraws the thought in flight and gives its percepts back to the buffers; a policy's
+  `Reframe`, which withdraws it when new percepts are due and carries its percepts into
+  the next (`policy_test.go`).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words.
 - `doors.go` — the model (`POST /chat/completions`, through openai-go) and artifact_store (`GET
@@ -53,8 +55,11 @@ bash check.sh
 and MinIO) and a model door that echoes what it was given; no senses: `demo.sh` publishes
 their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
-bytes), the thread's entries with `occurred`, recall in the second request, and the thought
-in the brain's log:
+bytes), the thread's entries with `occurred`, recall in the second request, three senders
+told apart (two named, one RTP voice), the thought in the brain's log, and a brain made
+through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
+holding each request as a seat would): its thought withdrawn when new words come, the next
+request carrying the old words and the new:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

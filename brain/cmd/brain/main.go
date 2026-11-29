@@ -55,7 +55,8 @@ func main() {
 			Settle:    envStr("BRAIN_SETTLE", ""), MaxWait: envStr("BRAIN_MAX_WAIT", ""), Bind: envStr("BRAIN_BIND", ""),
 			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""),
 			Policy: &brain.PolicySpec{ModelURL: envStr("MODEL_URL", brain.DefaultModelURL),
-				Model: envStr("MODEL", brain.DefaultModel), Key: envStr("MODEL_KEY", "")},
+				Model: envStr("MODEL", brain.DefaultModel), Key: envStr("MODEL_KEY", ""),
+				Reframe: envBool("BRAIN_REFRAME")},
 		}
 		recall := envInt("BRAIN_RECALL", brain.DefaultRecall)
 		spec.Recall = &recall
@@ -92,6 +93,19 @@ func envStr(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool reads true or false; empty is false.
+func envBool(name string) bool {
+	v := os.Getenv(name)
+	if v == "" {
+		return false
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		log.Fatalf("brain: %s=%q is not true or false", name, v)
+	}
+	return b
 }
 
 // envInt and envDur refuse a malformed value: a brain started on a knob it

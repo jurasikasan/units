@@ -5,14 +5,23 @@ walls, not about a model's mind.
 
 A picture is summarised by the sha256 of the bytes its data: URL carries,
 so the demo can tell the frame it put in artifact_store reached the model
-as bytes, not as a reference into our stores."""
+as bytes, not as a reference into our stores.
+
+Under /slow it is a seat-like door (UNIT-136): each request is held for
+SLOW seconds before the answer, and one whose caller goes away meanwhile
+is recorded as withdrawn (GET /slow/requests)."""
 
 import base64
 import hashlib
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import select
+import socket
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REQUESTS = []
+SLOW_REQUESTS = []
+SLOW = 6
 
 
 def summary(body):
@@ -40,20 +49,43 @@ class Door(BaseHTTPRequestHandler):
             self._json(200, {"status": "ok"})
         elif self.path == "/requests":
             self._json(200, REQUESTS)
+        elif self.path == "/slow/requests":
+            self._json(200, SLOW_REQUESTS)
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/v1/chat/completions":
+        if self.path not in ("/v1/chat/completions", "/slow/v1/chat/completions"):
             self._json(404, {"error": "not found"})
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         s = summary(body)
-        REQUESTS.append(s)
+        if self.path.startswith("/slow/"):
+            s["withdrawn"] = False
+            SLOW_REQUESTS.append(s)
+            if self._caller_left(SLOW):
+                s["withdrawn"] = True
+                print(f"slow model: a request of {len(s['messages'])} messages withdrawn", flush=True)
+                return
+        else:
+            REQUESTS.append(s)
         last = s["messages"][-1]
         answer = "I was given: " + " | ".join(last["texts"]) + f" and {len(last['images'])} picture(s)."
         print(f"model: {len(s['messages'])} messages; answered: {answer}", flush=True)
         self._json(200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": answer}}]})
+
+    def _caller_left(self, seconds):
+        """Holds the request for seconds; true when the caller closed it meanwhile."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            r, _, _ = select.select([self.connection], [], [], 0.1)
+            if r:
+                try:
+                    if self.connection.recv(1, socket.MSG_PEEK) == b"":
+                        return True
+                except OSError:
+                    return True
+        return False
 
     def _json(self, code, obj):
         raw = json.dumps(obj).encode()
@@ -67,4 +99,4 @@ class Door(BaseHTTPRequestHandler):
         pass
 
 
-HTTPServer(("0.0.0.0", 8000), Door).serve_forever()
+ThreadingHTTPServer(("0.0.0.0", 8000), Door).serve_forever()
