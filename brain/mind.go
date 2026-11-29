@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -470,11 +471,18 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 	} else {
 		m.Counts.Thoughts.Add(1)
-		m.Log.Info("thought", append([]any{"thought", answer.Text}, attrs...)...)
+		stripped := 0
+		answer.Text, stripped = StripStamps(answer.Text)
+		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
 		act = m.actOn(ctx, answer, tools)
 	}
 
-	m.remember(ctx, ps, answer.Text, act, start, end)
+	words := answer.Text
+	if act != nil && act.Spoken {
+		// The words are the act: remembered once, as the call (§2.4).
+		words = ""
+	}
+	m.remember(ctx, ps, words, act, start, end)
 	return nil
 }
 
@@ -506,6 +514,35 @@ type Act struct {
 	Result         string
 	IsError        bool
 	Started, Ended time.Time
+	// Spoken: the act is the model's words with no call, said aloud.
+	Spoken bool
+}
+
+// stamp is a percept's line head at the start of a line: [21:00:12.500 sight, bard].
+var stampHead = regexp.MustCompile(`^[ \t]*\[\d{2}:\d{2}:\d{2}\.\d{3} [^\]\n]*\][ \t]*`)
+
+// StripStamps takes a percept's line head off the start of each line of a
+// thought, as many as there are, and says how many: a model copies the
+// shape of the lines it is shown, and its thought must not pass for a
+// percept when it is recalled (CONTRACT §2.4).
+func StripStamps(thought string) (string, int) {
+	n := 0
+	lines := strings.Split(thought, "\n")
+	for i, l := range lines {
+		for {
+			loc := stampHead.FindStringIndex(l)
+			if loc == nil {
+				break
+			}
+			l = l[loc[1]:]
+			n++
+		}
+		lines[i] = l
+	}
+	if n == 0 {
+		return thought, 0
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n")), n
 }
 
 // PictureUnseen follows the line of a percept whose frame is not sent and
@@ -545,7 +582,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		m.Log.Info("act: none, the model called no tool")
 		return nil
 	}
-	act := &Act{ID: id, Name: name, Args: json.RawMessage("{}"), Started: m.now()}
+	act := &Act{ID: id, Name: name, Args: json.RawMessage("{}"), Started: m.now(), Spoken: spoken}
 	if act.ID == "" {
 		act.ID = "call_" + uuid.NewString()
 	}

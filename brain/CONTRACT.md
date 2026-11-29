@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 10 (UNIT-160): a thought is remembered without the percepts' line heads a model
+copies into it (`[HH:MM:SS.mmm source…]` at the start of a line), so it cannot pass for a
+percept; words with no call said aloud are remembered once, as the `speak_aloud` call
+with no words beside it (§2.4, §2.5).
 Revision 9 (UNIT-159): frames go to the model as pictures only when it takes them — the
 policy says (`images`), or the router is asked once per policy (LiteLLM's
 `supports_vision`, every deployment of the group); unknown is no pictures, and the percepts
@@ -235,11 +239,25 @@ its act's call, then what the act answered.
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
 | a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
-| the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
+| the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 
 The answer is written by the brain, which made the call (threads §1: whoever made the call
 writes what it returned).
+
+**A thought cannot pass for a percept.** A model copies the shape of the lines it is
+shown, and writes `[19:58:43.100 sight, eye] Taking in the shop…` in its thought;
+recalled, that reads as perception it never had. So before the thought is acted on and
+remembered, a percept's line head — `[HH:MM:SS.mmm <anything but ]>]` — is taken off the
+start of each of its lines (after any spaces; several in a row, all of them), and the
+thought is trimmed. A head inside a line stays. The thought is never refused for it; the
+thought's log counts `stamps_stripped` (§2.6). The words said aloud (§2.5) are the
+cleaned ones: a head is not spoken either.
+
+**Words said aloud are remembered once.** When the model's words with no call are said
+aloud (§2.5), the words **are** the act: the thought's entry holds only the `speak_aloud`
+call `{text}`, no `text` block beside it — recalled, the model sees its words once, as
+what it said. A model's words *beside* a call it made stay its thought, as ever.
 
 Read back: `GET /threads/{id}/entries?tail=true&limit={BRAIN_RECALL}` (recall, §2.3).
 
@@ -269,7 +287,7 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   (`ignored_calls`). **Words and no call** are the model's answer into its body: said
   aloud — the brain calls the body's `speak_aloud` with `{"text": <the words>}`, an act
   like any other (its id `call_<uuid>`, its traceparent, logged with `words_spoken`,
-  remembered as the thought — the words — with that call, then its result). It is the one
+  remembered as that call alone — the words once, in its `text` — then its result, §2.4). It is the one
   tool the brain knows by name, and only when the body lists it. No call and no words
   (whitespace only counts as none), or words while the body lists no `speak_aloud`, is a
   skip (`skips`). The body's answer — the text of
@@ -288,7 +306,8 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 `span_start`, `span_end` (perception), `lag_ms` (answered − span_end), `model_ms`,
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
 `tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
-model takes no pictures, §2.3).
+model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off the
+thought, §2.4).
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).

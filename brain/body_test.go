@@ -238,9 +238,9 @@ func TestWithoutABodyNothingIsOffered(t *testing.T) {
 }
 
 // Words with no call are the model's answer into its body: said aloud
-// through speak_aloud, with the brain's traceparent, remembered as the
-// thought with that call and its result, recalled as any act. A body with no
-// mouth makes the same words a skip.
+// through speak_aloud, with the brain's traceparent, remembered once — as
+// that call with no words beside it (UNIT-160) — and its result, recalled as
+// any act. A body with no mouth makes the same words a skip.
 func TestWordsWithoutACallAreSpokenAloud(t *testing.T) {
 	body := &fakeBody{}
 	r := bodyRig(t, body, func(k int) map[string]any {
@@ -265,8 +265,8 @@ func TestWordsWithoutACallAreSpokenAloud(t *testing.T) {
 	})
 	es := r.threads.all()
 	thought := es[len(es)-2]["content"].([]any)
-	call := thought[1].(map[string]any)
-	if thought[0].(map[string]any)["text"] != "Hello, who is there?" || call["type"] != "tool_call" ||
+	call := thought[0].(map[string]any)
+	if len(thought) != 1 || call["type"] != "tool_call" ||
 		call["name"] != "speak_aloud" || call["args"].(map[string]any)["text"] != "Hello, who is there?" ||
 		!strings.HasPrefix(call["id"].(string), "call_") {
 		t.Fatalf("remembered thought: %v", thought)
@@ -289,6 +289,9 @@ func TestWordsWithoutACallAreSpokenAloud(t *testing.T) {
 		msg := m.(map[string]any)
 		if msg["role"] == "tool" && msg["tool_call_id"] == call["id"] {
 			recalled = true
+		}
+		if msg["role"] == "assistant" && msg["content"] != nil {
+			t.Fatalf("the spoken words recalled beside their call too: %v", msg)
 		}
 	}
 	if !recalled {
@@ -389,4 +392,29 @@ func TestOwnActsAndTheBodysOthers(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// UNIT-160: a thought written in the percepts' shape is remembered without
+// their line heads, so it cannot pass for a percept when recalled; its log
+// counts them. Words beside a call stay the thought.
+func TestStampsStrippedFromAThought(t *testing.T) {
+	body := &fakeBody{}
+	r := bodyRig(t, body, func(int) map[string]any {
+		return map[string]any{"role": "assistant",
+			"content":    "[19:58:43.100 sight, eye] Taking in the shop.\n  [20:20:12.060 ear] [20:20:12.061 ear] The clock ticks.\nNo stamp [20:20:12.062 here] stays.",
+			"tool_calls": []any{toolCall("call_1", "speak_aloud", `{"text":"anyone?"}`)}}
+	})
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	r.hear("utt-1", "tick", now.Add(-time.Second), now.Add(-500*time.Millisecond))
+	eventually(t, "remembered", func() bool { return len(r.threads.all()) >= 4 })
+	es := r.threads.all()
+	thought := es[len(es)-2]["content"].([]any)
+	want := "Taking in the shop.\nThe clock ticks.\nNo stamp [20:20:12.062 here] stays."
+	if len(thought) != 2 || thought[0].(map[string]any)["text"] != want || thought[1].(map[string]any)["type"] != "tool_call" {
+		t.Fatalf("remembered thought: %v", thought)
+	}
+	logged := r.log.lines("thought")
+	if len(logged) != 1 || logged[0]["stamps_stripped"] != float64(3) || logged[0]["thought"] != want {
+		t.Fatalf("thought log: %v", logged)
+	}
 }
