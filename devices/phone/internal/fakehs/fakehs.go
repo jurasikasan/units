@@ -39,6 +39,8 @@ type HS struct {
 	rooms    map[string]*room
 	acct     map[string]map[string]json.RawMessage            // user → type → content
 	roomAcct map[string]map[string]map[string]json.RawMessage // user → room → type → content
+	presence map[string][2]string                             // user → presence, status_msg
+	noPres   bool                                             // presence disabled: every presence call refused
 	queue    []map[string]any
 	wake     chan struct{}
 	pushed   int
@@ -59,7 +61,7 @@ type room struct {
 func New(server, asToken, hsToken, sender, prefix string) *HS {
 	h := &HS{Server: server, ASToken: asToken, HSToken: hsToken, Sender: sender, Prefix: prefix,
 		users: map[string]string{}, people: map[string]string{}, admins: map[string]bool{}, rooms: map[string]*room{},
-		acct: map[string]map[string]json.RawMessage{}, roomAcct: map[string]map[string]map[string]json.RawMessage{},
+		acct: map[string]map[string]json.RawMessage{}, roomAcct: map[string]map[string]map[string]json.RawMessage{}, presence: map[string][2]string{},
 		wake: make(chan struct{}, 1), closed: make(chan struct{})}
 	h.users["@"+sender+":"+server] = sender
 	h.srv = httptest.NewServer(http.HandlerFunc(h.serve))
@@ -102,6 +104,30 @@ func (h *HS) Person(local, name string) (user, token string) {
 	h.users[user] = name
 	h.people[token] = user
 	return user, token
+}
+
+// Presence is the user's presence and status message as last set; ""
+// when never set.
+func (h *HS) Presence(user string) (presence, status string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.presence[user]
+	return p[0], p[1]
+}
+
+// Lapse forgets every presence, as a homeserver's idle timeout would.
+func (h *HS) Lapse() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.presence = map[string][2]string{}
+}
+
+// DisablePresence makes every presence call refused, as a homeserver with
+// presence turned off answers.
+func (h *HS) DisablePresence() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.noPres = true
 }
 
 // Pushed is how many events reached the appservice.
@@ -308,6 +334,24 @@ func (h *HS) route(r *http.Request, segs []string, body map[string]any) (any, er
 			return map[string]any{}, nil
 		}
 		return map[string]any{"displayname": h.users[u]}, nil
+	case s[0] == "presence" && len(s) == 3 && s[2] == "status":
+		if h.noPres {
+			return nil, failf(403, "M_FORBIDDEN", "Presence is disabled on this server")
+		}
+		u := s[1]
+		if m == http.MethodPut {
+			if u != me {
+				return nil, failf(403, "M_FORBIDDEN", "not yours")
+			}
+			st, _ := body["status_msg"].(string)
+			h.presence[u] = [2]string{fmt.Sprint(body["presence"]), st}
+			return map[string]any{}, nil
+		}
+		p, ok := h.presence[u]
+		if !ok {
+			return nil, failf(404, "M_NOT_FOUND", "no presence")
+		}
+		return map[string]any{"presence": p[0], "status_msg": p[1]}, nil
 	case s[0] == "createRoom" && m == http.MethodPost:
 		return h.createRoom(me, body)
 	case s[0] == "joined_rooms":

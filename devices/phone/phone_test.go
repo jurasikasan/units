@@ -27,7 +27,7 @@ type world struct {
 	url  string
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T, before ...func(*world)) *world {
 	t.Helper()
 	hs := fakehs.New(server, "as-test-token", "hs-test-token", "phonehost", phone.UserPrefix)
 	t.Cleanup(hs.Close)
@@ -41,10 +41,14 @@ func newWorld(t *testing.T) *world {
 	srv := httptest.NewServer(h.Handler())
 	t.Cleanup(srv.Close)
 	hs.SetAppService(srv.URL)
+	w := &world{t: t, hs: hs, host: h, url: srv.URL}
+	for _, f := range before {
+		f(w)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go h.Run(ctx)
-	return &world{t: t, hs: hs, host: h, url: srv.URL}
+	return w
 }
 
 func (w *world) put(id, name string) int {
@@ -472,4 +476,64 @@ func TestAPersonsMessageArrivesLikeAnyOther(t *testing.T) {
 	if !got {
 		t.Fatal("the person does not see the phone's answer")
 	}
+}
+
+func (w *world) presence(phoneID, want, status string) {
+	w.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got, st := w.hs.Presence(uid(phoneID))
+		if got == want && st == status {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("%s's presence: %q %q, want %q %q", phoneID, got, st, want, status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestPresenceFollowsPower(t *testing.T) {
+	w := newWorld(t)
+	w.put("carol", "Carol")
+	w.presence("carol", "online", "")
+	carol := w.client("carol")
+	carol.must("power", map[string]any{"mode": "silent"})
+	w.presence("carol", "unavailable", "silent")
+	carol.must("power", map[string]any{"mode": "off"})
+	w.presence("carol", "offline", "")
+	carol.must("power", map[string]any{"mode": "on"})
+	w.presence("carol", "online", "")
+	req, _ := http.NewRequest(http.MethodDelete, w.url+"/phones/carol", nil)
+	resp, _ := http.DefaultClient.Do(req)
+	_ = resp.Body.Close()
+	w.presence("carol", "offline", "")
+}
+
+func TestPresenceIsSetAgainWhileNotOff(t *testing.T) {
+	w := newWorld(t, func(w *world) { w.host.PresenceEvery = 50 * time.Millisecond })
+	w.put("carol", "Carol")
+	w.put("bob", "Bob")
+	w.client("bob").must("power", map[string]any{"mode": "off"})
+	w.presence("bob", "offline", "")
+	w.hs.Lapse() // the homeserver's idle timeout
+	w.presence("carol", "online", "")
+	time.Sleep(200 * time.Millisecond)
+	if got, _ := w.hs.Presence(uid("bob")); got != "" {
+		t.Fatalf("an off phone's presence set again: %q", got)
+	}
+}
+
+func TestPresenceRefusedIsNotThePhonesError(t *testing.T) {
+	w := newWorld(t)
+	w.hs.DisablePresence()
+	if code := w.put("carol", "Carol"); code != http.StatusCreated {
+		t.Fatalf("PUT with presence disabled: %d", code)
+	}
+	carol := w.client("carol")
+	if out := carol.must("power", map[string]any{"mode": "off"}); out["power"] != "off" {
+		t.Fatalf("power off with presence disabled: %v", out)
+	}
+	carol.must("power", map[string]any{"mode": "on"})
+	carol.must("glance", nil)
 }

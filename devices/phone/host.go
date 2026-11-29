@@ -21,6 +21,11 @@ import (
 // their accounts and chats are the homeserver's, so a phone PUT again after
 // a restart is the same phone with the same chats (its power back on).
 
+// PresenceEvery is how often the host sets again the presence of every
+// phone not off: homeservers let online lapse to unavailable or offline
+// when nothing is heard from a user for a while (tuwunel, Synapse: minutes).
+const PresenceEvery = 60 * time.Second
+
 // DefaultPort is the host's HTTP port: its API, each phone's MCP and the
 // appservice API the homeserver pushes to.
 const DefaultPort = 8080
@@ -29,6 +34,10 @@ const DefaultPort = 8080
 type Host struct {
 	Net *Network
 	Log *slog.Logger
+
+	// PresenceEvery is how often presence is set again; PresenceEvery the
+	// constant unless changed before Run.
+	PresenceEvery time.Duration
 
 	mu     sync.Mutex
 	phones map[string]*Phone
@@ -39,7 +48,7 @@ func NewHost(n *Network, log *slog.Logger) *Host {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Host{Net: n, Log: log, phones: map[string]*Phone{}}
+	return &Host{Net: n, Log: log, PresenceEvery: PresenceEvery, phones: map[string]*Phone{}}
 }
 
 // Spec is what PUT /phones/{id} says.
@@ -76,8 +85,46 @@ func (h *Host) Put(ctx context.Context, phoneID string, spec Spec) (*Phone, bool
 	if err := p.loadRooms(ctx); err != nil {
 		h.Log.Warn("phone: its chats not listed yet", "phone", phoneID, "err", err.Error())
 	}
+	h.presence(ctx, p)
 	h.Log.Info("phone: put", "phone", phoneID, "user", p.User.String(), "created", created)
 	return p, created, nil
+}
+
+// presence sets the phone's Matrix presence from its power (CONTRACT §2.1).
+// A homeserver that refuses it (presence disabled) is logged and nothing
+// more: presence is what people's clients show, never a phone's error.
+func (h *Host) presence(ctx context.Context, p *Phone) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	p.presence.Lock()
+	defer p.presence.Unlock()
+	power := p.Power()
+	if err := h.Net.SetPresence(ctx, p.User, power); err != nil {
+		h.Log.Warn("phone: presence not set", "phone", p.ID, "power", power, "err", err.Error())
+	}
+}
+
+// keepPresence sets again, every PresenceEvery, the presence of each phone
+// not off, until ctx ends.
+func (h *Host) keepPresence(ctx context.Context) {
+	every := h.PresenceEvery
+	if every <= 0 {
+		every = PresenceEvery
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			for _, p := range h.all() {
+				if p.Power() != Off {
+					h.presence(ctx, p)
+				}
+			}
+		}
+	}
 }
 
 // Get is the phone of that id, or nil.
@@ -88,12 +135,18 @@ func (h *Host) Get(phoneID string) *Phone {
 }
 
 // Delete takes the phone off the host; its account and chats stay on the
-// network. false: there was none.
-func (h *Host) Delete(phoneID string) bool {
+// network, shown offline. false: there was none.
+func (h *Host) Delete(ctx context.Context, phoneID string) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	_, ok := h.phones[phoneID]
+	p, ok := h.phones[phoneID]
 	delete(h.phones, phoneID)
+	h.mu.Unlock()
+	if ok { // nobody answers for it now: off, to people's clients too
+		p.mu.Lock()
+		p.power = Off
+		p.mu.Unlock()
+		h.presence(ctx, p)
+	}
 	return ok
 }
 
@@ -152,8 +205,10 @@ func (h *Host) groupDeleted(by *Phone, room id.RoomID, members []Member) {
 	}
 }
 
-// Run takes what the homeserver pushes until ctx ends.
+// Run takes what the homeserver pushes, and keeps the phones' presence,
+// until ctx ends.
 func (h *Host) Run(ctx context.Context) {
+	go h.keepPresence(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -264,7 +319,7 @@ func (h *Host) Handler() http.Handler {
 		writeErr(w, http.StatusNotFound, "not_found: no phone "+r.PathValue("id"))
 	})
 	mux.HandleFunc("DELETE /phones/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if h.Delete(r.PathValue("id")) {
+		if h.Delete(r.Context(), r.PathValue("id")) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

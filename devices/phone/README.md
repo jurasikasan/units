@@ -11,7 +11,8 @@ telephone line, not this.)
   contents, which a join would then change under the reader). What a chat is,
   its last 50 events with edits folded and redactions marked, and the read
   marker, are asked of the homeserver each time: nothing about chats is kept
-  here. `DeleteRoom` is mautrix's `synapseadmin`.
+  here. `DeleteRoom` is mautrix's `synapseadmin`; `SetPresence` the power as
+  Matrix presence.
 - `phone.go` — a phone: power, the screen (computed, rendered in words), the
   chat resolver, and the push: `changed()` sends
   `notifications/resources/updated` on `screen://` while on, counts it as held
@@ -21,9 +22,12 @@ telephone line, not this.)
 - `host.go` — the phones by id, the HTTP API, and the loop over what the
   homeserver pushes: invites to phones accepted (a DM marked in `m.direct`),
   messages, edits, redactions and renames turned into screen changes for the
-  phones in the room other than the sender.
+  phones in the room other than the sender. Presence is set at PUT, on every
+  `power`, on DELETE (offline) and every 60s for each phone not off; one
+  call at a time per phone, a refusal only logged.
 - `internal/fakehs` — the far end of the tests: an in-process homeserver with
-  the client-server subset, appservice push (ordered, retried) and the admin
+  the client-server subset (presence too, which it can lapse or refuse),
+  appservice push (ordered, retried) and the admin
   room delete; rooms are version 12 (creators above power levels), edits
   bundled whole. `check.sh` needs no docker.
 
@@ -32,7 +36,7 @@ telephone line, not this.)
 It pulls tuwunel and builds the host's image: a heavy run.
 
 ```bash
-cd devices/phone/showcase && docker compose up --build --abort-on-container-exit --exit-code-from demo; docker compose down -v
+sh devices/phone/showcase/run.sh
 ```
 
 The demo prints each check as `ok: …` and ends with `PASS`: two phones (and a
@@ -41,9 +45,18 @@ client while on; silent pushes nothing and glance shows it; off, only `power`
 answers, messages wait and are seen once on; a second client of the same phone
 sees the same screen; a group with an edit and a delete on the screen, deleted
 by its admin; a person registered with a token, as Element does, writing to a
-phone and reading its answer.
+phone and reading its answer; that person seeing the phone online, unavailable
+"silent", offline and online again as its power goes. Then `run.sh` restarts
+the host, and the demo's second phase sees the phone still offline (left off,
+the host carrying nothing) and online once PUT again.
 
 ## Decisions
+
+- Presence is the power, not activity: `silent` is `unavailable` with the
+  status "silent" (there, not answering at once), not `online` with a status,
+  so clients that show only the dot show it too. It is set again every 60s
+  because homeservers let `online` lapse after their idle timeouts; a
+  homeserver with presence disabled costs a log line, nothing more.
 
 - The screen counts a deleted unread message as unread, shown "(deleted)": it
   was there and is not read.

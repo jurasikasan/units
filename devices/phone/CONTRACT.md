@@ -36,15 +36,23 @@ its eye — with a messenger as its first app, text only for now.
 
 ### 2.1 Power
 
-| mode | a new message, edit, deletion or chat | tools | `screen://` |
-|---|---|---|---|
-| `on` | the screen changes and its subscribers get `notifications/resources/updated` | all | what is on the screen |
-| `silent` | the screen changes, **nothing is pushed** | all | what is on the screen (it says "silent") |
-| `off` | **nothing is pushed**; messages still arrive on the network and wait unread | **only `power`**; every other tool answers `off: the phone is off` | dark: "…'s phone: the screen is dark." |
+| mode | a new message, edit, deletion or chat | tools | `screen://` | Matrix presence |
+|---|---|---|---|---|
+| `on` | the screen changes and its subscribers get `notifications/resources/updated` | all | what is on the screen | `online` |
+| `silent` | the screen changes, **nothing is pushed** | all | what is on the screen (it says "silent") | `unavailable`, `status_msg` "silent" |
+| `off` | **nothing is pushed**; messages still arrive on the network and wait unread | **only `power`**; every other tool answers `off: the phone is off` | dark: "…'s phone: the screen is dark." | `offline` |
 
 A new phone is `on`. Switched to `on` from `off`, the subscribers are told once
 (the screen lit); from `silent`, once if anything changed meanwhile. Switching
 to `silent` or `off` pushes nothing.
+
+Presence is what people's clients show of the phone. The host sets it as the
+phone at `PUT /phones/{id}` (made or renamed, so also when it is PUT again
+after the host restarts: the host keeps nothing), on every `power`, `offline`
+at `DELETE /phones/{id}`, and again every 60 seconds for every phone not
+`off`, since homeservers let `online` lapse after an idle timeout. A
+homeserver that refuses presence (disabled) is logged; it is never an error of
+the phone, its tools or the API.
 
 Only changes others make push: a phone's own send, edit or delete does not
 notify its own subscribers (its caller has the answer).
@@ -117,7 +125,8 @@ can stand behind it (tuwunel v2.1.0 is the one it is shown with; Synapse takes
 its place unchanged):
 
 - **client-server**, as each phone: the appservice's `as_token` with
-  `?user_id=@phone_<id>:<server>`;
+  `?user_id=@phone_<id>:<server>`, presence
+  (`PUT /_matrix/client/v3/presence/{userId}/status`) among it;
 - **appservice**: the homeserver pushes transactions to
   `PUT /_matrix/app/v1/transactions/{txnId}` on the host's port, with the
   `hs_token`;
@@ -137,7 +146,7 @@ finds in a chat's last 50 events.
 |---|---|
 | `PUT /phones/{id}` `{"name": "…"}` | `201` made (its account too, if it had none), `200` renamed; `id` is 2–32 of `a-z0-9_-`, a letter first; `name` defaults to the id |
 | `GET /phones`, `GET /phones/{id}` | `id, name, user_id, power, mcp, counts` — `pushed` (notifications sent), `held` (changes while silent or off) |
-| `DELETE /phones/{id}` | `204`: off the host; the account and its chats stay |
+| `DELETE /phones/{id}` | `204`: off the host, its presence `offline`; the account and its chats stay |
 | `/phones/{id}/mcp` | the phone's MCP |
 | `GET /health` | `ok` |
 

@@ -3,7 +3,7 @@
 
 unit: devices/phone
 kind: device            # a thing a body can hold: an MCP server whose tools it offers its head, whose screen it shows its eye
-summary: A host of phones, each with a messenger as its first app. A phone is an account on a Matrix network, owned by the host as an appservice (@phone_<id>:<server>), and one MCP server at /phones/{id}/mcp — glance, read, send, create_group, edit, delete, leave, delete_group, power — whose screen (screen://) is updated with notifications/resources/updated on a new message, edit or deletion while it is on; silent, nothing is pushed and glance shows it; off, only power answers and messages wait. Its chats are its account's, not its client's.
+summary: A host of phones, each with a messenger as its first app. A phone is an account on a Matrix network, owned by the host as an appservice (@phone_<id>:<server>), and one MCP server at /phones/{id}/mcp — glance, read, send, create_group, edit, delete, leave, delete_group, power — whose screen (screen://) is updated with notifications/resources/updated on a new message, edit or deletion while it is on; silent, nothing is pushed and glance shows it; off, only power answers and messages wait. Its Matrix presence follows the power (online, unavailable "silent", offline). Its chats are its account's, not its client's.
 contract: CONTRACT.md
 maturity: probe
 
@@ -19,7 +19,7 @@ provides:
       - PUT /phones/{id}        # {name}: the phone made (its account too, if it had none), or renamed
       - GET /phones
       - GET /phones/{id}        # id, name, user_id, power, mcp, counts (pushed, held)
-      - DELETE /phones/{id}     # off the host; the account and its chats stay on the network
+      - DELETE /phones/{id}     # off the host, presence offline; the account and its chats stay on the network
       - PUT /_matrix/app/v1/transactions/{txnId}   # the appservice API, for the homeserver only (hs_token)
   health: GET :8080/health
 
@@ -34,6 +34,7 @@ consumes:
       env: MATRIX_HOMESERVER_URL
       calls:
         - client-server API, as each phone (as_token, ?user_id=)
+        - "PUT /_matrix/client/v3/presence/{userId}/status"   # the phone's power as presence: at PUT, on power, every 60s while not off; refused is only logged
         - "DELETE /_synapse/admin/v2/rooms/{roomId}"   # delete_group, as the appservice's sender
 
 wire:

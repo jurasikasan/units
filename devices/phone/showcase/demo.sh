@@ -20,10 +20,16 @@
 #     gone from bob's screen;
 #   - a person registered with a token, as Element does, writes to bob; it
 #     arrives like any other message; bob answers by the person's name and
-#     the person reads it.
+#     the person reads it;
+#   - presence follows power (UNIT-157), as the person's client sees it: bob
+#     online; silent, unavailable "silent"; off, offline; on, online again;
+#     bob is left off for phase two.
+# Phase two (demo.sh restarted), after the host is restarted: it carried
+# nothing, bob is still offline; PUT again, bob is online to the person.
+# run.sh does both, the restart between them.
 set -eu
-exec python3 -u - <<'PY'
-import hashlib, hmac, json, threading, time
+exec python3 -u - "$@" <<'PY'
+import hashlib, hmac, json, sys, threading, time
 import urllib.error, urllib.parse, urllib.request as u
 
 HS = "http://tuwunel:8008"
@@ -179,10 +185,35 @@ def shows(c, text, what, seconds=15):
     return s
 
 
-# ---------------- the homeserver's setup ----------------
+def presence(token, who):
+    code, out = http("GET", HS + f"/_matrix/client/v3/presence/{q(who)}/status", token=token)
+    return (out.get("presence"), out.get("status_msg") or "") if code == 200 else (None, f"{code} {out}")
+
+
+def sees(token, who, want, what, seconds=15):
+    wait(what, lambda: presence(token, who) == want, seconds)
+    check(True, what)
+
 
 wait("the homeserver", lambda: http("GET", HS + "/_matrix/client/versions")[0] == 200)
 wait("the phone host", lambda: http("GET", HOST + "/health")[0] == 200)
+
+# ---------------- phase two: the host restarted ----------------
+
+if sys.argv[1:] == ["restarted"]:
+    code, out = http("POST", HS + "/_matrix/client/v3/login", {"type": "m.login.password",
+                     "identifier": {"type": "m.id.user", "user": "yurii"}, "password": "showcase-person"})
+    check(code == 200, f"the person logs in again: {code}")
+    person = out["access_token"]
+    check(http("GET", HOST + "/phones")[1] == [], "the restarted host carries no phone")
+    check(presence(person, uid("phone_bob"))[0] == "offline", "bob, left off, is still offline to the person")
+    code, v = http("PUT", f"{HOST}/phones/bob", {"name": "Bob"})
+    check(code == 201 and v["power"] == "on", "PUT /phones/bob again: the same phone, on")
+    sees(person, uid("phone_bob"), ("online", ""), "PUT again after the restart, bob is online to the person")
+    print("PASS: the host restarted")
+    sys.exit(0)
+
+# ---------------- the homeserver's setup ----------------
 
 # A server admin by the shared secret (Synapse's admin register, which
 # tuwunel has too), who makes the phone host's sender an admin: delete_group
@@ -343,6 +374,18 @@ bob.must("send", {"to": "Yurii", "text": "hi yurii"})
 code, msgs = http("GET", HS + f"/_matrix/client/v3/rooms/{q(dm['room_id'])}/messages?dir=b&limit=10", token=person)
 check(any(e["sender"] == uid("phone_bob") and e["content"].get("body") == "hi yurii" for e in msgs["chunk"]),
       "bob answers by the person's name; the person reads it")
+
+# ---------------- presence follows power ----------------
+
+sees(person, uid("phone_bob"), ("online", ""), "bob's phone on: online to the person")
+bob.must("power", {"mode": "silent"})
+sees(person, uid("phone_bob"), ("unavailable", "silent"), "silent: unavailable, \"silent\"")
+bob.must("power", {"mode": "off"})
+sees(person, uid("phone_bob"), ("offline", ""), "off: offline")
+bob.must("power", {"mode": "on"})
+sees(person, uid("phone_bob"), ("online", ""), "on again: online")
+bob.must("power", {"mode": "off"})
+sees(person, uid("phone_bob"), ("offline", ""), "bob left off for the host's restart")
 
 print("PASS")
 PY
