@@ -72,6 +72,14 @@ their ids). A **message** is named by its event id, as `read` gives it.
 | `delete_group` | `chat` | `chat, name` | only a group, only by its admin (power level 100, or its creator in room version 12): the room and its history removed from the server for everyone |
 | `power` | `mode`: `on`, `off`, `silent` | `power, was` | answers in every mode |
 
+A group deleted by `delete_group` is gone from the screens of the host's
+other phones that were in it, and their subscribers are told (on), or it is
+held (silent, off): the host tells them itself, since a homeserver's purge may
+put the members out without a word to the appservice (tuwunel does). A group
+deleted by someone else through the admin API, or by another host, reaches no
+phone here as an event: it is simply gone from the screen the next time it is
+looked at, and nothing is pushed.
+
 An invite to a phone is accepted by the host as it arrives: a phone is in the
 chats it is added to, a DM marked as one. A person's message from any Matrix
 client (Element) arrives like any other.

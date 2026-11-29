@@ -65,6 +65,7 @@ func (h *Host) Put(ctx context.Context, phoneID string, spec Spec) (*Phone, bool
 	created := p == nil
 	if created {
 		p = newPhone(h.Net, phoneID, name)
+		p.host = h
 		h.phones[phoneID] = p
 	} else {
 		p.mu.Lock()
@@ -131,6 +132,24 @@ func (h *Host) all() []*Phone {
 		ps = append(ps, p)
 	}
 	return ps
+}
+
+// groupDeleted: a phone of this host deleted a group; the host's other
+// phones that were in it lose it from their screens. The homeserver's purge
+// puts the members out without an event to the appservice (tuwunel), so the
+// host tells them itself, from the members it read before the purge. A leave
+// pushed later (a server that sends one) finds the room already gone.
+func (h *Host) groupDeleted(by *Phone, room id.RoomID, members []Member) {
+	for _, m := range members {
+		p := h.byUser(id.UserID(m.ID))
+		if p == nil || p == by {
+			continue
+		}
+		if p.inRoom(room) {
+			p.setRoom(room, false)
+			p.changed()
+		}
+	}
 }
 
 // Run takes what the homeserver pushes until ctx ends.

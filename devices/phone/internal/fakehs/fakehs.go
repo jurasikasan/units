@@ -543,11 +543,11 @@ func (h *HS) adminDelete(me, roomID string) (any, error) {
 	if r == nil {
 		return nil, failf(404, "M_NOT_FOUND", "no room %s", roomID)
 	}
-	for u, ms := range r.members {
-		if ms == "join" || ms == "invite" {
-			r.members[u] = "leave"
-			h.append(r, me, "m.room.member", strp(u), map[string]any{"membership": "leave", "reason": "the room is deleted"})
-		}
+	// The members are put out locally and nothing is pushed: tuwunel
+	// (v2.1.0) purges a room this way, its leaves failing "remotely" and
+	// reaching no appservice. Whoever deletes must tell the members itself.
+	for u := range r.members {
+		r.members[u] = "leave"
 	}
 	delete(h.rooms, roomID)
 	return map[string]any{"delete_id": "d-" + strings.TrimPrefix(roomID, "!")}, nil

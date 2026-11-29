@@ -260,6 +260,9 @@ func (p *Phone) tools() {
 				return nil, nil, err
 			}
 			p.setRoom(c.Room, false)
+			if p.host != nil {
+				p.host.groupDeleted(p, c.Room, c.Members)
+			}
 			return says("deleted group " + c.Name), &leftOut{Chat: c.Room.String(), Name: c.Name}, nil
 		}))
 

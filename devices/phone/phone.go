@@ -54,9 +54,10 @@ type Phone struct {
 	Name string
 	User id.UserID
 
-	net *Network
-	srv *mcp.Server
-	mcp http.Handler
+	net  *Network
+	host *Host // the phones beside it: a group it deletes is gone from theirs too
+	srv  *mcp.Server
+	mcp  http.Handler
 
 	mu    sync.Mutex
 	power string

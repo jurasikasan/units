@@ -401,6 +401,10 @@ func TestGroupEditDeleteAndDeleteGroup(t *testing.T) {
 		t.Fatalf("bob deletes carol's group: %q", text)
 	}
 	bob.drain()
+	dan.must("power", map[string]any{"mode": "silent"})
+	held := w.view("dan").Counts["held"]
+	// The purge pushes nothing to the appservice (as on tuwunel): the host
+	// tells the members' screens itself.
 	carol.must("delete_group", map[string]any{"chat": "work"})
 	if w.hs.Exists(room) {
 		t.Fatal("the group is still on the server")
@@ -409,6 +413,13 @@ func TestGroupEditDeleteAndDeleteGroup(t *testing.T) {
 	if s := bob.glance(); strings.Contains(s, "work") {
 		t.Fatalf("the deleted group still on bob's screen:\n%s", s)
 	}
+	if v := w.view("dan"); v.Counts["held"] != held+1 {
+		t.Fatalf("silent dan's screen change not held: %v (was %d)", v.Counts, held)
+	}
+	if s := dan.glance(); strings.Contains(s, "work") {
+		t.Fatalf("the deleted group still on dan's screen:\n%s", s)
+	}
+	dan.must("power", map[string]any{"mode": "on"})
 
 	// leave: gone from one phone, kept by the others.
 	carol.must("send", map[string]any{"to": uid("dan"), "text": "just us"})
