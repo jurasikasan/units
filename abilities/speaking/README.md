@@ -13,7 +13,7 @@ synthesizer verbs (RFC 6787 §8; CONTRACT.md §7):
 | tool                | args                          | returns            | error codes                                                    |
 |---------------------|-------------------------------|--------------------|----------------------------------------------------------------|
 | `open`              | `to`, `voice_name`, `codec?`  | `{"session_id"}`   | `unsupported_codec`, `unknown_voice`, `capacity`, `bad_target` |
-| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?` | `{"request_id"}` | `unknown_session`, `bad_argument` |
+| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?` | `{"request_id"}` | `unknown_session`, `bad_argument`, `nothing_to_say` (no letter or digit in `text`: "?", "...", "") |
 | `stop`              | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `barge_in_occurred` | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `close`             | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |

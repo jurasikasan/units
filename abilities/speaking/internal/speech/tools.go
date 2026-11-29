@@ -71,6 +71,7 @@ func Server(sp *Speech) *mcp.Server {
 	mcp.AddTool[speakArgs, speakResult](srv, &mcp.Tool{
 		Name: "speak",
 		Description: "SPEAK: speak text on an open session. Requests play in the order they were made; every request gets exactly one speak-complete event. " +
+			"Text with no letter or digit (\"?\", \"...\", \"\") is refused, nothing_to_say: there is nothing to say aloud. " +
 			"synthesis_timeout_ms (optional) is how long the line may wait for a piece of this phrase's audio: past it the phrase ends, cause error, and the next one plays. " +
 			"kill_on_barge_in (optional, default true): false keeps this phrase playing through barge_in_occurred.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in speakArgs) (*mcp.CallToolResult, speakResult, error) {
