@@ -1,6 +1,7 @@
 package space
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -17,8 +18,12 @@ import (
 // Registry's server.json) that its holder's hands carry. A source is fixed
 // scenery with content; a thing is not.
 type Thing struct {
-	ID          string            `json:"id"`
-	Description string            `json:"description"`
+	ID string `json:"id"`
+	// Appearance is what an observer perceives of it: OpenAI content parts.
+	Appearance json.RawMessage `json:"appearance"`
+	// Description is appearance's older name, read for one release
+	// (UNIT-155) as one text part; never kept or told.
+	Description string            `json:"description,omitempty"`
 	State       string            `json:"state"`
 	Location    string            `json:"location,omitempty"`
 	HeldBy      string            `json:"held_by,omitempty"`
@@ -43,25 +48,39 @@ func thingSender(id string) string { return "urn:thing:" + id + ":" }
 // (an act refused).
 func placeSender(location string) string { return "urn:space:" + location + ":" }
 
-// ThingSeen is a thing lying in a location, as the eyes there see it.
-func ThingSeen(t Thing) Record {
-	return Record{BaseName: thingSender(t.ID), Name: Senses["sight"].Bodies, String: t.Description}
+// ThingSeen is what an organ there takes of a thing lying in a location.
+func ThingSeen(organ string, t Thing) []Record {
+	return Observed(organ, thingSender(t.ID), t.Appearance)
 }
 
-// Check holds a thing to the contract: an id named as a location is, a
-// description, a state, exactly one of location and held_by, and a server
-// reached by one streamable-http remote whose every header has a value.
-// It answers the thing as kept: description trimmed, state whole when none.
+// Check holds a thing to the contract: an id named as a location is, an
+// appearance (or, for one release, a description), a state, exactly one of
+// location and held_by, and a server reached by one streamable-http remote
+// whose every header has a value. It answers the thing as kept: a
+// description turned into one text part, state whole when none.
 func (t Thing) Check() (Thing, error) {
 	t.Description = strings.TrimSpace(t.Description)
+	given := len(bytes.TrimSpace(t.Appearance)) > 0 && string(bytes.TrimSpace(t.Appearance)) != "null"
+	switch {
+	case given && t.Description != "":
+		return t, fmt.Errorf("%w: appearance and description are both given: description is appearance's older name, give one", ErrInvalid)
+	case !given && t.Description == "":
+		return t, fmt.Errorf("%w: a thing has an appearance, what an observer perceives of it", ErrInvalid)
+	case !given:
+		t.Appearance, t.Description = Words(t.Description), ""
+	default:
+		a, err := checkAppearance(t.Appearance)
+		if err != nil {
+			return t, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		t.Appearance = a
+	}
 	if t.State == "" {
 		t.State = Whole
 	}
 	switch {
 	case !nameRule.MatchString(t.ID):
 		return t, fmt.Errorf("%w: a thing is named 2 to 32 of a-z, 0-9, _ and -, starting with a letter", ErrInvalid)
-	case t.Description == "":
-		return t, fmt.Errorf("%w: a thing has a description, what an observer perceives of it", ErrInvalid)
 	case t.State != Whole && t.State != Broken:
 		return t, fmt.Errorf("%w: a thing's state is whole or broken", ErrInvalid)
 	case (t.Location == "") == (t.HeldBy == ""):

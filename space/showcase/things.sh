@@ -2,8 +2,9 @@
 # Things (UNIT-149): the demo is whoever runs the world, and the bodies'
 # heads. It checks:
 #   - a phone registered with its MCP Registry server.json (its remote's
-#     token given as a header value) lies in the tavern; GET never tells the
-#     token; a and b there see it, from urn:thing:phone:;
+#     token given as a header value, its appearance content parts, UNIT-155)
+#     lies in the tavern; GET never tells the token and tells its appearance;
+#     a and b there see it, from urn:thing:phone:;
 #   - a picks it up: the phone's tools appear on a's MCP, a dials through it
 #     (space's kept token reached the phone), and sees the phone's screen;
 #   - a gives it to b in the tavern: gone from a's MCP, on b's;
@@ -11,8 +12,8 @@
 #     "There is no lamp here." from urn:space:tavern:;
 #   - b moves to the square, carrying it, and drops it there: gone from both
 #     a and b, and c in the square sees it lie there;
-#   - c picks it up; the world breaks it (PUT state broken): still c's, its
-#     tools gone; mended: back;
+#   - c picks it up; the world breaks it (PUT state broken, said the older
+#     way, with a description): still c's, its tools gone; mended: back;
 #   - space.thing-* on space_events, one for each of these.
 set -eu
 exec python3 -u - <<'PY'
@@ -24,6 +25,7 @@ from lib import Redis, check, get, send, tool, wait
 H, S = "http://bodies:8080", "http://space:8080"
 DESC = {"a": "a tall woman in a grey coat", "b": "a small man in a yellow raincoat", "c": "a grey dog with one ear up"}
 PHONE_DESC = "a black phone with a cracked screen"
+PHONE = [{"type": "text", "text": PHONE_DESC}]
 SERVER = {  # the phone's server.json, as it would be registered with the MCP Registry
     "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     "name": "io.github.example/phone", "title": "Phone", "description": "A phone: dial, hang up, a screen.",
@@ -85,10 +87,11 @@ for n, loc in (("a", "tavern"), ("b", "tavern"), ("c", "square")):
 marks = {n: last_id(f"body_{n}_events") for n in "abc"}
 
 # --- the phone, registered by its server.json, lies in the tavern -----------
-code, out = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "location": "tavern", "server": SERVER,
+code, out = send("PUT", f"{S}/things/phone", {"appearance": PHONE, "location": "tavern", "server": SERVER,
                                              "headers": {"Authorization": "Bearer showcase-token"}})
 print("PUT /things/phone:", code, out)
 check(code == 201 and out["location"] == "tavern" and out["state"] == "whole", "the phone made, lying in the tavern")
+check(out["appearance"] == PHONE and "description" not in out, "its appearance told as given, content parts")
 check("showcase-token" not in json.dumps(out) and "showcase-token" not in json.dumps(thing())
       and "showcase-token" not in json.dumps(get(f"{S}/things?location=tavern")),
       "its token is never told back")

@@ -3,7 +3,7 @@
 Knows where bodies are and makes them perceive by it: locations with their
 sources, occupants put in them, mouths paired within a location, and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
-the others' descriptions to the eyes; things lying about or held, the
+the others' appearances (content parts, as sources') to the eyes; things lying about or held, the
 bodies' `pick_up`, `drop`, `give` answered, a held thing's MCP put into its
 holder's hands. What it promises is
 [CONTRACT.md](CONTRACT.md); this file is for working inside it.
@@ -12,7 +12,8 @@ holder's hands. What it promises is
   are held to.
 - `senses.go` — the sense table: a sense → its organ, a content part → a SenML
   record (`hearing`: text → `speech`; `sight`: text → `description`, a `data:`
-  image → `frame`). A new sense is a row here.
+  image → `frame`), and `Observed`: what an organ takes of a body's or a
+  thing's appearance by the same rows. A new sense is a row here.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
   (what is there for one organ of one body, things lying there included).
 - `thing.go` — a thing and its rules: `server` is the MCP Registry's

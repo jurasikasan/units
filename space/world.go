@@ -291,8 +291,8 @@ func (w *World) Reconcile(ctx context.Context) {
 }
 
 // arrive is st come into its location (or made anew there): what is there
-// owed to its every perceiving organ, and its description sent to the
-// others' eyes.
+// owed to its every perceiving organ, and its appearance shown to the
+// others there.
 func (w *World) arrive(ctx context.Context, st *state) {
 	if st.self == nil {
 		return // not made yet: its body.made brings it in
@@ -301,16 +301,31 @@ func (w *World) arrive(ctx context.Context, st *state) {
 		st.owed[organ] = true
 		w.deliver(ctx, st, organ)
 	}
-	if st.self.Description == "" {
-		return
-	}
-	seen := []Record{Seen(st.occ.Location, st.occ.Name, st.self.Description)}
+	looks := st.self.Looks()
+	w.show(ctx, st.occ.Location, st, func(organ string) []Record {
+		return Seen(organ, st.occ.Location, st.occ.Name, looks)
+	})
+}
+
+// show sends to every organ of those in a location (but except) what it
+// takes of something come there: seen(organ), nothing when it takes
+// nothing. One owed its organ's scene gets it in that scene instead; an
+// organ with no sense behind it is owed nothing.
+func (w *World) show(ctx context.Context, location string, except *state, seen func(organ string) []Record) {
 	for _, o := range w.sorted() {
-		if o == st || o.occ.Location != st.occ.Location || o.owed["eye"] {
-			continue // one owed its eye's scene gets st in it
+		if o == except || o.occ.Location != location {
+			continue
 		}
-		if eye := o.self.organ("eye"); eye != nil && eye.Sense {
-			w.sendTo(ctx, o, "eye", seen)
+		for _, organ := range o.self.Perceiving() {
+			if o.owed[organ] {
+				continue
+			}
+			if org := o.self.organ(organ); org == nil || !org.Sense {
+				continue
+			}
+			if recs := seen(organ); len(recs) > 0 {
+				w.sendTo(ctx, o, organ, recs)
+			}
 		}
 	}
 }

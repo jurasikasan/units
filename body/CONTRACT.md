@@ -42,9 +42,10 @@ for a body made through the API.
 
 ## 1. What it is
 
-- **Self.** What an observer perceives of this subject, `BODY_DESCRIPTION`, served with
-  its id, name and where its senses take input (§2.4). The world will later hand this to
-  other bodies' senses; nothing reads it for perception yet.
+- **Self.** What an observer perceives of this subject, its `appearance` — OpenAI content
+  parts (`text`, `image_url` with a `data:` URL, …), as space's location sources are —
+  served with its id, name and where its senses take input (§2.4). The body reads nothing
+  in it: whoever plays space shows it to the others' senses (space CONTRACT §3).
 - **Organs** (§2.7). An ear with hearing, an eye with sight, a mouth with a voice: each a
   place of its own, and nothing reaches a sense, or leaves the ability, past one.
 - **Senses.** On start the body opens one hearing session and one sight session, each
@@ -196,7 +197,7 @@ time with the body's own.
 ### 2.4 `GET /bodies/<name>` (and `GET /body`)
 
 ```json
-{"id": "0f6b…", "name": "a", "description": "a tall woman in a grey coat",
+{"id": "0f6b…", "name": "a", "appearance": [{"type": "text", "text": "a tall woman in a grey coat"}],
  "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true}],
  "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true}],
  "mouth": {"open": true, "targets": {"b": "body:46004"}},
@@ -204,7 +205,7 @@ time with the body's own.
            "counts": {"connects": 1, "lost": 0, "tools_left_out": 0, "updates": 3, "posted": 3, "dropped": 0, "errors": 0}}]}
 ```
 
-The body as an observer perceives it and its organs: where each takes input (§2.7),
+The body as an observer perceives it (`appearance`, absent when it has none) and its organs: where each takes input (§2.7),
 whether it is open, whether a sense session is behind it now (`sense`), and whom the
 mouth is paired with; and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
 `ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
@@ -251,14 +252,16 @@ again (a body's stream stays in Redis). The units a body is made of are the host
 letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the source.
 
 ```json
-{"id": "0f6b…", "description": "a tall woman in a grey coat", "senses": ["hearing", "sight"],
- "voice": "piper_lessac", "language": "en"}
+{"id": "0f6b…", "senses": ["hearing", "sight"], "voice": "piper_lessac", "language": "en",
+ "appearance": [{"type": "text", "text": "a tall woman in a grey coat"},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ…"}}]}
 ```
 
 | Field | Meaning | Absent |
 |---|---|---|
 | `id` | the subject's uuid | derived: uuid v5 (URL namespace) of `urn:units:body:<name>` |
-| `description` | what an observer perceives of it | empty |
+| `appearance` | what an observer perceives of it: OpenAI content parts, a JSON array of objects each with a `type`; carried as given, nothing in a part read but its type | none |
+| `description` | appearance's older name, read for one release (UNIT-155) as `[{"type": "text", "text": description}]`; with `appearance` too, `bad_spec`; never answered — the spec comes back with `appearance` | — |
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
@@ -396,7 +399,8 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `REDIS_ADDR` | the streams | — (required) |
 | `BODY_NAME` | a body made from the env at start, by this name: lower-case letters, digits, `_`, `-`; names its stream and source | — (no body from the env: only what is PUT) |
 | `BODY_ID` | the subject's uuid | derived: uuid v5 (URL namespace) of `urn:units:body:<name>` |
-| `BODY_DESCRIPTION` / `BODY_DESCRIPTION_FILE` | what an observer perceives of it; text, or a file — not both | empty |
+| `BODY_APPEARANCE` / `BODY_APPEARANCE_FILE` | what an observer perceives of it: content parts, JSON inline or in a file — not both | none |
+| `BODY_DESCRIPTION` / `BODY_DESCRIPTION_FILE` | the same in words, read for one release as one text part; text, or a file — not both, and not with an appearance | empty |
 | `BODY_STREAM` | where it publishes | `body_<name>_events` |
 | `BODY_GROUP` | the host's consumer group on the senses' and speaking's streams; one per running host | `body_<name>` with `BODY_NAME`, else `bodies` |
 | `HEARING_MCP_URL` | hearing's MCP, for every body here | — (no ears) |
@@ -412,7 +416,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
 | `PORT` | `/bodies`, each body's MCP, self and events, `/mcp` and `GET /body` for the env's, `GET /health` | `8080` |
 
-`BODY_ID`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`
+`BODY_ID`, `BODY_APPEARANCE(_FILE)`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`
 make the env's body only; the rest are the host's. A malformed value stops
 the start.
 
@@ -420,7 +424,7 @@ the start.
 
 - **The world** (UNIT-125) plays space: pairs mouths with ears and points sources at
   organs by its laws, answers `look_around`, and hands what an observer perceives of a
-  body (`description`) to other bodies' senses.
+  body (`appearance`) to other bodies' senses.
 - **Organs for the head**: opening, closing and pairing as MCP tools (close the eyes,
   pick up a phone), and the mouth's ready bus (words to a target that takes text).
 - **A thing's output to other organs**: skin (vibration); audio to the ear (hearing takes

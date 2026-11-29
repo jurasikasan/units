@@ -5,6 +5,7 @@
 package body
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -49,9 +50,10 @@ const (
 // Config is a body's: who it is, what it is to an observer, its senses, its
 // mouth and where it is reached.
 type Config struct {
-	ID          uuid.UUID
-	Name        string
-	Description string
+	ID   uuid.UUID
+	Name string
+	// Appearance is what an observer perceives of it: OpenAI content parts.
+	Appearance json.RawMessage
 	// Stream is where its perception and acts go; Group its consumer group on
 	// the senses' and the ability's streams.
 	Stream, Group string

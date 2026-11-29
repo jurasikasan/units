@@ -1,6 +1,7 @@
 #!/bin/sh
 # "Nowhere", step one: the demo is A's head, and space. It checks:
-#   - GET /body of each body: its id, its description, and an ear — the
+#   - GET /body of each body: its id, its appearance (A's given as content
+#     parts, B's as a description read as one text part), and an ear — the
 #     body's own organ, a hearing session behind it;
 #   - playing space, it pairs each mouth with the other's ear;
 #   - A's speak_aloud("hello, who is there?") over MCP answers what was
@@ -36,8 +37,10 @@ a = wait("A's ear", lambda: ear(A + "/body"))
 b = wait("B's ear", lambda: ear(B + "/body"))
 print("A:", a)
 print("B:", b)
-check(a["name"] == "a" and "grey coat" in a["description"], "A describes itself")
-check(b["name"] == "b" and "yellow raincoat" in b["description"], "B describes itself")
+check(a["name"] == "a" and a.get("appearance") == [{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"}]
+      and "description" not in a, "A shows its appearance, content parts from BODY_APPEARANCE")
+check(b["name"] == "b" and b.get("appearance") == [{"type": "text", "text": "a small man in a yellow raincoat"}],
+      "B's BODY_DESCRIPTION is read as one text part of its appearance (UNIT-155)")
 check(all(":" in x["ears"][0]["audio_in"] for x in (a, b))
       and a["ears"][0]["audio_in"] != b["ears"][0]["audio_in"], "each has an ear of its own")
 check(a["ears"][0]["audio_in"].startswith("body_a:") and b["ears"][0]["audio_in"].startswith("body_b:"),

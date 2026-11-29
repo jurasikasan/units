@@ -70,7 +70,7 @@ services:
     environment: &body
       REDIS_ADDR: redis:6379
       BODY_NAME: a
-      BODY_DESCRIPTION: a tall woman in a grey coat, holding an umbrella
+      BODY_APPEARANCE: '[{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"}]'
       HEARING_MCP_URL: http://hearing:8080/mcp
       SPEAKING_MCP_URL: http://speaking:8080/
       BODY_VOICE: piper_lessac
@@ -91,6 +91,7 @@ services:
     environment:
       <<: *body
       BODY_NAME: b
+      BODY_APPEARANCE: ""           # b says it the older way, in words (UNIT-155)
       BODY_DESCRIPTION: a small man in a yellow raincoat
       BODY_ORGAN_HOST: body_b
       BODY_URL: http://body_b:8080

@@ -85,7 +85,7 @@ func TestPGStore(t *testing.T) {
 	var srv apiv0.ServerJSON
 	_ = json.Unmarshal([]byte(`{"name":"io.github.example/phone","version":"1","description":"A phone",
 		"remotes":[{"type":"streamable-http","url":"http://phone:8080/mcp","headers":[{"name":"Authorization","isSecret":true}]}]}`), &srv)
-	ph := Thing{ID: "phone", Description: "a phone", State: Whole, Location: "tavern", Server: &srv,
+	ph := Thing{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBO"}}]`), State: Whole, Location: "tavern", Server: &srv,
 		Headers: map[string]string{"Authorization": "Bearer t"}}
 	th, tprev, err := st.PutThing(ctx, ph)
 	if err != nil || tprev != nil || th.Made.IsZero() {
@@ -95,8 +95,11 @@ func TestPGStore(t *testing.T) {
 	th, tprev, err = st.PutThing(ctx, ph)
 	same(t, "held now, headers kept, prev where it lay", []any{th.HeldBy, th.Location, th.Headers["Authorization"], tprev.Location, err},
 		[]any{"a", "", "Bearer t", "tavern", error(nil)})
+	var kept []Part
+	_ = json.Unmarshal(th.Appearance, &kept)
+	same(t, "appearance kept as parts", []any{len(kept), kept[0].Text, kept[1].ImageURL.URL}, []any{2, "a phone", "data:image/png;base64,iVBO"})
 	same(t, "server.json kept through the registry's types", th.Server.Remotes[0].Headers[0].Name, "Authorization")
-	if _, _, err := st.PutThing(ctx, Thing{ID: "rock", Description: "a rock", State: Whole, Location: "square"}); err != nil {
+	if _, _, err := st.PutThing(ctx, Thing{ID: "rock", Appearance: Words("a rock"), State: Whole, Location: "square"}); err != nil {
 		t.Fatal(err)
 	}
 	ts, _ := st.Things(ctx, ThingFilter{Location: "square"})
@@ -105,7 +108,7 @@ func TestPGStore(t *testing.T) {
 	same(t, "by holder, though a left the world", []any{len(ts), ts[0].ID}, []any{1, "phone"})
 	ts, _ = st.Things(ctx, ThingFilter{})
 	same(t, "every one", len(ts), 2)
-	if _, _, err := st.PutThing(ctx, Thing{ID: "key", Description: "a key", State: Whole, Location: "attic"}); !errors.Is(err, ErrUnknownLocation) {
+	if _, _, err := st.PutThing(ctx, Thing{ID: "key", Appearance: Words("a key"), State: Whole, Location: "attic"}); !errors.Is(err, ErrUnknownLocation) {
 		t.Fatalf("a thing in an unknown location: %v", err)
 	}
 	removed, err := st.DeleteThing(ctx, "phone")
@@ -113,6 +116,27 @@ func TestPGStore(t *testing.T) {
 	if _, err := st.Thing(ctx, "phone"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("removed already: %v", err)
 	}
+
+	// UNIT-155: a things table made before, with descriptions, keeps each as
+	// one text part of the thing's appearance.
+	if _, err := pool.Exec(ctx, `DROP TABLE things;
+		CREATE TABLE things (id text PRIMARY KEY, description text NOT NULL, state text NOT NULL,
+		  location text REFERENCES locations (name), held_by text, server jsonb,
+		  headers jsonb NOT NULL DEFAULT '{}', made_at timestamptz NOT NULL DEFAULT now(),
+		  CHECK ((location IS NULL) <> (held_by IS NULL)));
+		INSERT INTO things (id, description, state, location) VALUES ('rock', 'a grey rock', 'whole', 'square')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPGStore(ctx, pool); err != nil {
+		t.Fatalf("migrating descriptions: %v", err)
+	}
+	if _, err := NewPGStore(ctx, pool); err != nil {
+		t.Fatalf("migrating again is nothing: %v", err)
+	}
+	rock, err := st.Thing(ctx, "rock")
+	kept = nil
+	_ = json.Unmarshal(rock.Appearance, &kept)
+	same(t, "a description kept as one text part", []any{len(kept), kept[0].Type, kept[0].Text, err}, []any{1, "text", "a grey rock", error(nil)})
 }
 
 // A body's stream read with space's group on a real Redis

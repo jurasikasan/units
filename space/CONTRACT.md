@@ -96,22 +96,28 @@ its sense does not take, is refused (`400`). Adding a sense is one row.
 | `sight` | eye, `POST {body}/eye/in` | `{"type": "text", "text"}` | `{n: "description", vs: text}` (sight CONTRACT §4.2) |
 | `sight` | | `{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,…"}}` — a `data:` URL, JPEG or PNG | `{n: "frame", vd: the bytes, base64url}` |
 
-Each record carries its source in `bn`. **Other bodies are sources too, for sight**: each
-occupant's `description` (from its `body.made` or `GET {body}`) is seen by the others in
-its location as `{bn: "urn:space:<location>:body:<name>:", n: "description", vs}`. A body
-with no description is not seen.
+Each record carries its source in `bn`. **Other bodies are sources too**: each occupant's
+`appearance` (from its `body.made` or `GET {body}`, body CONTRACT §2.4) — OpenAI content
+parts, as a source's content — is shown to the others in its location by the same table,
+under `bn` `urn:space:<location>:body:<name>:`: a text part as `{n: "description", vs}`, an
+image as `{n: "frame", vd}`. A row takes an appearance only where it says so: today sight
+(a body's words are not speech to the ear). A part no organ there takes, or one its row
+cannot make a record of (an image by link, not a JPEG or PNG), is skipped, not refused —
+an appearance is the body's, not put here. A body with no appearance is not seen. A body
+host of the release before tells a `description` instead: read as one text part
+(UNIT-155, for one release).
 
 **What is there** for one organ of a body: every record of every source of the organ's
-sense in its location, in the sources' order, then (for the eye) the others' descriptions
-by name — one pack, `Content-Type: application/senml+json`. Nothing there sends nothing.
+sense in its location, in the sources' order, then (for the eye) the others' appearances
+by name, each in its parts' order — one pack, `Content-Type: application/senml+json`. Nothing there sends nothing.
 For the eye, the things lying there (§6.1) come between the sources and the others, by id.
 
 ## 4. What space does — on events, not by polling
 
 | Happened | Space does |
 |---|---|
-| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's description to the eyes of those there |
-| `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its description to the others' eyes |
+| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it |
+| `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
@@ -169,7 +175,8 @@ who holds it is space's, put by whoever runs the world, and changed by the bodie
 | Field | Meaning |
 |---|---|
 | `id` | `{id}` in the path, named as a location is. SenML `bn` = `urn:thing:<id>:` — the same source the body gives what a held thing shows |
-| `description` | what an observer perceives of it; required |
+| `appearance` | what an observer perceives of it: OpenAI content parts, a JSON array of one or more objects each with a `type`, as a body's; required. Told as kept |
+| `description` | appearance's older name, read for one release (UNIT-155) as `[{"type": "text", "text": description}]`; with `appearance` too, `400`; never told |
 | `state` | `whole` (absent: whole) or `broken` |
 | `location` \| `held_by` | exactly one: a location that is there, or an occupant's name |
 | `server` | optional: the thing's [`server.json`](https://github.com/modelcontextprotocol/registry) as the MCP Registry has it, read through the registry's own Go types. Its MCP is the first `remotes[]` entry of type `streamable-http`: an `http(s)` URL without `{variables}` |
@@ -192,10 +199,11 @@ Broken, a thing is still seen and carried, given and dropped, but not mounted.
 
 ### 6.1 Seen
 
-A thing lying in a location is perceived by the eyes there as
-`{bn: "urn:thing:<id>:", n: "description", vs: <description>}`: in what is there (§3), and
-on coming to lie there — made there, put there, dropped there — sent at once to the eyes of
-those there, the dropper's too, as a newcomer's description is. A thing held is not seen
+A thing lying in a location is perceived there by its appearance, under
+`bn` `urn:thing:<id>:`, as a body's is (§3: text → `description`, image → `frame` to the
+eye, a part no organ takes skipped): in what is there (§3), and on coming to lie there —
+made there, put there, dropped there — sent at once to those there, the dropper too, as a
+newcomer's appearance is. A thing held is not seen
 lying anywhere (what a held thing shows is the body's own, body CONTRACT §2.8). A thing
 going (picked up, removed) sends nothing: a look around shows it gone.
 
@@ -258,7 +266,8 @@ now, and:
 - What sounds now, not only what is always there: a location's events by sense in Redis
   (a stream and a `now` hash per sense), sound with its freshness; the bodies' own last
   phrases as sources.
-- Smell, touch: a row of §3 each, when a body has the organ.
+- Smell, touch: a row of §3 each, when a body has the organ — and parts of an appearance
+  for them (a scent, footsteps) go the same way, the shape unchanged.
 - Propagation: everyone in a location hears and sees everyone; no walls, distance, light.
 - Source descriptions delivered with what is there (UNIT-142).
 - A body on a stream not named `body_<name>_events` (a host's env body with `BODY_STREAM`).

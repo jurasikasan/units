@@ -317,7 +317,7 @@ func startBody(t *testing.T, rdb *redis.Client, cfg Config) *running {
 	t.Helper()
 	r := startHost(t, rdb, GroupFor(cfg.Name), HostConfig{HearingURL: cfg.HearingURL, SightURL: cfg.SightURL, SpeakingURL: cfg.SpeakingURL})
 	r.host.Default = cfg.Name
-	spec := Spec{Description: cfg.Description, Voice: cfg.Voice, Language: cfg.Language}
+	spec := Spec{Appearance: cfg.Appearance, Voice: cfg.Voice, Language: cfg.Language}
 	if cfg.HearingURL != "" {
 		spec.Senses = append(spec.Senses, "hearing")
 	}
@@ -487,11 +487,11 @@ func TestSelfAndItsOwnPerceptionOnly(t *testing.T) {
 	hs, ss := hearing.server(), sight.server()
 	defer hs.Close()
 	defer ss.Close()
-	a := startBody(t, rdb, Config{Name: "a", Description: "a tall woman in a grey coat", HearingURL: hs.URL, SightURL: ss.URL, Language: "en"})
+	a := startBody(t, rdb, Config{Name: "a", Appearance: Words("a tall woman in a grey coat"), HearingURL: hs.URL, SightURL: ss.URL, Language: "en"})
 	eventually(t, "ears and eyes", func() bool { return senseOn(a.body, "ear") && senseOn(a.body, "eye") })
 
 	self := getSelf(t, a.srv.URL)
-	if self.ID != DerivedID("a").String() || self.Name != "a" || self.Description != "a tall woman in a grey coat" {
+	if self.ID != DerivedID("a").String() || self.Name != "a" || string(self.Appearance) != string(Words("a tall woman in a grey coat")) {
 		t.Fatalf("self: %+v", self)
 	}
 	ear, eye := self.Ears[0], self.Eyes[0]
@@ -920,7 +920,7 @@ func TestTheVoiceGoesOn(t *testing.T) {
 // the body describes itself as a resource. Without a mouth, no speak_aloud.
 func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	rdb := testRedis(t)
-	a := startBody(t, rdb, Config{Name: "a", Description: "a cat", SpeakingURL: "http://127.0.0.1:1/", Voice: "piper_lessac"})
+	a := startBody(t, rdb, Config{Name: "a", Appearance: Words("a cat"), SpeakingURL: "http://127.0.0.1:1/", Voice: "piper_lessac"})
 	quiet := startBody(t, rdb, Config{Name: "q"})
 
 	names := func(cs *mcp.ClientSession) []string {
@@ -955,7 +955,7 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var self Self
-	if err := json.Unmarshal([]byte(res.Contents[0].Text), &self); err != nil || self.Description != "a cat" || self.Name != "a" {
+	if err := json.Unmarshal([]byte(res.Contents[0].Text), &self); err != nil || string(self.Appearance) != string(Words("a cat")) || self.Name != "a" {
 		t.Fatalf("body://self: %v %v", res.Contents[0].Text, err)
 	}
 

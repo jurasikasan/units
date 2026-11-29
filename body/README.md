@@ -6,7 +6,9 @@ the ear and the eye relay sound, light and ready signals (SenML) to its own hear
 sight sessions and can be closed; the mouth sends what `abilities/speaking` says to every
 target it is paired with, under the body's own SSRC. Who hears whom is not the body's:
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
-sources at the organs, whose addresses `GET /body` gives with its description. It
+sources at the organs, whose addresses `GET /body` gives with its appearance — what an observer perceives of it,
+OpenAI content parts (words, pictures), carried for whoever plays space and read by nothing
+here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
 tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give` and
 `skip_turn`, and the tools of the things in its hands; each act is recorded on the same stream, beside the
@@ -71,7 +73,7 @@ VAD, whisper) and speaking (piper), one of each shared by both, and Redis. `demo
 plays A's head: it calls A's `speak_aloud("hello, who is there?")` over MCP and checks
 that B's stream carries a `recognition-complete` with those words, A's stream the
 `body.act-complete` and no recognition of its own, that `GET /body` of each shows its
-description and its ear, and that a head outside sees the same over HTTP: B's percept and
+appearance and its ear, and that a head outside sees the same over HTTP: B's percept and
 A's act on `GET /bodies/<name>/events`. Each stream starts with the body's life
 (`body.made`, its ear's sense attached), and B's `look_around` is answered by the demo
 playing space: what it sends to B's ear comes back as B's percept:

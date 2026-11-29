@@ -180,18 +180,10 @@ func (w *World) refuse(ctx context.Context, st *state, why string) {
 	}
 }
 
-// showThing sends a thing come to lie in a location to the eyes of those
-// there, as a newcomer's description.
+// showThing shows a thing come to lie in a location to those there, as a
+// newcomer's appearance is.
 func (w *World) showThing(ctx context.Context, t Thing) {
-	seen := []Record{ThingSeen(t)}
-	for _, o := range w.sorted() {
-		if o.occ.Location != t.Location || o.owed["eye"] {
-			continue // one owed its eye's scene gets the thing in it
-		}
-		if eye := o.self.organ("eye"); eye != nil && eye.Sense {
-			w.sendTo(ctx, o, "eye", seen)
-		}
-	}
+	w.show(ctx, t.Location, nil, func(organ string) []Record { return ThingSeen(organ, t) })
 }
 
 // rehold makes the hands fit a thing changed from prev to now: out of the

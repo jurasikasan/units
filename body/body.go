@@ -2,6 +2,7 @@ package body
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -42,12 +43,13 @@ type Mouth struct {
 // Self is what GET /body and the resource body://self answer: who this body
 // is, what an observer perceives of it, and where its senses take input.
 type Self struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Ears        []Ear  `json:"ears"`
-	Eyes        []Eye  `json:"eyes"`
-	Mouth       *Mouth `json:"mouth,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Appearance is OpenAI content parts; none: absent.
+	Appearance json.RawMessage `json:"appearance,omitempty"`
+	Ears       []Ear           `json:"ears"`
+	Eyes       []Eye           `json:"eyes"`
+	Mouth      *Mouth          `json:"mouth,omitempty"`
 	// Held is what is in its hands (§2.8): by id, never its headers.
 	Held []Held `json:"held"`
 }
@@ -147,7 +149,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // Self is the body as GET /body tells it: its organs' addresses, which
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
-	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Description: b.Cfg.Description, Ears: []Ear{}, Eyes: []Eye{},
+	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Appearance: b.Cfg.Appearance, Ears: []Ear{}, Eyes: []Eye{},
 		Held: b.HeldThings()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()

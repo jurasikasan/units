@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its description (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
 contract: CONTRACT.md
 maturity: probe
 
@@ -37,10 +37,10 @@ provides:
   http:
     port: 8080
     calls:
-      - PUT /bodies/{name}        # a spec: id, description, senses, voice, language; declarative, kept nowhere
+      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language; declarative, kept nowhere
       - GET /bodies
       - DELETE /bodies/{name}
-      - GET /bodies/{name}        # who it is, its description, its ears and eyes now
+      - GET /bodies/{name}        # who it is, its appearance, its ears and eyes now
       - GET /body                 # the same, for the env's body
       - GET /bodies/{name}/events # its stream as server-sent events, CloudEvents JSON; from now, ?from=<id>, Last-Event-ID
       - GET /bodies/{name}/organs # each organ: address, open, sense attached, targets, packet counts
@@ -106,12 +106,14 @@ config:
   optional:
     PORT: "8080"
     # A body made from the env at start when BODY_NAME is set; BODY_ID,
-    # BODY_DESCRIPTION(_FILE), BODY_STREAM, BODY_VOICE and BODY_LANGUAGE
+    # BODY_APPEARANCE(_FILE), BODY_DESCRIPTION(_FILE), BODY_STREAM, BODY_VOICE and BODY_LANGUAGE
     # are its. The units' URLs, BODY_GROUP, the organs' ports and the timings
     # are the host's, for every body.
     BODY_NAME: ""                 # the env's body's name, lower-case letters, digits, '_' and '-'; empty: only bodies PUT
     BODY_ID: ""                   # the subject's uuid; empty: derived from BODY_NAME, the same on every start
-    BODY_DESCRIPTION: ""          # what an observer perceives of this body, in words
+    BODY_APPEARANCE: ""           # what an observer perceives of this body, OpenAI content parts as JSON
+    BODY_APPEARANCE_FILE: ""      # or the same from a file; not both
+    BODY_DESCRIPTION: ""          # the same in words, read for one release as one text part; not with an appearance
     BODY_DESCRIPTION_FILE: ""     # or the same from a file; not both
     BODY_STREAM: ""               # empty: body_{name}_events
     BODY_GROUP: ""                # the host's consumer group on the senses' and speaking's streams, one per running host; empty: body_{name} with BODY_NAME, else bodies

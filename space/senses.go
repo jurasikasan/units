@@ -1,6 +1,7 @@
 package space
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -22,9 +23,10 @@ type Record struct {
 type Sense struct {
 	Organ string
 	Parts map[string]func(Part) (Record, error)
-	// Bodies: others' descriptions in the location are seen through it, as
-	// {n: Bodies, vs} from urn:space:<location>:body:<name>:.
-	Bodies string
+	// Observes: what an observer perceives of a body or a thing there (its
+	// appearance) comes through it, each part this row takes as a source's
+	// would; hearing does not (a body's words are not speech).
+	Observes bool
 }
 
 // Senses is the table. A sense not here is refused on a source; adding one
@@ -35,7 +37,7 @@ var Senses = map[string]Sense{
 		"text": text("speech"),
 	}},
 	// sight CONTRACT §4.2: a description in words, a frame as a JPEG or PNG.
-	"sight": {Organ: "eye", Bodies: "description", Parts: map[string]func(Part) (Record, error){
+	"sight": {Organ: "eye", Observes: true, Parts: map[string]func(Part) (Record, error){
 		"text":      text("description"),
 		"image_url": frame,
 	}},
@@ -114,6 +116,63 @@ func Records(location string, src Source) ([]Record, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// Observed is what one organ takes of an appearance (OpenAI content parts),
+// each record named bn, in the parts' order: the parts its row takes, as a
+// source's would be. A part no organ takes, one it cannot make a record of
+// (an image by link), or an appearance that is no parts is skipped; an
+// organ that observes nothing gets nothing.
+func Observed(organ, bn string, appearance json.RawMessage) []Record {
+	_, sense, ok := SenseOf(organ)
+	if !ok || !sense.Observes || len(appearance) == 0 {
+		return nil
+	}
+	var parts []Part
+	if json.Unmarshal(appearance, &parts) != nil {
+		return nil
+	}
+	var out []Record
+	for _, p := range parts {
+		f, ok := sense.Parts[p.Type]
+		if !ok {
+			continue
+		}
+		r, err := f(p)
+		if err != nil {
+			continue
+		}
+		r.BaseName = bn
+		out = append(out, r)
+	}
+	return out
+}
+
+// Words is an appearance of words only: one text part.
+func Words(text string) json.RawMessage {
+	b, _ := json.Marshal([]Part{{Type: "text", Text: text}})
+	return b
+}
+
+// checkAppearance holds an appearance to its shape: a JSON array of one or
+// more objects, each with a type; compacted. What a part says is read when
+// it is shown.
+func checkAppearance(appearance json.RawMessage) (json.RawMessage, error) {
+	var parts []map[string]json.RawMessage
+	if err := json.Unmarshal(appearance, &parts); err != nil || len(parts) == 0 {
+		return nil, errors.New(`appearance is OpenAI's content parts, [{"type":"text","text":…}, {"type":"image_url","image_url":{"url":"data:…"}}]`)
+	}
+	for i, p := range parts {
+		var typ string
+		if json.Unmarshal(p["type"], &typ) != nil || typ == "" {
+			return nil, fmt.Errorf("appearance: part %d has no type", i)
+		}
+	}
+	var out bytes.Buffer
+	if err := json.Compact(&out, appearance); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 func sender(location, name string) string { return "urn:space:" + location + ":" + name + ":" }

@@ -47,7 +47,11 @@ type HostConfig struct {
 type Spec struct {
 	// ID is the subject's uuid; empty: derived from the name.
 	ID string `json:"id,omitempty"`
-	// Description is what an observer perceives of it.
+	// Appearance is what an observer perceives of it: OpenAI content parts
+	// (text, image_url with a data: URL, …), carried, not read.
+	Appearance json.RawMessage `json:"appearance,omitempty"`
+	// Description is appearance's older name, read for one release as one
+	// text part; never answered.
 	Description string `json:"description,omitempty"`
 	// Senses it has: hearing, sight.
 	Senses []string `json:"senses,omitempty"`
@@ -177,10 +181,14 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 	if err := CheckName(name); err != nil {
 		return Config{}, spec, fmt.Errorf("%w: name: %v", ErrSpec, err)
 	}
-	cfg := Config{Name: name, Description: strings.TrimSpace(spec.Description), Language: spec.Language,
+	appearance, err := appearanceOf(spec.Appearance, spec.Description)
+	if err != nil {
+		return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
+	}
+	cfg := Config{Name: name, Appearance: appearance, Language: spec.Language,
 		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
 		URL: h.Cfg.URL, pool: h.pool}
-	spec.Description = cfg.Description
+	spec.Appearance, spec.Description = appearance, ""
 	cfg.ID = DerivedID(name)
 	if spec.ID != "" {
 		id, err := uuid.Parse(spec.ID)
