@@ -14,6 +14,7 @@ import (
 	"net"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jurasikasan/units/abilities/speaking/internal/events"
 	"github.com/jurasikasan/units/abilities/speaking/internal/mouth"
@@ -141,6 +142,19 @@ func (sp *Speech) Open(ctx context.Context, to, voice, codec, traceparent string
 	return sess.id, nil
 }
 
+// sayable is whether text has something a voice says: a letter or a digit
+// (unicode L or N). "?", "...", "—" and "" have none; an engine makes silence
+// of them, and speaking them would report a phrase spoken that nobody heard
+// (UNIT-164).
+func sayable(text string) bool {
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // Speak queues text to an open session with the default options and returns
 // the request id (C4 §2.2).
 func (sp *Speech) Speak(sessionID, text string) (string, error) {
@@ -151,6 +165,9 @@ func (sp *Speech) Speak(sessionID, text string) (string, error) {
 func (sp *Speech) SpeakWith(sessionID, text string, opt SpeakOptions) (string, error) {
 	if opt.SynthesisTimeout < 0 {
 		return "", fmt.Errorf("bad_argument: synthesis_timeout_ms must be positive")
+	}
+	if !sayable(text) {
+		return "", fmt.Errorf("nothing_to_say: nothing to say aloud")
 	}
 	if opt.SynthesisTimeout == 0 {
 		opt.SynthesisTimeout = sp.cfg.SynthesisTimeout

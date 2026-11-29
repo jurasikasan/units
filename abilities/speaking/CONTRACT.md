@@ -81,6 +81,12 @@ its sentences.
 
 Every `request_id` gets exactly one `speechsynth.speak-complete` (§3).
 
+**Nothing to say aloud.** Text with no letter or digit (Unicode L or N) — `"?"`, `"..."`,
+`"—"`, `""` — is refused at once, `nothing_to_say: nothing to say aloud`: an engine makes
+silence of it, and a phrase reported spoken that nobody could hear tells the speaker it
+was heard. No `request_id`, no `speak-complete`. Text with one letter or digit is spoken
+whole, its punctuation too.
+
 **A deadline per phrase.** `synthesis_timeout_ms` (optional, > 0; default
 `SPEECH_SYNTHESIS_TIMEOUT`, 10 s) is how long the line may wait for a piece of this
 phrase's audio. The clock starts when the piece is due — when the phrase's turn comes,
@@ -144,6 +150,7 @@ from the first SSRC only.
 | `unknown_session` | no such session, or it has closed |
 | `unsupported_codec` | `codec` is not one this speech sends |
 | `bad_argument` | an argument is out of range (`synthesis_timeout_ms` ≤ 0) |
+| `nothing_to_say` | `speak`'s text has no letter or digit: nothing a voice says (§2.2) |
 
 ## 3. Events
 

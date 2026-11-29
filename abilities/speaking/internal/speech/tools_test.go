@@ -246,6 +246,33 @@ func TestSpeak_SynthesisTimeoutMustBePositive(t *testing.T) {
 	}
 }
 
+// UNIT-164: text with no letter or digit makes no sound, so it is refused up
+// front — no request, no speak-complete; a phrase with words is spoken.
+func TestSpeak_NothingToSayAloud_Refused(t *testing.T) {
+	g := newFakeGateway(t, "piper_denis")
+	pub := &fakePub{}
+	sp := newSpeech(t, speech.Config{}, g, pub)
+	tap := startTap(t)
+	cs := connectTools(t, sp)
+
+	out, errText := callTool(t, cs, "open", map[string]any{"to": tap.addr(), "voice_name": "piper_denis"}, nil)
+	require.Empty(t, errText)
+	for _, text := range []string{"?", "...", "", " — ", "?!…"} {
+		res, errText := callTool(t, cs, "speak", map[string]any{"session_id": out["session_id"], "text": text}, nil)
+		assert.Equal(t, "nothing_to_say: nothing to say aloud", errText, "%q", text)
+		assert.Empty(t, res["request_id"], "%q", text)
+	}
+	for _, text := range []string{"Привет?", "hello, who is there?", "42"} {
+		res, errText := callTool(t, cs, "speak", map[string]any{"session_id": out["session_id"], "text": text}, nil)
+		require.Empty(t, errText, "%q", text)
+		assert.NotEmpty(t, res["request_id"], "%q", text)
+	}
+	waitFor(t, 10*time.Second, "the three phrases spoken", func() bool { return len(pub.list()) >= 3 })
+	for _, e := range pub.list() {
+		assert.NotEqual(t, "?", e.Data["spoken"])
+	}
+}
+
 // UNIT-8, through the tools: a phrase spoken with kill_on_barge_in false plays
 // on after barge_in_occurred and finishes whole, its speak-complete saying it
 // was kept; the phrase queued behind it, which a barge-in may cut, is cut.
