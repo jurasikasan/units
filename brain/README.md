@@ -67,7 +67,7 @@ bytes — the fake model answers `/v1/model/info` as LiteLLM, its group `brain` 
 told apart (two named, one RTP voice), the same scene seen twice dropped as a repeat (no
 new thought, remembered once), the thought in the brain's log, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
-holding each request as a seat would): its thought withdrawn when new words come, the next
+holding each request as a slow model would): its thought withdrawn when new words come, the next
 request carrying the old words and the new:
 
 ```bash

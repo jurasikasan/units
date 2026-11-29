@@ -1,5 +1,7 @@
 # brain — contract
 
+Revision 13 (UNIT-163): a policy at a seat takes no `reframe`: a seat is a slow model for
+now, and what arrives while a person holds a turn waits for the next thought (§2.7).
 Revision 12 (UNIT-161): a percept equal to the last one from its source on its channel is
 a repeat — not buffered, no tick, not remembered, counted (`repeats`); kept in the
 process only (§3).
@@ -398,7 +400,7 @@ whose answer is already in is not withdrawn: its act and memory go on.
 
 **A policy that reframes** (`reframe: true`; the env's brain: `BRAIN_REFRAME`) does not
 let a thought go stale. A thought is framed from the percepts it had; a slow policy — a
-seat, where a person thinks for a minute — answers a moment that has moved on. With the
+large model on a busy door — answers a moment that has moved on. With the
 knob, when new percepts are due while a thought is in flight (a tick would fire, §3), the
 thought is withdrawn as above (its request cancelled: a seat counts the turn `withdrawn`;
 nothing of it logged as a thought or remembered), counted (`reframed`) and logged
@@ -411,6 +413,16 @@ memory then holds them once, with that thought. An answer already in when new pe
 come is not withdrawn: the new percepts make the next thought. Without the knob (the
 default) nothing of this happens: the thought in flight is answered as framed, and what
 came meanwhile is the next thought.
+
+**A seat does not take `reframe`, for now.** A seat (seat CONTRACT §1) is a debug mode, as
+close as it can be to what a model gets: a person answering as a model would, only slower.
+A reframe would withdraw the turn under the person's fingers — what they read and half
+typed — every time something new arrived; a model loses nothing by it, a person loses
+their answer. So a policy at a seat is a slow model: no `reframe`, a long `timeout`
+(`10m`), and what arrives while the turn is held waits for the next thought, as for any
+model without the knob. A turn left open past the timeout is a model that did not answer
+(§2.3): no thought, the percepts remembered. A realtime seat — a person cutting in
+whenever, the turn showing what arrived since — is its own task, UNIT-165.
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;

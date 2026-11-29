@@ -73,7 +73,8 @@ func DerivedSubject(name string) uuid.UUID {
 // OpenAI chat door. Timeout bounds one thought; zero: the config's.
 // Reframe: a thought in flight is withdrawn when new percepts are due, and
 // framed anew with the old percepts and the new (CONTRACT §2.7) — for a
-// policy slow enough that the world moves on while it thinks (a seat).
+// policy slow enough that the world moves on while it thinks; not a seat,
+// which is a slow model for now and loses a person's half-typed answer to it.
 //
 // Images: the model is sent the frames as pictures; without, a percept goes
 // in words only (CONTRACT §2.3). ImagesBy says how that was decided:

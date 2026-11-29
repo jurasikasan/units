@@ -8,7 +8,9 @@ caller gives up. The answer goes back as a model's chat completion: text, at mos
 call. A brain whose policy is `{model_url: http://seat:8080/v1, model: "alice", images: true}`
 is played by whoever sits in alice's seat, seeing exactly what a model would — pictures
 too: the seat has no `/model/info` for the brain to ask, and a door the brain cannot ask
-gets words only (brain CONTRACT §2.3), so the policy says it.
+gets words only (brain CONTRACT §2.3), so the policy says it. A seat is a slow model for
+now: the policy takes no `reframe` and a long `timeout` (`10m`), and what arrives while a
+turn is held waits for the next one (a realtime mode is UNIT-165).
 
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.

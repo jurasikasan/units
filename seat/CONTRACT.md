@@ -1,5 +1,8 @@
 # seat — contract
 
+Revision 2 (UNIT-163): a seat is a slow model, for now: what arrives while a person holds
+a turn waits for the next turn, as it would for a model; a policy at a seat takes no
+`reframe` and a long timeout (§1). A realtime mode is UNIT-165.
 Revision 1 (UNIT-132): the policy seat. A person, or Claude, answers what a model would
 have answered, behind the same door a model stands behind.
 
@@ -36,6 +39,23 @@ lives as long as its caller waits; after a restart there is none.
 
 A turn is a snapshot: what the caller sent, unchanged while it is held. What happens
 meanwhile is the caller's next request.
+
+**A seat is a slow model, for now.** The seat is a debug mode, as close as it can be to
+what a model gets: the person is worked with as a model is, only slower. So what arrives
+while a turn is held under a person's fingers waits for the next turn — as it would for a
+model thinking — and the seat neither adds it to the turn nor shows it beside it. A
+brain's policy at a seat therefore:
+
+- takes **no `reframe`** (brain CONTRACT §2.7): a reframe withdraws the turn the person is
+  reading or typing in and opens another, losing what they typed; a model loses nothing
+  by it, a person does;
+- takes a **long `timeout`**, `10m` (`SEAT_HOLD`'s default): a person reads and types for
+  minutes. A turn left open past it is withdrawn by its caller, and the brain remembers
+  its percepts with no answer.
+
+A **realtime** mode — a person cutting in whenever, a held turn showing what arrived since
+it opened (added to it, or framed anew with the person's draft kept) — is its own work,
+later: UNIT-165. Until then, `skip_turn` (a body's) is how a person lets a stale turn go.
 
 ```json
 {"id": "turn-7f1c…", "seat": "alice", "at": "2026-11-28T10:15:02.310Z", "request": {…the request as sent…}}
@@ -112,6 +132,7 @@ JSON lines on stdout: `turn: held` (seat, turn), `turn: answered` (text, tool_ca
 
 ## 5. Open
 
+- **Realtime** (UNIT-165) — what arrived since a turn opened, shown in it (§1).
 - **Live news beside the snapshot** — a page can show the body's stream
   (`/bodies/{name}/events`) and `skip_turn` to wait for a fresher turn; the seat itself
   shows only what its caller sent.
