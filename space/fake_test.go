@@ -375,20 +375,31 @@ func newBodies(t *testing.T) *bodies {
 	return b
 }
 
-// make makes a body anew: an ear and an eye, both with a sense behind them
-// unless attached is false, and a mouth paired with nobody.
+// make makes a body anew: its appearance the description's words, an ear
+// and an eye, both with a sense behind them unless attached is false, and a
+// mouth paired with nobody.
 func (b *bodies) make(name, description string, attached bool) *Self {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.port += 4
-	s := &Self{Name: name, Description: description,
+	s := &Self{Name: name,
 		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), Open: true, Sense: attached}},
 		Eyes:  []Organ{{VideoIn: "bodies:" + itoa(b.port+2), Open: true, Sense: attached}},
 		Mouth: &Mouth{Open: true, Targets: map[string]string{}}, Held: []Held{}}
+	if description != "" {
+		s.Appearance = Words(description)
+	}
 	b.self[name] = s
 	delete(b.holds, name) // made anew, it holds nothing
 	cp := *s
 	return &cp
+}
+
+// looks gives a body made an appearance of its own (content parts).
+func (b *bodies) looks(name string, appearance json.RawMessage) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.self[name].Appearance = appearance
 }
 
 func (b *bodies) letGo(name string) {

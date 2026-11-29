@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -126,11 +127,12 @@ func TestThingsAPI(t *testing.T) {
 	r := newRig(t)
 	r.bodies.make("a", "", true)
 	r.put("a", "tavern")
+	r.bodies.taken()
 	for _, c := range []struct {
 		what string
 		body map[string]any
 	}{
-		{"no description", map[string]any{"location": "tavern"}},
+		{"no appearance", map[string]any{"location": "tavern"}},
 		{"both location and held_by", map[string]any{"description": "x", "location": "tavern", "held_by": "a"}},
 		{"neither", map[string]any{"description": "x"}},
 		{"a state not known", map[string]any{"description": "x", "location": "tavern", "state": "melted"}},
@@ -155,9 +157,30 @@ func TestThingsAPI(t *testing.T) {
 	code, _ = r.do(http.MethodGet, "/things/thing", nil)
 	same(t, "nothing made: 404", code, http.StatusNotFound)
 
-	code, _ = r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "held_by": "a"})
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
+	looks := []any{map[string]any{"type": "text", "text": "a brass lamp"},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": img}}}
+	for what, body := range map[string]map[string]any{
+		"both appearance and description": {"appearance": looks, "description": "a brass lamp", "location": "tavern"},
+		"an appearance that is no parts":  {"appearance": "a brass lamp", "location": "tavern"},
+		"an empty appearance":             {"appearance": []any{}, "location": "tavern"},
+		"a part with no type":             {"appearance": []any{map[string]any{"text": "a lamp"}}, "location": "tavern"},
+	} {
+		code, out := r.do(http.MethodPut, "/things/lamp", body)
+		same(t, what+": 400", []any{code, strings.Contains(string(out), "appearance")}, []any{http.StatusBadRequest, true})
+	}
+	code, out := r.do(http.MethodPut, "/things/lamp", map[string]any{"appearance": looks, "location": "tavern"})
+	var lamp map[string]any
+	_ = json.Unmarshal(out, &lamp)
+	same(t, "a thing of words and a picture: 201, its appearance told as given, no description",
+		[]any{code, lamp["appearance"], lamp["description"]}, []any{http.StatusCreated, looks, nil})
+	same(t, "a in the tavern sees the lamp come: its words and its picture", got(r.bodies.taken()), []string{
+		"a eye: urn:thing:lamp:description", "a eye: urn:thing:lamp:frame"})
+	code, out = r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "held_by": "a"})
 	same(t, "made in a's hands: 201", code, http.StatusCreated)
-	code, out := r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "location": "square"})
+	_ = json.Unmarshal(out, &lamp)
+	same(t, "a description is read as one text part", lamp["appearance"], []any{map[string]any{"type": "text", "text": "a key"}})
+	code, out = r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "location": "square"})
 	same(t, "moved by the world: 200", code, http.StatusOK)
 	var k Thing
 	_ = json.Unmarshal(out, &k)
@@ -166,7 +189,7 @@ func TestThingsAPI(t *testing.T) {
 	var ts []Thing
 	_ = json.Unmarshal(out, &ts)
 	same(t, "GET /things?location=square", []any{code, len(ts)}, []any{200, 1})
-	same(t, "made, then moved", r.pub.things(), []string{"space.thing-made key held:a", "space.thing-moved key square"})
+	same(t, "made, then moved", r.pub.things(), []string{"space.thing-made lamp tavern", "space.thing-made key held:a", "space.thing-moved key square"})
 	code, _ = r.do(http.MethodDelete, "/things/key", nil)
 	same(t, "removed", code, http.StatusNoContent)
 	code, _ = r.do(http.MethodDelete, "/things/key", nil)

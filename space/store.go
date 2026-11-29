@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS occupants (
 -- have left the world, and still holds them: no reference to occupants).
 CREATE TABLE IF NOT EXISTS things (
     id          text PRIMARY KEY,
-    description text NOT NULL,
+    appearance  jsonb NOT NULL,
     state       text NOT NULL,
     location    text REFERENCES locations (name),
     held_by     text,
@@ -73,6 +73,18 @@ CREATE TABLE IF NOT EXISTS things (
     made_at     timestamptz NOT NULL DEFAULT now(),
     CHECK ((location IS NULL) <> (held_by IS NULL))
 );
+-- UNIT-155: a thing's description became its appearance, content parts;
+-- a table made before keeps its words as one text part.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'things' AND column_name = 'description') THEN
+    ALTER TABLE things ADD COLUMN IF NOT EXISTS appearance jsonb;
+    UPDATE things SET appearance = jsonb_build_array(jsonb_build_object('type', 'text', 'text', description))
+      WHERE appearance IS NULL;
+    ALTER TABLE things ALTER COLUMN appearance SET NOT NULL;
+    ALTER TABLE things DROP COLUMN description;
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS things_location ON things (location);
 CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
@@ -243,12 +255,12 @@ func (p *PGStore) DeleteOccupant(ctx context.Context, name string) (Occupant, er
 	return scanOccupant(p.pool.QueryRow(ctx, `DELETE FROM occupants WHERE body = $1 RETURNING `+occupantCols, name))
 }
 
-const thingCols = `id, description, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at`
+const thingCols = `id, appearance, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at`
 
 func scanThing(r pgx.Row) (Thing, error) {
 	var t Thing
-	var server []byte
-	err := r.Scan(&t.ID, &t.Description, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made)
+	var server, appearance []byte
+	err := r.Scan(&t.ID, &appearance, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Thing{}, ErrNotFound
 	}
@@ -260,6 +272,7 @@ func scanThing(r pgx.Row) (Thing, error) {
 			return Thing{}, fmt.Errorf("thing %s: server: %w", t.ID, err)
 		}
 	}
+	t.Appearance = appearance
 	t.Made = t.Made.UTC()
 	return t, nil
 }
@@ -299,12 +312,12 @@ func (p *PGStore) PutThing(ctx context.Context, t Thing) (Thing, *Thing, error) 
 	if t.Headers != nil {
 		headers, _ = json.Marshal(t.Headers)
 	}
-	now, err := scanThing(tx.QueryRow(ctx, `INSERT INTO things (id, description, state, location, held_by, server, headers)
+	now, err := scanThing(tx.QueryRow(ctx, `INSERT INTO things (id, appearance, state, location, held_by, server, headers)
 		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, coalesce($7::jsonb, '{}'))
-		ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description, state = EXCLUDED.state,
+		ON CONFLICT (id) DO UPDATE SET appearance = EXCLUDED.appearance, state = EXCLUDED.state,
 		  location = EXCLUDED.location, held_by = EXCLUDED.held_by, server = EXCLUDED.server,
 		  headers = coalesce($7::jsonb, things.headers)
-		RETURNING `+thingCols, t.ID, t.Description, t.State, t.Location, t.HeldBy, server, headers))
+		RETURNING `+thingCols, t.ID, []byte(t.Appearance), t.State, t.Location, t.HeldBy, server, headers))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
 		return Thing{}, nil, ErrUnknownLocation

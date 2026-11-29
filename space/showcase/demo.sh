@@ -10,7 +10,14 @@
 #   - b moves out to the square: unpaired from a, paired with c, c sees it;
 #   - c is made anew on its host (another spec): paired again without a PUT,
 #     and b sees it as it is now;
-#   - space.entered / space.left on space_events for every move.
+#   - space.entered / space.left on space_events for every move;
+#   - UNIT-155: a spec with both appearance and description is bad_spec; b's
+#     description-only spec comes back as one text part; olaf is made with an
+#     appearance of words and a picture and comes into the tavern: a, there,
+#     gets his words (input_type description) and his picture (a sight
+#     observation opened by input_type frame) from urn:space:tavern:body:olaf:,
+#     so does d, a newcomer after him, and a's look_around(eye) shows his
+#     words again from the same source.
 # Phase two (demo.sh restarted), after space is restarted: what is there is
 # sent again to every occupant's every perceiving organ, no move is told,
 # and the pairings stand.
@@ -51,6 +58,12 @@ def speech_from(es, source, text=None):
 def seen(es, text):
     return [e for e in es if e["ce_type"] == "sightrecog.recognition-complete"
             and e["data"].get("input_type") == "description" and e["data"].get("text") == text]
+
+
+def frame_from(es, source):
+    """sight observations opened by a single frame from source: the picture reached sight."""
+    return [e for e in es if e["ce_type"] == "sightrecog.start-of-input"
+            and e["data"].get("input_type") == "frame" and e["data"].get("source") == source]
 
 
 def body(name):
@@ -184,6 +197,44 @@ ev = r.command("XREVRANGE", "space_events", "+", "-", "COUNT", "1")[0][1]
 ev = dict(zip(ev[::2], ev[1::2]))
 check(ev["ce_source"] == "/space" and '"location":"square"' in ev["data"].replace(" ", ""),
       "an event is a CloudEvent from /space, {body, location}")
+
+# --- UNIT-155: appearance, words and a picture, shown as a source is -------
+code, out = send("PUT", f"{H}/bodies/x", {"description": "a ghost", "appearance": [{"type": "text", "text": "a ghost"}],
+                                          "senses": ["sight"]})
+check(code == 400 and "bad_spec" in str(out), "a spec with both appearance and description is bad_spec")
+check(body("b").get("appearance") == [{"type": "text", "text": DESC["b"]}] and "description" not in body("b"),
+      "b's description-only spec: its appearance is one text part")
+OLAF_WORDS = "a broad-shouldered man with a red beard, his cloak drying by the fire"
+OLAF = [{"type": "text", "text": OLAF_WORDS},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/2wCEAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk8BDg4OExETJhUVJk81LTVPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT//AABEIACAAIAMBIgACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AOMpyRvI21FLH2ptaumhBbZX7xPzVz1J8qudtCl7WfLczZYpImxIhU/zplbN6ENq+/oBkH37VjUU586uPEUVSlZMKkhnkgbdG2M9R2NR0VbV9GYJuLuiae5ln++eB0UdKhoooSS0Q5Scnds//9k="}}]
+OLAF_SRC = "urn:space:tavern:body:olaf:"
+for n in ("olaf", "d"):  # eyes only: no ear, no mouth, so the pairings above stand
+    spec = {"appearance": OLAF, "senses": ["sight"]} if n == "olaf" else {"description": "a girl with a basket", "senses": ["sight"]}
+    code, out = send("PUT", f"{H}/bodies/{n}", spec)
+    check(code in (200, 201), f"body {n} made: {code} {out}")
+    wait(f"{n}'s eye", lambda: body(n)["eyes"][0]["sense"])
+check(body("olaf")["appearance"] == OLAF, "GET /bodies/olaf carries his appearance as given: words and a picture")
+before = {n: last_id(f"body_{n}_events") for n in ("a", "d")}
+code, _ = occupy("olaf", "tavern")
+check(code == 201, "olaf comes into the tavern")
+es = wait("a to see olaf come in: words and picture", lambda: (lambda es: es if seen(es, OLAF_WORDS)
+          and frame_from(es, OLAF_SRC) else None)(entries_after("a", before["a"])), seconds=60)
+check(seen(es, OLAF_WORDS)[0]["data"].get("source") == OLAF_SRC,
+      "a, there before, gets olaf's words on its eye, a description from urn:space:tavern:body:olaf:")
+print("olaf's picture on a's sight:", {k: v for k, v in frame_from(es, OLAF_SRC)[0]["data"].items() if k != "clock"})
+check(True, "and his picture: a single frame from urn:space:tavern:body:olaf: (frame_error expected: no artifact_store here)")
+code, _ = occupy("d", "tavern")
+check(code == 201, "d comes into the tavern after olaf")
+es = wait("d, a newcomer, to see olaf there", lambda: (lambda es: es if seen(es, OLAF_WORDS)
+          and frame_from(es, OLAF_SRC) else None)(entries_after("d", before["d"])), seconds=60)
+check(True, "d, a newcomer, takes olaf in with what is there: his words and his picture, from urn:space:tavern:body:olaf:")
+before = last_id("body_a_events")
+out = tool(f"{H}/bodies/a/mcp", "look_around", {"organs": ["eye"]})
+check(out["asked"] == ["eye"], "a's look_around(eye) asks its eye")
+es = wait("olaf's words again on a's eye", lambda: [e for e in seen(entries_after("a", before), OLAF_WORDS)
+          if e["data"].get("source") == OLAF_SRC], seconds=30)
+check(True, "a looks around: olaf's words again from urn:space:tavern:body:olaf: "
+      "(his picture is sent too; sight, rightly, opens nothing for a picture it described already)")
 
 marks = ",".join(f"{n}={last_id(f'body_{n}_events')}" for n in "abc") + ",space=" + last_id("space_events")
 r.command("SET", "space-showcase:restart", marks)

@@ -59,36 +59,63 @@ func tavern() Location {
 }
 
 func TestSceneArrivalsPerSense(t *testing.T) {
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
+	frame := base64.RawURLEncoding.EncodeToString(jpeg)
 	here := []Here{
-		{"ann", "tavern", &Self{Description: "a tall woman in a grey coat"}},
-		{"bob", "tavern", &Self{Description: "a small man in a yellow raincoat"}},
-		{"cid", "square", &Self{Description: "a dog"}},
+		{"ann", "tavern", &Self{Appearance: Words("a tall woman in a grey coat")}},
+		// UNIT-155: words and a picture, and a part no organ here takes.
+		{"bob", "tavern", &Self{Appearance: json.RawMessage(`[{"type":"text","text":"a small man in a yellow raincoat"},
+			{"type":"input_audio","input_audio":{"data":"UklG","format":"wav"}},
+			{"type":"image_url","image_url":{"url":"` + img + `"}}]`)}},
+		{"cid", "square", &Self{Appearance: Words("a dog")}},
 		{"dan", "tavern", &Self{}}, // nothing to see of it
+		// a body host of the release before tells a description
+		{"eve", "tavern", &Self{Description: "an old woman with a lantern"}},
 	}
 	things := []Thing{
-		{ID: "phone", Description: "a phone on the table", Location: "tavern"},
-		{ID: "key", Description: "a key", Location: "square"},
-		{ID: "ring", Description: "a ring", HeldBy: "bob"},
+		{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone on the table"},{"type":"image_url","image_url":{"url":"` + img + `"}}]`), Location: "tavern"},
+		{ID: "key", Appearance: Words("a key"), Location: "square"},
+		{ID: "ring", Appearance: Words("a ring"), HeldBy: "bob"},
 	}
 	ear := Scene(tavern(), "ear", "ann", here, things)
 	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red"}) ||
 		ear[1].String != "sailed west" {
-		t.Fatalf("the ear hears the bard, each part a record, the source in bn: %+v", ear)
+		t.Fatalf("the ear hears the bard, each part a record, the source in bn; no one's appearance as speech: %+v", ear)
 	}
 	eye := Scene(tavern(), "eye", "ann", here, things)
 	want := []Record{
 		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils."},
 		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table"},
+		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame},
 		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat"},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame},
+		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern"},
 	}
 	if !reflect.DeepEqual(eye, want) {
-		t.Fatalf("the eye sees the painting, the phone lying there and bob; not itself, not cid or the key in the square, not a ring held: %+v", eye)
+		t.Fatalf("the eye sees the painting, the phone lying there, bob's words and picture (not its sound) and eve's description; "+
+			"not itself, not cid or the key in the square, not a ring held: %+v", eye)
 	}
 	if got := Scene(Location{Name: "square"}, "ear", "cid", here, things); len(got) != 0 {
 		t.Fatalf("nothing sounds in the square: %+v", got)
 	}
 	if got := Scene(tavern(), "mouth", "ann", here, things); got != nil {
 		t.Fatalf("a mouth perceives nothing: %+v", got)
+	}
+}
+
+func TestObserved(t *testing.T) {
+	bn := "urn:space:tavern:body:olaf:"
+	if got := Observed("eye", bn, json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://example.org/a.jpg"}},{"type":"text","text":"a red beard"}]`)); !reflect.DeepEqual(got,
+		[]Record{{BaseName: bn, Name: "description", String: "a red beard"}}) {
+		t.Fatalf("an image by link is no frame, skipped; the words go: %+v", got)
+	}
+	for what, a := range map[string]json.RawMessage{"none": nil, "no parts": json.RawMessage(`"a red beard"`), "an empty text": json.RawMessage(`[{"type":"text","text":" "}]`)} {
+		if got := Observed("eye", bn, a); len(got) != 0 {
+			t.Fatalf("%s: %+v", what, got)
+		}
+	}
+	if got := Observed("ear", bn, Words("a red beard")); got != nil {
+		t.Fatalf("an ear observes nothing yet: %+v", got)
 	}
 }
 

@@ -3,6 +3,7 @@ package space
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,40 @@ func same(t *testing.T, what string, got, want any) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%s:\n got  %v\n want %v", what, got, want)
 	}
+}
+
+// UNIT-155: an occupant's appearance — words and a picture — is shown to
+// the eyes in its location as a source's content is, from
+// urn:space:<location>:body:<name>:, on coming in and on look_around.
+func TestAppearanceShownAsASourceIs(t *testing.T) {
+	r := newRig(t)
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
+	r.bodies.make("a", "a tall woman in a grey coat", true)
+	r.bodies.make("olaf", "", true)
+	r.bodies.looks("olaf", json.RawMessage(`[{"type":"text","text":"a broad-shouldered man with a red beard"},
+		{"type":"input_audio","input_audio":{"data":"UklG","format":"wav"}},
+		{"type":"image_url","image_url":{"url":"`+img+`"}}]`))
+	r.put("a", "tavern")
+	r.bodies.taken()
+
+	r.put("olaf", "tavern")
+	olaf := []Record{
+		{BaseName: "urn:space:tavern:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard"},
+		{BaseName: "urn:space:tavern:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg)},
+	}
+	var toA []Record
+	for _, p := range r.bodies.taken() {
+		if p.Body == "a" {
+			same(t, "olaf's appearance goes to a's eye only", p.Organ, "eye")
+			toA = append(toA, p.Pack...)
+		}
+	}
+	same(t, "a sees olaf come in: his words and his picture; a sound no organ there takes is skipped", toA, olaf)
+
+	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
+	seen := r.bodies.taken()
+	same(t, "a looks around: one pack to its eye", []any{len(seen), seen[0].Body, seen[0].Organ}, []any{1, "a", "eye"})
+	same(t, "the painting, then olaf as he looks", seen[0].Pack[1:], olaf)
 }
 
 func TestOccupantsComeInMoveAndLeave(t *testing.T) {

@@ -1,13 +1,20 @@
 package space
 
-import "sort"
+import (
+	"encoding/json"
+	"sort"
+)
 
 // Self is a body and its organs as its host tells them (body CONTRACT §2.4),
 // as far as space reads it.
 type Self struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Appearance is what an observer perceives of it: OpenAI content parts.
+	Appearance json.RawMessage `json:"appearance,omitempty"`
+	// Description is what a body host of the release before told instead
+	// (UNIT-155): read as one text part when there is no appearance.
+	Description string  `json:"description,omitempty"`
 	Ears        []Organ `json:"ears"`
 	Eyes        []Organ `json:"eyes"`
 	Mouth       *Mouth  `json:"mouth"`
@@ -35,6 +42,19 @@ type Organ struct {
 type Mouth struct {
 	Open    bool              `json:"open"`
 	Targets map[string]string `json:"targets"`
+}
+
+// Looks is its appearance, a description read as one text part.
+func (s *Self) Looks() json.RawMessage {
+	switch {
+	case s == nil:
+		return nil
+	case len(s.Appearance) > 0:
+		return s.Appearance
+	case s.Description != "":
+		return Words(s.Description)
+	}
+	return nil
 }
 
 // organ is the body's ear or eye, nil when it has none.
@@ -117,9 +137,9 @@ func Plan(here []Here) (pair, unpair []Pair) {
 }
 
 // Scene is what is there for one organ of me: each source of the organ's
-// sense in its location, and, for a sense that sees bodies, each thing lying
-// there (by id) and every other occupant's description there. Nothing there
-// is an empty pack.
+// sense in its location, and, for a sense that observes, each thing lying
+// there (by id) and every other occupant there (by name), as much of their
+// appearance as the organ takes. Nothing there is an empty pack.
 func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record {
 	sense, s, ok := SenseOf(organ)
 	if !ok {
@@ -136,29 +156,30 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		}
 		out = append(out, recs...)
 	}
-	if s.Bodies != "" {
+	if s.Observes {
 		ts := append([]Thing(nil), things...)
 		sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
 		for _, t := range ts {
-			if t.Location == loc.Name && t.Description != "" {
-				out = append(out, ThingSeen(t))
+			if t.Location == loc.Name {
+				out = append(out, ThingSeen(organ, t)...)
 			}
 		}
 		others := append([]Here(nil), here...)
 		sort.Slice(others, func(i, j int) bool { return others[i].Name < others[j].Name })
 		for _, o := range others {
-			if o.Name == me || o.Location != loc.Name || o.Self == nil || o.Self.Description == "" {
+			if o.Name == me || o.Location != loc.Name || o.Self == nil {
 				continue
 			}
-			out = append(out, Seen(loc.Name, o.Name, o.Self.Description))
+			out = append(out, Seen(organ, loc.Name, o.Name, o.Self.Looks())...)
 		}
 	}
 	return out
 }
 
-// Seen is a body's description as the others in its location see it.
-func Seen(location, body, description string) Record {
-	return Record{BaseName: bodySender(location, body), Name: Senses["sight"].Bodies, String: description}
+// Seen is what an organ of the others in a body's location takes of its
+// appearance, from urn:space:<location>:body:<name>:.
+func Seen(organ, location, body string, appearance json.RawMessage) []Record {
+	return Observed(organ, bodySender(location, body), appearance)
 }
 
 func keys(m map[string]string) []string {

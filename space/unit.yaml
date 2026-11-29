@@ -3,7 +3,7 @@
 
 unit: space
 kind: service
-summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' descriptions to the eyes) — on coming in, on a body made anew, on a sense attached, on a look_around — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; pick_up, drop, give read off the bodies' streams are answered, a refusal told to the actor's eye; a held, whole thing with a server is mounted into its holder's hands.
+summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' and things' appearances — content parts — to the eyes by the same table) — on coming in, on a body made anew, on a sense attached, on a look_around — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; pick_up, drop, give read off the bodies' streams are answered, a refusal told to the actor's eye; a held, whole thing with a server is mounted into its holder's hands.
 contract: CONTRACT.md
 maturity: probe
 
@@ -20,7 +20,7 @@ provides:
       - DELETE /occupants/{body}       # left the world; what it holds it holds still
       - GET /things                    # ?location=, ?held_by=
       - GET /things/{id}               # never a header's value
-      - PUT /things/{id}               # {description, state, location | held_by, server: server.json, headers}
+      - PUT /things/{id}               # {appearance (content parts; description read for one release), state, location | held_by, server: server.json, headers}
       - DELETE /things/{id}
   events:
     stream: space_events

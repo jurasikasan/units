@@ -207,7 +207,7 @@ func (s *Server) putThing(w http.ResponseWriter, r *http.Request) {
 		Headers map[string]string `json:"headers"` // absent: those kept
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "a JSON body: description, state, location or held_by, server, headers")
+		writeErr(w, http.StatusBadRequest, "a JSON body: appearance, state, location or held_by, server, headers")
 		return
 	}
 	t := in.Thing

@@ -1,8 +1,9 @@
 name: space-showcase
 
 # Space on its own Postgres and Redis, with a real body host behind it: real
-# hearing (silero VAD, whisper STT), real sight (words only: no picture is
-# sent, so no vision model and no artifact_store), real speaking (piper TTS).
+# hearing (silero VAD, whisper STT), real sight (no vision model and no
+# artifact_store: words are reported; olaf's picture, UNIT-155, reaches it
+# and opens an observation with a frame_error), real speaking (piper TTS).
 # Locations come from seed.json: a tavern with a bard (hearing) and a painting
 # (sight), and an empty square.
 #
