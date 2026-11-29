@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -66,6 +68,12 @@ type Percept struct {
 	Read      string
 	InputType string
 	Cause     string // completion_cause
+	// From is data's source: the sender within the sense — an RTP SSRC, or a
+	// named sender like urn:zone:tavern:bard: (hearing CONTRACT §3, §4.2).
+	From string
+	// Label is From as the model reads it: a named sender by its name, a
+	// sender without one as "voice 1" (Sources); empty when From is.
+	Label string
 	// Started and Ended are perception time: when it happened in the world.
 	Started, Ended time.Time
 	// Sent is transport time: ce_time, when the sense published it.
@@ -111,7 +119,7 @@ func ChannelOf(source string) string {
 // ParseEvent reads a stream entry in the envelope of contracts/events.md.
 // Only ce_source, ce_id, ce_type, ce_time, ce_traceparent and, for the types
 // it reads, data's request_id, started_at, ended_at, text, read, input_type,
-// completion_cause, frame and frame_error — and a body's act's tool, args,
+// completion_cause, source, frame and frame_error — and a body's act's tool, args,
 // is_error, error, started_at, ended_at — are looked at.
 func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	str := func(k string) string { s, _ := fields[k].(string); return s }
@@ -140,6 +148,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 		Read       string          `json:"read"`
 		InputType  string          `json:"input_type"`
 		Cause      string          `json:"completion_cause"`
+		Source     string          `json:"source"`
 		StartedAt  time.Time       `json:"started_at"`
 		EndedAt    time.Time       `json:"ended_at"`
 		Frame      json.RawMessage `json:"frame"`
@@ -158,7 +167,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	p := &Percept{
 		Channel: e.Channel, Source: e.Source, ID: e.ID, Type: e.Type,
 		RequestID: data.RequestID, Text: strings.TrimSpace(data.Text), Read: strings.TrimSpace(data.Read),
-		InputType: data.InputType, Cause: data.Cause,
+		InputType: data.InputType, Cause: data.Cause, From: strings.TrimSpace(data.Source),
 		Started: data.StartedAt.UTC(), Ended: data.EndedAt.UTC(),
 		Received: received, FrameError: data.FrameError,
 	}
@@ -228,4 +237,90 @@ func parseBodyAct(e Event, raw, ceTime string, received time.Time) (Event, error
 	}
 	e.Percept = p
 	return e, nil
+}
+
+// Sources names the senders a brain hears, for the model: stable per sender
+// within the brain's thread. A named sender (hearing's ready bus, sight's
+// sight_in: a base name like urn:zone:tavern:bard:) goes by the name it gave
+// itself, its last segment (bard); a second sender of the same name, by its
+// whole name. A sender with no name — an RTP SSRC — is not known to be
+// anyone: it is "voice N" (speech) or "source N" (anything else), numbered
+// in the order first heard. Numbers go on after the highest seen in recall
+// (Floor), so a restarted brain never gives another voice a number its
+// memory already holds.
+type Sources struct {
+	mu     sync.Mutex
+	labels map[string]string // channel + from → label
+	taken  map[string]bool   // labels given
+	next   map[string]int    // noun → its next number
+}
+
+var numbered = regexp.MustCompile(`, (voice|source) (\d+)\]`)
+
+// Floor raises the numbering past every "voice N" and "source N" in these
+// lines (recalled ones).
+func (s *Sources) Floor(lines []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.init()
+	for _, l := range lines {
+		for _, m := range numbered.FindAllStringSubmatch(l, -1) {
+			if n, err := strconv.Atoi(m[2]); err == nil && n >= s.next[m[1]] {
+				s.next[m[1]] = n + 1
+			}
+		}
+	}
+}
+
+func (s *Sources) init() {
+	if s.labels == nil {
+		s.labels, s.taken, s.next = map[string]string{}, map[string]bool{}, map[string]int{}
+	}
+}
+
+// Label is p's sender as the model reads it, or "" when p names none.
+func (s *Sources) Label(p Percept) string {
+	if p.From == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.init()
+	key := p.Channel + "\x00" + p.From
+	if l, ok := s.labels[key]; ok {
+		return l
+	}
+	var l string
+	if name := senderName(p.From); name != "" {
+		l = name
+		if s.taken[l] || numbered.MatchString(", "+l+"]") {
+			l = p.From
+		}
+	} else {
+		noun := "source"
+		if p.InputType == "speech" {
+			noun = "voice"
+		}
+		if s.next[noun] < 1 {
+			s.next[noun] = 1
+		}
+		l = noun + " " + strconv.Itoa(s.next[noun])
+		s.next[noun]++
+	}
+	s.labels[key], s.taken[l] = l, true
+	return l
+}
+
+// senderName is a named sender's own name: the last segment of a base name
+// (urn:zone:tavern:bard: is bard); "" for a source that is no name (an
+// SSRC, which has no colon).
+func senderName(from string) string {
+	if !strings.Contains(from, ":") {
+		return ""
+	}
+	parts := strings.Split(strings.TrimRight(from, ":"), ":")
+	if name := strings.TrimSpace(parts[len(parts)-1]); name != "" {
+		return name
+	}
+	return from
 }

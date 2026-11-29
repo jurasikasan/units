@@ -15,7 +15,7 @@ provides:
       - GET /brains
       - GET /brains/{name}
       - DELETE /brains/{name}
-      - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?} or null
+      - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?, reframe?} or null
       - GET /brains/{name}/policy
   health: GET :8080/health     # status, and per brain what waits and what was dropped by reason
 
@@ -89,6 +89,7 @@ config:
     BRAIN_ACT_TIMEOUT: 90s        # how long one act on the body may take
     MODEL_URL: http://litellm:4000/v1
     MODEL: brain                  # the router's group, or the engine's name
+    BRAIN_REFRAME: "false"        # true: the env's policy reframes — a thought in flight withdrawn and framed anew when new percepts are due
     THREADS_URL: http://threads:8085
     ARTIFACT_URL: http://artifact_store:8094
   secrets:

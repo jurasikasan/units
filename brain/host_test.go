@@ -217,3 +217,15 @@ func TestSelfComesBeforeThePrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyReframe(t *testing.T) {
+	p, err := BuildPolicy(&PolicySpec{ModelURL: "http://seat:8080/v1", Model: "bob", Reframe: true})
+	if err != nil || !p.Reframe {
+		t.Fatalf("%+v %v", p, err)
+	}
+	q := *p
+	q.Reframe = false
+	if !samePolicy(p, &q) {
+		t.Fatal("a change of reframe alone ends the thought in flight")
+	}
+}

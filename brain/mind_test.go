@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -524,4 +525,52 @@ func TestMemoryFindsItsThreadAgain(t *testing.T) {
 	if id4, _, _ := pinned.Resolve(ctx); id4 != pinned.Thread {
 		t.Fatal("BRAIN_THREAD not kept")
 	}
+}
+
+// UNIT-142: two named senders and one RTP voice are three sources a model
+// tells apart; the same voice again is the same label, a new one the next.
+func TestSourcesToldApart(t *testing.T) {
+	r := newRig(t, nil)
+	heard := func(id, from, text string, at time.Time) {
+		r.send("/bodies/ann/hearing", "speechrecog.recognition-complete", map[string]any{
+			"request_id": id, "completion_cause": "success", "text": text, "input_type": "speech",
+			"source": from, "started_at": stamp(at), "ended_at": stamp(at.Add(300 * time.Millisecond))})
+	}
+	start := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
+	heard("1", "urn:zone:tavern:bard:", "Once there lived Ragnar the Red", start)
+	heard("2", "urn:zone:tavern:fire:", "The fire crackles in the hearth.", start.Add(500*time.Millisecond))
+	heard("3", "05200b7d", "hello?", start.Add(time.Second))
+	eventually(t, "the model asked", func() bool { return len(r.model.got()) == 1 })
+
+	// Three moments of one channel: the last message is the voice's.
+	msgs := r.model.got()[0]["messages"].([]any)
+	var all []string
+	for _, m := range msgs[1:] {
+		for _, p := range m.(map[string]any)["content"].([]any) {
+			all = append(all, p.(map[string]any)["text"].(string))
+		}
+	}
+	want := []string{`hearing, bard] "Once there lived Ragnar the Red"`, `hearing, fire] "The fire crackles in the hearth."`, `hearing, voice 1] "hello?"`}
+	if len(all) != 3 {
+		t.Fatalf("lines: %q", all)
+	}
+	for i, w := range want {
+		if !strings.HasSuffix(all[i], w) {
+			t.Errorf("line %d: %q, want …%s", i, all[i], w)
+		}
+	}
+
+	// The same voice again, and another: voice 1 again, voice 2.
+	later := start.Add(1500 * time.Millisecond)
+	heard("4", "05200b7d", "anybody?", later)
+	heard("5", "7f00aa01", "here", later.Add(500*time.Millisecond))
+	eventually(t, "the model asked again", func() bool { return len(r.model.got()) == 2 })
+	text := fmt.Sprint(r.model.got()[1]["messages"])
+	for _, w := range []string{`hearing, voice 1] "anybody?"`, `hearing, voice 2] "here"`} {
+		if !strings.Contains(text, w) {
+			t.Errorf("second request lacks %s: %s", w, text)
+		}
+	}
+	// Memory keeps the lines as the model read them.
+	eventually(t, "remembered", func() bool { return strings.Contains(fmt.Sprint(r.threads.all()), `hearing, voice 2] "here"`) })
 }

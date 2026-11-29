@@ -70,9 +70,13 @@ func DerivedSubject(name string) uuid.UUID {
 
 // Policy is who answers a thought now (CONTRACT §2.3): today a model at an
 // OpenAI chat door. Timeout bounds one thought; zero: the config's.
+// Reframe: a thought in flight is withdrawn when new percepts are due, and
+// framed anew with the old percepts and the new (CONTRACT §2.7) — for a
+// policy slow enough that the world moves on while it thinks (a seat).
 type Policy struct {
 	Model   Model
 	Timeout time.Duration
+	Reframe bool
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -96,8 +100,12 @@ type Mind struct {
 	own       *recent // traceparents of the brain's own acts
 	buffered  atomic.Int64
 	bufs      *Buffers
-	opens     map[string]time.Time // channel + request_id of a start-of-input → when it came
-	seen      *recent
+	sources   Sources // who sent what, as the model reads it
+	// carried are the percepts of a thought withdrawn to be framed anew:
+	// they go into the next thought whatever their channel's lifetime.
+	carried []Percept
+	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
+	seen    *recent
 	// Since the last tick: a recognition came; when the last event came;
 	// when the oldest buffered percept came.
 	recognized bool
@@ -109,11 +117,16 @@ type Mind struct {
 // replaced while it waited for the answer.
 var errPolicyChanged = errors.New("the policy changed")
 
+// errReframed is why a thought in flight is withdrawn under a policy that
+// reframes: new percepts are due, and the thought is framed anew with them.
+var errReframed = errors.New("new percepts, framed anew")
+
 // SetPolicy changes who answers; nil: nobody, and the brain perceives and
 // does not think. A change ends the thought in flight, whoever the old
 // policy was: its request is withdrawn, its percepts go back to their
 // buffers, and the next thought goes to the new policy (CONTRACT §2.7). The
-// same policy again is no change. Memory is not touched.
+// same policy again is no change, and so is one that differs only in
+// Reframe (it applies from now on). Memory is not touched.
 func (m *Mind) SetPolicy(p *Policy) {
 	m.thoughtMu.Lock()
 	defer m.thoughtMu.Unlock()
@@ -161,9 +174,13 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	// A thought ends by giving back the percepts it did not think: those of
-	// a thought withdrawn by a policy change.
-	done := make(chan []Percept, 1)
-	thinking := false
+	// a thought withdrawn by a policy change, or to be framed anew.
+	type ended struct {
+		back     []Percept
+		reframed bool
+	}
+	done := make(chan ended, 1)
+	thinking, reframing := false, false
 
 	for {
 		select {
@@ -178,13 +195,34 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				continue
 			}
 			m.take(ev)
-		case back := <-done:
-			thinking = false
-			m.giveBack(back)
+		case e := <-done:
+			thinking, reframing = false, false
+			if e.reframed {
+				m.carry(e.back)
+			} else {
+				m.giveBack(e.back)
+			}
 		case <-ticker.C:
+		}
+		if thinking && !reframing && m.due() {
+			// New percepts are due while a thought is in flight: under a
+			// policy that reframes, the thought is withdrawn and the next
+			// one carries its percepts with the new.
+			if p := m.Policy(); p != nil && p.Reframe {
+				m.thoughtMu.Lock()
+				if m.withdraw != nil {
+					m.withdraw(errReframed)
+					reframing = true
+				}
+				m.thoughtMu.Unlock()
+			}
 		}
 		if !thinking && m.due() {
 			ps := m.bufs.Take()
+			if len(m.carried) > 0 {
+				ps = byPerception(append(m.carried, ps...))
+				m.carried = nil
+			}
 			m.buffered.Store(0)
 			m.recognized, m.waiting = false, time.Time{}
 			if len(ps) == 0 {
@@ -209,8 +247,9 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.thoughtMu.Lock()
 				m.withdraw = nil
 				m.thoughtMu.Unlock()
+				reframed := back != nil && errors.Is(context.Cause(tctx), errReframed)
 				withdraw(nil)
-				done <- back
+				done <- ended{back, reframed}
 			}()
 		}
 	}
@@ -235,7 +274,16 @@ func (m *Mind) giveBack(ps []Percept) {
 	m.Log.Info("percepts given back", "percepts", len(ps), "dropped", before+len(ps)-m.bufs.Len(), "buffered", m.bufs.Len())
 }
 
-// take passes one event through the gate into the buffers.
+// carry keeps the percepts of a thought withdrawn to be framed anew for
+// the next thought, beside what is buffered: they were taken into a thought
+// already, so their channel's lifetime no longer drops them — a seat may
+// have held them for a minute.
+func (m *Mind) carry(ps []Percept) {
+	m.carried = append(m.carried, ps...)
+	m.buffered.Store(int64(m.bufs.Len() + len(m.carried)))
+	m.Log.Info("percepts carried into the next thought", "percepts", len(ps), "buffered", m.bufs.Len())
+}
+
 // markOwn remembers a traceparent as one of the brain's own acts; isOwn
 // tells one.
 func (m *Mind) markOwn(tp string) {
@@ -253,6 +301,7 @@ func (m *Mind) isOwn(tp string) bool {
 	return tp != "" && m.own != nil && m.own.set[tp]
 }
 
+// take passes one event through the gate into the buffers.
 func (m *Mind) take(ev Event) {
 	if ev.Kind == Ignored {
 		m.Counts.Ignored.Add(1)
@@ -280,7 +329,7 @@ func (m *Mind) take(ev Event) {
 	}
 	delete(m.opens, key)
 	p := *ev.Percept
-	m.Log.Info("percept", "channel", p.Channel, "type", p.Type, "request_id", p.RequestID,
+	m.Log.Info("percept", "channel", p.Channel, "source", p.From, "type", p.Type, "request_id", p.RequestID,
 		"started_at", p.Started, "ended_at", p.Ended, "ce_time", p.Sent, "received", p.Received,
 		"lag_ms", p.Received.Sub(p.Ended).Milliseconds(), "frame", p.Frame != nil, "empty", p.Empty())
 	if p.Empty() {
@@ -319,15 +368,20 @@ func (m *Mind) due() bool {
 // next thought. The act and memory run on ctx, the brain's: an answer in is
 // acted on and remembered whatever happens to the policy after it.
 func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (back []Percept) {
-	moments := Bind(ps, m.Cfg.Bind)
 	start, end := Span(ps)
 	withdrawn := func() bool {
-		if !errors.Is(context.Cause(thought), errPolicyChanged) {
+		switch cause := context.Cause(thought); {
+		case errors.Is(cause, errPolicyChanged):
+			m.Counts.Withdrawn.Add(1)
+			m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
+				"span_start", start, "span_end", end)
+		case errors.Is(cause, errReframed):
+			m.Counts.Reframed.Add(1)
+			m.Log.Info("no thought: new percepts, the thought withdrawn to be framed anew", "percepts", len(ps),
+				"span_start", start, "span_end", end)
+		default:
 			return false
 		}
-		m.Counts.Withdrawn.Add(1)
-		m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
-			"span_start", start, "span_end", end)
 		return true
 	}
 
@@ -341,6 +395,11 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (bac
 		m.Log.Warn("memory: recall failed, thinking without it", "err", err.Error())
 	}
 	msgs = append(msgs, m.recallMessages(recall)...)
+	m.sources.Floor(entryTexts(recall))
+	for i := range ps {
+		ps[i].Label = m.sources.Label(ps[i])
+	}
+	moments := Bind(ps, m.Cfg.Bind)
 	images := 0
 	for _, moment := range moments {
 		var parts []openai.ChatCompletionContentPartUnionParam
@@ -636,6 +695,19 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 	return nil
 }
 
+// entryTexts is the text blocks of entries.
+func entryTexts(es []Entry) []string {
+	var out []string
+	for _, e := range es {
+		for _, b := range e.Content {
+			if b.Type == "text" {
+				out = append(out, b.Text)
+			}
+		}
+	}
+	return out
+}
+
 func argsText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "{}"
@@ -645,7 +717,9 @@ func argsText(raw json.RawMessage) string {
 
 // Line is a percept in words for the model and for memory:
 // [21:00:12.500 sight] a person in the corridor — perception time in UTC,
-// the channel, what was perceived. Words that came as speech (MRCP's
+// the channel, the sender within it when the sense names one (its Label:
+// [21:00:12.500 hearing, voice 1], [21:00:12.500 hearing, bard]), what was
+// perceived. Words that came as speech (MRCP's
 // input_type) are quoted, as said; text read in a scene follows as read: "…".
 func Line(p Percept) string {
 	var what []string
@@ -666,7 +740,11 @@ func Line(p Percept) string {
 		}
 		what = append(what, w+")")
 	}
-	return "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + "] " + strings.Join(what, "; ")
+	from := ""
+	if p.Label != "" {
+		from = ", " + p.Label
+	}
+	return "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + from + "] " + strings.Join(what, "; ")
 }
 
 func channels(ps []Percept) []string {

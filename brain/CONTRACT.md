@@ -1,5 +1,11 @@
 # brain — contract
 
+Revision 8 (UNIT-136): a policy may reframe (`reframe: true`): a thought in flight is
+withdrawn when new percepts are due and framed anew with the old percepts and the new
+(§2.7).
+Revision 7 (UNIT-142): a percept's line names its sender within the sense (`data.source`):
+a named sender by its own name, a sender with no name as `voice N`, stable within the
+thread (§2.3).
 Revision 6 (UNIT-134): a policy change ends the thought in flight — its request withdrawn,
 its percepts given back to their buffers — and the next thought goes to the new policy
 (§2.7).
@@ -76,7 +82,7 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT` |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `frame`, `frame_error` | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error` | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -141,9 +147,30 @@ default, `auto`) — some models hang on `required`, some ignore it:
   `data:` URL, so the model's side never reaches our stores. A frame not fetched is the
   text part `(the frame of this could not be fetched)` instead.
 
-A percept's line: `[HH:MM:SS.mmm channel] what` — `started_at` in UTC; `what` is `text`,
+A percept's line: `[HH:MM:SS.mmm channel] what`, or `[HH:MM:SS.mmm channel, sender] what`
+when the event names its `source` — `started_at` in UTC; `what` is `text`,
 quoted when `input_type` is `speech` (words as said), then `read: "…"` when `read` is set;
 with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
+
+The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
+`sight_in`), as a model can use it, stable per source within the brain's thread:
+
+- a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
+  gave itself, its last segment: `bard`. A second source of the same name on the channel
+  (`urn:zone:hall:bard:`), or a name that would read as a number below, goes by its whole
+  name;
+- a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
+  voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
+  (anything else), numbered from 1 in the order first heard; the same source again is the
+  same number. Numbering goes on past the highest `voice N` / `source N` in recall, so a
+  brain made anew (a restart, another spec) never gives another sender a number its
+  memory holds; a source heard before and again after is a new number then — the brain
+  does not pretend to know it is the same.
+
+So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
+`[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
+`[06:21:40.100 hearing, voice 1] "hello?"`. The same line goes to memory (§2.4) and to a
+seat as the policy, which shows what a model would get.
 
 Read from the answer: `choices[0].message.content`, trimmed — the thought — and
 `choices[0].message.tool_calls` (§2.5). A model that fails or times out
@@ -226,7 +253,8 @@ Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty`, `expired`,
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
-`withdrawn` (thoughts ended by a policy change, §2.7).
+`withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
+be framed anew with new percepts, §2.7).
 
 ### 2.7 The host: `/brains`
 
@@ -240,7 +268,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s"},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s"}
@@ -251,7 +279,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below) | nobody: it perceives and does not think |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
@@ -282,8 +310,25 @@ back to their buffers as if just perceived: those still within their channel's l
 dropped and counted (`expired`, `overflow`) — logged once as
 `msg: "percepts given back"` with `percepts`, `dropped`, `buffered`. The next thought goes
 to the new policy (with `null`, its percepts are `unthought`). A policy equal to the one
-in place (same `model_url`, `model`, `key`, `timeout`) is no change. A thought whose
-answer is already in is not withdrawn: its act and memory go on.
+in place (same `model_url`, `model`, `key`, `timeout`) is no change; one that differs only
+in `reframe` changes the knob from now on and does not end the thought in flight. A thought
+whose answer is already in is not withdrawn: its act and memory go on.
+
+**A policy that reframes** (`reframe: true`; the env's brain: `BRAIN_REFRAME`) does not
+let a thought go stale. A thought is framed from the percepts it had; a slow policy — a
+seat, where a person thinks for a minute — answers a moment that has moved on. With the
+knob, when new percepts are due while a thought is in flight (a tick would fire, §3), the
+thought is withdrawn as above (its request cancelled: a seat counts the turn `withdrawn`;
+nothing of it logged as a thought or remembered), counted (`reframed`) and logged
+(`msg: "no thought: new percepts, the thought withdrawn to be framed anew"`). Its percepts
+are carried into the next thought whole — they were taken into a thought already, so
+their channel's lifetime no longer drops them — logged once as
+`msg: "percepts carried into the next thought"` with `percepts`, `buffered`. The next
+request is framed at once with the old percepts and the new, in perception order, and
+memory then holds them once, with that thought. An answer already in when new percepts
+come is not withdrawn: the new percepts make the next thought. Without the knob (the
+default) nothing of this happens: the thought in flight is answered as framed, and what
+came meanwhile is the next thought.
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;
@@ -355,6 +400,7 @@ grows).
 | `MODEL_URL` | an OpenAI-shaped chat base | `http://litellm:4000/v1` |
 | `MODEL` | OpenAI's `model`: the router's group, or the engine's name | `brain` |
 | `MODEL_KEY` | its bearer; empty for an engine | — |
+| `BRAIN_REFRAME` | `true`: the env's policy reframes a thought in flight when new percepts are due (§2.7) | `false` |
 | `THREADS_URL` | threads' base | `http://threads:8085` |
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |
 | `PORT` | `/brains`, `GET /health` | `8080` |

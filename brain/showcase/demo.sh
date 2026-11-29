@@ -12,6 +12,11 @@
 #     the brain with occurred = the span it is about;
 #   - recall: a second utterance's request carries the first moment back,
 #     the percepts as user messages and the thought as the assistant's;
+#   - who: two named senders and one RTP voice heard in one tick come to the
+#     model as three lines telling them apart (bard, fire, voice 1);
+#   - reframe: a brain made through PUT /brains with a policy that reframes,
+#     at a slow model door, withdraws its thought in flight when new words
+#     come, and its next request carries the old words and the new;
 #   - the log: a thought line with the thought, its perception span, the
 #     lag behind it and the model's latency, and percept lines with both
 #     times; and GET /health counts a type the brain does not read.
@@ -162,8 +167,70 @@ percepts = [l for l in lines if l.get("msg") == "percept"]
 check(len(percepts) == 3 and all(p.get("ce_time") and p.get("started_at") for p in percepts),
       "each percept logged with its perception time and its transport time")
 
+# Who (UNIT-142): two senders named on hearing's ready bus and one RTP voice.
+t2 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+for i, (src, text) in enumerate([("urn:zone:tavern:bard:", "Once there lived Ragnar the Red"),
+                                 ("urn:zone:tavern:fire:", "The fire crackles in the hearth."),
+                                 ("85705989", "hello?")]):
+    at = t2 + timedelta(milliseconds=300 * i)
+    publish("hearing_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-demo",
+            {"session_id": "hs-demo", "request_id": f"who-{i}", "completion_cause": "success", "text": text,
+             "language": "en", "input_type": "speech", "source": src,
+             "started_at": iso(at), "ended_at": iso(at + timedelta(milliseconds=200))})
+thread_entries(3)
+third = get(MODEL + "/requests")[2]["messages"][-3:]
+lines = [m["texts"][0] for m in third]
+print("third request, new moments:", lines)
+check(lines == [f'[{t2:%H:%M:%S}.000 hearing, bard] "Once there lived Ragnar the Red"',
+                f'[{t2:%H:%M:%S}.300 hearing, fire] "The fire crackles in the hearth."',
+                f'[{t2:%H:%M:%S}.600 hearing, voice 1] "hello?"'],
+      "three sources told apart: two by the names they gave, a voice by a number")
+
 counts = get(BRAIN + "/health")["counts"]
 print("health counts:", counts)
-check(counts["thoughts"] == 2 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+check(counts["thoughts"] == 3 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+# Reframe (UNIT-136): a brain whose policy reframes, at a door that holds
+# each request for seconds as a person at a seat would.
+def put(url, obj):
+    req = u.Request(url, data=json.dumps(obj).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    return json.load(u.urlopen(req))
+
+
+put(BRAIN + "/brains/slow", {"senses": ["slow_events"], "recall": 0,
+                             "policy": {"model_url": MODEL + "/slow/v1", "model": "seat", "timeout": "30s", "reframe": True}})
+t3 = datetime.now(timezone.utc).replace(microsecond=0)
+publish("slow_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-slow",
+        {"session_id": "hs-slow", "request_id": "slow-1", "completion_cause": "success", "text": "anybody here?",
+         "input_type": "speech", "started_at": iso(t3), "ended_at": iso(t3 + timedelta(milliseconds=500))})
+for _ in range(40):
+    if get(MODEL + "/slow/requests"):
+        break
+    time.sleep(0.25)
+check(len(get(MODEL + "/slow/requests")) == 1, "the slow door holds the first thought")
+t4 = t3 + timedelta(seconds=2)
+publish("slow_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-slow",
+        {"session_id": "hs-slow", "request_id": "slow-2", "completion_cause": "success", "text": "I am here.",
+         "input_type": "speech", "started_at": iso(t4), "ended_at": iso(t4 + timedelta(milliseconds=500))})
+for _ in range(80):
+    slow = get(MODEL + "/slow/requests")
+    if len(slow) == 2 and get(BRAIN + "/brains/slow")["counts"]["thoughts"] == 1:
+        break
+    time.sleep(0.25)
+for r in slow:
+    print("slow door:", json.dumps(r))
+check(len(slow) == 2 and slow[0]["withdrawn"] and not slow[1]["withdrawn"],
+      "the first thought withdrawn at the door, the second answered")
+check([m["texts"][0] for m in slow[0]["messages"][1:]] == [f'[{t3:%H:%M:%S}.000 hearing] "anybody here?"'],
+      "the withdrawn request had the old words only")
+check([m["texts"][0] for m in slow[1]["messages"][1:]] == [f'[{t3:%H:%M:%S}.000 hearing] "anybody here?"',
+                                                          f'[{t4:%H:%M:%S}.000 hearing] "I am here."'],
+      "the request framed anew carries the old words and the new")
+slow_counts = get(BRAIN + "/brains/slow")["counts"]
+print("slow brain counts:", slow_counts)
+check(slow_counts["reframed"] == 1 and slow_counts["withdrawn"] == 0 and slow_counts["thoughts"] == 1,
+      "counted reframed, one thought")
+lines = [json.loads(l) for l in open("/logs/brain.log") if l.startswith("{")]
+check(any(l.get("msg") == "no thought: new percepts, the thought withdrawn to be framed anew" for l in lines),
+      "the log says the thought was withdrawn to be framed anew")
 print("OK")
 EOF

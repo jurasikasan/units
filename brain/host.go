@@ -36,6 +36,9 @@ type PolicySpec struct {
 	Model    string `json:"model"`
 	Key      string `json:"key,omitempty"`
 	Timeout  string `json:"timeout,omitempty"`
+	// Reframe: a thought in flight is withdrawn and framed anew when new
+	// percepts are due (CONTRACT §2.7).
+	Reframe bool `json:"reframe,omitempty"`
 }
 
 // Spec is what PUT /brains/{name} says a brain is (CONTRACT §2.7). The
@@ -194,7 +197,7 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout}, nil
+	return &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe}, nil
 }
 
 // bodyName is the body's name in a URL …/bodies/<name>, or "".
