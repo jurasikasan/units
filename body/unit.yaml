@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: body      # one per body; a head lists the tools, never assumes them
     port: 8080          # streamable HTTP, stateless, on /bodies/{name}/mcp (the env's body also on /mcp)
-    tools: [speak_aloud, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL)
+    tools: [speak_aloud, look_around, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye
     resources: ["body://self"]
   events:
     stream: body_{name}_events    # {name} is the body's; BODY_STREAM names another for the env's body
@@ -30,6 +30,10 @@ provides:
       - body.organ-closed
       - body.organ-paired       # {organ: mouth, target, to}
       - body.organ-unpaired
+      - body.sense-attached     # {organ, sense}: its ready bus answers from now on
+      - body.sense-detached
+      - body.made               # {body: as GET /bodies/{name}, anew}: organs new, paired with nobody
+      - body.let-go             # {}
   http:
     port: 8080
     calls:

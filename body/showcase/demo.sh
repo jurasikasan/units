@@ -16,6 +16,11 @@
 #     recognition through hearing, the sender named;
 #   - a head outside sees the same over HTTP: GET /bodies/<name>/events
 #     from the start carries B's percept and A's act, as CloudEvents;
+#   - each body's stream tells its life: body.made with its organs, then its
+#     ear's sense attached (UNIT-145);
+#   - B looks around (UNIT-144): the act answers at once with the organs
+#     asked; the demo, playing space, sees it on B's stream and sends what is
+#     there to B's ear, and B hears it, its source named;
 #   - silence is heard: past hearing's idle timeout the ears stay put and
 #     no session-closed is published.
 set -eu
@@ -98,6 +103,26 @@ check(code == 202, "B's ear takes words already heard")
 w = wait("B's worded percept", lambda: heard(r.entries("body_b_events"), LINE, at_least=1.0), seconds=20)
 check(w["ce_source"] == "/bodies/b/hearing" and w["data"]["source"] == "urn:dev:line7:",
       "words already heard are B's recognition through hearing, the sender named")
+
+# A body's life on its stream (UNIT-145): space follows it from there.
+for name, url, me in (("a", A, a), ("b", B, b)):
+    life = [x for x in r.entries(f"body_{name}_events") if x["ce_type"] in ("body.made", "body.sense-attached")]
+    check([x["ce_type"] for x in life[:2]] == ["body.made", "body.sense-attached"]
+          and life[0]["data"]["anew"] is False and life[0]["data"]["body"]["ears"][0]["audio_in"] == me["ears"][0]["audio_in"]
+          and life[1]["data"] == {"organ": "ear", "sense": "hearing"},
+          f"{name}'s stream tells it was made, with its ear, then its ear's sense attached")
+
+# Looking around (UNIT-144) is an act; space answers it with what is there.
+out = tool(B + "/mcp", "look_around", {})
+check(out == {"asked": ["ear"]}, f"B's look_around answers at once with the organs asked: {out}")
+looked = wait("B's look_around on its stream", lambda: acts(r.entries("body_b_events"), "look_around"))
+check(looked[0]["data"]["args"] == {"organs": ["ear"]}, "the act names the organs asked")
+RAIN = "rain drums on the roof"
+for organ in looked[0]["data"]["args"]["organs"]:  # the demo plays space: what is there, to each organ asked
+    send("POST", f"{B}/bodies/b/{organ}/in", [{"bn": "urn:space:nowhere:rain:", "n": "speech", "vs": RAIN}])
+w = wait("B to take in what is around", lambda: heard(r.entries("body_b_events"), RAIN, at_least=1.0), seconds=20)
+check(w["data"]["source"] == "urn:space:nowhere:rain:" and w["ce_time"] > looked[0]["ce_time"],
+      "what space sent on B's look_around comes back as B's percept, after the act, its source named")
 
 # Silence is heard (UNIT-131): past hearing's idle timeout (10 s here) the
 # ears stay where they were and nobody's stream says a session closed.

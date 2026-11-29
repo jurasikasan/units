@@ -1,5 +1,9 @@
 # body — contract
 
+Revision 5 (UNIT-144, UNIT-145): the body tells its own life on its stream — made, let go, a
+sense attached to an organ or detached (§2.2) — so whoever plays space reads one stream
+instead of asking every body; and a head may `look_around` (§2.3): an act whoever plays
+space answers with what is there.
 Revision 4 (UNIT-138, UNIT-139, UNIT-140): the body has organs — an ear, an eye, a mouth
 (§2.7). Everything that reaches a sense or leaves the ability goes through one: its
 addresses, not its senses', are what it tells; they stay put while sessions come and go.
@@ -9,7 +13,7 @@ API (§2.6); each lives under `/bodies/<name>/`. A body named in the env is made
 before.
 Revision 2 (UNIT-127): its stream over HTTP for a head outside the inside network (§2.5).
 Revision 1 (UNIT-119): the body, a socket between the world and a head. It sees, hears,
-and does what it is given — today two things: speak aloud, and skip the turn.
+and does what it is given — then two things: speak aloud, and skip the turn.
 
 ```
  sound, light ──▶ ear / eye ──relay──▶ hearing / sight session ─events─▶ body's stream ◀─ its acts
@@ -104,6 +108,20 @@ that ran (§2.3), when it ended; `ce_traceparent` the call's, when it came with 
 
 A failed act: `is_error: true`, `result: null`, `error` the tool error's text.
 
+**Its life**, `ce_source` `/bodies/<name>`, so that whoever plays space follows a body
+from its stream alone:
+
+| `ce_type` | When | `data` |
+|---|---|---|
+| `body.made` | the host made it (§2.6): new, or anew from another spec — its organs new, the mouth paired with nobody, their addresses possibly the same as before | `{"body": <as GET /bodies/<name>, §2.4>, "anew": bool}` |
+| `body.sense-attached` | a sense's session got behind an organ: from now on what the organ takes reaches the sense, its ready bus answers | `{"organ": "ear", "sense": "hearing"}` |
+| `body.sense-detached` | that session closed by itself while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same |
+| `body.let-go` | `DELETE /bodies/<name>` let it go | `{}` |
+
+A body made anew says nothing of the old one's going but its new `body.made`; a host that
+stops says nothing (it keeps nothing, §2.6): its bodies are made again by being PUT again,
+each with its `body.made`.
+
 ### 2.3 In: the head's MCP
 
 Streamable HTTP, stateless, JSON responses, on `/mcp`. Tool errors are MCP tool errors
@@ -129,6 +147,16 @@ mouth (a voice). The body says it through its mouth (§2.7):
 
 What speaking reports is what it *sent*, not what anyone heard: whether a listener heard
 it is that listener's own perception, on its own stream.
+
+**`look_around(organs?)`** → `{asked: [...]}` — only on a body with an ear or an eye.
+Takes in anew what is around, through the perceiving organs named (`ear`, `eye`; none
+named: every one the body has), each once, in that order. It answers at once with the
+organs asked, and its act (`args.organs` the organs asked) is all it does: the body does not
+know what is around it. Whoever plays space reads the act on the body's stream and sends
+what is there to those organs again, as on coming in; it comes back as percepts, on their
+own time. With nobody playing space, nothing comes. A mouth (it perceives nothing), an
+organ the body has not, or no organ at all is `bad_argument`. A closed organ is asked all
+the same; what space sends to it is dropped there (§2.7).
 
 **`skip_turn()`** → `{skipped: true}`. Does nothing, on purpose: the head waits for the
 next batch of perception. Answers at once.
@@ -307,8 +335,8 @@ the start.
 ## 6. Open
 
 - **The world** (UNIT-125) plays space: pairs mouths with ears and points sources at
-  organs by its laws, and hands what an observer perceives of a body (`description`) to
-  other bodies' senses.
+  organs by its laws, answers `look_around`, and hands what an observer perceives of a
+  body (`description`) to other bodies' senses.
 - **Organs for the head**: opening, closing and pairing as MCP tools (close the eyes,
   pick up a phone), and the mouth's ready bus (words to a target that takes text).
 - **Devices paired with organs** (UNIT-123): a device's functions offered to the organs.

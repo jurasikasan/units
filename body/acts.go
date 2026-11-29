@@ -2,6 +2,7 @@ package body
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,6 +27,40 @@ type Spoken struct {
 // Skipped is skip_turn's answer.
 type Skipped struct {
 	Skipped bool `json:"skipped"`
+}
+
+// Looked is look_around's answer: the perceiving organs asked. What is
+// around comes as percepts, from whoever plays space, not in the answer: the
+// body does not know what is around it.
+type Looked struct {
+	Asked []string `json:"asked"`
+}
+
+// perceiving is the perceiving organs named, in the body's order (ear, eye),
+// each once; none named, every one the body has. A mouth perceives nothing;
+// an organ the body has not, or no organ at all, is bad_argument.
+func (b *Body) perceiving(named []string) ([]string, error) {
+	want := map[string]bool{}
+	for _, n := range named {
+		switch n {
+		case "ear", "eye":
+			if b.Organ(n) == nil {
+				return nil, fmt.Errorf("bad_argument: this body has no %s", n)
+			}
+			want[n] = true
+		case "mouth":
+			return nil, errors.New("bad_argument: a mouth perceives nothing")
+		default:
+			return nil, fmt.Errorf("bad_argument: %q is no organ (ear, eye)", n)
+		}
+	}
+	asked := []string{}
+	for _, k := range []string{"ear", "eye"} {
+		if b.Organ(k) != nil && (len(named) == 0 || want[k]) {
+			asked = append(asked, k)
+		}
+	}
+	return asked, nil
 }
 
 // voiceSession gives the speaking session aimed at the mouth: the one there

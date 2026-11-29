@@ -72,6 +72,7 @@ func TestEventsOverHTTP(t *testing.T) {
 	defer hs.Close()
 	a := startBody(t, rdb, Config{Name: "a", HearingURL: hs.URL})
 	eventually(t, "an ear", func() bool { return len(a.body.Self().Ears) == 1 })
+	eventually(t, "its sense behind it", func() bool { return len(lifeOf(t, rdb, "body_a_events")) == 2 })
 	url := a.srv.URL + "/bodies/a/events"
 
 	// Something before the watcher came: not seen from now.
@@ -101,7 +102,13 @@ func TestEventsOverHTTP(t *testing.T) {
 	if len(all) != 3 {
 		t.Fatalf("stream: %d entries", len(all))
 	}
+	// from=0 begins with the body's own life: made, its ear's sense attached.
 	start := watch(t, url+"?from=0", nil)
+	for _, want := range []string{bodyMade, senseAttached} {
+		if got := next(t, start); got.Data["type"] != want {
+			t.Fatalf("from 0: %v, want %s", got.Data, want)
+		}
+	}
 	first := next(t, start)
 	if first.Data["type"] != "body.act-complete" || next(t, start).ID != p.ID || next(t, start).ID != act.ID {
 		t.Fatalf("from 0: %v", first)

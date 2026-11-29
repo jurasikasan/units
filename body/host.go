@@ -249,6 +249,10 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 	go func() { defer close(x.done); b.live(ctx) }()
 	<-b.Ready()
 	h.bodies[name] = x
+	// Whoever plays space reads it here instead of asking every body: the
+	// organs are new (a body made anew pairs with nobody), their addresses
+	// may still be the same as before.
+	b.record(ctx, bodyMade, map[string]any{"body": b.Self(), "anew": old != nil})
 	if old == nil {
 		h.Log.Info("host: a body made", "body", name, "id", cfg.ID.String(), "senses", spec.Senses,
 			"mouth", cfg.SpeakingURL != "", "organs", b.Organs())
@@ -268,6 +272,7 @@ func (h *Host) Delete(name string) bool {
 	}
 	x.cancel()
 	<-x.done
+	x.body.record(context.Background(), bodyLetGo, map[string]any{})
 	h.Log.Info("host: a body let go", "body", name)
 	return true
 }

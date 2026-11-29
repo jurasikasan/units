@@ -19,6 +19,10 @@ type speakIn struct {
 
 type skipIn struct{}
 
+type lookIn struct {
+	Organs []string `json:"organs,omitempty" jsonschema:"which senses to take in anew through: ear, eye; none named, all you have"`
+}
+
 // MCPServer is what a head sees of the body: its acts as tools — the list is
 // the body's to declare, so a head lists them — and itself as a resource.
 // speak_aloud is offered only by a body with a mouth.
@@ -37,6 +41,21 @@ func (b *Body) MCPServer() *mcp.Server {
 			res, err := b.act(ctx, "speak_aloud", in, tp, func() (any, error) { return b.SpeakAloud(ctx, in.Text, tp) })
 			s, _ := res.(Spoken)
 			return nil, s, err
+		})
+	}
+	if b.organs.ear != nil || b.organs.eye != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name: "look_around",
+			Description: "Take in anew what is around you, through your senses (ear, eye; all of them when none named): " +
+				"whatever is there comes to you as what you perceive next, on its own time. Answers at once with the senses asked.",
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in lookIn) (*mcp.CallToolResult, Looked, error) {
+			asked, err := b.perceiving(in.Organs)
+			if err != nil {
+				return nil, Looked{}, err
+			}
+			res, err := b.act(ctx, "look_around", lookIn{Organs: asked}, traceparent(req), func() (any, error) { return Looked{Asked: asked}, nil })
+			l, _ := res.(Looked)
+			return nil, l, err
 		})
 	}
 	mcp.AddTool(srv, &mcp.Tool{

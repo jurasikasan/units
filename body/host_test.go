@@ -100,7 +100,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 
 	// Its MCP under its name: a body with a voice has a mouth.
 	res, err := clientAt(t, base+"/bodies/a/mcp").ListTools(context.Background(), nil)
-	if err != nil || len(res.Tools) != 2 {
+	if err != nil || len(res.Tools) != 3 { // speak_aloud, skip_turn, look_around (it has an ear)
 		t.Fatalf("tools: %v %v", res, err)
 	}
 	if code, _ := do(t, http.MethodGet, base+"/bodies/zz", nil); code != http.StatusNotFound {
@@ -131,6 +131,32 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	}
 	if !equal(hearing.closed(), []string{"hs-1", "hs-3"}) {
 		t.Fatalf("closed: %v", hearing.closed())
+	}
+
+	// UNIT-145: space reads a body's life on its stream instead of asking:
+	// made, its sense attached, made anew (the old ear's sense left with the
+	// old body, said by nothing but body.made), let go.
+	want := []string{bodyMade, senseAttached, bodyMade, senseAttached}
+	if got := lifeOf(t, rdb, "body_a_events"); !equal(got, want) {
+		t.Fatalf("a's life: %v, want %v", got, want)
+	}
+	if got := lifeOf(t, rdb, "body_b_events"); !equal(got, []string{bodyMade, senseAttached, bodyLetGo}) {
+		t.Fatalf("b's life: %v", got)
+	}
+	var made []map[string]any
+	for _, e := range allEntries(t, rdb, "body_a_events") {
+		if e["ce_type"] == bodyMade {
+			var d map[string]any
+			_ = json.Unmarshal([]byte(e["data"].(string)), &d)
+			made = append(made, d)
+		}
+	}
+	ear := func(d map[string]any) any {
+		return d["body"].(map[string]any)["ears"].([]any)[0].(map[string]any)["audio_in"]
+	}
+	if made[0]["anew"] != false || made[1]["anew"] != true || ear(made[1]) != r.host.Body("a").Self().Ears[0].AudioIn ||
+		made[1]["body"].(map[string]any)["mouth"] == nil {
+		t.Fatalf("body.made: %v", made)
 	}
 
 	// A restart keeps nothing: a new host has no bodies until they are PUT.

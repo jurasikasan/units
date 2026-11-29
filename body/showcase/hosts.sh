@@ -12,7 +12,8 @@
 #   - after B's first line, PUT /brains/b/policy hands B to another model,
 #     b2: B's next thought goes to b2, which recalls B's first line as its
 #     act and so says the second — memory kept across the change;
-#   - DELETE lets every brain and body go; the lists are empty.
+#   - DELETE lets every brain and body go; the lists are empty; each body's
+#     stream tells it was made once and let go (UNIT-145).
 set -eu
 exec python3 -u - <<'PY'
 import sys
@@ -100,6 +101,9 @@ for name in ("a", "b"):
     check(code == 204, f"body {name} let go")
 check(get(BRAINS + "/brains") == [] and get(BODIES + "/bodies") == [], "the hosts carry nothing")
 check(send("GET", f"{BODIES}/bodies/a")[0] == 404, "a body let go is not there")
+for name in ("a", "b"):  # UNIT-145: made once (the same spec again is no making), let go once
+    life = [x["ce_type"] for x in r.entries(f"body_{name}_events") if x["ce_type"] in ("body.made", "body.let-go")]
+    check(life == ["body.made", "body.let-go"], f"{name}'s stream tells it was made and let go: {life}")
 
 print("PASS")
 PY

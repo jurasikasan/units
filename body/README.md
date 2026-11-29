@@ -8,7 +8,9 @@ target it is paired with, under the body's own SSRC. Who hears whom is not the b
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
 sources at the organs, whose addresses `GET /body` gives with its description. It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
-tools to whoever drives it: `speak_aloud` and `skip_turn`; each act is recorded on the same stream, which a head outside reads over
+tools to whoever drives it: `speak_aloud`, `look_around` and `skip_turn`; each act is recorded on the same stream, beside the
+body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
+whoever plays space read over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
@@ -27,7 +29,10 @@ working inside it.
   sense's session, the mouth's fan-out under its own SSRC (`voiceState`), open/closed,
   pairing, the ready buses, the organs' events.
 - `senses.go` — one session per sense, kept open: opened (never to idle out), its organ
-  pointed at it, reopened when it closes by itself, closed on the way out.
+  pointed at it (`body.sense-attached`), reopened when it closes by itself
+  (`body.sense-detached` meanwhile), closed on the way out.
+- `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
+  that records each on the stream.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished; speaking's `speak-complete` to the act waiting.
 - `acts.go` — `speak_aloud` (one speaking session aimed at the mouth) and the act's
@@ -57,7 +62,9 @@ plays A's head: it calls A's `speak_aloud("hello, who is there?")` over MCP and 
 that B's stream carries a `recognition-complete` with those words, A's stream the
 `body.act-complete` and no recognition of its own, that `GET /body` of each shows its
 description and its ear, and that a head outside sees the same over HTTP: B's percept and
-A's act on `GET /bodies/<name>/events`:
+A's act on `GET /bodies/<name>/events`. Each stream starts with the body's life
+(`body.made`, its ear's sense attached), and B's `look_around` is answered by the demo
+playing space: what it sends to B's ear comes back as B's percept:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

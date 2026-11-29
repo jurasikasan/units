@@ -32,6 +32,17 @@ const (
 	organClosed   = "body.organ-closed"
 	organPaired   = "body.organ-paired"
 	organUnpaired = "body.organ-unpaired"
+	// A sense's session got behind an organ, or left it: from attached on,
+	// what the organ takes reaches the sense (its ready bus answers).
+	senseAttached = "body.sense-attached"
+	senseDetached = "body.sense-detached"
+)
+
+// Event types of the body itself, on its stream: made (new, or anew from
+// another spec — its organs new) and let go.
+const (
+	bodyMade  = "body.made"
+	bodyLetGo = "body.let-go"
 )
 
 // rtpClock is the mouth's clock rate: speaking's L16 at 48 kHz.

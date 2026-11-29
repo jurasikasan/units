@@ -357,7 +357,34 @@ func getSelf(t *testing.T, base string) Self {
 	return s
 }
 
+// entries is the stream but for the body's own life (made, let go, a sense
+// attached or detached), which every test would otherwise wade through;
+// lifeOf is that life alone.
 func entries(t *testing.T, rdb *redis.Client, stream string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, e := range allEntries(t, rdb, stream) {
+		if !life[fmt.Sprint(e["ce_type"])] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+var life = map[string]bool{bodyMade: true, bodyLetGo: true, senseAttached: true, senseDetached: true}
+
+func lifeOf(t *testing.T, rdb *redis.Client, stream string) []string {
+	t.Helper()
+	var out []string
+	for _, e := range allEntries(t, rdb, stream) {
+		if typ := fmt.Sprint(e["ce_type"]); life[typ] {
+			out = append(out, typ)
+		}
+	}
+	return out
+}
+
+func allEntries(t *testing.T, rdb *redis.Client, stream string) []map[string]any {
 	t.Helper()
 	msgs, err := rdb.XRange(context.Background(), stream, "-", "+").Result()
 	if err != nil {
@@ -951,6 +978,61 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	}
 	if !failed {
 		t.Fatal("a failed act not recorded")
+	}
+}
+
+// UNIT-144: look_around asks the perceiving organs named (all, when none
+// named) and answers at once with them; it is an act like any, on the
+// stream. A body with no ear and no eye has no look_around.
+func TestLookAround(t *testing.T) {
+	rdb := testRedis(t)
+	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
+	hs, vs := hearing.server(), sight.server()
+	defer hs.Close()
+	defer vs.Close()
+	a := startBody(t, rdb, Config{Name: "a", HearingURL: hs.URL, SightURL: vs.URL})
+	cs := client(t, a.srv.URL)
+
+	for _, c := range []struct {
+		organs []any
+		asked  []string
+	}{{nil, []string{"ear", "eye"}}, {[]any{"eye"}, []string{"eye"}}, {[]any{"eye", "ear", "ear"}, []string{"ear", "eye"}}} {
+		args := map[string]any{}
+		if c.organs != nil {
+			args["organs"] = c.organs
+		}
+		out := call(t, cs, "look_around", args)
+		if fmt.Sprint(out["asked"]) != fmt.Sprint(c.asked) {
+			t.Fatalf("look_around(%v): %v, want %v", c.organs, out, c.asked)
+		}
+	}
+	for _, bad := range []string{"mouth", "nose"} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "look_around", Arguments: map[string]any{"organs": []any{bad}}})
+		if err != nil || !res.IsError || !strings.HasPrefix(res.Content[0].(*mcp.TextContent).Text, "bad_argument") {
+			t.Fatalf("look_around(%s): %v %v", bad, res, err)
+		}
+	}
+	var asked []string
+	for _, e := range entries(t, rdb, "body_a_events") {
+		var d struct {
+			Tool string `json:"tool"`
+			Args struct {
+				Organs []string `json:"organs"`
+			} `json:"args"`
+		}
+		_ = json.Unmarshal([]byte(e["data"].(string)), &d)
+		if e["ce_type"] == actComplete && d.Tool == "look_around" {
+			asked = append(asked, strings.Join(d.Args.Organs, "+"))
+		}
+	}
+	if !equal(asked, []string{"ear+eye", "eye", "ear+eye"}) {
+		t.Fatalf("acts recorded: %v", asked)
+	}
+
+	earOnly := startBody(t, rdb, Config{Name: "e", HearingURL: hs.URL})
+	res, err := client(t, earOnly.srv.URL).CallTool(context.Background(), &mcp.CallToolParams{Name: "look_around", Arguments: map[string]any{"organs": []any{"eye"}}})
+	if err != nil || !res.IsError {
+		t.Fatalf("an eye the body has not: %v %v", res, err)
 	}
 }
 
