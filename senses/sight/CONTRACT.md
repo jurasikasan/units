@@ -1,5 +1,8 @@
 # sight — contract
 
+Revision 3 (UNIT-147): what comes on `sight_in` names its sender in the events, `source`
+the pack's base name (§4.2), as hearing's do; the video stream names none.
+
 Revision 2 (UNIT-111, returned 2026-11-27): sight takes a stream of images, RTP video
 (H.264), on a UDP port `open` hands out, decodes it through ffmpeg, places every picture on
 the stream's own timeline, keeps the frame that changed and the frame described in
@@ -103,8 +106,8 @@ Stream `sight_events`. `data` is JSON; every event carries `session_id`.
 
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
-| `sightrecog.start-of-input` | a picture differs from the one last described by `SIGHT_CHANGE_THRESHOLD` (the session's first picture always does) | `request_id`, `input_type` (`video` \| `frame`), `started_at`, `clock`, `frame` or `frame_error` |
-| `sightrecog.recognition-complete` | the observation is in words: a changed picture described, or an observation that came as words | `request_id`, `completion_cause`, `input_type` (`video` \| `frame` \| `description` \| `read`), `text`, `read`, `language`, `started_at`, `ended_at`; for pictures also `clock`, `frame` or `frame_error` |
+| `sightrecog.start-of-input` | a picture differs from the one last described by `SIGHT_CHANGE_THRESHOLD` (the session's first picture always does) | `request_id`, `input_type` (`video` \| `frame`), `started_at`, `clock`, `frame` or `frame_error`; `source` for a frame from `sight_in` |
+| `sightrecog.recognition-complete` | the observation is in words: a changed picture described, or an observation that came as words | `request_id`, `completion_cause`, `input_type` (`video` \| `frame` \| `description` \| `read`), `text`, `read`, `language`, `started_at`, `ended_at`; for pictures also `clock`, `frame` or `frame_error`; `source` for what came on `sight_in` |
 | `sightrecog.session-closed` | the session is over | `reason`: `closed` / `idle` |
 
 - `input_type` — what came in: `video`, a picture of the RTP stream; `frame`, a single
@@ -249,6 +252,12 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
  {"n": "read", "t": 15.25, "vs": "BEWARE THE STAIRS"}]
 ```
 
+- **Who sent it**: each event of a record names `source`, the record's name without its
+  last segment — the sender's `bn` (`urn:dev:dungeon:`), as hearing names who sent words
+  on `hearing_in`. A consumer tells senders apart by it: a painting on the wall from
+  another body's description. An observation opened by a frame names the frame's sender;
+  its recognition, the sender of the picture described. A record named with no separator
+  names none.
 - **Time** is SenML's: `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time);
   below, relative to the pack's arrival (RFC 8428 §4.5.3) — read once when the request
   comes, never when the record is processed. No time is the arrival. Times are kept to

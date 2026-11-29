@@ -121,6 +121,14 @@ func decodeData(s string) ([]byte, error) {
 // EncodeData is vd for b, as a sender writes it.
 func EncodeData(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+// Source is a record's name without its last segment: the sender's base
+// name ("urn:dev:cam1:frame" is "urn:dev:cam1:"); empty when the name has no
+// separator.
+func (r Record) Source() string {
+	i := strings.LastIndexAny(r.Name, ":/.")
+	return r.Name[:i+1]
+}
+
 // Kind is the last segment of a record's name, after the base name's
 // separators (":", "/", "."): "urn:dev:cam1:frame" is "frame".
 func (r Record) Kind() string {

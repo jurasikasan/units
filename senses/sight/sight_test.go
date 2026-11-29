@@ -293,6 +293,12 @@ func TestFrameAndWordsCarryTheInputsTimes(t *testing.T) {
 	if _, ok := said["frame"]; ok {
 		t.Error("words carry a frame")
 	}
+	// UNIT-147: each names its sender, the pack's base name, as hearing does.
+	for _, d := range []map[string]any{start, seen, said, read} {
+		if d["source"] != "urn:dev:dungeon:" {
+			t.Errorf("%v: source %v, want urn:dev:dungeon:", d["input_type"], d["source"])
+		}
+	}
 }
 
 // A frame artifact_store does not take is missing from the event, with why;

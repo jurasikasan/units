@@ -316,21 +316,23 @@ func (s *Service) session(id string) *session {
 // item is one thing a session's worker does: a picture (from the video
 // stream or a single frame), an already-worded observation, or the end.
 type item struct {
-	kind  string // "video", "frame", "description", "read"
-	at    time.Time
-	words string
-	pic   *picture
-	close string // the reason, on the last item
+	kind   string // "video", "frame", "description", "read"
+	at     time.Time
+	source string // who sent it on sight_in: its base name; empty for the video stream
+	words  string
+	pic    *picture
+	close  string // the reason, on the last item
 }
 
 // picture is a frame the detector looks at, and what became of it: kept in
 // artifact_store at most once, however many events name it.
 type picture struct {
-	img   image.Image
-	raw   []byte // the sender's own bytes, when they are a JPEG
-	grid  *change.Grid
-	at    time.Time
-	clock string // what placed it in time: rtcp-sr, first-packet, senml
+	img    image.Image
+	raw    []byte // the sender's own bytes, when they are a JPEG
+	grid   *change.Grid
+	at     time.Time
+	clock  string // what placed it in time: rtcp-sr, first-packet, senml
+	source string // the sender of a single frame (its base name); empty for the stream
 
 	jpg    []byte
 	ref    map[string]any // the reference once put
@@ -514,6 +516,7 @@ func (se *session) frame(ctx context.Context, it item) {
 			"started_at": stamp(it.at),
 			"clock":      it.pic.clock,
 		}
+		withSource(data, it.pic.source)
 		se.attach(ctx, data, it.pic, se.pending.id+".change.jpg")
 		se.emit(ctx, TypeStartOfInput, data)
 	}
@@ -589,6 +592,7 @@ func (se *session) describe(ctx context.Context) {
 		"ended_at":         stamp(o.last.at),
 		"clock":            o.last.clock,
 	}
+	withSource(data, o.last.source)
 	se.attach(ctx, data, o.last, o.id+".described.jpg")
 	se.emit(ctx, TypeRecognitionComplete, data)
 }
@@ -600,7 +604,7 @@ func (se *session) worded(ctx context.Context, it item) {
 	if it.kind == "read" {
 		text, read = "", it.words
 	}
-	se.emit(ctx, TypeRecognitionComplete, map[string]any{
+	data := map[string]any{
 		"request_id":       newID("obs"),
 		"completion_cause": CauseSuccess,
 		"input_type":       it.kind,
@@ -609,7 +613,17 @@ func (se *session) worded(ctx context.Context, it item) {
 		"language":         se.language,
 		"started_at":       stamp(it.at),
 		"ended_at":         stamp(it.at),
-	})
+	}
+	withSource(data, it.source)
+	se.emit(ctx, TypeRecognitionComplete, data)
+}
+
+// withSource names the sender in data, as hearing does (its CONTRACT §4.2):
+// the base name of what came on sight_in. The video stream names none.
+func withSource(data map[string]any, source string) {
+	if source != "" {
+		data["source"] = source
+	}
 }
 
 // finish completes a waiting observation, says the session is closed and
