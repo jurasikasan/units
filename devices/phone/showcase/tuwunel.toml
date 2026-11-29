@@ -19,3 +19,9 @@ shared_secret = "showcase-shared-secret"
 # Edits bundled on the original, as Synapse does by default.
 [global.rooms.relations]
 bundle_edits = true
+
+# Presence between local users, on by default: said here because the
+# phones' presence follows their power (UNIT-157). Online lapses to idle
+# after idle_timeout_s (300); the phone host sets it again every 60s.
+[global.presence]
+allow_local = true

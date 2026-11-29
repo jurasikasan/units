@@ -59,6 +59,8 @@ type Phone struct {
 	srv  *mcp.Server
 	mcp  http.Handler
 
+	presence sync.Mutex // one presence call at a time, so a refresh never lands after a newer switch
+
 	mu    sync.Mutex
 	power string
 	rooms map[id.RoomID]bool // the chats it is in, as the network told

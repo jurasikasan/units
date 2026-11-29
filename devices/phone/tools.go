@@ -267,12 +267,15 @@ func (p *Phone) tools() {
 		}))
 
 	mcp.AddTool(p.srv, &mcp.Tool{Name: "power", Description: "Switch the phone on, off or silent. Off, it answers nothing else and messages wait; on again, the screen shows them."},
-		func(_ context.Context, _ *mcp.CallToolRequest, in powerIn) (*mcp.CallToolResult, *powerOut, error) {
+		func(ctx context.Context, _ *mcp.CallToolRequest, in powerIn) (*mcp.CallToolResult, *powerOut, error) {
 			mode := strings.ToLower(strings.TrimSpace(in.Mode))
 			if mode != On && mode != Off && mode != Silent {
 				return toolErr(fmt.Sprintf("bad_argument: mode %q: on, off or silent", in.Mode)), nil, nil
 			}
 			out := p.setPower(mode)
+			if p.host != nil {
+				p.host.presence(ctx, p)
+			}
 			return says("the phone is " + mode), out, nil
 		})
 }

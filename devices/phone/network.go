@@ -502,3 +502,21 @@ func matrixErr(err error) string {
 	}
 	return "network: " + msg
 }
+
+// presenceOf is the Matrix presence a power position shows: on is online;
+// silent is there but not answering at once, unavailable with the status
+// "silent"; off is offline.
+func presenceOf(power string) mautrix.ReqPresence {
+	switch power {
+	case On:
+		return mautrix.ReqPresence{Presence: event.PresenceOnline}
+	case Silent:
+		return mautrix.ReqPresence{Presence: event.PresenceUnavailable, StatusMsg: Silent}
+	}
+	return mautrix.ReqPresence{Presence: event.PresenceOffline}
+}
+
+// SetPresence sets the user's presence from the phone's power.
+func (n *Network) SetPresence(ctx context.Context, u id.UserID, power string) error {
+	return n.client(u).SetPresence(ctx, presenceOf(power))
+}
