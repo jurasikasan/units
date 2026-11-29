@@ -3,7 +3,7 @@
 
 unit: brain
 kind: brain             # perceives, thinks, and acts through its body: one act per thought
-summary: The first brain, a minimal multiplexer of the senses; one process carries many, made, changed and let go through PUT /brains/{name}, each one's policy (who answers a thought) changed on its own. Reads the senses' recognitions off their streams, gates and buffers them per channel by perception time, thinks one thought at a time through an OpenAI chat door with the frames as pictures and, with a body, its tools offered; does the answer's first tool call on the body (words with no call said aloud through its speak_aloud), never feeding the result back within the thought; writes the thought, the act and what it perceived to its thread.
+summary: The first brain, a minimal multiplexer of the senses; one process carries many, made, changed and let go through PUT /brains/{name}, each one's policy (who answers a thought) changed on its own. Reads the senses' recognitions off their streams, gates and buffers them per channel by perception time, thinks one thought at a time through an OpenAI chat door with the frames as pictures when its model takes them (the policy says, or the router is asked once per policy; unknown is words only) and, with a body, its tools offered; does the answer's first tool call on the body (words with no call said aloud through its speak_aloud), never feeding the result back within the thought; writes the thought, the act and what it perceived to its thread.
 contract: CONTRACT.md
 maturity: probe
 
@@ -15,7 +15,7 @@ provides:
       - GET /brains
       - GET /brains/{name}
       - DELETE /brains/{name}
-      - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?, reframe?} or null
+      - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?, reframe?, images?} or null
       - GET /brains/{name}/policy
   health: GET :8080/health     # status, and per brain what waits and what was dropped by reason
 
@@ -46,10 +46,12 @@ consumes:
       via: http
       env: MODEL_URL          # or a policy's model_url
       calls: [POST /v1/chat/completions]
-    - unit: litellm          # a router, or one engine: any OpenAI-shaped chat door (with vision, for frames)
+    - unit: litellm          # a router, or one engine: any OpenAI-shaped chat door
       via: http
       env: MODEL_URL
-      calls: [POST /v1/chat/completions]
+      # model/info: once per policy that does not say images, whether every
+      # deployment of its group supports_vision; a door without it (404) is no pictures
+      calls: [POST /v1/chat/completions, GET /v1/model/info]
     - unit: artifact_store    # a frame's bytes, by the sha256 its event names
       via: http
       env: ARTIFACT_URL
@@ -89,6 +91,7 @@ config:
     BRAIN_ACT_TIMEOUT: 90s        # how long one act on the body may take
     MODEL_URL: http://litellm:4000/v1
     MODEL: brain                  # the router's group, or the engine's name
+    BRAIN_MODEL_IMAGES: ""        # true|false: whether the env's model takes pictures; empty: asked of the router (LiteLLM's supports_vision), unknown is false
     BRAIN_REFRAME: "false"        # true: the env's policy reframes — a thought in flight withdrawn and framed anew when new percepts are due
     THREADS_URL: http://threads:8085
     ARTIFACT_URL: http://artifact_store:8094

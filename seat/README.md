@@ -5,8 +5,10 @@ person or Claude instead of a model. A request is a turn of the seat its `model`
 held until whoever sits there answers it — a page over HTTP (`GET /seats/{seat}/events`,
 SSE; `POST …/turns/{id}/answer`) or Claude over MCP (`await_turn`, `answer`) — or until its
 caller gives up. The answer goes back as a model's chat completion: text, at most one tool
-call. A brain whose policy is `{model_url: http://seat:8080/v1, model: "alice"}` is played
-by whoever sits in alice's seat, seeing exactly what a model would.
+call. A brain whose policy is `{model_url: http://seat:8080/v1, model: "alice", images: true}`
+is played by whoever sits in alice's seat, seeing exactly what a model would — pictures
+too: the seat has no `/model/info` for the brain to ask, and a door the brain cannot ask
+gets words only (brain CONTRACT §2.3), so the policy says it.
 
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.

@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 9 (UNIT-159): frames go to the model as pictures only when it takes them — the
+policy says (`images`), or the router is asked once per policy (LiteLLM's
+`supports_vision`, every deployment of the group); unknown is no pictures, and the percepts
+go in words (§2.3, §2.7).
 Revision 8 (UNIT-136): a policy may reframe (`reframe: true`): a thought in flight is
 withdrawn when new percepts are due and framed anew with the old percepts and the new
 (§2.7).
@@ -147,6 +151,45 @@ default, `auto`) — some models hang on `required`, some ignore it:
   `data:` URL, so the model's side never reaches our stores. A frame not fetched is the
   text part `(the frame of this could not be fetched)` instead.
 
+**Pictures only to a model that takes them.** A model that takes no images answers a
+request with an `image_url` part with an error (a 400), and the whole thought is lost.
+So whether the policy's model takes pictures is decided once per policy, never per
+thought:
+
+- the policy says: `images: true` or `false` (§2.7; the env's brain `BRAIN_MODEL_IMAGES`).
+  Given, it wins;
+- the policy does not say (the default): the brain asks the policy's door when the policy
+  is set (a brain made, its policy changed) and keeps the answer —
+  `GET {model_url}/model/info` with the policy's `key` as bearer, LiteLLM's list of the
+  deployments the key may use, one item each:
+  `{"data": [{"model_name": "vision", "model_info": {"supports_vision": true, …}, …}, …]}`.
+  The policy's `model` is the group (`model_name`). The group takes pictures only when
+  **every** deployment of it says `supports_vision: true` — the router may pick any. One
+  that says `false` is no pictures, decided. LiteLLM's `/model_group/info` is not used: it
+  calls a group seeing when *any* deployment does (seen on v1.108.0);
+- **unknown is no pictures**: a door that is not LiteLLM (an engine, a seat: `404`), a key
+  refused (`401`), no deployment of the group, a deployment whose `supports_vision` is unset
+  (`null` — LiteLLM's own map does not know our own models) — thinking from words is better
+  than silence. A door that does not answer within 5 s is unknown too.
+
+One log line says how it was decided: `msg: "images: true (router)"` — `true|false`, then
+`policy`, `router` or `router: unknown` — with `model`, `images`, `images_by` and, when
+the door failed, `err`. `GET /brains/{name}/policy` shows the result (§2.7).
+
+With images off every percept's text part goes as above and no `image_url` part is sent;
+a percept with a frame and **no words of its own** (neither `text` nor `read`) has
+` (a picture you cannot see)` after its line — `[21:00:12.200 sight] (no words) (a picture
+you cannot see)` — so that the model does not invent it. A picture with words adds nothing:
+its words are its description. The thought's log line counts `images_withheld`. A 400 is
+not retried without pictures: the flag says it, error text is not guessed at. Memory is the
+same either way (§2.4): the frame is written as ever, and the marker is not.
+
+For whoever runs the router: a group of our own models needs
+`model_info: {supports_vision: true}` on each deployment in LiteLLM's config to be sent
+pictures (a cost-map model such as `gpt-4o` knows it already); a text-only one needs
+nothing (or `false`). A seat shows a person the pictures, so a policy at a seat says
+`images: true`.
+
 A percept's line: `[HH:MM:SS.mmm channel] what`, or `[HH:MM:SS.mmm channel, sender] what`
 when the event names its `source` — `started_at` in UTC; `what` is `text`,
 quoted when `input_type` is `speech` (words as said), then `read: "…"` when `read` is set;
@@ -244,7 +287,8 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 (received − ended_at), `frame`, `empty`. Each thought: `msg: thought`, `thought`,
 `span_start`, `span_end` (perception), `lag_ms` (answered − span_end), `model_ms`,
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
-`tools` (offered), `calls` (made by the model).
+`tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
+model takes no pictures, §2.3).
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).
@@ -268,7 +312,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s"}
@@ -279,7 +323,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below) | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below); `images` whether its model takes pictures (§2.3) — absent, the router is asked | nobody: it perceives and does not think |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
@@ -291,10 +335,12 @@ spec lets the brain go and makes it anew (`200`). A spec refused: `400`, `bad_sp
 The answer, and each item of `GET /brains`:
 
 ```json
-{"name": "alice", "subject": "0f6b…", "spec": {…, no policy}, "policy": {"model_url": "…", "model": "brain"}, "buffered": 0}
+{"name": "alice", "subject": "0f6b…", "spec": {…, no policy}, "policy": {"model_url": "…", "model": "brain", "images": false, "images_by": "router: unknown"}, "buffered": 0}
 ```
 
-The policy's `key` is never answered.
+The policy's `key` is never answered. Its `images` is the policy's in place as decided
+(§2.3), `images_by` how: `policy`, `router`, `router: unknown`. The router is asked again
+only when the policy changes; the same spec put again keeps the answer.
 
 - **`PUT /brains/{name}/policy`** — a policy, or `null`: who answers from now on. Memory
   and the group are not touched. `404` for no such brain.
@@ -311,7 +357,7 @@ dropped and counted (`expired`, `overflow`) — logged once as
 `msg: "percepts given back"` with `percepts`, `dropped`, `buffered`. The next thought goes
 to the new policy (with `null`, its percepts are `unthought`). A policy equal to the one
 in place (same `model_url`, `model`, `key`, `timeout`) is no change; one that differs only
-in `reframe` changes the knob from now on and does not end the thought in flight. A thought
+in `reframe` or `images` changes that from now on and does not end the thought in flight. A thought
 whose answer is already in is not withdrawn: its act and memory go on.
 
 **A policy that reframes** (`reframe: true`; the env's brain: `BRAIN_REFRAME`) does not
@@ -400,6 +446,7 @@ grows).
 | `MODEL_URL` | an OpenAI-shaped chat base | `http://litellm:4000/v1` |
 | `MODEL` | OpenAI's `model`: the router's group, or the engine's name | `brain` |
 | `MODEL_KEY` | its bearer; empty for an engine | — |
+| `BRAIN_MODEL_IMAGES` | `true` / `false`: whether the env's model takes pictures (§2.3) | — (asked of the router; unknown is `false`) |
 | `BRAIN_REFRAME` | `true`: the env's policy reframes a thought in flight when new percepts are due (§2.7) | `false` |
 | `THREADS_URL` | threads' base | `http://threads:8085` |
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |

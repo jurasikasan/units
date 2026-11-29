@@ -51,6 +51,11 @@ class Door(BaseHTTPRequestHandler):
             self._json(200, REQUESTS)
         elif self.path == "/slow/requests":
             self._json(200, SLOW_REQUESTS)
+        elif self.path == "/v1/model/info":
+            # As LiteLLM answers it: one item per deployment; the group brain
+            # takes pictures, so the brain sends it frames (CONTRACT §2.3).
+            self._json(200, {"data": [{"model_name": "brain", "litellm_params": {"model": "openai/brain"},
+                                       "model_info": {"id": "brain-1", "supports_vision": True}}]})
         else:
             self._json(404, {"error": "not found"})
 

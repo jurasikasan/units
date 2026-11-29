@@ -39,6 +39,16 @@ type PolicySpec struct {
 	// Reframe: a thought in flight is withdrawn and framed anew when new
 	// percepts are due (CONTRACT §2.7).
 	Reframe bool `json:"reframe,omitempty"`
+	// Images: whether the model takes pictures (CONTRACT §2.3). Absent: the
+	// router is asked, once, when the policy is set.
+	Images *bool `json:"images,omitempty"`
+}
+
+// PolicyView is a policy as the host answers it: its key left out, images
+// as resolved and how (CONTRACT §2.7).
+type PolicyView struct {
+	PolicySpec
+	ImagesBy string `json:"images_by,omitempty"`
 }
 
 // Spec is what PUT /brains/{name} says a brain is (CONTRACT §2.7). The
@@ -88,7 +98,7 @@ type Listed struct {
 	Name     string      `json:"name"`
 	Subject  string      `json:"subject"`
 	Spec     Spec        `json:"spec"`
-	Policy   *PolicySpec `json:"policy"`
+	Policy   *PolicyView `json:"policy"`
 	Buffered int         `json:"buffered"`
 	Counts   any         `json:"counts,omitempty"`
 }
@@ -197,7 +207,37 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe}, nil
+	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe}
+	if p.Images != nil {
+		pol.Images, pol.ImagesBy = *p.Images, "policy"
+	}
+	return pol, nil
+}
+
+// visionTimeout bounds asking the router whether a model takes pictures.
+const visionTimeout = 5 * time.Second
+
+// ResolveImages decides, for a policy whose spec does not say, whether its
+// model takes pictures, by asking its door (Model.Vision); unknown is no.
+// Logged once, as it was decided. A policy that says, or nil, is left.
+func ResolveImages(ctx context.Context, pol *Policy, log *slog.Logger) {
+	if pol == nil {
+		return
+	}
+	if pol.ImagesBy == "" {
+		ctx, cancel := context.WithTimeout(ctx, visionTimeout)
+		sees, known, err := pol.Model.Vision(ctx)
+		cancel()
+		pol.Images, pol.ImagesBy = sees, "router"
+		if !known {
+			pol.Images, pol.ImagesBy = false, "router: unknown"
+		}
+		if err != nil {
+			log = log.With("err", err.Error())
+		}
+	}
+	log.Info(fmt.Sprintf("images: %t (%s)", pol.Images, pol.ImagesBy), "model", pol.Model.Name,
+		"images", pol.Images, "images_by", pol.ImagesBy)
 }
 
 // bodyName is the body's name in a URL …/bodies/<name>, or "".
@@ -310,6 +350,20 @@ func (h *Host) Put(ctx context.Context, name string, spec Spec) (Listed, bool, e
 	}
 	policy := spec.Policy
 	spec.Policy = nil
+	// Whether the model takes pictures is asked once per policy: a policy
+	// the brain has already keeps its answer; another is asked before the
+	// host is locked, the router being slow to say.
+	kept := false
+	h.mu.Lock()
+	if old := h.brains[name]; old != nil && b.Policy != nil && reflect.DeepEqual(old.policy, policy) {
+		if had := old.mind.Policy(); had != nil {
+			b.Policy.Images, b.Policy.ImagesBy, kept = had.Images, had.ImagesBy, true
+		}
+	}
+	h.mu.Unlock()
+	if !kept {
+		ResolveImages(ctx, b.Policy, h.Log.With("brain", name))
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ctx == nil {
@@ -381,11 +435,18 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 
 // SetPolicy changes the brain's policy alone; nil: nobody answers. false:
 // there is no such brain.
-func (h *Host) SetPolicy(name string, p *PolicySpec) (Listed, bool, error) {
+func (h *Host) SetPolicy(ctx context.Context, name string, p *PolicySpec) (Listed, bool, error) {
 	policy, err := BuildPolicy(p)
 	if err != nil {
 		return Listed{}, true, err
 	}
+	h.mu.Lock()
+	known := h.brains[name] != nil
+	h.mu.Unlock()
+	if !known {
+		return Listed{}, false, nil
+	}
+	ResolveImages(ctx, policy, h.Log.With("brain", name))
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	x := h.brains[name]
@@ -442,17 +503,23 @@ func (h *Host) List(full bool) []Listed {
 	return out
 }
 
-func redacted(p *PolicySpec) *PolicySpec {
+// view is a policy as answered: its key left out, images as the policy in
+// place has them.
+func view(p *PolicySpec, pol *Policy) *PolicyView {
 	if p == nil {
 		return nil
 	}
-	c := *p
-	c.Key = ""
-	return &c
+	v := &PolicyView{PolicySpec: *p}
+	v.Key = ""
+	if pol != nil {
+		images := pol.Images
+		v.Images, v.ImagesBy = &images, pol.ImagesBy
+	}
+	return v
 }
 
 func (h *Host) listed(name string, x *hostedBrain, full bool) Listed {
-	l := Listed{Name: name, Subject: x.mind.Cfg.Self.String(), Spec: x.spec, Policy: redacted(x.policy), Buffered: x.mind.Buffered()}
+	l := Listed{Name: name, Subject: x.mind.Cfg.Self.String(), Spec: x.spec, Policy: view(x.policy, x.mind.Policy()), Buffered: x.mind.Buffered()}
 	if full {
 		l.Counts = x.counts.Snapshot()
 	}
@@ -508,7 +575,7 @@ func (h *Host) Handler(version string) *http.ServeMux {
 		if !decode(w, r, &p) {
 			return
 		}
-		l, ok, err := h.SetPolicy(r.PathValue("name"), p)
+		l, ok, err := h.SetPolicy(r.Context(), r.PathValue("name"), p)
 		answer(w, l, ok, err, http.StatusOK)
 	})
 	mux.HandleFunc("GET /brains", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.List(false)) })

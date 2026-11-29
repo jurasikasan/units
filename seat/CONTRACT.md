@@ -15,7 +15,9 @@ caller ◀── chat.completion: content, at most one tool call ─────
 
 A brain's **policy** is who answers its thoughts (brain CONTRACT §2.3). The seat is a
 policy that is not a model: the brain's policy `{model_url: http://seat:8080/v1, model:
-"alice"}` is "whoever sits in alice's seat answers". The caller does not know who sits
+"alice", images: true}` is "whoever sits in alice's seat answers" — `images: true` because a
+person sees pictures, and the seat answers no `/model/info` for the brain to ask (brain
+CONTRACT §2.3). The caller does not know who sits
 there, and the seat knows nothing of brains: any caller of an OpenAI chat door may be
 answered by a person. What the person sees is exactly what a model would get — the honest
 "if I were the model" (UNIT-95's brain's seat).

@@ -247,7 +247,7 @@ func newRigWith(t *testing.T, tune func(*Config), setup func(*rig)) *rig {
 		Counts: &Counts{},
 		Log:    slog.New(slog.NewJSONHandler(r.log, nil)),
 	}
-	r.mind.SetPolicy(&Policy{Model: Model{URL: ms.URL + "/v1", Name: "brain"}})
+	r.mind.SetPolicy(&Policy{Model: Model{URL: ms.URL + "/v1", Name: "brain"}, Images: true, ImagesBy: "policy"})
 	r.events = make(chan Event, 16)
 	if setup != nil {
 		setup(r)

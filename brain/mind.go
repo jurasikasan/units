@@ -73,10 +73,16 @@ func DerivedSubject(name string) uuid.UUID {
 // Reframe: a thought in flight is withdrawn when new percepts are due, and
 // framed anew with the old percepts and the new (CONTRACT §2.7) — for a
 // policy slow enough that the world moves on while it thinks (a seat).
+//
+// Images: the model is sent the frames as pictures; without, a percept goes
+// in words only (CONTRACT §2.3). ImagesBy says how that was decided:
+// "policy", "router", or "router: unknown".
 type Policy struct {
-	Model   Model
-	Timeout time.Duration
-	Reframe bool
+	Model    Model
+	Timeout  time.Duration
+	Reframe  bool
+	Images   bool
+	ImagesBy string
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -126,7 +132,7 @@ var errReframed = errors.New("new percepts, framed anew")
 // policy was: its request is withdrawn, its percepts go back to their
 // buffers, and the next thought goes to the new policy (CONTRACT §2.7). The
 // same policy again is no change, and so is one that differs only in
-// Reframe (it applies from now on). Memory is not touched.
+// Reframe or Images (they apply from now on). Memory is not touched.
 func (m *Mind) SetPolicy(p *Policy) {
 	m.thoughtMu.Lock()
 	defer m.thoughtMu.Unlock()
@@ -367,7 +373,7 @@ func (m *Mind) due() bool {
 // ends: then nothing is remembered, and the percepts are given back for the
 // next thought. The act and memory run on ctx, the brain's: an answer in is
 // acted on and remembered whatever happens to the policy after it.
-func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (back []Percept) {
+func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (back []Percept) {
 	start, end := Span(ps)
 	withdrawn := func() bool {
 		switch cause := context.Cause(thought); {
@@ -400,12 +406,22 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (bac
 		ps[i].Label = m.sources.Label(ps[i])
 	}
 	moments := Bind(ps, m.Cfg.Bind)
-	images := 0
+	images, withheld := 0, 0
 	for _, moment := range moments {
 		var parts []openai.ChatCompletionContentPartUnionParam
 		for _, p := range moment {
-			parts = append(parts, openai.TextContentPart(Line(p)))
-			if p.Frame == nil {
+			line := Line(p)
+			if p.Frame != nil && !pol.Images {
+				// A model that takes no pictures gets the percept in words:
+				// a worded picture's words are its description; a picture
+				// with none is said to be there, so it is not invented.
+				withheld++
+				if p.Text == "" && p.Read == "" {
+					line += " " + PictureUnseen
+				}
+			}
+			parts = append(parts, openai.TextContentPart(line))
+			if p.Frame == nil || !pol.Images {
 				continue
 			}
 			raw, err := m.Store.Fetch(thought, p.Frame.SHA256)
@@ -429,13 +445,13 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (bac
 	if withdrawn() {
 		return ps
 	}
-	timeout := p.Timeout
+	timeout := pol.Timeout
 	if timeout <= 0 {
 		timeout = m.Cfg.ModelTimeout
 	}
 	mctx, cancel := context.WithTimeout(thought, timeout)
 	asked := m.now()
-	answer, err := p.Model.Think(mctx, msgs, tools)
+	answer, err := pol.Model.Think(mctx, msgs, tools)
 	cancel()
 	if err != nil && withdrawn() {
 		return ps
@@ -445,7 +461,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, p *Policy) (bac
 	attrs := []any{
 		"span_start", start, "span_end", end,
 		"lag_ms", answered.Sub(end).Milliseconds(), "model_ms", answered.Sub(asked).Milliseconds(),
-		"percepts", len(ps), "moments", len(moments), "images", images, "channels", channels(ps),
+		"percepts", len(ps), "moments", len(moments), "images", images, "images_withheld", withheld, "channels", channels(ps),
 		"ce_time_first", sentFirst, "ce_time_last", sentLast, "tools", len(tools), "calls", len(answer.Calls),
 	}
 	var act *Act
@@ -491,6 +507,10 @@ type Act struct {
 	IsError        bool
 	Started, Ended time.Time
 }
+
+// PictureUnseen follows the line of a percept whose frame is not sent and
+// that has no words of its own (CONTRACT §2.3).
+const PictureUnseen = "(a picture you cannot see)"
 
 // Mouth is the tool a body speaks with: the model's words with no call are
 // said aloud through it (CONTRACT §2.5), as {"text": words}.
