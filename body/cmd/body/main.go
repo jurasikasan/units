@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"log/slog"
 	"net/http"
@@ -61,6 +62,19 @@ func main() {
 			raw, err := os.ReadFile(f)
 			must(err, "BODY_DESCRIPTION_FILE")
 			spec.Description = strings.TrimSpace(string(raw))
+		}
+		// Its appearance as content parts, inline or from a file; with a
+		// description too, the spec is refused when the body is made.
+		if a := envStr("BODY_APPEARANCE", ""); a != "" {
+			spec.Appearance = json.RawMessage(a)
+		}
+		if f := envStr("BODY_APPEARANCE_FILE", ""); f != "" {
+			if spec.Appearance != nil {
+				log.Fatal("body: BODY_APPEARANCE and BODY_APPEARANCE_FILE are both set; one says what the body looks like")
+			}
+			raw, err := os.ReadFile(f)
+			must(err, "BODY_APPEARANCE_FILE")
+			spec.Appearance = raw
 		}
 		if hc.HearingURL != "" {
 			spec.Senses = append(spec.Senses, "hearing")

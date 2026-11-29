@@ -1,7 +1,10 @@
 #!/bin/sh
 # "Nowhere", step three: the application makes the bodies and the brains
 # through the hosts' APIs and lets them go at the end. It checks:
-#   - PUT /bodies/a and /bodies/b make them (201, their addresses), then,
+#   - PUT /bodies/a and /bodies/b make them (201, their addresses): a with
+#     an appearance of words and a picture, b with only a description, which
+#     comes back as one text part; a spec with both is refused, bad_spec
+#     (UNIT-155); then,
 #     playing space, it pairs each mouth with the other's ear; the same PUT again
 #     changes nothing (200);
 #   - PUT /brains/a and /brains/b make a brain behind each, by the body's
@@ -28,9 +31,11 @@ A_LINES = ["Hello, I am the one holding an umbrella."]
 POLICY = {"model_url": MODEL + "/v1"}
 SELF = {"a": "You are Ann, a tall woman in a grey coat, holding an umbrella. You speak English."}
 
+PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+A_LOOKS = [{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"},
+           {"type": "image_url", "image_url": {"url": PNG}}]
 bodies = {
-    "a": {"description": "a tall woman in a grey coat, holding an umbrella", "senses": ["hearing"],
-          "voice": "piper_lessac", "language": "en"},
+    "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_lessac", "language": "en"},
     "b": {"description": "a small man in a yellow raincoat", "senses": ["hearing"],
           "voice": "piper_lessac", "language": "en"},
 }
@@ -41,6 +46,13 @@ for name, spec in bodies.items():
           f"body {name} made, its addresses under /bodies/{name}/")
 code, _ = send("PUT", f"{BODIES}/bodies/a", bodies["a"])
 check(code == 200, "the same spec again changes nothing")
+code, out = send("PUT", f"{BODIES}/bodies/c", {"description": "a cat", "appearance": [{"type": "text", "text": "a cat"}]})
+print("PUT /bodies/c with both:", code, out)
+check(code == 400 and "bad_spec" in str(out), "a spec with both appearance and description is bad_spec")
+got_a, got_b = get(f"{BODIES}/bodies/a"), get(f"{BODIES}/bodies/b")
+check(got_a.get("appearance") == A_LOOKS, "GET /bodies/a carries its appearance as given: words and a picture")
+check(got_b.get("appearance") == [{"type": "text", "text": "a small man in a yellow raincoat"}] and "description" not in got_b,
+      "b's description comes back as one text part of its appearance")
 selves = {name: wait(f"{name}'s ear", lambda: ear(f"{BODIES}/bodies/{name}")) for name in bodies}
 pair(BODIES, "a", "b", selves["b"]["ears"][0]["audio_in"])
 pair(BODIES, "b", "a", selves["a"]["ears"][0]["audio_in"])

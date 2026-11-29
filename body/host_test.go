@@ -84,7 +84,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	// GET /bodies/{name} is what an observer perceives; /bodies lists.
 	var self Self
 	_, raw = do(t, http.MethodGet, base+"/bodies/a", nil)
-	if json.Unmarshal(raw, &self) != nil || self.Description != "a cat" || len(self.Ears) != 1 {
+	if json.Unmarshal(raw, &self) != nil || string(self.Appearance) != string(Words("a cat")) || len(self.Ears) != 1 {
 		t.Fatalf("self: %s", raw)
 	}
 
@@ -117,7 +117,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 	var all []Listed
 	_, raw = do(t, http.MethodGet, base+"/bodies", nil)
 	if json.Unmarshal(raw, &all) != nil || len(all) != 2 || all[0].Name != "a" || all[1].Name != "b" ||
-		all[0].Spec.Description != "a black cat" {
+		string(all[0].Spec.Appearance) != string(Words("a black cat")) || all[0].Spec.Description != "" {
 		t.Fatalf("list: %s", raw)
 	}
 
@@ -155,7 +155,8 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 		return d["body"].(map[string]any)["ears"].([]any)[0].(map[string]any)["audio_in"]
 	}
 	if made[0]["anew"] != false || made[1]["anew"] != true || ear(made[1]) != r.host.Body("a").Self().Ears[0].AudioIn ||
-		made[1]["body"].(map[string]any)["mouth"] == nil {
+		made[1]["body"].(map[string]any)["mouth"] == nil ||
+		made[1]["body"].(map[string]any)["appearance"].([]any)[0].(map[string]any)["text"] != "a black cat" {
 		t.Fatalf("body.made: %v", made)
 	}
 
@@ -175,13 +176,15 @@ func TestHostRefusesASpec(t *testing.T) {
 		path string
 		body any
 	}{
-		"a sense the host has not": {"/bodies/a", Spec{Senses: []string{"sight"}}},
-		"no such sense":            {"/bodies/a", Spec{Senses: []string{"smell"}}},
-		"a voice, no speaking":     {"/bodies/a", Spec{Voice: "piper_lessac"}},
-		"not a uuid":               {"/bodies/a", Spec{ID: "x"}},
-		"earshot, gone to space":   {"/bodies/a", `{"earshot": ["http://bodies:8080/bodies/b"]}`},
-		"a name out of rule":       {"/bodies/A", Spec{}},
-		"an unknown field":         {"/bodies/a", `{"descripton": "typo"}`},
+		"a sense the host has not":   {"/bodies/a", Spec{Senses: []string{"sight"}}},
+		"no such sense":              {"/bodies/a", Spec{Senses: []string{"smell"}}},
+		"a voice, no speaking":       {"/bodies/a", Spec{Voice: "piper_lessac"}},
+		"not a uuid":                 {"/bodies/a", Spec{ID: "x"}},
+		"earshot, gone to space":     {"/bodies/a", `{"earshot": ["http://bodies:8080/bodies/b"]}`},
+		"a name out of rule":         {"/bodies/A", Spec{}},
+		"an unknown field":           {"/bodies/a", `{"descripton": "typo"}`},
+		"appearance and description": {"/bodies/a", `{"description": "a cat", "appearance": [{"type": "text", "text": "a cat"}]}`},
+		"appearance no parts":        {"/bodies/a", `{"appearance": "a cat"}`},
 	} {
 		if code, raw := do(t, http.MethodPut, r.srv.URL+c.path, c.body); code != http.StatusBadRequest {
 			t.Fatalf("%s: %d %s", what, code, raw)
