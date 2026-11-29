@@ -63,7 +63,7 @@ for name, subject in (("a", BRAIN_A), ("b", BRAIN_B)):
 print("A's head speaks once:", tool(BODIES + "/bodies/a/mcp", "speak_aloud", {"text": OPENING}))
 r = Redis()
 wait("B's first line", lambda: acts(r.entries("body_b_events"), "speak_aloud"), seconds=120)
-code, out = send("PUT", f"{BRAINS}/brains/b/policy", {"model_url": SEAT + "/v1", "model": "b", "timeout": "120s"})
+code, out = send("PUT", f"{BRAINS}/brains/b/policy", {"model_url": SEAT + "/v1", "model": "b", "timeout": "120s", "images": True})
 check(code == 200 and out["policy"]["model_url"] == SEAT + "/v1", "B's policy is now the seat b")
 
 # The page: B's next thought, as a model would get it.
@@ -92,7 +92,7 @@ print("the demo moves B's body directly:", tool(BODIES + "/bodies/b/mcp", "skip_
 # B is handed to the seat b2: the held turn is withdrawn at once, and the
 # same percept is thought again, in b2.
 wait("B's thought held in the seat b", lambda: get(f"{SEAT}/seats/b/turns"), seconds=120)
-code, _ = send("PUT", f"{BRAINS}/brains/b/policy", {"model_url": SEAT + "/v1", "model": "b2", "timeout": "120s"})
+code, _ = send("PUT", f"{BRAINS}/brains/b/policy", {"model_url": SEAT + "/v1", "model": "b2", "timeout": "120s", "images": True})
 check(code == 200, "B handed to the seat b2 while its thought is held in b")
 wait("the turn in b withdrawn", lambda: get(SEAT + "/health")["counts"]["withdrawn"] >= 1 and not get(f"{SEAT}/seats/b/turns"),
      seconds=10)
