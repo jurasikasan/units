@@ -1,0 +1,59 @@
+name: body-hands
+
+# Hands (UNIT-148), on its own: one body with an eye, real sight, and a
+# phone — a small MCP server standing in for any third party's thing (tools,
+# a subscribable screen), reached with a token. No hearing, no speaking, no
+# vision model: what the phone shows comes to the eye as words.
+#
+# hands.sh is A's head, and space: A asks to pick the phone up, space (the
+# demo) puts it into A's hands by PUT, A calls it through its own MCP, the
+# screen it changed comes back as A's sight; A drops it, space takes it out.
+#   docker compose -f body/showcase/hands.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f body/showcase/hands.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  phone:
+    build:
+      context: ..
+      dockerfile: showcase/phone/Dockerfile
+    environment:
+      PHONE_TOKEN: showcase-token   # not a secret: the showcase's own, to see headers reach the thing
+
+  bodies:
+    build: ..
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+      BODY_THING_CHECK: 2s
+    depends_on:
+      redis: {condition: service_healthy}
+      sight: {condition: service_started}
+      phone: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      bodies: {condition: service_healthy}
+    volumes: [./hands.sh:/hands.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/hands.sh"]
