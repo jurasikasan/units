@@ -3,10 +3,8 @@ package body
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -43,12 +41,10 @@ func (b *Body) MCPServer() *mcp.Server {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name: "speak_aloud",
 			Description: "Say something aloud. Whoever is within earshot hears it, as sound. " +
-				"Answers once it has been said: spoken is what went out, listeners how many ears it reached (0: nobody was there to hear).",
+				"Answers once it has been said: spoken is what went out, listeners how many ears it reached (0: nobody was there to hear). " +
+				"Text with no letter or digit (\"?\", \"...\") is not said: an error, nothing to say aloud.",
 		}, func(ctx context.Context, req *mcp.CallToolRequest, in speakIn) (*mcp.CallToolResult, Spoken, error) {
 			tp := traceparent(req)
-			if strings.TrimSpace(in.Text) == "" {
-				return nil, Spoken{}, errors.New("bad_argument: text is empty")
-			}
 			res, err := b.act(ctx, "speak_aloud", in, tp, func() (any, error) { return b.SpeakAloud(ctx, in.Text, tp) })
 			s, _ := res.(Spoken)
 			return nil, s, err

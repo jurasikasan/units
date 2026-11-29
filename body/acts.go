@@ -114,7 +114,9 @@ func (b *Body) closeVoice() {
 // SpeakAloud says text through speaking into the mouth, which sends it to
 // every target paired with it, and answers once the phrase is spoken (its
 // speak-complete), or SpeakTimeout has passed. A mouth paired with nobody
-// (or closed) says nothing: no listeners, not an error.
+// (or closed) says nothing: no listeners, not an error. Text with nothing a
+// voice says ("?", "...", "") is speaking's to refuse (nothing_to_say); its
+// error is the act's, passed on as it is (UNIT-164).
 func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken, error) {
 	n := b.listeners()
 	if n == 0 {
@@ -155,6 +157,9 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		}
 		b.mu.Unlock()
 		session = ""
+		if IsCode(err, "nothing_to_say") {
+			return Spoken{}, err // the head's own text refused, as speaking says it: no listeners reached
+		}
 		if attempt > 0 || !IsCode(err, "unknown_session") {
 			return Spoken{}, fmt.Errorf("speaking: %w", err)
 		}

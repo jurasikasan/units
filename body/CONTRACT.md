@@ -165,6 +165,12 @@ mouth (a voice). The body says it through its mouth (§2.7):
 `listeners` how many targets the mouth had when it was said. Speaking failing is
 `speaking: …`; no phrase reported in time is `timeout: …`.
 
+Text with nothing a voice says — no letter or digit: `"?"`, `"..."`, `""` — is not said.
+Speaking refuses it (its `nothing_to_say`, speaking's §2.2), and the body passes that on as
+the act's own error, as it is: `nothing_to_say: nothing to say aloud`, `is_error`, no
+`listeners` reported as reached. The body does not judge text itself; with nobody paired
+(step 1) nothing reaches speaking, and the answer is `listeners: 0` as for any text.
+
 What speaking reports is what it *sent*, not what anyone heard: whether a listener heard
 it is that listener's own perception, on its own stream.
 

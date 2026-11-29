@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/go-redis/redis/v8"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -204,7 +206,8 @@ func (f *fakeSense) openCount() int {
 }
 
 // fakeSpeaking opens sessions aimed at a target and reports each speak as
-// spoken whole on speech_events, as speaking does.
+// spoken whole on speech_events, as speaking does; text with no letter or
+// digit it refuses, nothing_to_say, as speaking does.
 type fakeSpeaking struct {
 	rdb      *redis.Client
 	mu       sync.Mutex
@@ -235,6 +238,9 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		f.speaks = append(f.speaks, in)
 		rid := fmt.Sprintf("utt-%d", len(f.speaks))
 		f.mu.Unlock()
+		if text, _ := in["text"].(string); !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+			return nil, nil, errors.New("nothing_to_say: nothing to say aloud") // speaking's §2.2
+		}
 		if !ok {
 			return nil, nil, fmt.Errorf("unknown_session: %s", id)
 		}
@@ -978,6 +984,44 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	}
 	if !failed {
 		t.Fatal("a failed act not recorded")
+	}
+}
+
+// UNIT-164: words that make no sound are not said. Speaking refuses text with
+// no letter or digit; the body passes its error on as the act's own — the head
+// sees is_error, nothing to say aloud, and no listeners reached — and records
+// the act failed. A phrase with words is said to the listeners there.
+func TestSpeakAloud_NothingToSayAloud(t *testing.T) {
+	rdb := testRedis(t)
+	speaking := &fakeSpeaking{rdb: rdb}
+	sp := speaking.server()
+	defer sp.Close()
+	a := startBody(t, rdb, Config{Name: "a", SpeakingURL: sp.URL + "/", Voice: "piper_lessac"})
+	cs := client(t, a.srv.URL)
+	if _, err := a.body.Pair(context.Background(), "b", newSink(t, 1).addr()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, text := range []string{"?", "...", ""} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "speak_aloud", Arguments: map[string]any{"text": text}})
+		if err != nil || !res.IsError {
+			t.Fatalf("%q: not refused: %v %v", text, res, err)
+		}
+		if got := res.Content[0].(*mcp.TextContent).Text; got != "nothing_to_say: nothing to say aloud" {
+			t.Fatalf("%q: error %q", text, got)
+		}
+		if res.StructuredContent != nil {
+			t.Fatalf("%q: listeners reported: %v", text, res.StructuredContent)
+		}
+		acts := entries(t, rdb, "body_a_events")
+		var act map[string]any
+		_ = json.Unmarshal([]byte(acts[len(acts)-1]["data"].(string)), &act)
+		if act["tool"] != "speak_aloud" || act["is_error"] != true || act["result"] != nil {
+			t.Fatalf("%q: act: %v", text, act)
+		}
+	}
+	if out := call(t, cs, "speak_aloud", map[string]any{"text": "who is there?"}); out["spoken"] != "who is there?" || out["listeners"] != float64(1) {
+		t.Fatalf("a phrase with words: %v", out)
 	}
 }
 
