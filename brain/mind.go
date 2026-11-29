@@ -363,10 +363,13 @@ func (m *Mind) take(ev Event) {
 
 // repeat: p holds what the last percept from its source on its channel
 // held — the same text, read and frame, times aside — however long ago.
-// Otherwise p is the last from its source now. A percept with no source is
-// never a repeat: nobody to compare it with.
+// Otherwise p is the last from its source now. Only a named sender (a base
+// name: a scene, a location's thing re-sent on a look around) describes a
+// state that is there; a sender with no name (an SSRC) is a live voice whose
+// words are events — the same words twice are two utterances. So a percept
+// with no source, or a source with no name, is never a repeat.
 func (m *Mind) repeat(p Percept) bool {
-	if p.From == "" {
+	if senderName(p.From) == "" {
 		return false
 	}
 	key := p.Channel + "\x00" + p.From

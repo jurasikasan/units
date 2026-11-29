@@ -575,9 +575,10 @@ func TestSourcesToldApart(t *testing.T) {
 	eventually(t, "remembered", func() bool { return strings.Contains(fmt.Sprint(r.threads.all()), `hearing, voice 2] "here"`) })
 }
 
-// UNIT-161: a scene perceived again unchanged is a repeat — not buffered, no
-// tick, not remembered; a source that changed is new and ticks. A percept
-// with no source is never a repeat.
+// UNIT-161: a scene perceived again unchanged from a named source is a
+// repeat — not buffered, no tick, not remembered; a source that changed is
+// new and ticks. A voice with no name, or a percept with no source, is never
+// a repeat.
 func TestRepeatsDropped(t *testing.T) {
 	r := newRig(t, nil)
 	sha := r.store.put([]byte("the shop"))
@@ -620,9 +621,23 @@ func TestRepeatsDropped(t *testing.T) {
 		t.Fatalf("counts: %v", c)
 	}
 
+	// A live voice (an SSRC, no name): the same words twice are two utterances.
+	voice := func(id string, at time.Time) {
+		r.send("/bodies/ann/hearing", "speechrecog.recognition-complete", map[string]any{
+			"request_id": id, "completion_cause": "success", "text": "yes?", "input_type": "speech",
+			"source": "85705989", "started_at": stamp(at), "ended_at": stamp(at)})
+	}
+	voice("v1", t0.Add(2200*time.Millisecond))
+	eventually(t, "the voice thought about", func() bool { return len(r.model.got()) == 3 })
+	voice("v2", t0.Add(2300*time.Millisecond))
+	eventually(t, "the same words again thought about", func() bool { return len(r.model.got()) == 4 })
+	if c := r.mind.Counts.Snapshot(); c["repeats"] != 3 {
+		t.Fatalf("a voice counted as a repeat: %v", c)
+	}
+
 	// With no source, the same words are new each time.
 	r.see("n1", "a draft", t0.Add(2500*time.Millisecond), "")
-	eventually(t, "a sourceless percept thought about", func() bool { return len(r.model.got()) == 3 })
+	eventually(t, "a sourceless percept thought about", func() bool { return len(r.model.got()) == 5 })
 	r.see("n2", "a draft", t0.Add(2600*time.Millisecond), "")
-	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 4 })
+	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 6 })
 }

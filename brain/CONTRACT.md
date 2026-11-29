@@ -2,9 +2,9 @@
 
 Revision 13 (UNIT-163): a policy at a seat takes no `reframe`: a seat is a slow model for
 now, and what arrives while a person holds a turn waits for the next thought (§2.7).
-Revision 12 (UNIT-161): a percept equal to the last one from its source on its channel is
-a repeat — not buffered, no tick, not remembered, counted (`repeats`); kept in the
-process only (§3).
+Revision 12 (UNIT-161): a percept equal to the last one from its named source on its
+channel is a repeat — not buffered, no tick, not remembered, counted (`repeats`); a
+sender with no name (a live voice) never is; kept in the process only (§3).
 Revision 11 (UNIT-162): a sender's label belongs to the source, not to the source on a
 channel — a body heard and then seen is one label; the whole name only for a different
 source whose short name is already given (§2.3).
@@ -442,8 +442,11 @@ and for the env's brain `buffered` and `counts` at the top as well.
    is a **repeat**: not buffered, it does not tick, it is not remembered; counted
    (`repeats`). "The last" is the last from that source however long ago: back in a room
    an hour later and nothing changed, nothing is new. A percept that differs becomes the
-   last. A percept with **no source** is never a repeat (nobody to compare it with), nor
-   is an empty one (it is dropped as empty) or a body's act. So a look around an
+   last. Only a **named** sender (a base name with colons, §2.3) can repeat: it describes
+   a state that is there — a scene, a location's thing re-sent on a look around. A sender
+   **with no name** (an RTP SSRC) is a live voice whose words are events: "yes?" said
+   twice is two utterances, never a repeat. Nor is a percept with **no source** (nobody
+   to compare it with), an empty one (it is dropped as empty) or a body's act. So a look around an
    unchanged room sees the whole room (the senses send it all) and makes no tick; only
    what changed is thought about — a look around each turn has nothing to feed on, and
    no cap on self-caused ticks is needed. Nothing says "nothing new" to the model now.
