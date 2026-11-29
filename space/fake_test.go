@@ -20,11 +20,12 @@ type memStore struct {
 	mu   sync.Mutex
 	locs map[string]Location
 	occ  map[string]Occupant
+	th   map[string]Thing
 	now  time.Time
 }
 
 func newMemStore(ls ...Location) *memStore {
-	m := &memStore{locs: map[string]Location{}, occ: map[string]Occupant{}, now: time.Unix(1795813200, 0).UTC()}
+	m := &memStore{locs: map[string]Location{}, occ: map[string]Occupant{}, th: map[string]Thing{}, now: time.Unix(1795813200, 0).UTC()}
 	for _, l := range ls {
 		m.locs[l.Name] = l
 	}
@@ -114,6 +115,63 @@ func (m *memStore) DeleteOccupant(_ context.Context, name string) (Occupant, err
 	return o, nil
 }
 
+func (m *memStore) Things(_ context.Context, f ThingFilter) ([]Thing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Thing{}
+	for _, id := range sortedKeys(m.th) {
+		t := m.th[id]
+		if (f.Location == "" || t.Location == f.Location) && (f.HeldBy == "" || t.HeldBy == f.HeldBy) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) Thing(_ context.Context, id string) (Thing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.th[id]
+	if !ok {
+		return Thing{}, ErrNotFound
+	}
+	return t, nil
+}
+
+func (m *memStore) PutThing(_ context.Context, t Thing) (Thing, *Thing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.locs[t.Location]; t.Location != "" && !ok {
+		return Thing{}, nil, ErrUnknownLocation
+	}
+	var prev *Thing
+	m.now = m.now.Add(time.Second)
+	t.Made = m.now
+	if was, ok := m.th[t.ID]; ok {
+		prev = &was
+		t.Made = was.Made
+		if t.Headers == nil {
+			t.Headers = was.Headers
+		}
+	}
+	if t.Headers == nil {
+		t.Headers = map[string]string{}
+	}
+	m.th[t.ID] = t
+	return t, prev, nil
+}
+
+func (m *memStore) DeleteThing(_ context.Context, id string) (Thing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.th[id]
+	if !ok {
+		return Thing{}, ErrNotFound
+	}
+	delete(m.th, id)
+	return t, nil
+}
+
 // pubs records what space published.
 type pubs struct {
 	mu  sync.Mutex
@@ -132,7 +190,33 @@ func (p *pubs) said() []string {
 	defer p.mu.Unlock()
 	var out []string
 	for _, e := range p.got {
-		out = append(out, e.Type+" "+e.Data["body"].(string)+" "+e.Data["location"].(string))
+		if _, ok := e.Data["body"]; ok {
+			out = append(out, e.Type+" "+e.Data["body"].(string)+" "+e.Data["location"].(string))
+		}
+	}
+	return out
+}
+
+// things is what space told of things: "type thing where", where a
+// location or "held:<body>", with given's from>to.
+func (p *pubs) things() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, e := range p.got {
+		id, ok := e.Data["thing"].(string)
+		if !ok {
+			continue
+		}
+		where, _ := e.Data["location"].(string)
+		if h, ok := e.Data["held_by"].(string); ok {
+			where = "held:" + h
+		}
+		line := e.Type + " " + id + " " + where
+		if from, ok := e.Data["from"].(string); ok {
+			line += " " + from + ">" + e.Data["to"].(string)
+		}
+		out = append(out, line)
 	}
 	return out
 }
@@ -172,12 +256,14 @@ type bodies struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	self map[string]*Self
-	got  []packet
-	port int
+	// holds are the things in each body's hands, as space put them.
+	holds map[string]map[string]Hold
+	got   []packet
+	port  int
 }
 
 func newBodies(t *testing.T) *bodies {
-	b := &bodies{t: t, self: map[string]*Self{}, port: 46000}
+	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, port: 46000}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -245,6 +331,45 @@ func newBodies(t *testing.T) *bodies {
 		delete(s.Mouth.Targets, r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	})
+	m.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil {
+			http.Error(w, "no such body", http.StatusNotFound)
+			return
+		}
+		var h Hold
+		_ = json.NewDecoder(r.Body).Decode(&h)
+		id := r.PathValue("thing")
+		if b.holds[r.PathValue("name")] == nil {
+			b.holds[r.PathValue("name")] = map[string]Hold{}
+		}
+		b.holds[r.PathValue("name")][id] = h
+		s.Held = s.Held[:0:0]
+		for _, k := range sortedKeys(b.holds[r.PathValue("name")]) {
+			s.Held = append(s.Held, Held{ID: k, MCP: b.holds[r.PathValue("name")][k].MCP})
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"id": id})
+	})
+	m.HandleFunc("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s, id := b.self[r.PathValue("name")], r.PathValue("thing")
+		if s == nil || b.holds[r.PathValue("name")][id].MCP == "" {
+			http.Error(w, "not held", http.StatusNotFound)
+			return
+		}
+		delete(b.holds[r.PathValue("name")], id)
+		held := s.Held[:0:0]
+		for _, h := range s.Held {
+			if h.ID != id {
+				held = append(held, h)
+			}
+		}
+		s.Held = held
+		w.WriteHeader(http.StatusNoContent)
+	})
 	b.srv = httptest.NewServer(m)
 	t.Cleanup(b.srv.Close)
 	return b
@@ -259,8 +384,9 @@ func (b *bodies) make(name, description string, attached bool) *Self {
 	s := &Self{Name: name, Description: description,
 		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), Open: true, Sense: attached}},
 		Eyes:  []Organ{{VideoIn: "bodies:" + itoa(b.port+2), Open: true, Sense: attached}},
-		Mouth: &Mouth{Open: true, Targets: map[string]string{}}}
+		Mouth: &Mouth{Open: true, Targets: map[string]string{}}, Held: []Held{}}
 	b.self[name] = s
+	delete(b.holds, name) // made anew, it holds nothing
 	cp := *s
 	return &cp
 }
@@ -269,6 +395,7 @@ func (b *bodies) letGo(name string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.self, name)
+	delete(b.holds, name)
 }
 
 func (b *bodies) attach(name, organ string, on bool) {
@@ -293,6 +420,17 @@ func (b *bodies) ear(name string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.self[name].Ears[0].AudioIn
+}
+
+// held is what name's hands carry: thing → its MCP and headers.
+func (b *bodies) held(name string) map[string]Hold {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]Hold{}
+	for k, v := range b.holds[name] {
+		out[k] = v
+	}
+	return out
 }
 
 // taken are the packs taken since the last call.

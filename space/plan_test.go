@@ -3,6 +3,7 @@ package space
 import (
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -64,23 +65,29 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 		{"cid", "square", &Self{Description: "a dog"}},
 		{"dan", "tavern", &Self{}}, // nothing to see of it
 	}
-	ear := Scene(tavern(), "ear", "ann", here)
+	things := []Thing{
+		{ID: "phone", Description: "a phone on the table", Location: "tavern"},
+		{ID: "key", Description: "a key", Location: "square"},
+		{ID: "ring", Description: "a ring", HeldBy: "bob"},
+	}
+	ear := Scene(tavern(), "ear", "ann", here, things)
 	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red"}) ||
 		ear[1].String != "sailed west" {
 		t.Fatalf("the ear hears the bard, each part a record, the source in bn: %+v", ear)
 	}
-	eye := Scene(tavern(), "eye", "ann", here)
+	eye := Scene(tavern(), "eye", "ann", here, things)
 	want := []Record{
 		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils."},
+		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table"},
 		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat"},
 	}
-	if len(eye) != len(want) || eye[0] != want[0] || eye[1] != want[1] {
-		t.Fatalf("the eye sees the painting and bob, not itself, not cid in the square: %+v", eye)
+	if !reflect.DeepEqual(eye, want) {
+		t.Fatalf("the eye sees the painting, the phone lying there and bob; not itself, not cid or the key in the square, not a ring held: %+v", eye)
 	}
-	if got := Scene(Location{Name: "square"}, "ear", "cid", here); len(got) != 0 {
+	if got := Scene(Location{Name: "square"}, "ear", "cid", here, things); len(got) != 0 {
 		t.Fatalf("nothing sounds in the square: %+v", got)
 	}
-	if got := Scene(tavern(), "mouth", "ann", here); got != nil {
+	if got := Scene(tavern(), "mouth", "ann", here, things); got != nil {
 		t.Fatalf("a mouth perceives nothing: %+v", got)
 	}
 }

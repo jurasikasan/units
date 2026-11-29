@@ -3,7 +3,9 @@
 Knows where bodies are and makes them perceive by it: locations with their
 sources, occupants put in them, mouths paired within a location, and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
-the others' descriptions to the eyes. What it promises is
+the others' descriptions to the eyes; things lying about or held, the
+bodies' `pick_up`, `drop`, `give` answered, a held thing's MCP put into its
+holder's hands. What it promises is
 [CONTRACT.md](CONTRACT.md); this file is for working inside it.
 
 - `location.go` — a location, its sources, an occupant, and the rules they
@@ -12,19 +14,27 @@ the others' descriptions to the eyes. What it promises is
   record (`hearing`: text → `speech`; `sight`: text → `description`, a `data:`
   image → `frame`). A new sense is a row here.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
-  (what is there for one organ of one body).
+  (what is there for one organ of one body, things lying there included).
+- `thing.go` — a thing and its rules: `server` is the MCP Registry's
+  `server.json` through its own Go types (`pkg/api/v0`), and what a holder's
+  hands are given for it (`Hold`: the streamable-http remote's url, its
+  headers' values).
+- `things.go` — what the world does with things: `PutThing`, `DeleteThing`,
+  the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye), and
+  the hands kept fitting (mounted, unmounted).
 - `world.go` — who is where in memory, and what each happening does: `Enter`,
   `Leave`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
   one lock. What an organ with no sense behind it could not take is owed to it.
 - `streams.go` — the occupants' bodies' streams, read with one consumer group
   from the moment each is followed.
-- `store.go` — locations, sources and occupants on its own Postgres, the
-  schema made on boot; `Seed`.
+- `store.go` — locations, sources, occupants and things on its own Postgres,
+  the schema made on boot; `Seed`.
 - `server.go`, `cmd/space` — the API and the process.
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `live_test.go` (the SQL on a real Postgres, the streams on a
+`fake_test.go`), `things_test.go` (things seen, carried, given, broken,
+mounted; the API's refusals), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
 ```bash

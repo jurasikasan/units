@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -26,6 +27,16 @@ type Store interface {
 	PutOccupant(ctx context.Context, o Occupant) (now Occupant, prev *Occupant, err error)
 	// DeleteOccupant takes it out of the world: what it was, or ErrNotFound.
 	DeleteOccupant(ctx context.Context, name string) (Occupant, error)
+
+	// Things by id, narrowed by f.
+	Things(ctx context.Context, f ThingFilter) ([]Thing, error)
+	Thing(ctx context.Context, id string) (Thing, error)
+	// PutThing writes it whole: prev is what it was (nil: it was not).
+	// Headers nil keeps those kept. ErrUnknownLocation when it lies in a
+	// location that is not there.
+	PutThing(ctx context.Context, t Thing) (now Thing, prev *Thing, err error)
+	// DeleteThing takes it out of the world: what it was, or ErrNotFound.
+	DeleteThing(ctx context.Context, id string) (Thing, error)
 }
 
 const schema = `
@@ -49,6 +60,21 @@ CREATE TABLE IF NOT EXISTS occupants (
     url        text NOT NULL,
     entered_at timestamptz NOT NULL DEFAULT now()
 );
+-- UNIT-149: things, lying in a location or held by an occupant (who may
+-- have left the world, and still holds them: no reference to occupants).
+CREATE TABLE IF NOT EXISTS things (
+    id          text PRIMARY KEY,
+    description text NOT NULL,
+    state       text NOT NULL,
+    location    text REFERENCES locations (name),
+    held_by     text,
+    server      jsonb,
+    headers     jsonb NOT NULL DEFAULT '{}',
+    made_at     timestamptz NOT NULL DEFAULT now(),
+    CHECK ((location IS NULL) <> (held_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS things_location ON things (location);
+CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
 
 // PGStore is the Store on space's own Postgres.
@@ -215,6 +241,82 @@ func (p *PGStore) PutOccupant(ctx context.Context, o Occupant) (Occupant, *Occup
 
 func (p *PGStore) DeleteOccupant(ctx context.Context, name string) (Occupant, error) {
 	return scanOccupant(p.pool.QueryRow(ctx, `DELETE FROM occupants WHERE body = $1 RETURNING `+occupantCols, name))
+}
+
+const thingCols = `id, description, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at`
+
+func scanThing(r pgx.Row) (Thing, error) {
+	var t Thing
+	var server []byte
+	err := r.Scan(&t.ID, &t.Description, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Thing{}, ErrNotFound
+	}
+	if err != nil {
+		return Thing{}, err
+	}
+	if server != nil {
+		if err := json.Unmarshal(server, &t.Server); err != nil {
+			return Thing{}, fmt.Errorf("thing %s: server: %w", t.ID, err)
+		}
+	}
+	t.Made = t.Made.UTC()
+	return t, nil
+}
+
+func (p *PGStore) Things(ctx context.Context, f ThingFilter) ([]Thing, error) {
+	rows, err := p.pool.Query(ctx, `SELECT `+thingCols+` FROM things
+		WHERE ($1 = '' OR location = $1) AND ($2 = '' OR held_by = $2) ORDER BY id`, f.Location, f.HeldBy)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Thing, error) { return scanThing(r) })
+}
+
+func (p *PGStore) Thing(ctx context.Context, id string) (Thing, error) {
+	return scanThing(p.pool.QueryRow(ctx, `SELECT `+thingCols+` FROM things WHERE id = $1`, id))
+}
+
+func (p *PGStore) PutThing(ctx context.Context, t Thing) (Thing, *Thing, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Thing{}, nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a committed tx rolls back to nothing
+	var prev *Thing
+	was, err := scanThing(tx.QueryRow(ctx, `SELECT `+thingCols+` FROM things WHERE id = $1 FOR UPDATE`, t.ID))
+	switch {
+	case err == nil:
+		prev = &was
+	case !errors.Is(err, ErrNotFound):
+		return Thing{}, nil, err
+	}
+	var server []byte
+	if t.Server != nil {
+		server, _ = json.Marshal(t.Server)
+	}
+	var headers []byte // NULL: those kept
+	if t.Headers != nil {
+		headers, _ = json.Marshal(t.Headers)
+	}
+	now, err := scanThing(tx.QueryRow(ctx, `INSERT INTO things (id, description, state, location, held_by, server, headers)
+		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, coalesce($7::jsonb, '{}'))
+		ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description, state = EXCLUDED.state,
+		  location = EXCLUDED.location, held_by = EXCLUDED.held_by, server = EXCLUDED.server,
+		  headers = coalesce($7::jsonb, things.headers)
+		RETURNING `+thingCols, t.ID, t.Description, t.State, t.Location, t.HeldBy, server, headers))
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
+		return Thing{}, nil, ErrUnknownLocation
+	}
+	if err != nil {
+		return Thing{}, nil, err
+	}
+	return now, prev, tx.Commit(ctx)
+}
+
+func (p *PGStore) DeleteThing(ctx context.Context, id string) (Thing, error) {
+	return scanThing(p.pool.QueryRow(ctx, `DELETE FROM things WHERE id = $1 RETURNING `+thingCols, id))
 }
 
 // Seed makes the locations that are not there yet; one already made is left

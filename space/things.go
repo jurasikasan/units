@@ -1,0 +1,309 @@
+package space
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/jurasikasan/units/shared/events"
+)
+
+// What space tells of things on space_events, ce_subject the thing's id.
+const (
+	TypeThingMade     = "space.thing-made"
+	TypeThingMoved    = "space.thing-moved"
+	TypeThingPickedUp = "space.thing-picked-up"
+	TypeThingDropped  = "space.thing-dropped"
+	TypeThingGiven    = "space.thing-given"
+	TypeThingBroken   = "space.thing-broken"
+	TypeThingMended   = "space.thing-mended"
+	TypeThingRemoved  = "space.thing-removed"
+)
+
+// ErrNoHolder is a thing put into the hands of nobody in the world.
+var ErrNoHolder = errors.New("held_by is no occupant")
+
+// PutThing is a thing written whole by whoever runs the world: made, or
+// moved, broken, mended. Headers nil keeps those kept. It is told on
+// space_events, mounted on its holder or taken out of their hands, and seen
+// by the eyes where it comes to lie.
+func (w *World) PutThing(ctx context.Context, t Thing) (now Thing, created bool, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	was, err := w.Store.Thing(ctx, t.ID)
+	var prev *Thing
+	switch {
+	case err == nil:
+		prev = &was
+		if t.Headers == nil && t.Server != nil {
+			t.Headers = was.Headers
+		}
+	case !errors.Is(err, ErrNotFound):
+		return Thing{}, false, err
+	}
+	if t.Headers == nil {
+		t.Headers = map[string]string{}
+	}
+	if t, err = t.Check(); err != nil {
+		return Thing{}, false, err
+	}
+	if t.HeldBy != "" && w.here[t.HeldBy] == nil && (prev == nil || prev.HeldBy != t.HeldBy) {
+		// One who left the world may go on holding what it held; nobody
+		// else out of it is given anything.
+		return Thing{}, false, fmt.Errorf("%w: %s", ErrNoHolder, t.HeldBy)
+	}
+	now, _, err = w.Store.PutThing(ctx, t)
+	if err != nil {
+		return Thing{}, false, err
+	}
+	switch {
+	case prev == nil:
+		w.publishThing(ctx, TypeThingMade, now, nil)
+	case prev.Location != now.Location || prev.HeldBy != now.HeldBy:
+		w.publishThing(ctx, TypeThingMoved, now, map[string]any{"from": placement(*prev)})
+	}
+	if prev != nil && prev.State != now.State {
+		typ := TypeThingBroken
+		if now.State == Whole {
+			typ = TypeThingMended
+		}
+		w.publishThing(ctx, typ, now, nil)
+	}
+	w.Log.Info("thing put", "thing", now.ID, "location", now.Location, "held_by", now.HeldBy, "state", now.State)
+	w.rehold(ctx, prev, now)
+	if now.Location != "" && (prev == nil || prev.Location != now.Location) {
+		w.showThing(ctx, now)
+	}
+	return now, prev == nil, nil
+}
+
+// DeleteThing takes a thing out of the world, out of its holder's hands.
+func (w *World) DeleteThing(ctx context.Context, id string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t, err := w.Store.DeleteThing(ctx, id)
+	if err != nil {
+		return err
+	}
+	w.publishThing(ctx, TypeThingRemoved, t, nil)
+	w.Log.Info("thing removed", "thing", id)
+	if _, ok := t.Mountable(); ok {
+		w.unmount(ctx, w.here[t.HeldBy], t.ID)
+	}
+	return nil
+}
+
+// act answers pick_up, drop and give (body CONTRACT §2.3) read off the
+// actor's stream: done in the world, or refused to the actor's eye.
+func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMessage) {
+	var a struct {
+		Thing string `json:"thing"`
+		To    string `json:"to"`
+	}
+	_ = json.Unmarshal(args, &a)
+	loc := st.occ.Location
+	t, err := w.Store.Thing(ctx, a.Thing)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		w.fail("thing unread", err, "thing", a.Thing)
+		return
+	}
+	found := err == nil
+	w.Log.Info("acts", "body", st.occ.Name, "tool", tool, "thing", a.Thing, "to", a.To)
+	switch tool {
+	case "pick_up":
+		if !found || t.Location != loc {
+			w.refuse(ctx, st, "There is no "+a.Thing+" here.")
+			return
+		}
+		prev := t
+		t.Location, t.HeldBy = "", st.occ.Name
+		if w.write(ctx, &t) {
+			w.publishThing(ctx, TypeThingPickedUp, t, nil)
+			w.rehold(ctx, &prev, t)
+		}
+	case "drop":
+		if !found || t.HeldBy != st.occ.Name {
+			w.refuse(ctx, st, "You hold no "+a.Thing+".")
+			return
+		}
+		prev := t
+		t.Location, t.HeldBy = loc, ""
+		if w.write(ctx, &t) {
+			w.publishThing(ctx, TypeThingDropped, t, map[string]any{"by": st.occ.Name})
+			w.rehold(ctx, &prev, t)
+			w.showThing(ctx, t)
+		}
+	case "give":
+		to := w.here[a.To]
+		switch {
+		case !found || t.HeldBy != st.occ.Name:
+			w.refuse(ctx, st, "You hold no "+a.Thing+".")
+			return
+		case to == st:
+			w.refuse(ctx, st, "You hold the "+a.Thing+" already.")
+			return
+		case to == nil || to.occ.Location != loc:
+			w.refuse(ctx, st, "There is no "+a.To+" here.")
+			return
+		}
+		prev := t
+		t.HeldBy = a.To
+		if w.write(ctx, &t) {
+			w.publishThing(ctx, TypeThingGiven, t, map[string]any{"from": st.occ.Name, "to": a.To})
+			w.rehold(ctx, &prev, t)
+		}
+	}
+}
+
+// write keeps t as an act left it, its headers as they were.
+func (w *World) write(ctx context.Context, t *Thing) bool {
+	t.Headers = nil
+	now, _, err := w.Store.PutThing(ctx, *t)
+	if err != nil {
+		w.fail("thing not kept", err, "thing", t.ID)
+		return false
+	}
+	*t = now
+	return true
+}
+
+// refuse tells the actor's eye why its act was not done, from the location
+// itself. An eye closed or with no sense behind it never learns: nothing is
+// owed.
+func (w *World) refuse(ctx context.Context, st *state, why string) {
+	w.Counts.Refused.Add(1)
+	w.Log.Info("refused", "body", st.occ.Name, "why", why)
+	if eye := st.self.organ("eye"); eye != nil && eye.Sense {
+		w.sendTo(ctx, st, "eye", []Record{{BaseName: placeSender(st.occ.Location), Name: "description", String: why}})
+	}
+}
+
+// showThing sends a thing come to lie in a location to the eyes of those
+// there, as a newcomer's description.
+func (w *World) showThing(ctx context.Context, t Thing) {
+	seen := []Record{ThingSeen(t)}
+	for _, o := range w.sorted() {
+		if o.occ.Location != t.Location || o.owed["eye"] {
+			continue // one owed its eye's scene gets the thing in it
+		}
+		if eye := o.self.organ("eye"); eye != nil && eye.Sense {
+			w.sendTo(ctx, o, "eye", seen)
+		}
+	}
+}
+
+// rehold makes the hands fit a thing changed from prev to now: out of the
+// old holder's hands when it is no longer mounted there, into the new
+// holder's when it is to be (a hold the same again is nothing to a body).
+func (w *World) rehold(ctx context.Context, prev *Thing, now Thing) {
+	hold, mount := now.Mountable()
+	if prev != nil {
+		if _, was := prev.Mountable(); was && (!mount || prev.HeldBy != now.HeldBy) {
+			w.unmount(ctx, w.here[prev.HeldBy], now.ID)
+		}
+	}
+	if mount {
+		w.mount(ctx, w.here[now.HeldBy], now.ID, hold)
+	}
+}
+
+// holdAll puts into st's hands every thing it holds that is to be mounted,
+// and, when its body tells what it holds (have), takes out what it holds
+// and should not: a body made anew, come back into the world, or found
+// otherwise by a reconcile.
+func (w *World) holdAll(ctx context.Context, st *state, have []Held) {
+	if st == nil || st.self == nil {
+		return
+	}
+	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: st.occ.Name})
+	if err != nil {
+		w.fail("things unread", err, "body", st.occ.Name)
+		return
+	}
+	want := map[string]Hold{}
+	for _, t := range ts {
+		if h, ok := t.Mountable(); ok {
+			want[t.ID] = h
+		}
+	}
+	had := map[string]string{}
+	for _, h := range have {
+		had[h.ID] = h.MCP
+	}
+	for _, id := range sortedKeys(want) {
+		if have == nil || had[id] != want[id].MCP {
+			w.mount(ctx, st, id, want[id])
+		}
+	}
+	for _, id := range sortedKeys(had) {
+		if _, ok := want[id]; !ok {
+			w.unmount(ctx, st, id)
+		}
+	}
+}
+
+// unholdAll takes every thing st holds out of its hands: it left the world,
+// holding them still.
+func (w *World) unholdAll(ctx context.Context, st *state) {
+	if st == nil || st.self == nil {
+		return
+	}
+	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: st.occ.Name})
+	if err != nil {
+		w.fail("things unread", err, "body", st.occ.Name)
+		return
+	}
+	for _, t := range ts {
+		if _, ok := t.Mountable(); ok {
+			w.unmount(ctx, st, t.ID)
+		}
+	}
+}
+
+func (w *World) mount(ctx context.Context, st *state, id string, h Hold) {
+	if st == nil || st.self == nil {
+		return // out of the world, or not made: its coming in or body.made mounts it
+	}
+	if err := w.call(ctx, http.MethodPut, st.occ.Body+"/held/"+id, h, nil); err != nil {
+		w.fail("not mounted", err, "body", st.occ.Name, "thing", id)
+		return
+	}
+	w.Counts.Mounted.Add(1)
+	w.Log.Info("mounted", "body", st.occ.Name, "thing", id)
+}
+
+func (w *World) unmount(ctx context.Context, st *state, id string) {
+	if st == nil || st.self == nil {
+		return
+	}
+	err := w.call(ctx, http.MethodDelete, st.occ.Body+"/held/"+id, nil, nil)
+	if err != nil && !errors.Is(err, errGone) {
+		w.fail("not unmounted", err, "body", st.occ.Name, "thing", id)
+		return
+	}
+	w.Counts.Unmounted.Add(1)
+	w.Log.Info("unmounted", "body", st.occ.Name, "thing", id)
+}
+
+// placement is where a thing is: {location} or {held_by}.
+func placement(t Thing) map[string]string {
+	if t.HeldBy != "" {
+		return map[string]string{"held_by": t.HeldBy}
+	}
+	return map[string]string{"location": t.Location}
+}
+
+func (w *World) publishThing(ctx context.Context, typ string, t Thing, more map[string]any) {
+	data := map[string]any{"thing": t.ID, "state": t.State}
+	for k, v := range placement(t) {
+		data[k] = v
+	}
+	for k, v := range more {
+		data[k] = v
+	}
+	if err := w.Pub.Publish(ctx, events.Event{Type: typ, Subject: t.ID, Data: data}); err != nil {
+		w.fail("not published", err, "type", typ)
+	}
+}

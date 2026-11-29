@@ -1,0 +1,174 @@
+package space
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// phone is a thing with an MCP: server.json as the MCP Registry has it, its
+// remote's token kept as a header value of the world's.
+func phone(where map[string]any) map[string]any {
+	t := map[string]any{"description": "a black phone with a cracked screen",
+		"server": map[string]any{
+			"$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+			"name":    "io.github.example/phone", "description": "A phone", "version": "1.0.0",
+			"remotes": []any{map[string]any{"type": "streamable-http", "url": "http://phone:8080/mcp",
+				"headers": []any{map[string]any{"name": "Authorization", "isRequired": true, "isSecret": true}}}}},
+		"headers": map[string]string{"Authorization": "Bearer t0ken"}}
+	for k, v := range where {
+		t[k] = v
+	}
+	return t
+}
+
+func (r *rig) act(body, tool string, args map[string]string) {
+	r.event(body, "body.act-complete", map[string]any{"tool": tool, "args": args, "result": args, "is_error": false})
+}
+
+func TestThingsLieAreCarriedAndMounted(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "a tall woman", true)
+	r.bodies.make("b", "a short man", true)
+	r.bodies.make("c", "a dog", true)
+	r.put("a", "tavern")
+	r.put("b", "tavern")
+	r.put("c", "square")
+	r.bodies.taken()
+
+	code, out := r.do(http.MethodPut, "/things/phone", phone(map[string]any{"location": "tavern"}))
+	same(t, "a thing made, lying in the tavern: 201", code, http.StatusCreated)
+	same(t, "its header's value is never told", strings.Contains(string(out), "t0ken"), false)
+	same(t, "the eyes there see it come, from urn:thing:phone:", got(r.bodies.taken()), []string{
+		"a eye: urn:thing:phone:description", "b eye: urn:thing:phone:description"})
+	code, _ = r.do(http.MethodPut, "/things/rock", map[string]any{"description": "a grey rock", "location": "square"})
+	same(t, "a thing without a server (a rock): 201", code, http.StatusCreated)
+	r.bodies.taken()
+
+	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
+	same(t, "a looks around: the painting, the phone lying there, b", got(r.bodies.taken()), []string{
+		"a eye: urn:space:tavern:painting:description", "a eye: urn:thing:phone:description",
+		"a eye: urn:space:tavern:body:b:description"})
+
+	r.act("c", "pick_up", map[string]string{"thing": "phone"})
+	same(t, "c in the square cannot pick up the phone in the tavern: refused to its eye", r.bodies.taken(), []packet{
+		{"c", "eye", []Record{{BaseName: "urn:space:square:", Name: "description", String: "There is no phone here."}}}})
+
+	r.act("a", "pick_up", map[string]string{"thing": "phone"})
+	same(t, "a picks it up: mounted on a with its url and header", r.bodies.held("a"), map[string]Hold{
+		"phone": {MCP: "http://phone:8080/mcp", Headers: map[string]string{"Authorization": "Bearer t0ken"}}})
+	code, out = r.do(http.MethodGet, "/things?held_by=a", nil)
+	var ts []Thing
+	_ = json.Unmarshal(out, &ts)
+	same(t, "GET /things?held_by=a", []any{code, len(ts), ts[0].HeldBy, ts[0].Location}, []any{200, 1, "a", ""})
+	r.event("b", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
+	same(t, "held, it lies there no more", got(r.bodies.taken()), []string{
+		"b eye: urn:space:tavern:painting:description", "b eye: urn:space:tavern:body:a:description"})
+
+	r.act("a", "give", map[string]string{"thing": "phone", "to": "c"})
+	same(t, "giving to one not here is refused", got(r.bodies.taken()), []string{"a eye: urn:space:tavern:description"})
+	r.act("a", "give", map[string]string{"thing": "phone", "to": "b"})
+	same(t, "given to b: out of a's hands, into b's", []int{len(r.bodies.held("a")), len(r.bodies.held("b"))}, []int{0, 1})
+	r.act("a", "drop", map[string]string{"thing": "phone"})
+	same(t, "a holds it no more: its drop is refused", r.bodies.taken()[0].Pack[0].String, "You hold no phone.")
+
+	r.put("b", "square") // its things go with it
+	r.bodies.taken()
+	r.act("b", "drop", map[string]string{"thing": "phone"})
+	same(t, "b drops it in the square: out of its hands", len(r.bodies.held("b")), 0)
+	same(t, "and the eyes there see it lie there", got(r.bodies.taken()), []string{
+		"b eye: urn:thing:phone:description", "c eye: urn:thing:phone:description"})
+
+	r.act("c", "pick_up", map[string]string{"thing": "phone"})
+	same(t, "c picks it up", len(r.bodies.held("c")), 1)
+	p := phone(map[string]any{"held_by": "c", "state": "broken"})
+	delete(p, "headers")
+	code, _ = r.do(http.MethodPut, "/things/phone", p)
+	same(t, "broken by whoever runs the world: not mounted", []any{code, len(r.bodies.held("c"))}, []any{200, 0})
+	p["state"] = "whole"
+	r.do(http.MethodPut, "/things/phone", p)
+	same(t, "mended, headers absent: mounted again with those kept", r.bodies.held("c")["phone"].Headers["Authorization"], "Bearer t0ken")
+
+	r.do(http.MethodDelete, "/occupants/c", nil)
+	same(t, "c leaves the world: out of its hands", len(r.bodies.held("c")), 0)
+	_, out = r.do(http.MethodGet, "/things/phone", nil)
+	same(t, "but it still holds it", strings.Contains(string(out), `"held_by":"c"`), true)
+	r.put("c", "square")
+	same(t, "back in the world: mounted again", len(r.bodies.held("c")), 1)
+
+	made := r.bodies.make("c", "a dog", true)
+	r.event("c", "body.made", map[string]any{"body": made})
+	same(t, "c made anew: its things put back", len(r.bodies.held("c")), 1)
+
+	r.bodies.mu.Lock()
+	r.bodies.holds["c"] = map[string]Hold{}
+	r.bodies.self["c"].Held = []Held{}
+	r.bodies.holds["a"] = map[string]Hold{"stray": {MCP: "http://x/mcp"}}
+	r.bodies.self["a"].Held = []Held{{ID: "stray", MCP: "http://x/mcp"}}
+	r.bodies.mu.Unlock()
+	r.world.Reconcile(context.Background())
+	same(t, "a reconcile puts back a mount missed and takes one that should not be", []int{len(r.bodies.held("c")), len(r.bodies.held("a"))}, []int{1, 0})
+
+	code, _ = r.do(http.MethodDelete, "/things/phone", nil)
+	same(t, "a thing removed: 204, out of c's hands", []any{code, len(r.bodies.held("c"))}, []any{204, 0})
+
+	same(t, "space_events of things", r.pub.things(), []string{
+		"space.thing-made phone tavern", "space.thing-made rock square",
+		"space.thing-picked-up phone held:a", "space.thing-given phone held:b a>b",
+		"space.thing-dropped phone square", "space.thing-picked-up phone held:c",
+		"space.thing-broken phone held:c", "space.thing-mended phone held:c",
+		"space.thing-removed phone held:c"})
+}
+
+func TestThingsAPI(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "", true)
+	r.put("a", "tavern")
+	for _, c := range []struct {
+		what string
+		body map[string]any
+	}{
+		{"no description", map[string]any{"location": "tavern"}},
+		{"both location and held_by", map[string]any{"description": "x", "location": "tavern", "held_by": "a"}},
+		{"neither", map[string]any{"description": "x"}},
+		{"a state not known", map[string]any{"description": "x", "location": "tavern", "state": "melted"}},
+		{"headers without a server", map[string]any{"description": "x", "location": "tavern", "headers": map[string]string{"A": "b"}}},
+		{"a required header with no value", func() map[string]any {
+			p := phone(map[string]any{"location": "tavern"})
+			delete(p, "headers")
+			return p
+		}()},
+		{"a header the remote does not declare", phone(map[string]any{"location": "tavern", "headers": map[string]string{"X-Other": "1"}})},
+		{"a server with no streamable-http remote", map[string]any{"description": "x", "location": "tavern",
+			"server": map[string]any{"name": "a/b", "remotes": []any{map[string]any{"type": "sse", "url": "http://x/sse"}}}}},
+		{"held by nobody in the world", map[string]any{"description": "x", "held_by": "zed"}},
+	} {
+		code, _ := r.do(http.MethodPut, "/things/thing", c.body)
+		same(t, c.what+": 400", code, http.StatusBadRequest)
+	}
+	code, _ := r.do(http.MethodPut, "/things/thing", map[string]any{"description": "x", "location": "attic"})
+	same(t, "an unknown location: 400", code, http.StatusBadRequest)
+	code, _ = r.do(http.MethodPut, "/things/T", map[string]any{"description": "x", "location": "tavern"})
+	same(t, "an id against the rule: 400", code, http.StatusBadRequest)
+	code, _ = r.do(http.MethodGet, "/things/thing", nil)
+	same(t, "nothing made: 404", code, http.StatusNotFound)
+
+	code, _ = r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "held_by": "a"})
+	same(t, "made in a's hands: 201", code, http.StatusCreated)
+	code, out := r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "location": "square"})
+	same(t, "moved by the world: 200", code, http.StatusOK)
+	var k Thing
+	_ = json.Unmarshal(out, &k)
+	same(t, "as kept: whole", []string{k.State, k.Location, k.HeldBy}, []string{"whole", "square", ""})
+	code, out = r.do(http.MethodGet, "/things?location=square", nil)
+	var ts []Thing
+	_ = json.Unmarshal(out, &ts)
+	same(t, "GET /things?location=square", []any{code, len(ts)}, []any{200, 1})
+	same(t, "made, then moved", r.pub.things(), []string{"space.thing-made key held:a", "space.thing-moved key square"})
+	code, _ = r.do(http.MethodDelete, "/things/key", nil)
+	same(t, "removed", code, http.StatusNoContent)
+	code, _ = r.do(http.MethodDelete, "/things/key", nil)
+	same(t, "and not there to remove again", code, http.StatusNotFound)
+}

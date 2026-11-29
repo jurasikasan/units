@@ -11,6 +11,15 @@ type Self struct {
 	Ears        []Organ `json:"ears"`
 	Eyes        []Organ `json:"eyes"`
 	Mouth       *Mouth  `json:"mouth"`
+	// Held is what its hands carry (body CONTRACT §2.8); nil when the body
+	// does not say.
+	Held []Held `json:"held"`
+}
+
+// Held is a thing in a body's hands, as far as space reads it.
+type Held struct {
+	ID  string `json:"id"`
+	MCP string `json:"mcp"`
 }
 
 // Organ is an ear or an eye: where it takes input, whether it is open, and
@@ -108,9 +117,10 @@ func Plan(here []Here) (pair, unpair []Pair) {
 }
 
 // Scene is what is there for one organ of me: each source of the organ's
-// sense in its location, and, for a sense that sees bodies, every other
-// occupant's description there. Nothing there is an empty pack.
-func Scene(loc Location, organ, me string, here []Here) []Record {
+// sense in its location, and, for a sense that sees bodies, each thing lying
+// there (by id) and every other occupant's description there. Nothing there
+// is an empty pack.
+func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record {
 	sense, s, ok := SenseOf(organ)
 	if !ok {
 		return nil
@@ -127,6 +137,13 @@ func Scene(loc Location, organ, me string, here []Here) []Record {
 		out = append(out, recs...)
 	}
 	if s.Bodies != "" {
+		ts := append([]Thing(nil), things...)
+		sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
+		for _, t := range ts {
+			if t.Location == loc.Name && t.Description != "" {
+				out = append(out, ThingSeen(t))
+			}
+		}
 		others := append([]Here(nil), here...)
 		sort.Slice(others, func(i, j int) bool { return others[i].Name < others[j].Name })
 		for _, o := range others {

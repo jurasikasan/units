@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/go-redis/redis/v8"
 	"github.com/jackc/pgx/v5/pgxpool"
+	apiv0 "github.com/modelcontextprotocol/registry/pkg/api/v0"
 )
 
 // The store's SQL against a real Postgres (SPACE_TEST_DATABASE_URL; check.sh
@@ -25,7 +27,7 @@ func TestPGStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS occupants, sources, locations`); err != nil {
+	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS things, occupants, sources, locations`); err != nil {
 		t.Fatal(err)
 	}
 	st, err := NewPGStore(ctx, pool)
@@ -78,6 +80,38 @@ func TestPGStore(t *testing.T) {
 	same(t, "a leaves", []any{gone.Location, err}, []any{"square", error(nil)})
 	if _, err := st.DeleteOccupant(ctx, "a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("gone already: %v", err)
+	}
+
+	var srv apiv0.ServerJSON
+	_ = json.Unmarshal([]byte(`{"name":"io.github.example/phone","version":"1","description":"A phone",
+		"remotes":[{"type":"streamable-http","url":"http://phone:8080/mcp","headers":[{"name":"Authorization","isSecret":true}]}]}`), &srv)
+	ph := Thing{ID: "phone", Description: "a phone", State: Whole, Location: "tavern", Server: &srv,
+		Headers: map[string]string{"Authorization": "Bearer t"}}
+	th, tprev, err := st.PutThing(ctx, ph)
+	if err != nil || tprev != nil || th.Made.IsZero() {
+		t.Fatalf("a thing made: %+v %+v %v", th, tprev, err)
+	}
+	ph.Location, ph.HeldBy, ph.Headers = "", "a", nil
+	th, tprev, err = st.PutThing(ctx, ph)
+	same(t, "held now, headers kept, prev where it lay", []any{th.HeldBy, th.Location, th.Headers["Authorization"], tprev.Location, err},
+		[]any{"a", "", "Bearer t", "tavern", error(nil)})
+	same(t, "server.json kept through the registry's types", th.Server.Remotes[0].Headers[0].Name, "Authorization")
+	if _, _, err := st.PutThing(ctx, Thing{ID: "rock", Description: "a rock", State: Whole, Location: "square"}); err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := st.Things(ctx, ThingFilter{Location: "square"})
+	same(t, "by location", []any{len(ts), ts[0].ID, ts[0].Server == nil}, []any{1, "rock", true})
+	ts, _ = st.Things(ctx, ThingFilter{HeldBy: "a"})
+	same(t, "by holder, though a left the world", []any{len(ts), ts[0].ID}, []any{1, "phone"})
+	ts, _ = st.Things(ctx, ThingFilter{})
+	same(t, "every one", len(ts), 2)
+	if _, _, err := st.PutThing(ctx, Thing{ID: "key", Description: "a key", State: Whole, Location: "attic"}); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("a thing in an unknown location: %v", err)
+	}
+	removed, err := st.DeleteThing(ctx, "phone")
+	same(t, "removed", []any{removed.ID, err}, []any{"phone", error(nil)})
+	if _, err := st.Thing(ctx, "phone"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed already: %v", err)
 	}
 }
 

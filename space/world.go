@@ -39,13 +39,16 @@ type Follower interface {
 
 // Counts are what space did since its start.
 type Counts struct {
-	Paired   atomic.Int64 // mouths paired with an ear
-	Unpaired atomic.Int64
-	Sent     atomic.Int64 // packs sent to an organ's ready bus
-	Owed     atomic.Int64 // packs owed to an organ with no sense behind it, sent when one is
-	Dropped  atomic.Int64 // packs a closed organ dropped
-	Events   atomic.Int64 // body events acted on
-	Errors   atomic.Int64
+	Paired    atomic.Int64 // mouths paired with an ear
+	Unpaired  atomic.Int64
+	Sent      atomic.Int64 // packs sent to an organ's ready bus
+	Owed      atomic.Int64 // packs owed to an organ with no sense behind it, sent when one is
+	Dropped   atomic.Int64 // packs a closed organ dropped
+	Events    atomic.Int64 // body events acted on
+	Mounted   atomic.Int64 // things put into a body's hands
+	Unmounted atomic.Int64
+	Refused   atomic.Int64 // acts refused
+	Errors    atomic.Int64
 }
 
 // World is who is where, as space keeps it, and the bodies made to perceive
@@ -101,6 +104,9 @@ func (w *World) Reload(ctx context.Context) error {
 	}
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
+		if st.self != nil {
+			w.holdAll(ctx, st, st.self.Held)
+		}
 		for _, organ := range st.self.Perceiving() {
 			st.owed[organ] = true
 			w.deliver(ctx, st, organ)
@@ -123,6 +129,9 @@ func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
 	st := &state{occ: now, owed: map[string]bool{}}
 	if was := w.here[now.Name]; was != nil {
 		st.self = was.self
+		if was.occ.Body != now.Body {
+			w.unholdAll(ctx, was) // its things go with it, to its body where it is now
+		}
 	}
 	w.here[now.Name] = st
 	w.follow(ctx, now.Name) // before asking the body: a body.made after this is read
@@ -131,6 +140,9 @@ func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
 	}
 	w.Log.Info("entered", "body", now.Name, "location", now.Location, "made", st.self != nil)
 	w.pairAll(ctx)
+	if st.self != nil {
+		w.holdAll(ctx, st, st.self.Held)
+	}
 	w.arrive(ctx, st)
 }
 
@@ -141,6 +153,7 @@ func (w *World) Leave(ctx context.Context, o Occupant) {
 	defer w.mu.Unlock()
 	w.publish(ctx, TypeLeft, o)
 	st := w.here[o.Name]
+	w.unholdAll(ctx, st) // it holds them still: they come back with it
 	delete(w.here, o.Name)
 	w.Follow.Unfollow(o.Name)
 	if st != nil && st.self != nil && st.self.Mouth != nil {
@@ -173,6 +186,7 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		st.self, st.owed = &d.Body, map[string]bool{}
 		w.Log.Info("made", "body", body)
 		w.pairAll(ctx)
+		w.holdAll(ctx, st, nil) // a body made anew holds nothing
 		w.arrive(ctx, st)
 	case "body.let-go":
 		w.Counts.Events.Add(1)
@@ -205,21 +219,34 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		}
 	case "body.act-complete":
 		var d struct {
-			Tool string `json:"tool"`
-			Args struct {
-				Organs []string `json:"organs"`
-			} `json:"args"`
-			IsError bool `json:"is_error"`
+			Thing   string          `json:"thing"` // a call through a held thing: not the body's own act
+			Tool    string          `json:"tool"`
+			Args    json.RawMessage `json:"args"`
+			IsError bool            `json:"is_error"`
 		}
-		if err := json.Unmarshal(data, &d); err != nil || d.Tool != "look_around" || d.IsError {
+		if err := json.Unmarshal(data, &d); err != nil || d.IsError || d.Thing != "" {
+			return
+		}
+		switch d.Tool {
+		case "look_around", "pick_up", "drop", "give":
+		default:
 			return
 		}
 		w.Counts.Events.Add(1)
+		if d.Tool != "look_around" {
+			w.known(ctx, st) // its eye, for a refusal
+			w.act(ctx, st, d.Tool, d.Args)
+			return
+		}
 		if !w.known(ctx, st) {
 			return
 		}
-		w.Log.Info("looks around", "body", body, "organs", d.Args.Organs)
-		for _, organ := range d.Args.Organs {
+		var a struct {
+			Organs []string `json:"organs"`
+		}
+		_ = json.Unmarshal(d.Args, &a)
+		w.Log.Info("looks around", "body", body, "organs", a.Organs)
+		for _, organ := range a.Organs {
 			st.owed[organ] = true
 			w.deliver(ctx, st, organ)
 		}
@@ -248,6 +275,11 @@ func (w *World) Reconcile(ctx context.Context) {
 		}
 	}
 	w.pairAll(ctx)
+	for _, st := range w.sorted() {
+		if st.self != nil {
+			w.holdAll(ctx, st, st.self.Held)
+		}
+	}
 	for _, st := range arrived {
 		w.arrive(ctx, st)
 	}
@@ -302,7 +334,13 @@ func (w *World) deliver(ctx context.Context, st *state, organ string) {
 		st.owed[organ] = true
 		return
 	}
-	if w.sendTo(ctx, st, organ, Scene(loc, organ, st.occ.Name, w.hereList())) {
+	things, err := w.Store.Things(ctx, ThingFilter{Location: st.occ.Location})
+	if err != nil {
+		w.fail("things unread", err, "location", st.occ.Location)
+		st.owed[organ] = true
+		return
+	}
+	if w.sendTo(ctx, st, organ, Scene(loc, organ, st.occ.Name, w.hereList(), things)) {
 		delete(st.owed, organ)
 	} else {
 		st.owed[organ] = true
@@ -441,6 +479,7 @@ func (w *World) Health() map[string]any {
 	h := map[string]any{"counts": map[string]int64{
 		"paired": c.Paired.Load(), "unpaired": c.Unpaired.Load(), "sent": c.Sent.Load(), "owed": c.Owed.Load(),
 		"dropped": c.Dropped.Load(), "events": c.Events.Load(), "errors": c.Errors.Load(),
+		"mounted": c.Mounted.Load(), "unmounted": c.Unmounted.Load(), "refused": c.Refused.Load(),
 	}}
 	if e, _ := w.errLast.Load().(string); e != "" {
 		h["last_error"] = e

@@ -27,6 +27,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /occupants/{body}", s.occupant)
 	m.HandleFunc("PUT /occupants/{body}", s.putOccupant)
 	m.HandleFunc("DELETE /occupants/{body}", s.deleteOccupant)
+	m.HandleFunc("GET /things", s.things)
+	m.HandleFunc("GET /things/{id}", s.thing)
+	m.HandleFunc("PUT /things/{id}", s.putThing)
+	m.HandleFunc("DELETE /things/{id}", s.deleteThing)
 	return m
 }
 
@@ -174,6 +178,60 @@ func (s *Server) deleteOccupant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) things(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	ts, err := s.Store.Things(r.Context(), ThingFilter{Location: q.Get("location"), HeldBy: q.Get("held_by")})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]Thing, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, t.told())
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) thing(w http.ResponseWriter, r *http.Request) {
+	t, err := s.Store.Thing(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t.told())
+}
+
+func (s *Server) putThing(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Thing
+		Headers map[string]string `json:"headers"` // absent: those kept
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "a JSON body: description, state, location or held_by, server, headers")
+		return
+	}
+	t := in.Thing
+	t.ID, t.Headers = r.PathValue("id"), in.Headers
+	now, created, err := s.World.PutThing(r.Context(), t)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, now.told())
+}
+
+func (s *Server) deleteThing(w http.ResponseWriter, r *http.Request) {
+	if err := s.World.DeleteThing(r.Context(), r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}
@@ -191,6 +249,8 @@ func fail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "bad_request: "+err.Error())
 	case errors.Is(err, ErrUnknownLocation):
 		writeErr(w, http.StatusBadRequest, "unknown_location: "+err.Error())
+	case errors.Is(err, ErrNoHolder):
+		writeErr(w, http.StatusBadRequest, "unknown_holder: "+err.Error())
 	default:
 		slog.Warn("store failed", "err", err.Error())
 		writeErr(w, http.StatusBadGateway, "store: something behind space failed")
