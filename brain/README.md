@@ -49,7 +49,7 @@ bash check.sh
 ```
 
 `showcase/` — the brain with Redis, threads (own Postgres), artifact_store (own Postgres
-and MinIO) and a model door that echoes what it was given; no senses: `demo.sh` publishes
+and S3) and a model door that echoes what it was given; no senses: `demo.sh` publishes
 their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
 bytes), the thread's entries with `occurred`, recall in the second request, and the thought

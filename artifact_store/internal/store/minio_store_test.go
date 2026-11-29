@@ -18,7 +18,7 @@ func TestMinioStoreLive(t *testing.T) {
 	dsn := os.Getenv("STORE_TEST_DATABASE_URL")
 	endpoint := os.Getenv("STORE_TEST_MINIO_ENDPOINT")
 	if dsn == "" || endpoint == "" {
-		t.Skip("STORE_TEST_DATABASE_URL/STORE_TEST_MINIO_ENDPOINT not set; no live Postgres and MinIO to test against")
+		t.Skip("STORE_TEST_DATABASE_URL/STORE_TEST_MINIO_ENDPOINT not set; no live Postgres and S3 to test against")
 	}
 	t.Setenv("DATABASE_URL", dsn)
 	t.Setenv("MINIO_ENDPOINT", endpoint)

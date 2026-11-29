@@ -36,26 +36,50 @@ if command -v golangci-lint &>/dev/null; then
 fi
 
 # The live test (internal/store/minio_store_test.go) needs a real Postgres and
-# a real MinIO; both are started here when nobody named them and docker is
-# there. Without either, that test skips and says so.
+# a real S3. Named in the environment, they are used; otherwise both are
+# started here, and when they cannot be the check fails rather than letting
+# the test skip — a check that passes without testing the store is a lie.
+# SeaweedFS is the S3 (MinIO no longer ships images); the store speaks plain S3.
+SEAWEEDFS=chrislusf/seaweedfs:4.01
 PG="" S3=""
 cleanup() { docker rm -f $PG $S3 >/dev/null 2>&1 || true; }
-if [ -z "${STORE_TEST_DATABASE_URL:-}" ] && command -v docker >/dev/null 2>&1; then
+live_store() {
+  command -v docker >/dev/null 2>&1 || { echo "docker is needed to start Postgres and S3 (or set STORE_TEST_DATABASE_URL and STORE_TEST_MINIO_ENDPOINT)"; return 1; }
   PG=$(docker run -d --rm -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t -e POSTGRES_DB=t \
-       -p 127.0.0.1::5432 postgres:16-alpine 2>/dev/null || true)
-  S3=$(docker run -d --rm -e MINIO_ROOT_USER=storetest -e MINIO_ROOT_PASSWORD=storetest \
-       -p 127.0.0.1::9000 minio/minio:latest server /data 2>/dev/null || true)
+       -p 127.0.0.1::5432 postgres:16-alpine) || { echo "Postgres did not start"; return 1; }
+  S3=$(docker run -d --rm -e AWS_ACCESS_KEY_ID=storetest -e AWS_SECRET_ACCESS_KEY=storetest \
+       -p 127.0.0.1::9000 "$SEAWEEDFS" server -dir=/data -s3 -s3.port=9000 \
+       -volume.max=16 -master.volumeSizeLimitMB=256 -master.volumePreallocate=false \
+       -volume.minFreeSpace=1GiB) || { echo "S3 ($SEAWEEDFS) did not start"; return 1; }
+  local ok=""
+  for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && { ok=1; break; }; sleep 0.5; done
+  [ -n "$ok" ] || { echo "Postgres not ready"; return 1; }
+  S3_ADDR=$(docker port "$S3" 9000 | head -1)
+  ok=""
+  # Ready is a write it can place: /healthz answers before the volume server
+  # has joined the master, and an upload then fails.
+  for _ in $(seq 120); do
+    curl -fsS "http://$S3_ADDR/healthz" >/dev/null 2>&1 &&
+      docker exec "$S3" wget -qO- http://127.0.0.1:9333/dir/assign 2>/dev/null | grep -q '"fid"' && { ok=1; break; }
+    sleep 0.5
+  done
+  [ -n "$ok" ] || { echo "S3 not ready at $S3_ADDR"; return 1; }
+  export STORE_TEST_DATABASE_URL="postgres://t:t@$(docker port "$PG" 5432 | head -1)/t?sslmode=disable"
+  export STORE_TEST_MINIO_ENDPOINT="$S3_ADDR"
+  export MINIO_ACCESS_KEY_ID=storetest MINIO_SECRET_ACCESS_KEY=storetest
+}
+if [ -z "${STORE_TEST_DATABASE_URL:-}" ]; then
+  # Not through run(): that is a subshell, and the exports must reach the test.
   trap cleanup EXIT
-  if [ -n "$PG" ] && [ -n "$S3" ]; then
-    for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
-    S3_ADDR=$(docker port "$S3" 9000 | head -1)
-    for _ in $(seq 60); do curl -fsS "http://$S3_ADDR/minio/health/live" >/dev/null 2>&1 && break; sleep 0.5; done
-    export STORE_TEST_DATABASE_URL="postgres://t:t@$(docker port "$PG" 5432 | head -1)/t?sslmode=disable"
-    export STORE_TEST_MINIO_ENDPOINT="$S3_ADDR"
-    export MINIO_ACCESS_KEY_ID=storetest MINIO_SECRET_ACCESS_KEY=storetest
+  log=$(mktemp)
+  if live_store >"$log" 2>&1; then
+    echo "  ✓ live store (Postgres + S3)"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ live store (Postgres + S3)"; FAIL=$((FAIL + 1))
+    ERRORS="$ERRORS\n--- live store (Postgres + S3) ---\n$(cat "$log")"
   fi
+  rm -f "$log"
 fi
-[ -n "${STORE_TEST_DATABASE_URL:-}" ] || echo "  - no Postgres and MinIO: the live store test will skip"
 
 run "test" go test -count=1 ./...
 

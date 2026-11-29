@@ -3,7 +3,7 @@
 // GET /v1/{space}?prefix=<p>, DELETE /v1/{space}/{name} and the read by
 // content GET /v1/_sha256/{hex}.
 //
-// The bytes live in MinIO once, under their sha256, and the names —
+// The bytes live in S3 once, under their sha256, and the names —
 // which name points to which bytes — live in the store's own Postgres;
 // a name never holds a path, so space and name are the file's identity.
 package store

@@ -17,7 +17,7 @@ Manifest: `unit.yaml`. Environment:
 | Variable | Required | Meaning |
 |---|---|---|
 | `DATABASE_URL` | yes | its own Postgres: which name points to which bytes; schema migrated on start |
-| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY_ID`, `MINIO_SECRET_ACCESS_KEY`, `MINIO_USE_SSL` | yes | where the bytes are kept |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY_ID`, `MINIO_SECRET_ACCESS_KEY`, `MINIO_USE_SSL` | yes | where the bytes are kept: any S3 server (the names are minio-go's, the client) |
 | `MINIO_BUCKET` | no, default `artifact-store` | created on first upload |
 | `RETENTION` | no | rules per space, section 5; without it nothing expires |
 | `STORE_SWEEP_PERIOD` | no, default `1h` | how often expiry and the removal of unnamed bytes run (Go duration: `10m`, `1h`); a malformed value stops the start |
@@ -76,11 +76,11 @@ What the spec cannot say:
 | 400 | `space` or `name` breaks its alphabet, a sha256 is not 64 lowercase hex characters, or the body cannot be read | fix the request; retrying will not help |
 | 404 | no such file; for a read by sha256, no name points to those bytes | treat it as absent |
 | 413 | body over 512 MiB | do not retry |
-| 503 | MinIO or Postgres unavailable | retry later |
+| 503 | S3 or Postgres unavailable | retry later |
 
 ## 7. Check
 
-On a running instance with its own Postgres and MinIO:
+On a running instance with its own Postgres and S3:
 
 ```bash
 S=${STORE_URL:-http://localhost:8094}
@@ -99,5 +99,5 @@ curl -fsS -X DELETE $S/v1/test/K-1.a && curl -fsS -X DELETE $S/v1/test/K-2.b
 curl -s -o /dev/null -w '%{http_code}\n' $S/v1/_sha256/$(sha256sum < /tmp/b | cut -d' ' -f1)  # 404
 ```
 
-Plus a test against a real MinIO: equal bytes under two names are one object, and
+Plus a test against a real S3: equal bytes under two names are one object, and
 the object goes once neither name points to it.

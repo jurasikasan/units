@@ -74,7 +74,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MinIO or Postgres unavailable",
+                        "description": "S3 or Postgres unavailable",
                         "schema": {
                             "type": "string"
                         }
@@ -124,7 +124,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MinIO or Postgres unavailable",
+                        "description": "S3 or Postgres unavailable",
                         "schema": {
                             "type": "string"
                         }
@@ -178,7 +178,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MinIO or Postgres unavailable",
+                        "description": "S3 or Postgres unavailable",
                         "schema": {
                             "type": "string"
                         }
@@ -236,7 +236,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MinIO or Postgres unavailable",
+                        "description": "S3 or Postgres unavailable",
                         "schema": {
                             "type": "string"
                         }
@@ -282,7 +282,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "MinIO or Postgres unavailable",
+                        "description": "S3 or Postgres unavailable",
                         "schema": {
                             "type": "string"
                         }

@@ -24,7 +24,7 @@ var (
 	ErrBadSha      = errors.New("sha256 must be 64 lowercase hex characters")
 	ErrNotFound    = errors.New("no such file")
 	ErrTooLarge    = errors.New("body exceeds the size limit")
-	ErrUnavailable = errors.New("MinIO or Postgres unavailable")
+	ErrUnavailable = errors.New("S3 or Postgres unavailable")
 )
 
 // ObjectStore is where the bytes live. MinioStore is the real
@@ -68,7 +68,7 @@ type DefaultService struct {
 
 // NewService builds the service on the real store: the names in the
 // store's own Postgres (DATABASE_URL, schema migrated on start), the
-// bytes in MinIO under their sha256 (MINIO_*, bucket MINIO_BUCKET,
+// bytes in S3 under their sha256 (MINIO_*, bucket MINIO_BUCKET,
 // default "artifact-store", created on first upload by the shared
 // uploader). A dependency that is down is a 503 on the routes, not a
 // failed start. retention is the per-space rule read from RETENTION at

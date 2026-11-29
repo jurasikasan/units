@@ -24,7 +24,7 @@ func NewHandler(service Service) *Handler {
 
 // statusFor is the one place where a store error becomes an HTTP status:
 // 400 a broken alphabet or sha256, 404 no such file, 413 body over the limit,
-// 503 MinIO or Postgres unavailable (CONTRACT.md section 6).
+// 503 S3 or Postgres unavailable (CONTRACT.md section 6).
 func statusFor(err error) (code int, message string) {
 	switch {
 	case errors.Is(err, ErrBadIdent), errors.Is(err, ErrBadBody), errors.Is(err, ErrBadSha):
@@ -60,7 +60,7 @@ func writeError(w http.ResponseWriter, err error) {
 // @Success      200  {object}  File
 // @Failure      400  {string}  string "space or name breaks its alphabet"
 // @Failure      413  {string}  string "body over the size limit"
-// @Failure      503  {string}  string "MinIO or Postgres unavailable"
+// @Failure      503  {string}  string "S3 or Postgres unavailable"
 // @Router       /v1/{space}/{name} [put]
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
@@ -89,7 +89,7 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request) {
 // @Param        prefix  query  string false "list only names that start with it"
 // @Success      200  {array}   File
 // @Failure      400  {string}  string "space breaks its alphabet"
-// @Failure      503  {string}  string "MinIO or Postgres unavailable"
+// @Failure      503  {string}  string "S3 or Postgres unavailable"
 // @Router       /v1/{space} [get]
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	space := mux.Vars(r)["space"]
@@ -115,7 +115,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 // @Success      200  {file}   file
 // @Failure      400  {string} string "space or name breaks its alphabet"
 // @Failure      404  {string} string "no such file"
-// @Failure      503  {string} string "MinIO or Postgres unavailable"
+// @Failure      503  {string} string "S3 or Postgres unavailable"
 // @Router       /v1/{space}/{name} [get]
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
@@ -147,7 +147,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 // @Success      200  {file}   file
 // @Failure      400  {string} string "hex is not 64 lowercase hex characters"
 // @Failure      404  {string} string "no name points to these bytes"
-// @Failure      503  {string} string "MinIO or Postgres unavailable"
+// @Failure      503  {string} string "S3 or Postgres unavailable"
 // @Router       /v1/_sha256/{hex} [get]
 func (h *Handler) GetBySha(w http.ResponseWriter, r *http.Request) {
 	sha := mux.Vars(r)["hex"]
@@ -178,7 +178,7 @@ func (h *Handler) GetBySha(w http.ResponseWriter, r *http.Request) {
 // @Success      204
 // @Failure      400  {string} string "space or name breaks its alphabet"
 // @Failure      404  {string} string "no such file"
-// @Failure      503  {string} string "MinIO or Postgres unavailable"
+// @Failure      503  {string} string "S3 or Postgres unavailable"
 // @Router       /v1/{space}/{name} [delete]
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)

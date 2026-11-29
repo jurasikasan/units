@@ -3,7 +3,7 @@
 
 unit: artifact_store
 kind: service
-summary: Named files in spaces — put, get, list, delete, read by sha256; identical bytes kept once, expiry per space. Names in its own Postgres, bytes in MinIO or any S3.
+summary: Named files in spaces — put, get, list, delete, read by sha256; identical bytes kept once, expiry per space. Names in its own Postgres, bytes in any S3 (SeaweedFS in checks and showcases).
 contract: CONTRACT.md
 maturity: probe
 
@@ -27,7 +27,7 @@ wire: []
 config:
   required:
     DATABASE_URL: its own Postgres; the schema is migrated on start
-    MINIO_ENDPOINT: host:port of MinIO or another S3
+    MINIO_ENDPOINT: host:port of an S3 (SeaweedFS, MinIO, AWS…); MINIO_* because the client is minio-go
   optional:
     PORT: "8094"
     MINIO_BUCKET: "artifact-store"

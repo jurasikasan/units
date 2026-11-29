@@ -123,7 +123,7 @@ ONVIF analytics as input — CONTRACT §6 says which step each belongs to.
 cd showcase && docker compose up --build --abort-on-container-exit --exit-code-from demo
 ```
 
-Builds sight and artifact_store (with its own Postgres and MinIO); a fake vision door
+Builds sight and artifact_store (with its own Postgres and S3); a fake vision door
 (`fake_vision.py`) answers every picture with the same words, so no model is needed.
 `demo.sh` is a fake source (its image, `demo.Dockerfile`, has ffmpeg): it opens a session,
 streams a generated video to `video_in` over RTP with ffmpeg — 2 s of a dark scene, then

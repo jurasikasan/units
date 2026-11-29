@@ -68,7 +68,7 @@ paths:
           schema:
             type: string
         "503":
-          description: MinIO or Postgres unavailable
+          description: S3 or Postgres unavailable
           schema:
             type: string
       summary: Read bytes by their sha256
@@ -103,7 +103,7 @@ paths:
           schema:
             type: string
         "503":
-          description: MinIO or Postgres unavailable
+          description: S3 or Postgres unavailable
           schema:
             type: string
       summary: List a space's files
@@ -137,7 +137,7 @@ paths:
           schema:
             type: string
         "503":
-          description: MinIO or Postgres unavailable
+          description: S3 or Postgres unavailable
           schema:
             type: string
       summary: Remove a file
@@ -173,7 +173,7 @@ paths:
           schema:
             type: string
         "503":
-          description: MinIO or Postgres unavailable
+          description: S3 or Postgres unavailable
           schema:
             type: string
       summary: Read a file back
@@ -215,7 +215,7 @@ paths:
           schema:
             type: string
         "503":
-          description: MinIO or Postgres unavailable
+          description: S3 or Postgres unavailable
           schema:
             type: string
       summary: Store a file

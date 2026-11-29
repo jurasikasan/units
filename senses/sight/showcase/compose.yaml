@@ -1,7 +1,7 @@
 name: sight-showcase
 
 # Sight on its own: a vision door that sees without a model (fake_vision.py),
-# artifact_store with its own Postgres and MinIO for the frames sight keeps,
+# artifact_store with its own Postgres and S3, SeaweedFS here for the frames sight keeps,
 # sight, and a fake source (demo.sh) that streams a generated video over RTP
 # with ffmpeg and sends a worded observation as SenML, then checks the events
 # on sight_events and that their frames resolve in artifact_store.
@@ -30,26 +30,34 @@ services:
       interval: 1s
       retries: 30
 
-  minio:
-    image: minio/minio:latest
-    command: server /data
+  s3:
+    # Any S3 does; SeaweedFS because MinIO no longer ships images. The flags keep
+    # it small and independent of the host disk: by default it preallocates 1 GiB
+    # volumes and counts them from free space, and on a full-ish disk every
+    # chunked upload fails while tiny inlined files still work.
+    image: chrislusf/seaweedfs:4.01
+    command: ["server", "-dir=/data", "-s3", "-s3.port=9000",
+              "-volume.max=16", "-master.volumeSizeLimitMB=256",
+              "-master.volumePreallocate=false", "-volume.minFreeSpace=1GiB"]
     environment:
-      MINIO_ROOT_USER: showcase
-      MINIO_ROOT_PASSWORD: showcase
+      # its admin identity; without one it refuses signed requests
+      AWS_ACCESS_KEY_ID: showcase
+      AWS_SECRET_ACCESS_KEY: showcase
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      # ready is a write it can place, not only the S3 port answering
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/healthz && wget -qO- http://127.0.0.1:9333/dir/assign | grep -q fid"]
       interval: 1s
-      retries: 30
+      retries: 60
 
   artifact_store:
     build: ../../../artifact_store
     image: units-artifact-store:${UNITS_TAG:-local}
     depends_on:
       postgres: {condition: service_healthy}
-      minio: {condition: service_healthy}
+      s3: {condition: service_healthy}
     environment:
       DATABASE_URL: postgres://store:store@postgres:5432/store?sslmode=disable
-      MINIO_ENDPOINT: minio:9000
+      MINIO_ENDPOINT: s3:9000
       MINIO_ACCESS_KEY_ID: showcase
       MINIO_SECRET_ACCESS_KEY: showcase
       RETENTION: sight=1d     # how long sight's frames are kept

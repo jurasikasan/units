@@ -19,7 +19,7 @@ import (
 )
 
 // Sector 5 of CONTRACT.md: identical bytes are stored once. The bytes live
-// in MinIO under their sha256, and the names — which name points to which
+// in S3 under their sha256, and the names — which name points to which
 // bytes — live in Postgres. Replacing and deleting a file move the name
 // only; a background sweep removes the bytes no name points to any more.
 
@@ -95,7 +95,7 @@ type NameDB interface {
 }
 
 // MinioStore is the ObjectStore of the real deployment: names in
-// Postgres (NameDB), bytes in MinIO under their sha256 (ByteStore).
+// Postgres (NameDB), bytes in S3 under their sha256 (ByteStore).
 // The unit tests stand a fake in for each of the two.
 type MinioStore struct {
 	names NameDB
