@@ -1,0 +1,51 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: devices/phone
+kind: device            # a thing a body can hold: an MCP server whose tools it offers its head, whose screen it shows its eye
+summary: A host of phones, each with a messenger as its first app. A phone is an account on a Matrix network, owned by the host as an appservice (@phone_<id>:<server>), and one MCP server at /phones/{id}/mcp — glance, read, send, create_group, edit, delete, leave, delete_group, power — whose screen (screen://) is updated with notifications/resources/updated on a new message, edit or deletion while it is on; silent, nothing is pushed and glance shows it; off, only power answers and messages wait. Its chats are its account's, not its client's.
+contract: CONTRACT.md
+maturity: probe
+
+provides:
+  mcp:
+    hub_name: phone     # one per phone; a body holding it offers phone__<tool>
+    port: 8080          # streamable HTTP, stateful (subscriptions), on /phones/{id}/mcp
+    tools: [glance, read, send, create_group, edit, delete, leave, delete_group, power]   # off: all but power refused, "off: the phone is off"
+    resources: ["screen://"]   # text/plain, subscribable; dark while off
+  http:
+    port: 8080
+    calls:
+      - PUT /phones/{id}        # {name}: the phone made (its account too, if it had none), or renamed
+      - GET /phones
+      - GET /phones/{id}        # id, name, user_id, power, mcp, counts (pushed, held)
+      - DELETE /phones/{id}     # off the host; the account and its chats stay on the network
+      - PUT /_matrix/app/v1/transactions/{txnId}   # the appservice API, for the homeserver only (hs_token)
+  health: GET :8080/health
+
+consumes:
+  units:
+    # A Matrix homeserver with the phone host's appservice registration
+    # (namespace @phone_.*, exclusive), its sender made a server admin.
+    # tuwunel v2.1.0 with bundle_edits = true is the one it is shown with;
+    # Synapse takes its place unchanged.
+    - unit: matrix-homeserver
+      via: http
+      env: MATRIX_HOMESERVER_URL
+      calls:
+        - client-server API, as each phone (as_token, ?user_id=)
+        - "DELETE /_synapse/admin/v2/rooms/{roomId}"   # delete_group, as the appservice's sender
+
+wire:
+  - 8080/tcp            # the API, the phones' MCP, and the appservice API the homeserver pushes to
+
+config:
+  required:
+    MATRIX_HOMESERVER_URL: the homeserver's client-server API, e.g. http://tuwunel:8008
+    MATRIX_SERVER_NAME: its server_name, the part after ':' in a user id
+  optional:
+    PORT: "8080"
+    PHONE_AS_SENDER: phonehost   # the registration's sender_localpart
+  secrets:
+    PHONE_AS_TOKEN: the registration's as_token, what the host calls the homeserver with
+    PHONE_HS_TOKEN: the registration's hs_token, what the homeserver pushes with

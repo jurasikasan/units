@@ -1,0 +1,137 @@
+# phone — contract
+
+Revision 1 (UNIT-151).
+
+## 1. What it is
+
+A device: a host of phones. A phone is a thing a body can hold — an MCP
+server whose tools the holding body offers its head and whose screen it shows
+its eye — with a messenger as its first app, text only for now.
+
+- **One host, many phones.** `PUT /phones/{id}` makes one; its MCP is at
+  `/phones/{id}/mcp` (what a thing's `server.json` points at), streamable
+  HTTP, stateful (the screen is subscribed to).
+- **The network is Matrix.** The host is an appservice owning the namespace
+  `@phone_<id>:<server>`. A phone's account is made without a password, by the
+  appservice. Chats are rooms: DMs marked in `m.direct`, groups by name.
+- **A phone's chats are its account's.** Not its client's, not its holder's:
+  two clients of one phone see one screen, read through one is read for the
+  other, and a phone in another hand is the same account. Nothing here knows
+  hands or bodies.
+- **Memory is not the phone's business.** A character remembers what it saw on
+  the screen; the chat itself stays on the network.
+
+### What it does not do
+
+- no media, voice messages, reactions, replies or threads yet; an image or a
+  file arrives as its body text;
+- no encryption: rooms are plain;
+- it does not keep phones across a restart: the host carries what was PUT, in
+  memory. The accounts and chats are the homeserver's, so a phone PUT again is
+  the same phone with the same chats (its power back on);
+- it does not decide anything: who writes what, when to look, when to switch
+  off is the holder's.
+
+## 2. A phone
+
+### 2.1 Power
+
+| mode | a new message, edit, deletion or chat | tools | `screen://` |
+|---|---|---|---|
+| `on` | the screen changes and its subscribers get `notifications/resources/updated` | all | what is on the screen |
+| `silent` | the screen changes, **nothing is pushed** | all | what is on the screen (it says "silent") |
+| `off` | **nothing is pushed**; messages still arrive on the network and wait unread | **only `power`**; every other tool answers `off: the phone is off` | dark: "…'s phone: the screen is dark." |
+
+A new phone is `on`. Switched to `on` from `off`, the subscribers are told once
+(the screen lit); from `silent`, once if anything changed meanwhile. Switching
+to `silent` or `off` pushes nothing.
+
+Only changes others make push: a phone's own send, edit or delete does not
+notify its own subscribers (its caller has the answer).
+
+### 2.2 Tools
+
+Errors are tool errors (`isError: true`) whose text starts with a code:
+`bad_argument`, `not_found`, `forbidden`, `off`, `network` (the homeserver
+refused or did not answer; its errcode follows).
+
+A **chat** is named by its room id (`!…`), by the other side's user id (`@…`,
+a DM), or by its name as the screen shows it (a group's name, a DM's other
+side's display name; case does not matter; two of one name are refused with
+their ids). A **message** is named by its event id, as `read` gives it.
+
+| tool | arguments | answer | |
+|---|---|---|---|
+| `glance` | — | the screen (below) | |
+| `read` | `chat` | `chat, name, kind, with?, members[{id,name}], messages[]` — the last 20, oldest first, each with its id | the chat is read from then on (`m.fully_read`, `m.read`) |
+| `send` | `to, text` | `chat, message` | `to` a chat, or a user id: the DM with them, opened on the first message (`is_direct`, both sides' `m.direct` when the other is a phone). Sending reads the chat up to it. |
+| `create_group` | `name, members[]` | `chat, name, members[]` | members by user id, or by the name of a DM this phone has; phones among them are in it at once, anyone else invited. The maker is its admin. |
+| `edit` | `message, text` | `chat, message` | only the phone's own messages (`m.replace`); everyone's screen shows the new text, "edited" |
+| `delete` | `message` | `chat, message, deleted` | a redaction: the phone's own messages, or any where its power allows; shown as "deleted" |
+| `leave` | `chat` | `chat, name` | gone from this phone; the others keep it |
+| `delete_group` | `chat` | `chat, name` | only a group, only by its admin (power level 100, or its creator in room version 12): the room and its history removed from the server for everyone |
+| `power` | `mode`: `on`, `off`, `silent` | `power, was` | answers in every mode |
+
+An invite to a phone is accepted by the host as it arrives: a phone is in the
+chats it is added to, a DM marked as one. A person's message from any Matrix
+client (Element) arrives like any other.
+
+### 2.3 The screen
+
+`glance` and `screen://` show the same thing; `glance` also answers it
+structured: `phone, power, unread, chats[]`, each chat
+`chat, name, kind (dm|group), with?, unread, messages[]`, each message
+`id, from, from_id, text, at, edited?, deleted?, mine?, unread?`.
+
+Chats with something unread come first, then by their last message, newest
+first. A chat with something unread shows its unread messages (the last 5); one
+with nothing unread shows its last message. Unread: from someone else, after
+the phone's read marker, and after its own last message. An edited message
+shows its newest text and "(edited)"; a deleted one "(deleted)". In words:
+
+```
+Bob's phone. 2 unread messages.
+
+work (group) — 1 unread
+  Carol: standup at 11 (edited)
+
+Carol — 1 unread
+  Carol: call me
+
+Yurii
+  You: hi yurii
+```
+
+## 3. The network
+
+The host speaks three APIs and nothing else, so any homeserver that has them
+can stand behind it (tuwunel v2.1.0 is the one it is shown with; Synapse takes
+its place unchanged):
+
+- **client-server**, as each phone: the appservice's `as_token` with
+  `?user_id=@phone_<id>:<server>`;
+- **appservice**: the homeserver pushes transactions to
+  `PUT /_matrix/app/v1/transactions/{txnId}` on the host's port, with the
+  `hs_token`;
+- **Synapse-compatible admin**: `DELETE /_synapse/admin/v2/rooms/{roomId}`
+  (purge) for `delete_group`, called as the appservice's sender, which the
+  homeserver's setup makes a server admin.
+
+The homeserver needs the host's registration (namespace `@phone_.*:<server>`,
+exclusive; `url` the host; the two tokens; `sender_localpart` as
+`PHONE_AS_SENDER`). On tuwunel, `[global.rooms.relations] bundle_edits = true`
+puts edits on the originals; without it the host still folds the edits it
+finds in a chat's last 50 events.
+
+## 4. The host's API
+
+| call | |
+|---|---|
+| `PUT /phones/{id}` `{"name": "…"}` | `201` made (its account too, if it had none), `200` renamed; `id` is 2–32 of `a-z0-9_-`, a letter first; `name` defaults to the id |
+| `GET /phones`, `GET /phones/{id}` | `id, name, user_id, power, mcp, counts` — `pushed` (notifications sent), `held` (changes while silent or off) |
+| `DELETE /phones/{id}` | `204`: off the host; the account and its chats stay |
+| `/phones/{id}/mcp` | the phone's MCP |
+| `GET /health` | `ok` |
+
+Config in [`unit.yaml`](unit.yaml); the tokens come from the environment,
+never from tracked files.
