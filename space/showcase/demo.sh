@@ -14,10 +14,10 @@
 #   - UNIT-155: a spec with both appearance and description is bad_spec; b's
 #     description-only spec comes back as one text part; olaf is made with an
 #     appearance of words and a picture and comes into the tavern: a, there,
-#     gets his words (input_type description) and his picture (a sight
-#     observation opened by input_type frame) from urn:space:tavern:body:olaf:,
-#     so does d, a newcomer after him, and a's look_around(eye) shows his
-#     words and his picture again from the same source.
+#     sees him as one observation from urn:space:tavern:body:olaf: — his
+#     picture (input_type frame) described by his words, no vision model
+#     asked (UNIT-158) and no separate description; so does d, a newcomer
+#     after him, and a's look_around(eye) shows him so again.
 # Phase two (demo.sh restarted), after space is restarted: what is there is
 # sent again to every occupant's every perceiving organ, no move is told,
 # and the pairings stand.
@@ -64,6 +64,13 @@ def frame_from(es, source):
     """sight observations opened by a single frame from source: the picture reached sight."""
     return [e for e in es if e["ce_type"] == "sightrecog.start-of-input"
             and e["data"].get("input_type") == "frame" and e["data"].get("source") == source]
+
+
+def described_frame(es, source, text):
+    """a frame from source whose description is its sender's words: one observation, no vision call (UNIT-158)."""
+    return [e for e in es if e["ce_type"] == "sightrecog.recognition-complete"
+            and e["data"].get("input_type") == "frame" and e["data"].get("source") == source
+            and e["data"].get("text") == text and e["data"].get("completion_cause") == "success"]
 
 
 def body(name):
@@ -217,24 +224,25 @@ check(body("olaf")["appearance"] == OLAF, "GET /bodies/olaf carries his appearan
 before = {n: last_id(f"body_{n}_events") for n in ("a", "d")}
 code, _ = occupy("olaf", "tavern")
 check(code == 201, "olaf comes into the tavern")
-es = wait("a to see olaf come in: words and picture", lambda: (lambda es: es if seen(es, OLAF_WORDS)
-          and frame_from(es, OLAF_SRC) else None)(entries_after("a", before["a"])), seconds=60)
-check(seen(es, OLAF_WORDS)[0]["data"].get("source") == OLAF_SRC,
-      "a, there before, gets olaf's words on its eye, a description from urn:space:tavern:body:olaf:")
-print("olaf's picture on a's sight:", {k: v for k, v in frame_from(es, OLAF_SRC)[0]["data"].items() if k != "clock"})
-check(True, "and his picture: a single frame from urn:space:tavern:body:olaf: (frame_error expected: no artifact_store here)")
+es = wait("a to see olaf come in: his picture described by his words", lambda: (lambda es: es
+          if described_frame(es, OLAF_SRC, OLAF_WORDS) and frame_from(es, OLAF_SRC) else None)(entries_after("a", before["a"])),
+          seconds=60)
+print("olaf on a's sight:", {k: v for k, v in described_frame(es, OLAF_SRC, OLAF_WORDS)[0]["data"].items() if k != "clock"})
+check(True, "a, there before, sees olaf as one observation: his picture (input_type frame) with his words as its "
+      "description, from urn:space:tavern:body:olaf: (frame_error expected: no artifact_store here)")
+check(not [e for e in seen(es, OLAF_WORDS) if e["data"].get("source") == OLAF_SRC],
+      "and his words do not come again as a separate description (UNIT-158)")
 code, _ = occupy("d", "tavern")
 check(code == 201, "d comes into the tavern after olaf")
-es = wait("d, a newcomer, to see olaf there", lambda: (lambda es: es if seen(es, OLAF_WORDS)
-          and frame_from(es, OLAF_SRC) else None)(entries_after("d", before["d"])), seconds=60)
-check(True, "d, a newcomer, takes olaf in with what is there: his words and his picture, from urn:space:tavern:body:olaf:")
+es = wait("d, a newcomer, to see olaf there", lambda: (lambda es: es if described_frame(es, OLAF_SRC, OLAF_WORDS)
+          else None)(entries_after("d", before["d"])), seconds=60)
+check(True, "d, a newcomer, takes olaf in with what is there: his picture described by his words, from urn:space:tavern:body:olaf:")
 before = last_id("body_a_events")
 out = tool(f"{H}/bodies/a/mcp", "look_around", {"organs": ["eye"]})
 check(out["asked"] == ["eye"], "a's look_around(eye) asks its eye")
-es = wait("olaf's words and picture again on a's eye", lambda: (lambda es: es if [e for e in seen(es, OLAF_WORDS)
-          if e["data"].get("source") == OLAF_SRC] and frame_from(es, OLAF_SRC) else None)(entries_after("a", before)),
-          seconds=30)
-check(True, "a looks around: olaf's words and his picture again from urn:space:tavern:body:olaf: "
+es = wait("olaf again on a's eye", lambda: (lambda es: es if described_frame(es, OLAF_SRC, OLAF_WORDS)
+          else None)(entries_after("a", before)), seconds=30)
+check(True, "a looks around: olaf's picture with his words again from urn:space:tavern:body:olaf: "
       "(a frame asked again is seen again, UNIT-154)")
 
 marks = ",".join(f"{n}={last_id(f'body_{n}_events')}" for n in "abc") + ",space=" + last_id("space_events")
