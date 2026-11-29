@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"image"
@@ -65,6 +66,10 @@ const artifactTimeout = 15 * time.Second
 
 // jpegQuality is what frames are kept and described at.
 const jpegQuality = 85
+
+// seenDepth is how many descriptions of single frames a session remembers by
+// their bytes' sha256, so a frame sent again is not asked of the model again.
+const seenDepth = 64
 
 // Decoder turns an H.264 Annex B stream into pictures in presentation
 // order, one per access unit: ffmpeg (internal/ffdec), or a fake in tests.
@@ -252,6 +257,7 @@ func (s *Service) Open(ctx context.Context, o Options, traceparent string) (Open
 		queue:       make(chan []item, queueDepth),
 		frames:      make(chan item, 1),
 		done:        make(chan struct{}),
+		seen:        map[string]said{},
 	}
 	s.mu.Lock()
 	s.sessions[id] = se
@@ -387,6 +393,14 @@ type session struct {
 	lastDescribed time.Time
 	described     bool
 	pending       *observation
+	seen          map[string]said // single frames described, by their bytes' sha256
+	seenOrder     []string        // oldest first, to forget beyond seenDepth
+}
+
+// said is what a picture was said to be: the model's answer and its cause.
+type said struct {
+	res   vision.Result
+	cause string
 }
 
 // beginClose marks the session closing and stops video_in; false if it
@@ -492,14 +506,16 @@ func (se *session) worker(ctx context.Context) {
 
 func (se *session) handle(ctx context.Context, it item) {
 	switch it.kind {
-	case "video", "frame":
+	case "video":
 		se.frame(ctx, it)
+	case "frame":
+		se.single(ctx, it)
 	default:
 		se.worded(ctx, it)
 	}
 }
 
-// frame is the detector: a picture that differs from the one last described
+// frame is the stream's detector: a picture that differs from the one last described
 // by the change threshold opens an observation (start-of-input, at the
 // picture's time, the picture kept); the observation is described at once,
 // or, within DescribeEvery of the last description, at the first later
@@ -559,10 +575,66 @@ func (se *session) attach(ctx context.Context, data map[string]any, p *picture, 
 	}
 }
 
-// describe puts the waiting observation into words and completes it.
+// describe puts the waiting observation of the stream into words and
+// completes it.
 func (se *session) describe(ctx context.Context) {
 	o := se.pending
 	se.pending = nil
+	sd := se.recognize(ctx, o)
+	// The scene is now what was said of it, even when saying failed: a door
+	// that is down is not asked again for every picture of the stream.
+	se.ref, se.lastDescribed, se.described = o.last.grid, o.last.at, true
+	se.complete(ctx, o, sd)
+}
+
+// single is a frame that came on sight_in: each is an observation of its own,
+// opened and completed at once, whatever came before it from this sender or
+// another. A sender posts a frame to have it seen (a ready signal, not a
+// stream: that is video_in's), so the same picture sent again is seen again.
+// Its description is remembered by the bytes' sha256, so the same bytes are
+// not asked of the model twice; a failed description is not remembered, and
+// the frame sent again is asked again. Single frames neither feed nor wait
+// for the stream's detector or its rate limit.
+func (se *session) single(ctx context.Context, it item) {
+	o := &observation{id: newID("obs"), kind: it.kind, started: it.at, last: it.pic}
+	data := map[string]any{
+		"request_id": o.id,
+		"input_type": o.kind,
+		"started_at": stamp(it.at),
+		"clock":      it.pic.clock,
+	}
+	withSource(data, it.pic.source)
+	se.attach(ctx, data, it.pic, o.id+".change.jpg")
+	se.emit(ctx, TypeStartOfInput, data)
+
+	key := ""
+	if b, err := it.pic.jpeg(); err == nil {
+		sum := sha256.Sum256(b)
+		key = hex.EncodeToString(sum[:])
+	}
+	sd, ok := se.seen[key]
+	if !ok || key == "" {
+		sd = se.recognize(ctx, o)
+		if key != "" && sd.cause != CauseRecognizerError {
+			se.remember(key, sd)
+		}
+	}
+	se.complete(ctx, o, sd)
+}
+
+// remember keeps what a single frame was said to be, forgetting the oldest
+// beyond seenDepth.
+func (se *session) remember(key string, sd said) {
+	if len(se.seenOrder) >= seenDepth {
+		delete(se.seen, se.seenOrder[0])
+		se.seenOrder = se.seenOrder[1:]
+	}
+	se.seen[key] = sd
+	se.seenOrder = append(se.seenOrder, key)
+}
+
+// recognize asks the vision door about the observation's picture.
+func (se *session) recognize(ctx context.Context, o *observation) said {
 	var res vision.Result
 	b, err := o.last.jpeg()
 	if err == nil {
@@ -570,23 +642,24 @@ func (se *session) describe(ctx context.Context) {
 		res, err = vision.Describe(cctx, se.door, se.cfg.HTTPClient, b, "image/jpeg", se.language)
 		cancel()
 	}
-	cause := CauseSuccess
 	switch {
 	case err != nil:
 		log.Printf("sight: %s %s: %v", se.id, o.id, err)
-		cause, res = CauseRecognizerError, vision.Result{}
+		return said{cause: CauseRecognizerError}
 	case res.Text == "" && res.Read == "":
-		cause = CauseNoMatch
+		return said{res: res, cause: CauseNoMatch}
 	}
-	// The scene is now what was said of it, even when saying failed: a door
-	// that is down is not asked again for every frame.
-	se.ref, se.lastDescribed, se.described = o.last.grid, o.last.at, true
+	return said{res: res, cause: CauseSuccess}
+}
+
+// complete reports the observation in words: its recognition-complete.
+func (se *session) complete(ctx context.Context, o *observation, sd said) {
 	data := map[string]any{
 		"request_id":       o.id,
-		"completion_cause": cause,
+		"completion_cause": sd.cause,
 		"input_type":       o.kind,
-		"text":             res.Text,
-		"read":             res.Read,
+		"text":             sd.res.Text,
+		"read":             sd.res.Read,
 		"language":         se.language,
 		"started_at":       stamp(o.started),
 		"ended_at":         stamp(o.last.at),

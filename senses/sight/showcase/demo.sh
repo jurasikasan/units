@@ -12,13 +12,20 @@
 #     was sent; the words at the time they carried; ce_time the publication,
 #     not before what it reports;
 #   - the frames: every frame an event names resolves in artifact_store by
-#     its sha256, as the JPEG it says it is.
+#     its sha256, as the JPEG it says it is;
+#   - single frames on sight_in (UNIT-154), as space sends a room's pictures
+#     on coming in and on look_around: a painting and a window, then the
+#     painting again, then a new picture whose description fails and is sent
+#     again. Every frame is seen, each its own observation; two senders never
+#     mask each other; the painting sent again is described again without
+#     asking the model; the failed one is asked again and described.
 set -eu
 exec python3 -u - <<'EOF'
 import hashlib, json, socket, subprocess, time, urllib.request as u
 from datetime import datetime
 
 SIGHT = "http://sight:8080"
+DOOR = "http://fake_vision:8000"
 STORE = "http://artifact_store:8094"
 WORDS_AT = 1795813214.0  # 2026-11-27T21:00:14Z: the narrator's scene time, not the demo's clock
 
@@ -64,7 +71,38 @@ r = u.Request(s["sight_in"], data=json.dumps(pack).encode(), headers={"Content-T
 print("sent words:", json.load(u.urlopen(r)))
 
 time.sleep(1)  # the last pictures through the decoder before close
+
+# Single frames, as space sends them: one record per source, named by its bn.
+def jpeg(colour):
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                           f"color=c={colour}:s=160x120:d=1", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-"],
+                          check=True, capture_output=True).stdout
+def b64url(b):
+    import base64
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+def frame(source, picture):
+    return {"bn": f"urn:dev:tavern:{source}:", "n": "frame", "vd": b64url(picture)}
+def post(pack):
+    r = u.Request(s["sight_in"], data=json.dumps(pack).encode(), headers={"Content-Type": "application/senml+json"})
+    return json.load(u.urlopen(r))
+def calls():
+    return json.load(u.urlopen(DOOR + "/calls"))["calls"]
+def until_calls(n):
+    for _ in range(100):
+        if calls() >= n: return
+        time.sleep(0.1)
+    raise SystemExit(f"FAIL: the vision door was asked {calls()} times, waited for {n}")
+painting, window, portrait = jpeg("0x8b4513"), jpeg("0x87ceeb"), jpeg("0x2e8b57")
+calls_before = calls()
+print("frames: painting and window:", post([frame("painting", painting), frame("window", window)]))
+until_calls(calls_before + 2)
+print("frames: look_around, the painting again:", post([frame("painting", painting)]))
+u.urlopen(u.Request(DOOR + "/fail", data=b"", method="POST"))
+print("frames: a portrait, the door failing:", post([frame("painting", portrait)]))
+until_calls(calls_before + 3)
+print("frames: the portrait again:", post([frame("painting", portrait)]))
 print("close:", call("close", {"session_id": s["session_id"]}))
+frame_calls = calls() - calls_before
 
 r = socket.create_connection(("redis", 6379)).makefile("rwb")
 r.write(b"*6\r\n$6\r\nXRANGE\r\n$12\r\nsight_events\r\n$1\r\n-\r\n$1\r\n+\r\n$5\r\nCOUNT\r\n$3\r\n100\r\n"); r.flush()
@@ -112,6 +150,23 @@ for e in video:
     assert hashlib.sha256(body).hexdigest() == f["sha256"], f"FAIL: {f['sha256']} resolves to other bytes"
     shas.append(f["sha256"])
 assert shas[0] == shas[1] != shas[2] == shas[3], f"FAIL: frames {shas}"
+
+# Single frames: each seen, each its own observation, completed at once.
+frames = [e for e in events if e["d"].get("input_type") == "frame"]
+assert [kind(e) for e in frames] == ["start-of-input", "recognition-complete"] * 5, \
+    f"FAIL: frame events {[kind(e) for e in frames]}"
+seen = frames[1::2]
+for st, done in zip(frames[::2], seen):
+    assert st["d"]["request_id"] == done["d"]["request_id"], "FAIL: frame request ids do not pair"
+assert len({e["d"]["request_id"] for e in seen}) == 5, "FAIL: a frame folded into another's observation"
+assert [e["d"]["source"] for e in seen] == ["urn:dev:tavern:painting:", "urn:dev:tavern:window:"] + ["urn:dev:tavern:painting:"] * 3, \
+    f"FAIL: sources {[e['d']['source'] for e in seen]}"
+assert [e["d"]["completion_cause"] for e in seen] == ["success", "success", "success", "recognizer-error", "success"], \
+    f"FAIL: causes {[e['d']['completion_cause'] for e in seen]}"
+assert seen[2]["d"]["text"] == seen[0]["d"]["text"] != "", "FAIL: the painting again is not described as before"
+assert seen[0]["d"]["frame"]["sha256"] == seen[2]["d"]["frame"]["sha256"] != seen[1]["d"]["frame"]["sha256"], "FAIL: frame refs"
+assert frame_calls == 4, f"FAIL: the vision door was asked {frame_calls} times for frames, want 4 (painting, window, portrait twice)"
 print(f"OK: two scenes seen and described {second - first:.3f} s apart on the stream's clock, "
-      "the words at their own time, both frames kept and resolved by sha256")
+      "the words at their own time, both frames kept and resolved by sha256; "
+      "five single frames each seen, the painting again without the model, the failed one asked again")
 EOF

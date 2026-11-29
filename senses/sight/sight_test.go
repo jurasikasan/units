@@ -322,66 +322,106 @@ func TestAFailedPutDropsTheFrameNotTheEvent(t *testing.T) {
 	}
 }
 
-// The same scene again is no change; a changed one is.
-func TestOnlyAChangeOpensAnObservation(t *testing.T) {
+// observations pairs each start-of-input with its recognition-complete,
+// checking they are adjacent and share a request_id, and returns the
+// completions.
+func observations(t *testing.T, evs []Event) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for i, e := range evs {
+		if e.Type != TypeStartOfInput {
+			continue
+		}
+		if i+1 >= len(evs) || evs[i+1].Type != TypeRecognitionComplete || data(evs[i+1])["request_id"] != data(e)["request_id"] {
+			t.Fatalf("observation %v not completed at once: %s", data(e)["request_id"], types(evs))
+		}
+		out = append(out, data(evs[i+1]))
+	}
+	return out
+}
+
+// A frame on sight_in is an observation each time it comes (look_around
+// sends the same painting again): the same picture sent again is seen again,
+// its description remembered by sha256 so the model is asked once.
+func TestTheSameFrameAgainIsSeenAgain(t *testing.T) {
 	h := newHarness(t, nil)
 	id := h.open(t, Options{})
-	h.send(t, id, []map[string]any{
-		frameRec(t, 0, false),
-		frameRec(t, time.Second, false),
-		frameRec(t, 2*time.Second, true),
-		frameRec(t, 3*time.Second, true),
-	})
+	painting := frameRec(t, 0, true)
+	painting["bn"] = "urn:dev:tavern:painting:"
+	h.send(t, id, []map[string]any{painting})
+	again := frameRec(t, 3*time.Second, true)
+	again["bn"] = "urn:dev:tavern:painting:"
+	h.send(t, id, []map[string]any{again})
 	evs := h.close(t, id)
-	n := 0
-	for _, e := range evs {
-		if e.Type == TypeStartOfInput {
-			n++
+	seen := observations(t, evs)
+	if len(seen) != 2 {
+		t.Fatalf("seen %d times: %s", len(seen), types(evs))
+	}
+	for i, at := range []string{"2026-11-27T21:00:00.000Z", "2026-11-27T21:00:03.000Z"} {
+		if seen[i]["completion_cause"] != CauseSuccess || seen[i]["text"] != "A stone corridor lit by a torch." ||
+			seen[i]["read"] != "KEEP OUT" || seen[i]["started_at"] != at || seen[i]["source"] != "urn:dev:tavern:painting:" {
+			t.Errorf("seeing %d: %v", i, seen[i])
 		}
 	}
-	if n != 2 || h.vision.count() != 2 {
-		t.Fatalf("%d observations, %d descriptions: %s", n, h.vision.count(), types(evs))
+	if seen[0]["request_id"] == seen[1]["request_id"] {
+		t.Error("the two seeings are one observation")
 	}
-	if data(evs[2])["started_at"] != "2026-11-27T21:00:02.000Z" {
-		t.Errorf("second observation at %v", data(evs[2])["started_at"])
+	if h.vision.count() != 1 {
+		t.Errorf("vision asked %d times for the same bytes", h.vision.count())
 	}
 }
 
-// Within describe_every of the last description a change waits: it is
-// described at the first frame past it, or at close, and spans the frames
-// between.
-func TestDescriptionsAreRateLimitedOnTheInputsTimeline(t *testing.T) {
-	h := newHarness(t, func(c *Config) { c.DescribeEvery = 10 * time.Second })
+// Frames from two senders never mask each other, nor one sender's earlier
+// picture its next: each frame is seen, whatever came before it, and the
+// stream's rate limit does not hold them.
+func TestFramesFromTwoSourcesDoNotMaskEachOther(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.DescribeEvery = time.Hour })
 	id := h.open(t, Options{})
-	h.send(t, id, []map[string]any{
-		frameRec(t, 0, false),
-		frameRec(t, 3*time.Second, true),
-		frameRec(t, 5*time.Second, true),
-	})
-	// Packs are taken in order; wait until the worker is past them.
+	recs := []map[string]any{
+		frameRec(t, 0, true), frameRec(t, time.Second, true), frameRec(t, 2*time.Second, false), frameRec(t, 3*time.Second, true),
+	}
+	for i, bn := range []string{"urn:dev:tavern:painting:", "urn:dev:tavern:window:", "urn:dev:tavern:painting:", "urn:dev:tavern:painting:"} {
+		recs[i]["bn"] = bn
+	}
+	h.send(t, id, recs)
+	evs := h.close(t, id)
+	seen := observations(t, evs)
+	if len(seen) != 4 {
+		t.Fatalf("seen %d of 4 frames: %s", len(seen), types(evs))
+	}
+	for i, src := range []string{"urn:dev:tavern:painting:", "urn:dev:tavern:window:", "urn:dev:tavern:painting:", "urn:dev:tavern:painting:"} {
+		if seen[i]["source"] != src || seen[i]["completion_cause"] != CauseSuccess {
+			t.Errorf("frame %d: %v", i, seen[i])
+		}
+	}
+	if h.vision.count() != 2 { // two different pictures among the four
+		t.Errorf("vision asked %d times", h.vision.count())
+	}
+}
+
+// A frame whose description failed is not taken as described: sent again,
+// the model is asked again.
+func TestAFailedDescriptionIsAskedAgain(t *testing.T) {
+	h := newHarness(t, nil)
+	h.vision.status = http.StatusBadGateway
+	id := h.open(t, Options{})
+	h.send(t, id, []map[string]any{frameRec(t, 0, true)})
 	deadline := time.Now().Add(2 * time.Second)
-	for len(h.sink.Events()) < 3 && time.Now().Before(deadline) {
+	for len(h.sink.Events()) < 2 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := types(h.sink.Events()); got != TypeStartOfInput+" "+TypeRecognitionComplete+" "+TypeStartOfInput {
-		t.Fatalf("before close: %s", got)
-	}
+	h.vision.mu.Lock()
+	h.vision.status = 0
+	h.vision.mu.Unlock()
+	h.send(t, id, []map[string]any{frameRec(t, time.Second, true)})
 	evs := h.close(t, id)
-	last := data(evs[3])
-	if evs[3].Type != TypeRecognitionComplete || last["started_at"] != "2026-11-27T21:00:03.000Z" ||
-		last["ended_at"] != "2026-11-27T21:00:05.000Z" || last["request_id"] != data(evs[2])["request_id"] {
-		t.Errorf("held observation: %s %v", evs[3].Type, last)
+	seen := observations(t, evs)
+	if len(seen) != 2 || seen[0]["completion_cause"] != CauseRecognizerError ||
+		seen[1]["completion_cause"] != CauseSuccess || seen[1]["text"] != "A stone corridor lit by a torch." {
+		t.Fatalf("after a failure: %s %v", types(evs), seen)
 	}
 	if h.vision.count() != 2 {
 		t.Errorf("vision asked %d times", h.vision.count())
-	}
-
-	// Past the interval, a change is described as it comes.
-	id = h.open(t, Options{DescribeEvery: time.Second})
-	h.send(t, id, []map[string]any{frameRec(t, 0, false), frameRec(t, 3*time.Second, true)})
-	evs = h.close(t, id)[5:]
-	if types(evs) != TypeStartOfInput+" "+TypeRecognitionComplete+" "+TypeStartOfInput+" "+TypeRecognitionComplete+" "+TypeSessionClosed {
-		t.Errorf("with the session's own interval: %s", types(evs))
 	}
 }
 

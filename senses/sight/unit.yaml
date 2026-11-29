@@ -51,8 +51,8 @@ config:
     VISION_KEY: ""                 # the router's bearer; empty for an engine
     VISION_MODEL: vision           # the router's group, or the engine's name
     SIGHT_VISION_TIMEOUT: 60s
-    SIGHT_CHANGE_THRESHOLD: "0.06" # mean grey difference (0-1) from the frame last described that is a change
-    SIGHT_DESCRIBE_EVERY: 10s      # the rate limit: at most one description per this much of the input's time; 0 = none
+    SIGHT_CHANGE_THRESHOLD: "0.06" # mean grey difference (0-1) from the stream's picture last described that is a change
+    SIGHT_DESCRIBE_EVERY: 10s      # the stream's rate limit: at most one description per this much of its time; 0 = none
     SIGHT_SAMPLE_EVERY: 500ms      # at most one decoded picture per this much of the stream's time goes to the detector; 0 = every one
     SIGHT_MAX_SESSIONS: "4"
     SIGHT_IDLE_TIMEOUT: 2m         # a session's idle_timeout_ms instead (0 = never)

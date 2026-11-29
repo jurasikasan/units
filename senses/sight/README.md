@@ -32,7 +32,7 @@ times. It decides nothing about what it saw.
   `description` and `read` (`vs`, words), and single frames `frame` (`vd`, a JPEG or PNG,
   base64url). Each record's time is SenML's `bt` + `t`; a relative one is placed against
   the pack's arrival. A bad record refuses the whole pack (`400`).
-- A **picture** (from the stream or a single frame) is compared, as a 32×24 grey grid, with
+- A **picture of the stream** is compared, as a 32×24 grey grid, with
   the picture last described; a mean difference of `SIGHT_CHANGE_THRESHOLD` (default 0.06)
   or more is a change: `sightrecog.start-of-input` at the picture's time. The picture goes
   to `VISION_URL` as `POST /chat/completions` (a JPEG, as a data URL) and the answer — the
@@ -46,7 +46,14 @@ times. It decides nothing about what it saw.
   `frame_error`; the event still goes out.
 - At most one description per `SIGHT_DESCRIBE_EVERY` (default 10 s) of the **input's**
   time: a change within it waits and is described at the first picture past it, or at
-  `close`.
+  `close`. A failed description counts as said for the stream.
+- A **single frame** on `sight_in` is an observation of its own every time it comes
+  (`start-of-input`, then `recognition-complete`), not compared with anything before it:
+  the same painting sent again (space's `look_around`) is seen again, two senders never
+  mask each other, and the stream's rate limit does not hold it. What it was said to be is
+  remembered by the sha256 of its bytes (last 64 per session), so the same bytes are not
+  asked of the vision model twice; a `recognizer-error` is not remembered, and the frame
+  sent again is asked again.
 - **Already-worded** input (`description`, `read`) goes straight to
   `recognition-complete`, at its own time, with no detector and no model.
 - Every `start-of-input` gets exactly one `recognition-complete` with the same
@@ -131,7 +138,11 @@ streams a generated video to `video_in` over RTP with ffmpeg — 2 s of a dark s
 SenML with its own time, closes the session, and checks the events: two changes seen and
 described 2 s apart on the stream's clock (by the sender's reports), the words at their
 time, `session-closed` last, and both frames fetched from artifact_store by their sha256
-as JPEG.
+as JPEG. Before closing it sends single frames as space does on coming in and on
+`look_around`: a painting and a window, the painting again, then a portrait while the door
+fails (`POST /fail` on the fake door) and the portrait again — five frames seen, each its
+own observation, the painting again described without asking the door, the failed
+portrait asked again and described (the door counts its calls, `GET /calls`).
 
 ## Check
 

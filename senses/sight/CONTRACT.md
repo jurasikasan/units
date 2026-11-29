@@ -106,7 +106,7 @@ Stream `sight_events`. `data` is JSON; every event carries `session_id`.
 
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
-| `sightrecog.start-of-input` | a picture differs from the one last described by `SIGHT_CHANGE_THRESHOLD` (the session's first picture always does) | `request_id`, `input_type` (`video` \| `frame`), `started_at`, `clock`, `frame` or `frame_error`; `source` for a frame from `sight_in` |
+| `sightrecog.start-of-input` | a picture of the stream differs from the one last described by `SIGHT_CHANGE_THRESHOLD` (the stream's first picture always does); a single frame comes on `sight_in` (every one) | `request_id`, `input_type` (`video` \| `frame`), `started_at`, `clock`, `frame` or `frame_error`; `source` for a frame from `sight_in` |
 | `sightrecog.recognition-complete` | the observation is in words: a changed picture described, or an observation that came as words | `request_id`, `completion_cause`, `input_type` (`video` \| `frame` \| `description` \| `read`), `text`, `read`, `language`, `started_at`, `ended_at`; for pictures also `clock`, `frame` or `frame_error`; `source` for what came on `sight_in` |
 | `sightrecog.session-closed` | the session is over | `reason`: `closed` / `idle` |
 
@@ -119,7 +119,7 @@ Stream `sight_events`. `data` is JSON; every event carries `session_id`.
 - `completion_cause` — RFC 6787 §9.4.11: `success` (000); `no-match` (001) when the
   model said nothing; `recognizer-error` (006) when the vision door failed — `text` and
   `read` are then empty. The change happened either way.
-- `started_at` — the time of the picture that was the change; `ended_at` — the time of the
+- `started_at` — the time of the picture that was the change (a single frame's own); `ended_at` — the time of the
   picture that was described (the same one, unless the rate limit held it). For words,
   both are the observation's time.
 - `clock` — what placed the picture in time: `rtcp-sr` (the sender's report), `first-packet`
@@ -130,7 +130,10 @@ Guarantees:
 
 - every `start-of-input` is followed by exactly one `recognition-complete` with the same
   `request_id`, before the session's `session-closed`;
-- observations from pictures do not overlap and come in order; observations that came as
+- observations of the stream do not overlap and come in order; a single frame's
+  observation is opened and completed at once (its `start-of-input`, then its
+  `recognition-complete`), so it falls between the stream's events or inside a stream
+  observation held by the rate limit, never splits one; observations that came as
   words have no `start-of-input` (no detector saw them) and come in the order they were
   sent. Between the two wires there is no order beyond the worker's: a pack and a picture
   that arrive together are handled in either order;
@@ -181,7 +184,9 @@ consumer fetches what was seen and what was heard alike.
   at the first later picture past the limit (that picture, the latest), or at `close`. Its
   `ended_at` is the described picture's time.
 - A failed description counts as said: a door that is down is not asked again for every
-  picture.
+  picture of the stream.
+- **Single frames** from `sight_in` are not the stream's: they neither go to its detector
+  nor wait for its rate limit, and do not move what the stream was said to be (§4.2).
 
 ## 4. Input
 
@@ -245,7 +250,7 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
 |---|---|---|
 | `description` | `vs`: the scene in words ("Torchlight flickers on wet walls.") | `recognition-complete`, `input_type: description` |
 | `read` | `vs`: text read ("BEWARE THE STAIRS") | `recognition-complete`, `input_type: read` |
-| `frame` | `vd`: a single JPEG or PNG, base64url (SenML's data value) | into the same detector as the stream's pictures, `input_type: frame`; kept as sent when a JPEG, as a JPEG when a PNG |
+| `frame` | `vd`: a single JPEG or PNG, base64url (SenML's data value) | an observation of its own, every time: `start-of-input` and `recognition-complete`, `input_type: frame`; kept as sent when a JPEG, as a JPEG when a PNG |
 
 ```json
 [{"bn": "urn:dev:dungeon:", "bt": 1795813200, "n": "description", "t": 14, "vs": "Torchlight flickers on wet walls."},
@@ -258,6 +263,15 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
   another body's description. An observation opened by a frame names the frame's sender;
   its recognition, the sender of the picture described. A record named with no separator
   names none.
+- **A frame is seen each time it is sent.** A frame on `sight_in` is a sender asking to
+  have something seen — space sends a room's pictures on coming in and again on
+  `look_around` — not a stream sampled for change, so it is not compared with what came
+  before it, from its sender or another: the same painting sent again is seen again, and
+  two senders' pictures never mask each other. The session remembers what a frame was
+  said to be by the sha256 of its bytes (the last 64), so the same bytes are described
+  again without asking the vision model twice. A description that failed
+  (`recognizer-error`) is not remembered: the frame sent again is asked again. A sender
+  that wants change detection streams over `video_in`.
 - **Time** is SenML's: `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time);
   below, relative to the pack's arrival (RFC 8428 §4.5.3) — read once when the request
   comes, never when the record is processed. No time is the arrival. Times are kept to
