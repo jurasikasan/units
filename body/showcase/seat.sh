@@ -71,8 +71,8 @@ turn = next_turn("b")
 req = turn["request"]
 print("the page sees a turn:", turn["id"], [m["role"] for m in req["messages"]])
 check(req["model"] == "b" and "tool_choice" not in req
-      and sorted(t["function"]["name"] for t in req["tools"]) == ["look_around", "skip_turn", "speak_aloud"],
-      "the turn is the request a model gets: the body's tools, no tool_choice sent")
+      and sorted(t["function"]["name"] for t in req["tools"]) == ["drop", "give", "look_around", "pick_up", "skip_turn", "speak_aloud"],
+      "the turn is the request a model gets: the body's tools (hands too), no tool_choice sent")
 check(any(m["role"] == "tool" for m in req["messages"])
       and any(c["function"]["name"] == "speak_aloud" for m in req["messages"] if m["role"] == "assistant"
               for c in (m.get("tool_calls") or [])),
