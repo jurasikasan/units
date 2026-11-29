@@ -1,5 +1,17 @@
 # brain — contract
 
+Revision 13 (UNIT-163): a policy at a seat takes no `reframe`: a seat is a slow model for
+now, and what arrives while a person holds a turn waits for the next thought (§2.7).
+Revision 12 (UNIT-161): a percept equal to the last one from its named source on its
+channel is a repeat — not buffered, no tick, not remembered, counted (`repeats`); a
+sender with no name (a live voice) never is; kept in the process only (§3).
+Revision 11 (UNIT-162): a sender's label belongs to the source, not to the source on a
+channel — a body heard and then seen is one label; the whole name only for a different
+source whose short name is already given (§2.3).
+Revision 10 (UNIT-160): a thought is remembered without the percepts' line heads a model
+copies into it (`[HH:MM:SS.mmm source…]` at the start of a line), so it cannot pass for a
+percept; words with no call said aloud are remembered once, as the `speak_aloud` call
+with no words beside it (§2.4, §2.5).
 Revision 9 (UNIT-159): frames go to the model as pictures only when it takes them — the
 policy says (`images`), or the router is asked once per policy (LiteLLM's
 `supports_vision`, every deployment of the group); unknown is no pictures, and the percepts
@@ -196,12 +208,17 @@ quoted when `input_type` is `speech` (words as said), then `read: "…"` when `r
 with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
 
 The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
-`sight_in`), as a model can use it, stable per source within the brain's thread:
+`sight_in`), as a model can use it. **A label belongs to the source** — the `source`
+string itself — **not to the source on a channel**: given the first time the source is
+perceived, on whatever channel, and the same on every channel after, for the brain's life.
+A body heard and then seen is one label on both.
 
 - a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
-  gave itself, its last segment: `bard`. A second source of the same name on the channel
-  (`urn:zone:hall:bard:`), or a name that would read as a number below, goes by its whole
-  name;
+  gave itself, its last segment: `bard`. A **different** source whose short name is
+  already given — on any channel: `urn:zone:hall:bard:`, or a location's thing
+  `urn:space:shop:bolvan:` and a body `urn:space:shop:body:bolvan:` — goes by its whole
+  name, and the first keeps the short one; so does a name that would read as a number
+  below. Which one is first is the order the brain perceived them in;
 - a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
   voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
   (anything else), numbered from 1 in the order first heard; the same source again is the
@@ -209,6 +226,11 @@ The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; si
   brain made anew (a restart, another spec) never gives another sender a number its
   memory holds; a source heard before and again after is a new number then — the brain
   does not pretend to know it is the same.
+
+Labels are kept in the process, not in memory: memory holds lines, which name a label and
+not the source behind it. A brain made anew gives named labels again in the order it then
+perceives its sources — a source that went by its whole name may then get the short one,
+when the source that had it is not perceived first.
 
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
@@ -235,11 +257,25 @@ its act's call, then what the act answered.
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
 | a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
-| the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
+| the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 
 The answer is written by the brain, which made the call (threads §1: whoever made the call
 writes what it returned).
+
+**A thought cannot pass for a percept.** A model copies the shape of the lines it is
+shown, and writes `[19:58:43.100 sight, eye] Taking in the shop…` in its thought;
+recalled, that reads as perception it never had. So before the thought is acted on and
+remembered, a percept's line head — `[HH:MM:SS.mmm <anything but ]>]` — is taken off the
+start of each of its lines (after any spaces; several in a row, all of them), and the
+thought is trimmed. A head inside a line stays. The thought is never refused for it; the
+thought's log counts `stamps_stripped` (§2.6). The words said aloud (§2.5) are the
+cleaned ones: a head is not spoken either.
+
+**Words said aloud are remembered once.** When the model's words with no call are said
+aloud (§2.5), the words **are** the act: the thought's entry holds only the `speak_aloud`
+call `{text}`, no `text` block beside it — recalled, the model sees its words once, as
+what it said. A model's words *beside* a call it made stay its thought, as ever.
 
 Read back: `GET /threads/{id}/entries?tail=true&limit={BRAIN_RECALL}` (recall, §2.3).
 
@@ -269,7 +305,7 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   (`ignored_calls`). **Words and no call** are the model's answer into its body: said
   aloud — the brain calls the body's `speak_aloud` with `{"text": <the words>}`, an act
   like any other (its id `call_<uuid>`, its traceparent, logged with `words_spoken`,
-  remembered as the thought — the words — with that call, then its result). It is the one
+  remembered as that call alone — the words once, in its `text` — then its result, §2.4). It is the one
   tool the brain knows by name, and only when the body lists it. No call and no words
   (whitespace only counts as none), or words while the body lists no `speak_aloud`, is a
   skip (`skips`). The body's answer — the text of
@@ -288,7 +324,8 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 `span_start`, `span_end` (perception), `lag_ms` (answered − span_end), `model_ms`,
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
 `tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
-model takes no pictures, §2.3).
+model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off the
+thought, §2.4).
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).
@@ -298,7 +335,8 @@ reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty`, `expired
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
-be framed anew with new percepts, §2.7).
+be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
+source, dropped, §3). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -362,7 +400,7 @@ whose answer is already in is not withdrawn: its act and memory go on.
 
 **A policy that reframes** (`reframe: true`; the env's brain: `BRAIN_REFRAME`) does not
 let a thought go stale. A thought is framed from the percepts it had; a slow policy — a
-seat, where a person thinks for a minute — answers a moment that has moved on. With the
+large model on a busy door — answers a moment that has moved on. With the
 knob, when new percepts are due while a thought is in flight (a tick would fire, §3), the
 thought is withdrawn as above (its request cancelled: a seat counts the turn `withdrawn`;
 nothing of it logged as a thought or remembered), counted (`reframed`) and logged
@@ -375,6 +413,16 @@ memory then holds them once, with that thought. An answer already in when new pe
 come is not withdrawn: the new percepts make the next thought. Without the knob (the
 default) nothing of this happens: the thought in flight is answered as framed, and what
 came meanwhile is the next thought.
+
+**A seat does not take `reframe`, for now.** A seat (seat CONTRACT §1) is a debug mode, as
+close as it can be to what a model gets: a person answering as a model would, only slower.
+A reframe would withdraw the turn under the person's fingers — what they read and half
+typed — every time something new arrived; a model loses nothing by it, a person loses
+their answer. So a policy at a seat is a slow model: no `reframe`, a long `timeout`
+(`10m`), and what arrives while the turn is held waits for the next thought, as for any
+model without the knob. A turn left open past the timeout is a model that did not answer
+(§2.3): no thought, the percepts remembered. A realtime seat — a person cutting in
+whenever, the turn showing what arrived since — is its own task, UNIT-165.
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;
@@ -388,7 +436,23 @@ and for the env's brain `buffered` and `counts` at the top as well.
 1. **Gate.** Per channel, open (default) or closed (`BRAIN_GATE`). A closed channel's
    events — starts too — are dropped before the buffer and counted. Attention plugs in here
    later; now only open or closed.
-2. **Buffers** (sensory memory). One per channel, ordered by `started_at`. A percept lives
+2. **Repeats.** What is perceived again unchanged is not new. The brain keeps, per
+   channel and source (`data.source`), what the last percept from it held: its `text`,
+   `read` and frame `sha256`. A percept equal to it — times, ids and `request_id` aside —
+   is a **repeat**: not buffered, it does not tick, it is not remembered; counted
+   (`repeats`). "The last" is the last from that source however long ago: back in a room
+   an hour later and nothing changed, nothing is new. A percept that differs becomes the
+   last. Only a **named** sender (a base name with colons, §2.3) can repeat: it describes
+   a state that is there — a scene, a location's thing re-sent on a look around. A sender
+   **with no name** (an RTP SSRC) is a live voice whose words are events: "yes?" said
+   twice is two utterances, never a repeat. Nor is a percept with **no source** (nobody
+   to compare it with), an empty one (it is dropped as empty) or a body's act. So a look around an
+   unchanged room sees the whole room (the senses send it all) and makes no tick; only
+   what changed is thought about — a look around each turn has nothing to feed on, and
+   no cap on self-caused ticks is needed. Nothing says "nothing new" to the model now.
+   What was last is kept in the process only: after a restart (or a brain made anew) the
+   first sighting of each source is new again; seeding it from recall is not needed now.
+3. **Buffers** (sensory memory). One per channel, ordered by `started_at`. A percept lives
    `BRAIN_KEEP` for its channel, measured on **that channel's own clock**: the latest
    `ended_at` it has reported. When a newer percept of the channel ends more than the
    lifetime after an older one ended, the older is dropped and counted (`expired`). Aged on
@@ -396,7 +460,7 @@ and for the env's brain `buffered` and `counts` at the top as well.
    what they tell of (a vision model's latency); a backlog read after a restart keeps only
    each channel's last lifetime. At most `BRAIN_BUFFER_MAX` per channel, the oldest pushed
    out (`overflow`).
-3. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
+4. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
    wait, and either
    - a recognition came since the last tick, no start-of-input is open, and `BRAIN_SETTLE`
      has passed since the last event; or
@@ -406,13 +470,13 @@ and for the env's brain `buffered` and `counts` at the top as well.
    Settle and max wait run on the brain's clock: they are about when it may think, not about
    when things happened. While a thought is made, percepts accumulate. The tick takes
    everything buffered, ordered by perception time.
-4. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
+5. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
    that moment's end (overlapping is within) and the moment holds another channel than its
    own: the senses' reports of one moment bind; two utterances alone are two moments.
-5. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
+6. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
    nothing remembered, counted (`unthought`). The world does not wait for a player; what
    happened meanwhile is learned later, from carriers or from others.
-6. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
+7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
    (§2.4). The tick is not free again until the act is answered: one thought and one act
    at a time, turn by turn. A policy change withdraws a thought still waiting for its
    answer, its percepts given back (§2.7).

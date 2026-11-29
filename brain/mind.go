@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -72,7 +73,8 @@ func DerivedSubject(name string) uuid.UUID {
 // OpenAI chat door. Timeout bounds one thought; zero: the config's.
 // Reframe: a thought in flight is withdrawn when new percepts are due, and
 // framed anew with the old percepts and the new (CONTRACT §2.7) — for a
-// policy slow enough that the world moves on while it thinks (a seat).
+// policy slow enough that the world moves on while it thinks; not a seat,
+// which is a slow model for now and loses a person's half-typed answer to it.
 //
 // Images: the model is sent the frames as pictures; without, a percept goes
 // in words only (CONTRACT §2.3). ImagesBy says how that was decided:
@@ -112,6 +114,9 @@ type Mind struct {
 	carried []Percept
 	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
 	seen    *recent
+	// last is, per channel and source, what the last percept from it held:
+	// one equal to it is a repeat (CONTRACT §3). In the process only.
+	last map[string]string
 	// Since the last tick: a recognition came; when the last event came;
 	// when the oldest buffered percept came.
 	recognized bool
@@ -169,6 +174,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.bufs = &Buffers{Keep: m.Cfg.Keep, KeepDefault: m.Cfg.KeepDefault, Max: m.Cfg.BufferMax, Counts: m.Counts}
 	m.opens = map[string]time.Time{}
 	m.seen = newRecent(4096)
+	m.last = map[string]string{}
 
 	poll := m.Cfg.Settle / 5
 	if poll < 5*time.Millisecond {
@@ -342,12 +348,40 @@ func (m *Mind) take(ev Event) {
 		m.Counts.Empty.Add(1)
 		return
 	}
+	if m.repeat(p) {
+		m.Counts.Repeats.Add(1)
+		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
+		return
+	}
 	if m.bufs.Len() == 0 {
 		m.waiting = now
 	}
 	m.recognized = true
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
+}
+
+// repeat: p holds what the last percept from its source on its channel
+// held — the same text, read and frame, times aside — however long ago.
+// Otherwise p is the last from its source now. Only a named sender (a base
+// name: a scene, a location's thing re-sent on a look around) describes a
+// state that is there; a sender with no name (an SSRC) is a live voice whose
+// words are events — the same words twice are two utterances. So a percept
+// with no source, or a source with no name, is never a repeat.
+func (m *Mind) repeat(p Percept) bool {
+	if senderName(p.From) == "" {
+		return false
+	}
+	key := p.Channel + "\x00" + p.From
+	what := p.Text + "\x00" + p.Read + "\x00"
+	if p.Frame != nil {
+		what += p.Frame.SHA256
+	}
+	if m.last[key] == what {
+		return true
+	}
+	m.last[key] = what
+	return false
 }
 
 // due: something is buffered, and either the channels have settled after a
@@ -470,11 +504,18 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 	} else {
 		m.Counts.Thoughts.Add(1)
-		m.Log.Info("thought", append([]any{"thought", answer.Text}, attrs...)...)
+		stripped := 0
+		answer.Text, stripped = StripStamps(answer.Text)
+		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
 		act = m.actOn(ctx, answer, tools)
 	}
 
-	m.remember(ctx, ps, answer.Text, act, start, end)
+	words := answer.Text
+	if act != nil && act.Spoken {
+		// The words are the act: remembered once, as the call (§2.4).
+		words = ""
+	}
+	m.remember(ctx, ps, words, act, start, end)
 	return nil
 }
 
@@ -506,6 +547,35 @@ type Act struct {
 	Result         string
 	IsError        bool
 	Started, Ended time.Time
+	// Spoken: the act is the model's words with no call, said aloud.
+	Spoken bool
+}
+
+// stamp is a percept's line head at the start of a line: [21:00:12.500 sight, bard].
+var stampHead = regexp.MustCompile(`^[ \t]*\[\d{2}:\d{2}:\d{2}\.\d{3} [^\]\n]*\][ \t]*`)
+
+// StripStamps takes a percept's line head off the start of each line of a
+// thought, as many as there are, and says how many: a model copies the
+// shape of the lines it is shown, and its thought must not pass for a
+// percept when it is recalled (CONTRACT §2.4).
+func StripStamps(thought string) (string, int) {
+	n := 0
+	lines := strings.Split(thought, "\n")
+	for i, l := range lines {
+		for {
+			loc := stampHead.FindStringIndex(l)
+			if loc == nil {
+				break
+			}
+			l = l[loc[1]:]
+			n++
+		}
+		lines[i] = l
+	}
+	if n == 0 {
+		return thought, 0
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n")), n
 }
 
 // PictureUnseen follows the line of a percept whose frame is not sent and
@@ -545,7 +615,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		m.Log.Info("act: none, the model called no tool")
 		return nil
 	}
-	act := &Act{ID: id, Name: name, Args: json.RawMessage("{}"), Started: m.now()}
+	act := &Act{ID: id, Name: name, Args: json.RawMessage("{}"), Started: m.now(), Spoken: spoken}
 	if act.ID == "" {
 		act.ID = "call_" + uuid.NewString()
 	}
