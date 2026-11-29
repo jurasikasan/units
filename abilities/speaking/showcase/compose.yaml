@@ -22,7 +22,8 @@ services:
   # by barge_in_occurred a second in, then a short one plays whole. Second act:
   # a phrase spoken with kill_on_barge_in false plays on through a barge-in and
   # finishes whole, while the phrase queued behind it is cut. The demo counts
-  # the audio it got and prints each speak-complete: what was spoken.
+  # the audio it got and prints each speak-complete: what was spoken. Third
+  # act: "?" and "..." are refused, nothing_to_say (UNIT-164).
   demo:
     image: python:3.12-alpine
     depends_on: [speaking]
@@ -83,6 +84,15 @@ services:
         tool("speak", {"session_id": s, "text": important, "kill_on_barge_in": False})
         tool("speak", {"session_id": s, "text": "And one more thing about our new offers."})
         act(9, lambda: tool("barge_in_occurred", {"session_id": s}))
+
+        # Third act (UNIT-164): text with nothing a voice says is refused, not spoken.
+        for silent in ("?", "..."):
+            try:
+                tool("speak", {"session_id": s, "text": silent})
+                raise SystemExit(f"FAIL: {silent!r} was taken to be spoken")
+            except RuntimeError as e:
+                assert str(e).startswith("nothing_to_say"), e
+                print(f"ok: {silent!r} refused: {e}")
         tool("close", {"session_id": s})
         time.sleep(0.5)
 
