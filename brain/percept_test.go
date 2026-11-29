@@ -166,6 +166,31 @@ func TestSources(t *testing.T) {
 		}
 	}
 
+	// UNIT-162: a label is the source's, not the source's on a channel.
+	var u Sources
+	for _, c := range []struct{ ch, from, input, want string }{
+		// The location seen: its things by their short names.
+		{"sight", "urn:space:shop:interier:", "video", "interier"},
+		{"sight", "urn:space:shop:bolvan:", "video", "bolvan"},
+		// A body heard first, then seen: one label on both channels.
+		{"hearing", "urn:space:shop:body:lana-kane:", "speech", "lana-kane"},
+		{"sight", "urn:space:shop:body:lana-kane:", "video", "lana-kane"},
+		// A body appearing in the location already seen keeps its short name…
+		{"sight", "urn:space:shop:body:cyril-figgis:", "video", "cyril-figgis"},
+		// …unless a different source has it: the first keeps it, stably.
+		{"sight", "urn:space:shop:body:bolvan:", "video", "urn:space:shop:body:bolvan:"},
+		{"hearing", "urn:space:shop:body:bolvan:", "speech", "urn:space:shop:body:bolvan:"},
+		{"hearing", "urn:space:shop:bolvan:", "speech", "bolvan"},
+		{"sight", "urn:space:shop:body:lana-kane:", "video", "lana-kane"},
+		// A voice with no name is one number across channels too.
+		{"hearing", "85705989", "speech", "voice 1"},
+		{"sight", "85705989", "video", "voice 1"},
+	} {
+		if got := u.Label(Percept{Channel: c.ch, From: c.from, InputType: c.input}); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.ch, c.from, got, c.want)
+		}
+	}
+
 	// A restarted brain numbers on after what its memory holds.
 	var r Sources
 	r.Floor([]string{`[21:00:12.500 hearing, voice 3] "hi"`, `[21:00:13.000 hearing, bard] "x"`})

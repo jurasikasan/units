@@ -239,18 +239,20 @@ func parseBodyAct(e Event, raw, ceTime string, received time.Time) (Event, error
 	return e, nil
 }
 
-// Sources names the senders a brain hears, for the model: stable per sender
-// within the brain's thread. A named sender (hearing's ready bus, sight's
-// sight_in: a base name like urn:zone:tavern:bard:) goes by the name it gave
-// itself, its last segment (bard); a second sender of the same name, by its
-// whole name. A sender with no name — an RTP SSRC — is not known to be
+// Sources names the senders a brain perceives, for the model: one label per
+// sender (its From) across every channel, stable within the brain's life — a
+// body heard and then seen is the same label on both. A named sender
+// (hearing's ready bus, sight's sight_in: a base name like
+// urn:zone:tavern:bard:) goes by the name it gave itself, its last segment
+// (bard); a different sender whose short name is already given — on any
+// channel — goes by its whole name, and the first keeps the short one. A sender with no name — an RTP SSRC — is not known to be
 // anyone: it is "voice N" (speech) or "source N" (anything else), numbered
 // in the order first heard. Numbers go on after the highest seen in recall
 // (Floor), so a restarted brain never gives another voice a number its
 // memory already holds.
 type Sources struct {
 	mu     sync.Mutex
-	labels map[string]string // channel + from → label
+	labels map[string]string // from → label, whatever the channel
 	taken  map[string]bool   // labels given
 	next   map[string]int    // noun → its next number
 }
@@ -286,7 +288,7 @@ func (s *Sources) Label(p Percept) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
-	key := p.Channel + "\x00" + p.From
+	key := p.From
 	if l, ok := s.labels[key]; ok {
 		return l
 	}

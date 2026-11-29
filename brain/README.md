@@ -25,7 +25,8 @@ working inside it.
 - `mind.go` — the loop: gate, buffers, tick (settle, max wait, one thought in flight), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
-  name, an SSRC as `voice N`, in `percept.go`) beside its channel; `SetPolicy`, which
+  name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
+  beside its channel; `SetPolicy`, which
   withdraws the thought in flight and gives its percepts back to the buffers; a policy's
   `Reframe`, which withdraws it when new percepts are due and carries its percepts into
   the next (`policy_test.go`).

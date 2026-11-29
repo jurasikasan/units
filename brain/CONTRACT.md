@@ -1,5 +1,8 @@
 # brain — contract
 
+Revision 11 (UNIT-162): a sender's label belongs to the source, not to the source on a
+channel — a body heard and then seen is one label; the whole name only for a different
+source whose short name is already given (§2.3).
 Revision 10 (UNIT-160): a thought is remembered without the percepts' line heads a model
 copies into it (`[HH:MM:SS.mmm source…]` at the start of a line), so it cannot pass for a
 percept; words with no call said aloud are remembered once, as the `speak_aloud` call
@@ -200,12 +203,17 @@ quoted when `input_type` is `speech` (words as said), then `read: "…"` when `r
 with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
 
 The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
-`sight_in`), as a model can use it, stable per source within the brain's thread:
+`sight_in`), as a model can use it. **A label belongs to the source** — the `source`
+string itself — **not to the source on a channel**: given the first time the source is
+perceived, on whatever channel, and the same on every channel after, for the brain's life.
+A body heard and then seen is one label on both.
 
 - a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
-  gave itself, its last segment: `bard`. A second source of the same name on the channel
-  (`urn:zone:hall:bard:`), or a name that would read as a number below, goes by its whole
-  name;
+  gave itself, its last segment: `bard`. A **different** source whose short name is
+  already given — on any channel: `urn:zone:hall:bard:`, or a location's thing
+  `urn:space:shop:bolvan:` and a body `urn:space:shop:body:bolvan:` — goes by its whole
+  name, and the first keeps the short one; so does a name that would read as a number
+  below. Which one is first is the order the brain perceived them in;
 - a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
   voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
   (anything else), numbered from 1 in the order first heard; the same source again is the
@@ -213,6 +221,11 @@ The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; si
   brain made anew (a restart, another spec) never gives another sender a number its
   memory holds; a source heard before and again after is a new number then — the brain
   does not pretend to know it is the same.
+
+Labels are kept in the process, not in memory: memory holds lines, which name a label and
+not the source behind it. A brain made anew gives named labels again in the order it then
+perceives its sources — a source that went by its whole name may then get the short one,
+when the source that had it is not perceived first.
 
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
