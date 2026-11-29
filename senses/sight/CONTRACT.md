@@ -1,5 +1,9 @@
 # sight — contract
 
+Revision 4 (UNIT-158): in one pack on `sight_in`, a source's words and its one picture are
+one observation: the words are the picture's description, and the vision model is not
+asked (§4.2). A picture without words of its source is described as before.
+
 Revision 3 (UNIT-147): what comes on `sight_in` names its sender in the events, `source`
 the pack's base name (§4.2), as hearing's do; the video stream names none.
 
@@ -107,7 +111,7 @@ Stream `sight_events`. `data` is JSON; every event carries `session_id`.
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
 | `sightrecog.start-of-input` | a picture of the stream differs from the one last described by `SIGHT_CHANGE_THRESHOLD` (the stream's first picture always does); a single frame comes on `sight_in` (every one) | `request_id`, `input_type` (`video` \| `frame`), `started_at`, `clock`, `frame` or `frame_error`; `source` for a frame from `sight_in` |
-| `sightrecog.recognition-complete` | the observation is in words: a changed picture described, or an observation that came as words | `request_id`, `completion_cause`, `input_type` (`video` \| `frame` \| `description` \| `read`), `text`, `read`, `language`, `started_at`, `ended_at`; for pictures also `clock`, `frame` or `frame_error`; `source` for what came on `sight_in` |
+| `sightrecog.recognition-complete` | the observation is in words: a changed picture described, a single frame given its sender's words (§4.2), or an observation that came as words | `request_id`, `completion_cause`, `input_type` (`video` \| `frame` \| `description` \| `read`), `text`, `read`, `language`, `started_at`, `ended_at`; for pictures also `clock`, `frame` or `frame_error`; `source` for what came on `sight_in` |
 | `sightrecog.session-closed` | the session is over | `reason`: `closed` / `idle` |
 
 - `input_type` — what came in: `video`, a picture of the RTP stream; `frame`, a single
@@ -115,7 +119,8 @@ Stream `sight_events`. `data` is JSON; every event carries `session_id`.
 - `text` — the scene in words; `read` — text read in it, as written; either may be
   empty. A picture's model answer gives both (the model is asked for the scene, then a
   line `Read: …` when something can be read). An observation that came as words gives
-  one: a `description` is `text`, a `read` is `read`.
+  one: a `description` is `text`, a `read` is `read`. A frame paired with its sender's words
+  (§4.2) gives what they say: its `description` as `text`, its `read` as `read`.
 - `completion_cause` — RFC 6787 §9.4.11: `success` (000); `no-match` (001) when the
   model said nothing; `recognizer-error` (006) when the vision door failed — `text` and
   `read` are then empty. The change happened either way.
@@ -250,7 +255,7 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
 |---|---|---|
 | `description` | `vs`: the scene in words ("Torchlight flickers on wet walls.") | `recognition-complete`, `input_type: description` |
 | `read` | `vs`: text read ("BEWARE THE STAIRS") | `recognition-complete`, `input_type: read` |
-| `frame` | `vd`: a single JPEG or PNG, base64url (SenML's data value) | an observation of its own, every time: `start-of-input` and `recognition-complete`, `input_type: frame`; kept as sent when a JPEG, as a JPEG when a PNG |
+| `frame` | `vd`: a single JPEG or PNG, base64url (SenML's data value) | an observation of its own, every time: `start-of-input` and `recognition-complete`, `input_type: frame`; kept as sent when a JPEG, as a JPEG when a PNG; with its sender's words, described by them (below) |
 
 ```json
 [{"bn": "urn:dev:dungeon:", "bt": 1795813200, "n": "description", "t": 14, "vs": "Torchlight flickers on wet walls."},
@@ -263,6 +268,20 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
   another body's description. An observation opened by a frame names the frame's sender;
   its recognition, the sender of the picture described. A record named with no separator
   names none.
+- **Words with their picture are its description** (UNIT-158). In one pack, a source's
+  `description` and its `frame` (the same `source`, the base name) are one observation:
+  `start-of-input` (`input_type: frame`, the frame kept in `artifact_store` as ever) and
+  `recognition-complete` with `input_type: frame`, `completion_cause: success`, `text` the
+  words, `frame` — and **the vision model is not asked**. A `read` of the same source pairs
+  the same way, into `read`. Where the records stand in the pack does not matter; the
+  observation is at the frame's time and takes the frame's place among the pack's
+  observations, and the words are not an observation of their own. A frame with no words
+  of its source in the pack is described by the model. A source with more than one frame
+  in the pack (or more than one `description`, or `read`) pairs nothing: which picture the
+  words are for is not guessed — each frame is described and the words are their own
+  observation. Given words are not remembered by the frame's sha256: the same bytes sent
+  later without words are asked of the model. Records with no separator in their name
+  (no `source`) are one sender, and pair as one.
 - **A frame is seen each time it is sent.** A frame on `sight_in` is a sender asking to
   have something seen — space sends a room's pictures on coming in and again on
   `look_around` — not a stream sampled for change, so it is not compared with what came
@@ -279,7 +298,7 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
 - The whole pack is checked before any of it is taken: a record of another name, a `vd`
   that is no JPEG or PNG, empty words, a must-understand field (`…_`) is `400` and nothing
   of the pack is seen.
-- Answers: `202 {"accepted": n}`; `400`/`413`/`415` bad input; `404` unknown session;
+- Answers: `202 {"accepted": n}`, `n` the pack's records; `400`/`413`/`415` bad input; `404` unknown session;
   `410` closed; `503` busy (more than 16 packs waiting while a description runs) with
   `Retry-After`. A pack is at most 16 MiB.
 

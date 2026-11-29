@@ -11,6 +11,7 @@ import (
 
 	"github.com/jurasikasan/units/senses/sight/internal/change"
 	"github.com/jurasikasan/units/senses/sight/internal/senml"
+	"github.com/jurasikasan/units/senses/sight/internal/vision"
 )
 
 // MaxPack is the largest pack sight_in takes: a few frames, base64url.
@@ -42,7 +43,7 @@ func (s *Service) InputHandler() http.Handler {
 			answer(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("bad_input: a pack is at most %d bytes", MaxPack))
 			return
 		}
-		items, err := itemsOf(body, arrived)
+		items, n, err := itemsOf(body, arrived)
 		if err != nil {
 			answer(w, http.StatusBadRequest, "bad_input: "+err.Error())
 			return
@@ -56,21 +57,22 @@ func (s *Service) InputHandler() http.Handler {
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = fmt.Fprintf(w, `{"accepted":%d}`, len(items))
+			_, _ = fmt.Fprintf(w, `{"accepted":%d}`, n)
 		}
 	})
 }
 
-// itemsOf reads a pack into what a session does with it. A record is known by
-// the last segment of its name: frame (vd, a JPEG or PNG), description or
-// read (vs, words).
-func itemsOf(body []byte, arrived time.Time) ([]item, error) {
+// itemsOf reads a pack into what a session does with it, and how many records
+// it took. A record is known by the last segment of its name: frame (vd, a
+// JPEG or PNG), description or read (vs, words). Words that come with the one
+// frame of their source are that frame's description (paired).
+func itemsOf(body []byte, arrived time.Time) ([]item, int, error) {
 	recs, err := senml.Parse(body, arrived)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(recs) == 0 {
-		return nil, fmt.Errorf("an empty pack")
+		return nil, 0, fmt.Errorf("an empty pack")
 	}
 	items := make([]item, 0, len(recs))
 	for i, rec := range recs {
@@ -79,15 +81,15 @@ func itemsOf(body []byte, arrived time.Time) ([]item, error) {
 		case "frame":
 			mt := change.MediaType(rec.Data)
 			if mt == "" {
-				return nil, fmt.Errorf("record %d (%s): vd is not a JPEG or PNG", i, rec.Name)
+				return nil, 0, fmt.Errorf("record %d (%s): vd is not a JPEG or PNG", i, rec.Name)
 			}
 			img, err := change.Decode(rec.Data)
 			if err != nil {
-				return nil, fmt.Errorf("record %d (%s): %w", i, rec.Name, err)
+				return nil, 0, fmt.Errorf("record %d (%s): %w", i, rec.Name, err)
 			}
 			grid, err := change.OfImage(img)
 			if err != nil {
-				return nil, fmt.Errorf("record %d (%s): %w", i, rec.Name, err)
+				return nil, 0, fmt.Errorf("record %d (%s): %w", i, rec.Name, err)
 			}
 			it.pic = &picture{img: img, grid: grid, at: rec.Time, clock: ClockSenML, source: it.source}
 			if mt == "image/jpeg" {
@@ -95,15 +97,66 @@ func itemsOf(body []byte, arrived time.Time) ([]item, error) {
 			}
 		case "description", "read":
 			if !rec.HasString || rec.String == "" {
-				return nil, fmt.Errorf("record %d (%s): no words in vs", i, rec.Name)
+				return nil, 0, fmt.Errorf("record %d (%s): no words in vs", i, rec.Name)
 			}
 			it.words = rec.String
 		default:
-			return nil, fmt.Errorf("record %d: %q is not frame, description or read", i, rec.Name)
+			return nil, 0, fmt.Errorf("record %d: %q is not frame, description or read", i, rec.Name)
 		}
 		items = append(items, it)
 	}
-	return items, nil
+	return paired(items), len(recs), nil
+}
+
+// paired makes a source's words and its picture one observation (CONTRACT
+// §4.2): when a source has exactly one frame in the pack, its description
+// and its read — one of each, wherever they stand in the pack — are what the
+// frame was seen to be, given, and are not observations of their own. A
+// source with more than one frame keeps its words apart: which frame they
+// are for is not guessed. The frame keeps its place and its own time.
+func paired(items []item) []item {
+	type parts struct{ frames, descriptions, reads []int }
+	by := map[string]*parts{}
+	for i, it := range items {
+		p := by[it.source]
+		if p == nil {
+			p = &parts{}
+			by[it.source] = p
+		}
+		switch it.kind {
+		case "frame":
+			p.frames = append(p.frames, i)
+		case "description":
+			p.descriptions = append(p.descriptions, i)
+		case "read":
+			p.reads = append(p.reads, i)
+		}
+	}
+	drop := map[int]bool{}
+	for _, p := range by {
+		if len(p.frames) != 1 || len(p.descriptions) > 1 || len(p.reads) > 1 ||
+			len(p.descriptions)+len(p.reads) == 0 {
+			continue
+		}
+		f := &items[p.frames[0]]
+		f.given = &vision.Result{}
+		for _, i := range p.descriptions {
+			f.given.Text, drop[i] = items[i].words, true
+		}
+		for _, i := range p.reads {
+			f.given.Read, drop[i] = items[i].words, true
+		}
+	}
+	if len(drop) == 0 {
+		return items
+	}
+	out := make([]item, 0, len(items)-len(drop))
+	for i, it := range items {
+		if !drop[i] {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func answer(w http.ResponseWriter, status int, msg string) {

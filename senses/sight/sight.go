@@ -327,7 +327,8 @@ type item struct {
 	source string // who sent it on sight_in: its base name; empty for the video stream
 	words  string
 	pic    *picture
-	close  string // the reason, on the last item
+	given  *vision.Result // a frame's words from its sender, paired in the pack: its description
+	close  string         // the reason, on the last item
 }
 
 // picture is a frame the detector looks at, and what became of it: kept in
@@ -594,7 +595,9 @@ func (se *session) describe(ctx context.Context) {
 // Its description is remembered by the bytes' sha256, so the same bytes are
 // not asked of the model twice; a failed description is not remembered, and
 // the frame sent again is asked again. Single frames neither feed nor wait
-// for the stream's detector or its rate limit.
+// for the stream's detector or its rate limit. A frame that came with its
+// sender's words (given) is what those words say: the model is not asked and
+// nothing is remembered.
 func (se *session) single(ctx context.Context, it item) {
 	o := &observation{id: newID("obs"), kind: it.kind, started: it.at, last: it.pic}
 	data := map[string]any{
@@ -607,6 +610,10 @@ func (se *session) single(ctx context.Context, it item) {
 	se.attach(ctx, data, it.pic, o.id+".change.jpg")
 	se.emit(ctx, TypeStartOfInput, data)
 
+	if it.given != nil {
+		se.complete(ctx, o, said{res: *it.given, cause: CauseSuccess})
+		return
+	}
 	key := ""
 	if b, err := it.pic.jpeg(); err == nil {
 		sum := sha256.Sum256(b)
