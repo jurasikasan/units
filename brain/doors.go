@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,6 +65,59 @@ func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessagePar
 	}
 	msg := resp.Choices[0].Message
 	return Answer{Text: strings.TrimSpace(msg.Content), Calls: msg.ToolCalls}, nil
+}
+
+// modelInfo is LiteLLM's GET /model/info, as much as the brain reads: one
+// item per deployment, a group's deployments sharing its model_name;
+// supports_vision null when the router does not know (CONTRACT §2.3).
+type modelInfo struct {
+	Data []struct {
+		ModelName string `json:"model_name"`
+		ModelInfo struct {
+			SupportsVision *bool `json:"supports_vision"`
+		} `json:"model_info"`
+	} `json:"data"`
+}
+
+// Vision asks the router whether the group m.Name takes pictures:
+// GET {URL}/model/info with the key. LiteLLM's /model_group/info would
+// answer in one call, but it calls a group seeing when any deployment does,
+// and the router may pick any: the brain reads every deployment. known is
+// false when the door is not LiteLLM, refuses the key, has no such group,
+// or leaves a deployment's supports_vision unset with none set false.
+func (m Model) Vision(ctx context.Context) (sees, known bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(m.URL, "/")+"/model/info", nil)
+	if err != nil {
+		return false, false, err
+	}
+	if m.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+m.Key)
+	}
+	raw, err := do(m.Client, req, 4<<20)
+	if err != nil {
+		return false, false, fmt.Errorf("model info: %w", err)
+	}
+	var info modelInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return false, false, fmt.Errorf("model info: not LiteLLM's answer: %w", err)
+	}
+	found, unset := 0, false
+	for _, d := range info.Data {
+		if d.ModelName != m.Name {
+			continue
+		}
+		found++
+		switch v := d.ModelInfo.SupportsVision; {
+		case v == nil:
+			unset = true
+		case !*v:
+			return false, true, nil // one deployment that does not see is enough
+		}
+	}
+	if found == 0 || unset {
+		return false, false, nil
+	}
+	return true, true, nil
 }
 
 // Store is artifact_store, read by content only.

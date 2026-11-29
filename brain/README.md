@@ -2,7 +2,8 @@
 
 The first brain (`CONTRACT.md`): it reads what the senses recognised off their Redis
 streams, gates and buffers it per channel by perception time, thinks one thought at a time
-through an OpenAI chat door — the frames sent as pictures — and writes the thought to its
+through an OpenAI chat door — the frames sent as pictures to a model that takes them,
+words only to one that does not (the policy says, or the router is asked) — and writes the thought to its
 log and, with what it perceived, to its thread in `threads`. With a body (`BRAIN_BODY`,
 [`body/`](../body/)) it acts: the body's tools are offered to the model, and the first call
 of each answer is done on the body — words with no call are said aloud through its
@@ -30,10 +31,12 @@ working inside it.
   the next (`policy_test.go`).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words.
-- `doors.go` — the model (`POST /chat/completions`, through openai-go) and artifact_store (`GET
+- `doors.go` — the model (`POST /chat/completions`, through openai-go; `Vision`, LiteLLM's
+  `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.
-- `host.go` — the host: a spec read into a brain (`Build`), `Put` (a policy changed alone,
+- `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per
+  policy that does not say), `Put` (a policy changed alone,
   a brain made anew on another spec), `Delete`, the `/brains` API and `GET /health`.
 - `config.go` — `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
   `cmd/brain` reads the environment, makes the env's brain through the host when
@@ -45,7 +48,10 @@ routes the contract names (`mind_test.go`); the body is a fake MCP server built 
 SDK and the model answers with tool calls (`body_test.go`); the streams run against a real Redis
 (`streams_test.go`, `BRAIN_TEST_REDIS_ADDR`), which `check.sh` starts in docker. The host
 is tested through its HTTP API (`host_test.go`): a brain made, its policy changed and taken
-away, made anew, let go; specs refused.
+away, made anew, let go; specs refused. `images_test.go` has a door shaped as LiteLLM
+v1.108.0 answers `/model/info` (probed with a virtual key): a group that sees gets the
+frames, a text-only one the words and no 400, unknown is no pictures, the policy's
+`images` wins, the router asked once per policy.
 
 ```bash
 bash check.sh
@@ -55,7 +61,7 @@ bash check.sh
 and S3) and a model door that echoes what it was given; no senses: `demo.sh` publishes
 their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
-bytes), the thread's entries with `occurred`, recall in the second request, three senders
+bytes — the fake model answers `/v1/model/info` as LiteLLM, its group `brain` seeing), the thread's entries with `occurred`, recall in the second request, three senders
 told apart (two named, one RTP voice), the thought in the brain's log, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a seat would): its thought withdrawn when new words come, the next
