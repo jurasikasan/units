@@ -1,0 +1,89 @@
+name: space-things
+
+# Things (UNIT-149), on their own: one body host with sight only (words, no
+# vision model), a phone — body's stand-in for any third party's thing, an
+# MCP server with tools and a screen, reached with a token — and space on its
+# own Postgres and Redis. No hearing, no speaking, no model.
+#
+# things.sh is the application and the heads: it registers the phone with
+# its server.json, puts bodies in locations, and has them pick it up, give
+# it, drop it; whoever runs the world breaks it.
+#   docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f space/showcase/things.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  space_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: space
+      POSTGRES_PASSWORD: space
+      POSTGRES_DB: space
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "space"]
+      interval: 1s
+      retries: 30
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  phone:
+    build:
+      context: ../../body
+      dockerfile: showcase/phone/Dockerfile
+    environment:
+      PHONE_TOKEN: showcase-token   # not a secret: the showcase's own, to see the header kept by space reach the thing
+
+  bodies:
+    build: ../../body
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+      BODY_THING_CHECK: 2s
+    depends_on:
+      redis: {condition: service_healthy}
+      sight: {condition: service_started}
+      phone: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  space:
+    build: ..
+    image: units-space:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://space:space@space_db:5432/space?sslmode=disable
+      REDIS_ADDR: redis:6379
+      SEED_FILE: /seed.json
+      SPACE_RECONCILE: 5s
+    volumes: [./seed.json:/seed.json:ro]
+    depends_on:
+      redis: {condition: service_healthy}
+      space_db: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      space: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    volumes: [./things.sh:/things.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/things.sh"]

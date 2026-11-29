@@ -50,3 +50,12 @@ is restarted between its two phases from outside, so `run.sh` drives it
 ```bash
 bash showcase/run.sh
 ```
+
+Things have a lighter showcase of their own — one body host with sight only,
+a phone (body's stand-in, `body/showcase/phone`), space on Postgres and Redis;
+no hearing or speaking, no model:
+
+```bash
+docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f space/showcase/things.yaml down -v
+```

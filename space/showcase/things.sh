@@ -1,0 +1,163 @@
+#!/bin/sh
+# Things (UNIT-149): the demo is whoever runs the world, and the bodies'
+# heads. It checks:
+#   - a phone registered with its MCP Registry server.json (its remote's
+#     token given as a header value) lies in the tavern; GET never tells the
+#     token; a and b there see it, from urn:thing:phone:;
+#   - a picks it up: the phone's tools appear on a's MCP, a dials through it
+#     (space's kept token reached the phone), and sees the phone's screen;
+#   - a gives it to b in the tavern: gone from a's MCP, on b's;
+#   - b asks to pick up a lamp that is not there: refused, b's eye sees
+#     "There is no lamp here." from urn:space:tavern:;
+#   - b moves to the square, carrying it, and drops it there: gone from both
+#     a and b, and c in the square sees it lie there;
+#   - c picks it up; the world breaks it (PUT state broken): still c's, its
+#     tools gone; mended: back;
+#   - space.thing-* on space_events, one for each of these.
+set -eu
+exec python3 -u - <<'PY'
+import json, sys
+import urllib.request as u
+sys.path.insert(0, "/")
+from lib import Redis, check, get, send, tool, wait
+
+H, S = "http://bodies:8080", "http://space:8080"
+DESC = {"a": "a tall woman in a grey coat", "b": "a small man in a yellow raincoat", "c": "a grey dog with one ear up"}
+PHONE_DESC = "a black phone with a cracked screen"
+SERVER = {  # the phone's server.json, as it would be registered with the MCP Registry
+    "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+    "name": "io.github.example/phone", "title": "Phone", "description": "A phone: dial, hang up, a screen.",
+    "version": "1.0.0",
+    "remotes": [{"type": "streamable-http", "url": "http://phone:8080/mcp",
+                 "headers": [{"name": "Authorization", "description": "Bearer token", "isRequired": True, "isSecret": True}]}]}
+r = Redis()
+
+
+def tools(name):
+    """tools/list on a body's MCP: the names its head is offered now."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).encode()
+    req = u.Request(f"{H}/bodies/{name}/mcp", data=body,
+                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    return sorted(t["name"] for t in json.load(u.urlopen(req, timeout=10))["result"]["tools"])
+
+
+def has_phone(name):
+    return "phone__dial" in tools(name)
+
+
+def last_id(stream):
+    got = r.command("XREVRANGE", stream, "+", "-", "COUNT", "1")
+    return got[0][0] if got else "0-0"
+
+
+def seen_after(name, mark, source, text=None):
+    """name's sight recognitions after mark from source (with text in it)."""
+    out = []
+    for _, fields in r.command("XRANGE", f"body_{name}_events", "(" + mark, "+") or []:
+        e = dict(zip(fields[::2], fields[1::2]))
+        d = json.loads(e.get("data") or "null") or {}
+        if e["ce_type"] == "sightrecog.recognition-complete" and d.get("source") == source \
+                and (text is None or text in (d.get("text") or "")):
+            out.append(d)
+    return out
+
+
+def act(name, t, args):
+    out = tool(f"{H}/bodies/{name}/mcp", t, args)
+    check(out == args, f"{name}'s {t}({args}) answers at once")
+
+
+def thing():
+    return get(f"{S}/things/phone")
+
+
+space0 = last_id("space_events")
+
+# --- three bodies with an eye; a and b in the tavern, c in the square -------
+for n in "abc":
+    code, out = send("PUT", f"{H}/bodies/{n}", {"description": DESC[n], "senses": ["sight"]})
+    check(code in (200, 201), f"body {n} made with an eye: {code}")
+for n in "abc":
+    wait(f"{n}'s eye with sight behind it", lambda: get(f"{H}/bodies/{n}")["eyes"][0]["sense"])
+for n, loc in (("a", "tavern"), ("b", "tavern"), ("c", "square")):
+    code, _ = send("PUT", f"{S}/occupants/{n}", {"location": loc, "body": f"{H}/bodies/{n}"})
+    check(code == 201, f"{n} in the {loc}")
+marks = {n: last_id(f"body_{n}_events") for n in "abc"}
+
+# --- the phone, registered by its server.json, lies in the tavern -----------
+code, out = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "location": "tavern", "server": SERVER,
+                                             "headers": {"Authorization": "Bearer showcase-token"}})
+print("PUT /things/phone:", code, out)
+check(code == 201 and out["location"] == "tavern" and out["state"] == "whole", "the phone made, lying in the tavern")
+check("showcase-token" not in json.dumps(out) and "showcase-token" not in json.dumps(thing())
+      and "showcase-token" not in json.dumps(get(f"{S}/things?location=tavern")),
+      "its token is never told back")
+for n in "ab":
+    wait(f"{n} to see the phone", lambda: seen_after(n, marks[n], "urn:thing:phone:", PHONE_DESC), seconds=30)
+check(True, "a and b in the tavern see it lie there, from urn:thing:phone:")
+check(not seen_after("c", marks["c"], "urn:thing:phone:"), "c in the square does not")
+check(not has_phone("a") and not has_phone("b"), "lying there, it is in nobody's hands")
+
+# --- a picks it up and dials ------------------------------------------------
+act("a", "pick_up", {"thing": "phone"})
+wait("the phone's tools on a's MCP", lambda: has_phone("a"), seconds=30)
+check(thing()["held_by"] == "a" and [t["id"] for t in get(f"{S}/things?held_by=a")] == ["phone"],
+      "space put it into a's hands: GET /things/phone held_by a, its tools on a's MCP")
+held = get(f"{H}/bodies/a")["held"]
+check(held[0]["id"] == "phone" and held[0]["mcp"] == "http://phone:8080/mcp" and held[0]["answers"],
+      "a's body holds it, the url from the server.json's streamable-http remote, and it answers")
+mark = last_id("body_a_events")
+out = tool(f"{H}/bodies/a/mcp", "phone__dial", {"number": "112"})
+check(out == {"calling": "112"}, "a dials through it: the token space kept reached the phone")
+wait("the screen on a's eye", lambda: seen_after("a", mark, "urn:thing:phone:", "calling 112"), seconds=30)
+check(True, "a sees the phone's screen, from urn:thing:phone: — the same source as the phone lying there")
+
+# --- a gives it to b ----------------------------------------------------------
+act("a", "give", {"thing": "phone", "to": "b"})
+wait("the phone in b's hands", lambda: has_phone("b"), seconds=30)
+wait("the phone out of a's", lambda: not has_phone("a"), seconds=30)
+check(thing()["held_by"] == "b", "given: gone from a's MCP, on b's, held by b")
+
+# --- a refusal, seen by the actor's eye -------------------------------------
+mark = last_id("body_b_events")
+act("b", "pick_up", {"thing": "lamp"})
+wait("b to see the refusal", lambda: seen_after("b", mark, "urn:space:tavern:", "There is no lamp here."), seconds=30)
+check(True, "b's pick_up(lamp) refused: b's eye sees \"There is no lamp here.\" from urn:space:tavern:")
+
+# --- b carries it to the square and drops it there ---------------------------
+code, _ = send("PUT", f"{S}/occupants/b", {"location": "square", "body": f"{H}/bodies/b"})
+check(code == 200 and has_phone("b"), "b moves to the square, carrying the phone")
+mark = last_id("body_c_events")
+act("b", "drop", {"thing": "phone"})
+wait("the phone out of b's hands", lambda: not has_phone("b"), seconds=30)
+check(not has_phone("a") and thing()["location"] == "square" and "held_by" not in thing(),
+      "dropped in the square: gone from both a and b, lying in the square")
+wait("c to see it lie there", lambda: seen_after("c", mark, "urn:thing:phone:", PHONE_DESC), seconds=30)
+check(True, "c in the square sees it lie there")
+
+# --- c picks it up; the world breaks it, and mends it ------------------------
+act("c", "pick_up", {"thing": "phone"})
+wait("the phone in c's hands", lambda: has_phone("c"), seconds=30)
+code, out = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_by": "c", "server": SERVER, "state": "broken"})
+check(code == 200 and out["state"] == "broken", "whoever runs the world breaks it: PUT state broken, headers left as kept")
+wait("the broken phone out of c's hands", lambda: not has_phone("c"), seconds=30)
+check(get(f"{H}/bodies/c")["held"] == [] and thing()["held_by"] == "c", "broken: still c's, not mounted, its tools gone")
+code, _ = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_by": "c", "server": SERVER, "state": "whole"})
+wait("the mended phone in c's hands", lambda: has_phone("c"), seconds=30)
+out = tool(f"{H}/bodies/c/mcp", "phone__dial", {"number": "911"})
+check(out == {"calling": "911"}, "mended: mounted again with the token kept, c dials")
+
+# --- space_events -----------------------------------------------------------
+got = []
+for _, fields in r.command("XRANGE", "space_events", "(" + space0, "+") or []:
+    e = dict(zip(fields[::2], fields[1::2]))
+    if e["ce_type"].startswith("space.thing-"):
+        got.append(e["ce_type"] + " " + e["ce_subject"])
+        check(e["ce_source"] == "/space" and "showcase-token" not in e["data"], "a CloudEvent from /space, no token in it")
+print("space_events:", got)
+check(got == ["space.thing-made phone", "space.thing-picked-up phone", "space.thing-given phone",
+              "space.thing-dropped phone", "space.thing-picked-up phone", "space.thing-broken phone",
+              "space.thing-mended phone"], "space.thing-* for each, the thing's id as subject")
+check(get(f"{S}/health")["counts"]["refused"] == 1, "space counted one refusal")
+print("PASS: things")
+PY
