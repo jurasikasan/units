@@ -70,6 +70,8 @@ services:
     image: units-senses-sight:${UNITS_TAG:-local}
     environment:
       REDIS_ADDR: redis:6379
+      # five eyes at once (a, b, c, olaf, d): over sight's default of four
+      SIGHT_MAX_SESSIONS: "8"
     depends_on:
       redis: {condition: service_healthy}
 

@@ -17,7 +17,7 @@
 #     gets his words (input_type description) and his picture (a sight
 #     observation opened by input_type frame) from urn:space:tavern:body:olaf:,
 #     so does d, a newcomer after him, and a's look_around(eye) shows his
-#     words again from the same source.
+#     words and his picture again from the same source.
 # Phase two (demo.sh restarted), after space is restarted: what is there is
 # sent again to every occupant's every perceiving organ, no move is told,
 # and the pairings stand.
@@ -231,10 +231,11 @@ check(True, "d, a newcomer, takes olaf in with what is there: his words and his 
 before = last_id("body_a_events")
 out = tool(f"{H}/bodies/a/mcp", "look_around", {"organs": ["eye"]})
 check(out["asked"] == ["eye"], "a's look_around(eye) asks its eye")
-es = wait("olaf's words again on a's eye", lambda: [e for e in seen(entries_after("a", before), OLAF_WORDS)
-          if e["data"].get("source") == OLAF_SRC], seconds=30)
-check(True, "a looks around: olaf's words again from urn:space:tavern:body:olaf: "
-      "(his picture is sent too; sight, rightly, opens nothing for a picture it described already)")
+es = wait("olaf's words and picture again on a's eye", lambda: (lambda es: es if [e for e in seen(es, OLAF_WORDS)
+          if e["data"].get("source") == OLAF_SRC] and frame_from(es, OLAF_SRC) else None)(entries_after("a", before)),
+          seconds=30)
+check(True, "a looks around: olaf's words and his picture again from urn:space:tavern:body:olaf: "
+      "(a frame asked again is seen again, UNIT-154)")
 
 marks = ",".join(f"{n}={last_id(f'body_{n}_events')}" for n in "abc") + ",space=" + last_id("space_events")
 r.command("SET", "space-showcase:restart", marks)
