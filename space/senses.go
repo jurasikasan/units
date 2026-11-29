@@ -1,0 +1,132 @@
+package space
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Record is one SenML record (RFC 8428) on an organ's ready bus: a sender
+// named in bn, the record in n, words in vs or bytes (base64url) in vd.
+type Record struct {
+	BaseName string `json:"bn,omitempty"`
+	Name     string `json:"n"`
+	String   string `json:"vs,omitempty"`
+	Data     string `json:"vd,omitempty"`
+}
+
+// Sense is one row of the table: the body organ that takes it, and what each
+// kind of content part becomes on that organ's ready bus.
+type Sense struct {
+	Organ string
+	Parts map[string]func(Part) (Record, error)
+	// Bodies: others' descriptions in the location are seen through it, as
+	// {n: Bodies, vs} from urn:space:<location>:body:<name>:.
+	Bodies string
+}
+
+// Senses is the table. A sense not here is refused on a source; adding one
+// (smell) is a row: its organ and its parts.
+var Senses = map[string]Sense{
+	// hearing CONTRACT §4.2: speech, words heard.
+	"hearing": {Organ: "ear", Parts: map[string]func(Part) (Record, error){
+		"text": text("speech"),
+	}},
+	// sight CONTRACT §4.2: a description in words, a frame as a JPEG or PNG.
+	"sight": {Organ: "eye", Bodies: "description", Parts: map[string]func(Part) (Record, error){
+		"text":      text("description"),
+		"image_url": frame,
+	}},
+}
+
+// SenseOf is the sense an organ is for ("ear" → hearing).
+func SenseOf(organ string) (string, Sense, bool) {
+	for name, s := range Senses {
+		if s.Organ == organ {
+			return name, s, true
+		}
+	}
+	return "", Sense{}, false
+}
+
+func text(n string) func(Part) (Record, error) {
+	return func(p Part) (Record, error) {
+		if strings.TrimSpace(p.Text) == "" {
+			return Record{}, errors.New("a text part with no text")
+		}
+		return Record{Name: n, String: p.Text}, nil
+	}
+}
+
+// frame is an image_url part whose url is a data: URL of a JPEG or PNG; it
+// goes as SenML's data value, base64url without padding (RFC 8428 §4.3).
+func frame(p Part) (Record, error) {
+	if p.ImageURL == nil {
+		return Record{}, errors.New("an image_url part with no url")
+	}
+	u := p.ImageURL.URL
+	head, b64, ok := strings.Cut(u, ",")
+	if !ok || (head != "data:image/jpeg;base64" && head != "data:image/png;base64") {
+		return Record{}, errors.New("an image is a data: URL of a JPEG or PNG, base64 (data:image/jpeg;base64,…)")
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(b64)
+	}
+	if err != nil || len(raw) == 0 {
+		return Record{}, errors.New("an image's data is not base64")
+	}
+	if !isJPEG(raw) && !isPNG(raw) {
+		return Record{}, errors.New("an image's bytes are no JPEG or PNG")
+	}
+	return Record{Name: "frame", Data: base64.RawURLEncoding.EncodeToString(raw)}, nil
+}
+
+func isJPEG(b []byte) bool { return len(b) > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF }
+func isPNG(b []byte) bool  { return len(b) > 8 && string(b[:8]) == "\x89PNG\r\n\x1a\n" }
+
+// Records is what a source sends to its sense's organ, in its parts' order,
+// each named urn:space:<location>:<source>:. A sense the table does not know,
+// content that is no content parts, or a part the sense does not take is an
+// error.
+func Records(location string, src Source) ([]Record, error) {
+	sense, ok := Senses[src.Sense]
+	if !ok {
+		return nil, fmt.Errorf("a sense the table knows: %s", known())
+	}
+	var parts []Part
+	if err := json.Unmarshal(src.Content, &parts); err != nil || len(parts) == 0 {
+		return nil, errors.New(`content is OpenAI's content parts, [{"type":"text","text":…}]`)
+	}
+	out := make([]Record, 0, len(parts))
+	for i, p := range parts {
+		f, ok := sense.Parts[p.Type]
+		if !ok {
+			return nil, fmt.Errorf("part %d: %s takes no %q part", i, src.Sense, p.Type)
+		}
+		r, err := f(p)
+		if err != nil {
+			return nil, fmt.Errorf("part %d: %w", i, err)
+		}
+		r.BaseName = sender(location, src.Name)
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func sender(location, name string) string { return "urn:space:" + location + ":" + name + ":" }
+
+func bodySender(location, body string) string {
+	return "urn:space:" + location + ":" + bodySource + ":" + body + ":"
+}
+
+func known() string {
+	names := make([]string, 0, len(Senses))
+	for n := range Senses {
+		names = append(names, n)
+	}
+	sortStrings(names)
+	return strings.Join(names, ", ")
+}

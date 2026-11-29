@@ -1,0 +1,166 @@
+package space
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func self(t *testing.T, s string) *Self {
+	t.Helper()
+	var b Self
+	if err := json.Unmarshal([]byte(s), &b); err != nil {
+		t.Fatal(err)
+	}
+	return &b
+}
+
+func TestPlanPairsWithinALocation(t *testing.T) {
+	here := []Here{
+		{"ann", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46000","sense":true}],"mouth":{"open":true,"targets":{"cid":"bodies:46008"}}}`)},
+		{"bob", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46004","sense":false}],"mouth":{"open":true,"targets":{}}}`)},
+		{"cid", "square", self(t, `{"ears":[{"audio_in":"bodies:46008","sense":true}],"mouth":{"open":true,"targets":{}}}`)},
+		{"dan", "tavern", nil}, // not made yet: no ear to pair with, no mouth to pair
+	}
+	pair, unpair := Plan(here)
+	if len(pair) != 2 || pair[0] != (Pair{"ann", "bob", "bodies:46004"}) || pair[1] != (Pair{"bob", "ann", "bodies:46000"}) {
+		t.Fatalf("in the tavern ann and bob hear each other, a sense behind the ear or not: %+v", pair)
+	}
+	if len(unpair) != 1 || unpair[0] != (Pair{Mouth: "ann", Target: "cid"}) {
+		t.Fatalf("cid is in the square: ann's mouth no more in its ear: %+v", unpair)
+	}
+
+	here[0].Self.Mouth.Targets = map[string]string{"bob": "bodies:46004"}
+	here[1].Self.Mouth.Targets = map[string]string{"ann": "bodies:46000"}
+	if pair, unpair = Plan(here); len(pair)+len(unpair) != 0 {
+		t.Fatalf("paired as wanted: nothing to do: %+v %+v", pair, unpair)
+	}
+	here[1].Self.Ears[0].AudioIn = "bodies:46012" // bob made anew, another ear
+	if pair, _ = Plan(here); len(pair) != 1 || pair[0] != (Pair{"ann", "bob", "bodies:46012"}) {
+		t.Fatalf("an ear moved: paired anew: %+v", pair)
+	}
+	here[1].Location = "square" // bob moves out
+	pair, unpair = Plan(here)
+	if len(unpair) != 2 || unpair[0] != (Pair{Mouth: "ann", Target: "bob"}) || unpair[1] != (Pair{Mouth: "bob", Target: "ann"}) {
+		t.Fatalf("moving out unpairs both ways: %+v", unpair)
+	}
+	if len(pair) != 2 || pair[0] != (Pair{"bob", "cid", "bodies:46008"}) || pair[1] != (Pair{"cid", "bob", "bodies:46012"}) {
+		t.Fatalf("and pairs in the square: %+v", pair)
+	}
+}
+
+func tavern() Location {
+	return Location{Name: "tavern", Title: "Tavern", Sources: []Source{
+		{Name: "bard", Sense: "hearing", Description: "a bard by the fire", Content: json.RawMessage(`[{"type":"text","text":"Ragnar the Red"},{"type":"text","text":"sailed west"}]`)},
+		{Name: "painting", Sense: "sight", Content: json.RawMessage(`[{"type":"text","text":"A ship in a storm, in oils."}]`)},
+	}}
+}
+
+func TestSceneArrivalsPerSense(t *testing.T) {
+	here := []Here{
+		{"ann", "tavern", &Self{Description: "a tall woman in a grey coat"}},
+		{"bob", "tavern", &Self{Description: "a small man in a yellow raincoat"}},
+		{"cid", "square", &Self{Description: "a dog"}},
+		{"dan", "tavern", &Self{}}, // nothing to see of it
+	}
+	ear := Scene(tavern(), "ear", "ann", here)
+	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red"}) ||
+		ear[1].String != "sailed west" {
+		t.Fatalf("the ear hears the bard, each part a record, the source in bn: %+v", ear)
+	}
+	eye := Scene(tavern(), "eye", "ann", here)
+	want := []Record{
+		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils."},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat"},
+	}
+	if len(eye) != len(want) || eye[0] != want[0] || eye[1] != want[1] {
+		t.Fatalf("the eye sees the painting and bob, not itself, not cid in the square: %+v", eye)
+	}
+	if got := Scene(Location{Name: "square"}, "ear", "cid", here); len(got) != 0 {
+		t.Fatalf("nothing sounds in the square: %+v", got)
+	}
+	if got := Scene(tavern(), "mouth", "ann", here); got != nil {
+		t.Fatalf("a mouth perceives nothing: %+v", got)
+	}
+}
+
+var jpeg = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0xFF, 0xD9, 0xFB, 0xFF}
+
+func TestSenseTable(t *testing.T) {
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
+	src := Source{Name: "window", Sense: "sight", Content: json.RawMessage(`[{"type":"text","text":"Rain on the glass."},{"type":"image_url","image_url":{"url":"` + img + `"}}]`)}
+	recs, err := Records("tavern", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 || recs[0] != (Record{BaseName: "urn:space:tavern:window:", Name: "description", String: "Rain on the glass."}) {
+		t.Fatalf("sight: text → description: %+v", recs)
+	}
+	if recs[1].Name != "frame" || recs[1].Data != base64.RawURLEncoding.EncodeToString(jpeg) || recs[1].String != "" ||
+		strings.ContainsAny(recs[1].Data, "+/=") {
+		t.Fatalf("sight: an image → frame, its bytes base64url in vd: %+v", recs[1])
+	}
+	b, _ := json.Marshal(recs[1])
+	if !strings.Contains(string(b), `"vd":`) || strings.Contains(string(b), `"vs"`) {
+		t.Fatalf("a frame is SenML's data value: %s", b)
+	}
+	recs, err = Records("tavern", Source{Name: "bard", Sense: "hearing", Content: json.RawMessage(`[{"type":"text","text":"la la"}]`)})
+	if err != nil || len(recs) != 1 || recs[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "la la"}) {
+		t.Fatalf("hearing: text → speech: %+v %v", recs, err)
+	}
+	if name, s, ok := SenseOf("eye"); !ok || name != "sight" || s.Organ != "eye" {
+		t.Fatal("the eye is sight's")
+	}
+
+	refused := map[string]Source{
+		"a sense nobody knows":   {Name: "rose", Sense: "smell", Content: json.RawMessage(`[{"type":"text","text":"roses"}]`)},
+		"hearing takes no image": {Name: "bard", Sense: "hearing", Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"` + img + `"}}]`)},
+		"no parts":               {Name: "bard", Sense: "hearing", Content: json.RawMessage(`[]`)},
+		"no text":                {Name: "bard", Sense: "hearing", Content: json.RawMessage(`[{"type":"text","text":" "}]`)},
+		"an image by link":       {Name: "pic", Sense: "sight", Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://example.org/a.jpg"}}]`)},
+		"a gif":                  {Name: "pic", Sense: "sight", Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/gif;base64,R0lGOD"}}]`)},
+		"bytes no JPEG":          {Name: "pic", Sense: "sight", Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,aGVsbG8gd29ybGQ="}}]`)},
+	}
+	for why, src := range refused {
+		if _, err := Records("tavern", src); err == nil {
+			t.Errorf("%s: refused", why)
+		}
+		if _, err := (Location{Name: "tavern", Title: "Tavern", Sources: []Source{src}}).Check(); err == nil {
+			t.Errorf("%s: a location with it refused", why)
+		}
+	}
+}
+
+func TestLocationCheck(t *testing.T) {
+	l, err := tavern().Check()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, _ = (Location{Name: "square", Title: " Square "}).Check(); l.Title != "Square" || l.Sources == nil {
+		t.Fatalf("title trimmed, sources never null: %+v", l)
+	}
+	bad := []Location{
+		{Name: "T", Title: "x"},
+		{Name: "tavern"},
+		{Name: "tavern", Title: "Tavern", Sources: []Source{tavern().Sources[0], tavern().Sources[0]}},
+		{Name: "tavern", Title: "Tavern", Sources: []Source{{Name: "body", Sense: "hearing", Content: tavern().Sources[0].Content}}},
+	}
+	for _, b := range bad {
+		if _, err := b.Check(); err == nil {
+			t.Errorf("refused: %+v", b)
+		}
+	}
+	for _, o := range []Occupant{
+		{Name: "A", Location: "tavern", Body: "http://bodies:8080/bodies/a"},
+		{Name: "a", Body: "http://bodies:8080/bodies/a"},
+		{Name: "a", Location: "tavern", Body: "bodies:8080"},
+	} {
+		if _, err := CheckOccupant(o); err == nil {
+			t.Errorf("refused: %+v", o)
+		}
+	}
+	if o, err := CheckOccupant(Occupant{Name: "a", Location: "tavern", Body: "http://bodies:8080/bodies/a/"}); err != nil || o.Body != "http://bodies:8080/bodies/a" {
+		t.Fatalf("a body's URL taken, its trailing slash dropped: %+v %v", o, err)
+	}
+}

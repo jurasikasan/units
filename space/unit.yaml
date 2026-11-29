@@ -1,0 +1,57 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: space
+kind: service
+summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' descriptions to the eyes) — on coming in, on a body made anew, on a sense attached, on a look_around — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings.
+contract: CONTRACT.md
+maturity: probe
+
+provides:
+  http:
+    port: 8080
+    calls:
+      - GET /locations
+      - GET /locations/{name}          # with who is there
+      - PUT /locations/{name}          # {title, sources}; If-None-Match: * only makes
+      - GET /occupants
+      - GET /occupants/{body}
+      - PUT /occupants/{body}          # {location, body: the body's URL}: came in, or moved
+      - DELETE /occupants/{body}       # left the world
+  events:
+    stream: space_events
+    envelope: cloudevents-1.0     # contracts/events.md
+    source: /space
+    types:
+      - space.entered             # {body, location}
+      - space.left                # {body, location}
+  health: GET :8080/health
+
+consumes:
+  units:
+    - unit: body
+      via: http                   # an occupant's body URL, {body} = .../bodies/{name}
+      calls:
+        - GET /bodies/{name}
+        - POST /bodies/{name}/ear/in
+        - POST /bodies/{name}/eye/in
+        - PUT /bodies/{name}/mouth/targets/{id}
+        - DELETE /bodies/{name}/mouth/targets/{id}
+    - unit: body
+      via: events
+      stream: body_{name}_events  # each occupant's, read with SPACE_GROUP from when it came in
+      types: [body.made, body.let-go, body.sense-attached, body.sense-detached, body.act-complete]
+  infra: [postgres, redis]        # its own Postgres; REDIS_ADDR through units/shared/redis
+
+wire: []
+
+config:
+  required:
+    DATABASE_URL: its own Postgres; the schema is migrated on boot
+    REDIS_ADDR: where the bodies' streams are, and space_events
+  optional:
+    PORT: "8080"
+    SEED_FILE: ""                 # locations made at start when not there yet (a JSON array); one there is left alone
+    SPACE_RECONCILE: 30s          # how often every body is asked anew and the pairings fixed
+    SPACE_GROUP: space            # the consumer group on the bodies' streams
+  secrets: {}

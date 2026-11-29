@@ -1,0 +1,25 @@
+[
+  {
+    "name": "tavern",
+    "title": "Tavern",
+    "sources": [
+      {
+        "name": "bard",
+        "sense": "hearing",
+        "description": "a bard by the fire",
+        "content": [{"type": "text", "text": "Once there lived Ragnar the Red, and the sea was his road."}]
+      },
+      {
+        "name": "painting",
+        "sense": "sight",
+        "description": "a painting over the hearth",
+        "content": [{"type": "text", "text": "A ship in a storm, painted in oils, hangs over the hearth."}]
+      }
+    ]
+  },
+  {
+    "name": "square",
+    "title": "Square",
+    "sources": []
+  }
+]

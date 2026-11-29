@@ -1,0 +1,498 @@
+package space
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jurasikasan/units/shared/events"
+)
+
+// The stream space tells moves on, and what it tells.
+const (
+	EventsStream = "space_events"
+	EventsSource = "/space"
+	TypeEntered  = "space.entered"
+	TypeLeft     = "space.left"
+)
+
+// Publisher puts an event on space_events.
+type Publisher interface {
+	Publish(ctx context.Context, e events.Event) error
+}
+
+// Follower reads a body's stream from now on, for World.BodyEvent.
+type Follower interface {
+	Follow(ctx context.Context, body string) error
+	Unfollow(body string)
+}
+
+// Counts are what space did since its start.
+type Counts struct {
+	Paired   atomic.Int64 // mouths paired with an ear
+	Unpaired atomic.Int64
+	Sent     atomic.Int64 // packs sent to an organ's ready bus
+	Owed     atomic.Int64 // packs owed to an organ with no sense behind it, sent when one is
+	Dropped  atomic.Int64 // packs a closed organ dropped
+	Events   atomic.Int64 // body events acted on
+	Errors   atomic.Int64
+}
+
+// World is who is where, as space keeps it, and the bodies made to perceive
+// by it. Every change goes through one lock: one thing happens at a time.
+type World struct {
+	Store   Store
+	Pub     Publisher
+	Follow  Follower
+	Client  *http.Client
+	Log     *slog.Logger
+	Counts  Counts
+	mu      sync.Mutex
+	here    map[string]*state
+	errLast atomic.Value // string
+}
+
+// state is one occupant: where, its body as last known (nil: not made, or
+// let go), and the organs owed what is there (sent when a sense is behind).
+type state struct {
+	occ  Occupant
+	self *Self
+	owed map[string]bool
+}
+
+// NewWorld is a world with nobody in it until Reload.
+func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
+	return &World{Store: st, Pub: pub, Follow: f, Log: log,
+		Client: &http.Client{Timeout: 10 * time.Second}, here: map[string]*state{}}
+}
+
+var (
+	errGone    = errors.New("the body is not on its host")
+	errNoSense = errors.New("no sense behind the organ")
+	errClosed  = errors.New("the organ is closed")
+)
+
+// Reload is space's start: every occupant as kept, its stream followed from
+// now, its body asked; every mouth paired anew, and what is there sent to
+// every occupant's every perceiving organ, as a look_around of each.
+func (w *World) Reload(ctx context.Context) error {
+	occs, err := w.Store.Occupants(ctx)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.here = map[string]*state{}
+	for _, o := range occs {
+		st := &state{occ: o, owed: map[string]bool{}}
+		w.here[o.Name] = st
+		w.follow(ctx, o.Name)
+		st.self, _ = w.self(ctx, st)
+	}
+	w.pairAll(ctx)
+	for _, st := range w.sorted() {
+		for _, organ := range st.self.Perceiving() {
+			st.owed[organ] = true
+			w.deliver(ctx, st, organ)
+		}
+	}
+	w.Log.Info("reloaded", "occupants", len(occs))
+	return nil
+}
+
+// Enter is an occupant come in, or moved (its own PUT): prev is where it was.
+func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if prev != nil && prev.Location != now.Location {
+		w.publish(ctx, TypeLeft, *prev)
+	}
+	if prev == nil || prev.Location != now.Location {
+		w.publish(ctx, TypeEntered, now)
+	}
+	st := &state{occ: now, owed: map[string]bool{}}
+	if was := w.here[now.Name]; was != nil {
+		st.self = was.self
+	}
+	w.here[now.Name] = st
+	w.follow(ctx, now.Name) // before asking the body: a body.made after this is read
+	if self, err := w.self(ctx, st); err == nil || errors.Is(err, errGone) {
+		st.self = self
+	}
+	w.Log.Info("entered", "body", now.Name, "location", now.Location, "made", st.self != nil)
+	w.pairAll(ctx)
+	w.arrive(ctx, st)
+}
+
+// Leave is an occupant gone out of the world (its DELETE): its mouth
+// unpaired, the others' mouths unpaired from its ear.
+func (w *World) Leave(ctx context.Context, o Occupant) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.publish(ctx, TypeLeft, o)
+	st := w.here[o.Name]
+	delete(w.here, o.Name)
+	w.Follow.Unfollow(o.Name)
+	if st != nil && st.self != nil && st.self.Mouth != nil {
+		for _, t := range keys(st.self.Mouth.Targets) {
+			w.unpair(ctx, st, t)
+		}
+	}
+	w.Log.Info("left", "body", o.Name, "location", o.Location)
+	w.pairAll(ctx)
+}
+
+// BodyEvent is one entry of an occupant's stream (body CONTRACT §2.2).
+func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := w.here[body]
+	if st == nil {
+		return
+	}
+	switch typ {
+	case "body.made":
+		var d struct {
+			Body Self `json:"body"`
+		}
+		if err := json.Unmarshal(data, &d); err != nil {
+			w.fail("body.made unread", err, "body", body)
+			return
+		}
+		w.Counts.Events.Add(1)
+		st.self, st.owed = &d.Body, map[string]bool{}
+		w.Log.Info("made", "body", body)
+		w.pairAll(ctx)
+		w.arrive(ctx, st)
+	case "body.let-go":
+		w.Counts.Events.Add(1)
+		st.self, st.owed = nil, map[string]bool{}
+		w.Log.Info("let go", "body", body)
+		w.pairAll(ctx)
+	case "body.sense-attached", "body.sense-detached":
+		var d struct {
+			Organ string `json:"organ"`
+		}
+		if err := json.Unmarshal(data, &d); err != nil {
+			w.fail(typ+" unread", err, "body", body)
+			return
+		}
+		w.Counts.Events.Add(1)
+		if !w.known(ctx, st) {
+			return
+		}
+		o := st.self.organ(d.Organ)
+		if o == nil {
+			return
+		}
+		o.Sense = typ == "body.sense-attached"
+		if !o.Sense {
+			st.owed[d.Organ] = true // a new session behind it has taken nothing in
+			return
+		}
+		if st.owed[d.Organ] {
+			w.deliver(ctx, st, d.Organ)
+		}
+	case "body.act-complete":
+		var d struct {
+			Tool string `json:"tool"`
+			Args struct {
+				Organs []string `json:"organs"`
+			} `json:"args"`
+			IsError bool `json:"is_error"`
+		}
+		if err := json.Unmarshal(data, &d); err != nil || d.Tool != "look_around" || d.IsError {
+			return
+		}
+		w.Counts.Events.Add(1)
+		if !w.known(ctx, st) {
+			return
+		}
+		w.Log.Info("looks around", "body", body, "organs", d.Args.Organs)
+		for _, organ := range d.Args.Organs {
+			st.owed[organ] = true
+			w.deliver(ctx, st, organ)
+		}
+	}
+}
+
+// Reconcile asks every occupant's body anew and fixes the pairings, in case
+// an event was missed; a body found made that space had not seen made is
+// owed its arrival, and what is owed to an organ with a sense behind it now
+// is sent.
+func (w *World) Reconcile(ctx context.Context) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var arrived []*state
+	for _, st := range w.sorted() {
+		self, err := w.self(ctx, st)
+		switch {
+		case errors.Is(err, errGone):
+			st.self = nil
+		case err != nil:
+		default:
+			if st.self == nil {
+				arrived = append(arrived, st)
+			}
+			st.self = self
+		}
+	}
+	w.pairAll(ctx)
+	for _, st := range arrived {
+		w.arrive(ctx, st)
+	}
+	for _, st := range w.sorted() {
+		for _, organ := range keysBool(st.owed) {
+			w.deliver(ctx, st, organ)
+		}
+	}
+}
+
+// arrive is st come into its location (or made anew there): what is there
+// owed to its every perceiving organ, and its description sent to the
+// others' eyes.
+func (w *World) arrive(ctx context.Context, st *state) {
+	if st.self == nil {
+		return // not made yet: its body.made brings it in
+	}
+	for _, organ := range st.self.Perceiving() {
+		st.owed[organ] = true
+		w.deliver(ctx, st, organ)
+	}
+	if st.self.Description == "" {
+		return
+	}
+	seen := []Record{Seen(st.occ.Location, st.occ.Name, st.self.Description)}
+	for _, o := range w.sorted() {
+		if o == st || o.occ.Location != st.occ.Location || o.owed["eye"] {
+			continue // one owed its eye's scene gets st in it
+		}
+		if eye := o.self.organ("eye"); eye != nil && eye.Sense {
+			w.sendTo(ctx, o, "eye", seen)
+		}
+	}
+}
+
+// deliver sends what is there to one organ of st, or keeps it owed until a
+// sense is behind the organ.
+func (w *World) deliver(ctx context.Context, st *state, organ string) {
+	o := st.self.organ(organ)
+	if o == nil {
+		delete(st.owed, organ)
+		return
+	}
+	if !o.Sense {
+		st.owed[organ] = true
+		w.Counts.Owed.Add(1)
+		return
+	}
+	loc, err := w.Store.Location(ctx, st.occ.Location)
+	if err != nil {
+		w.fail("location unread", err, "location", st.occ.Location)
+		st.owed[organ] = true
+		return
+	}
+	if w.sendTo(ctx, st, organ, Scene(loc, organ, st.occ.Name, w.hereList())) {
+		delete(st.owed, organ)
+	} else {
+		st.owed[organ] = true
+	}
+}
+
+// sendTo posts a pack to an organ's ready bus: true when it is done with
+// (taken, or dropped by a closed organ), false when it is still owed.
+func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Record) bool {
+	if len(pack) == 0 {
+		return true
+	}
+	b, _ := json.Marshal(pack)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.occ.Body+"/"+organ+"/in", bytes.NewReader(b))
+	if err != nil {
+		w.fail("ready bus", err, "body", st.occ.Name)
+		return false
+	}
+	req.Header.Set("Content-Type", "application/senml+json")
+	err = w.do(req, nil)
+	switch {
+	case err == nil:
+		w.Counts.Sent.Add(1)
+		w.Log.Info("sent", "body", st.occ.Name, "organ", organ, "records", len(pack), "location", st.occ.Location)
+		return true
+	case errors.Is(err, errClosed):
+		w.Counts.Dropped.Add(1)
+		w.Log.Info("dropped: the organ is closed", "body", st.occ.Name, "organ", organ)
+		return true
+	case errors.Is(err, errNoSense):
+		if o := st.self.organ(organ); o != nil {
+			o.Sense = false
+		}
+		w.Counts.Owed.Add(1)
+		return false
+	default:
+		w.fail("ready bus", err, "body", st.occ.Name, "organ", organ)
+		return false
+	}
+}
+
+// pairAll makes every mouth heard by every other ear in its location and by
+// no other: undone first, then made.
+func (w *World) pairAll(ctx context.Context) {
+	pair, unpair := Plan(w.hereList())
+	for _, p := range unpair {
+		w.unpair(ctx, w.here[p.Mouth], p.Target)
+	}
+	for _, p := range pair {
+		st := w.here[p.Mouth]
+		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To}, nil)
+		if err != nil {
+			w.fail("pair", err, "mouth", p.Mouth, "target", p.Target)
+			continue
+		}
+		if st.self.Mouth.Targets == nil {
+			st.self.Mouth.Targets = map[string]string{}
+		}
+		st.self.Mouth.Targets[p.Target] = p.To
+		w.Counts.Paired.Add(1)
+		w.Log.Info("paired", "mouth", p.Mouth, "target", p.Target, "to", p.To)
+	}
+}
+
+func (w *World) unpair(ctx context.Context, st *state, target string) {
+	err := w.call(ctx, http.MethodDelete, st.occ.Body+"/mouth/targets/"+target, nil, nil)
+	if err != nil && !errors.Is(err, errGone) {
+		w.fail("unpair", err, "mouth", st.occ.Name, "target", target)
+		return
+	}
+	delete(st.self.Mouth.Targets, target)
+	w.Counts.Unpaired.Add(1)
+	w.Log.Info("unpaired", "mouth", st.occ.Name, "target", target)
+}
+
+// known makes sure st's body is known, asking it when it is not.
+func (w *World) known(ctx context.Context, st *state) bool {
+	if st.self == nil {
+		st.self, _ = w.self(ctx, st)
+	}
+	return st.self != nil
+}
+
+// self asks the body's host for it (GET {body}): errGone when it is not made.
+func (w *World) self(ctx context.Context, st *state) (*Self, error) {
+	var s Self
+	if err := w.call(ctx, http.MethodGet, st.occ.Body, nil, &s); err != nil {
+		if !errors.Is(err, errGone) {
+			w.fail("body unread", err, "body", st.occ.Name)
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (w *World) follow(ctx context.Context, body string) {
+	if err := w.Follow.Follow(ctx, body); err != nil {
+		w.fail("stream not followed", err, "body", body)
+	}
+}
+
+func (w *World) publish(ctx context.Context, typ string, o Occupant) {
+	err := w.Pub.Publish(ctx, events.Event{Type: typ, Subject: o.Name,
+		Data: map[string]any{"body": o.Name, "location": o.Location}})
+	if err != nil {
+		w.fail("not published", err, "type", typ)
+	}
+}
+
+func (w *World) fail(what string, err error, kv ...any) {
+	w.Counts.Errors.Add(1)
+	w.errLast.Store(what + ": " + err.Error())
+	w.Log.Warn(what, append(kv, "err", err.Error())...)
+}
+
+func (w *World) sorted() []*state {
+	out := make([]*state, 0, len(w.here))
+	for _, st := range w.here {
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].occ.Name < out[j].occ.Name })
+	return out
+}
+
+func (w *World) hereList() []Here {
+	out := make([]Here, 0, len(w.here))
+	for _, st := range w.sorted() {
+		out = append(out, Here{Name: st.occ.Name, Location: st.occ.Location, Self: st.self})
+	}
+	return out
+}
+
+// Health is the counts, how many are here, and the last failure.
+func (w *World) Health() map[string]any {
+	c := &w.Counts
+	h := map[string]any{"counts": map[string]int64{
+		"paired": c.Paired.Load(), "unpaired": c.Unpaired.Load(), "sent": c.Sent.Load(), "owed": c.Owed.Load(),
+		"dropped": c.Dropped.Load(), "events": c.Events.Load(), "errors": c.Errors.Load(),
+	}}
+	if e, _ := w.errLast.Load().(string); e != "" {
+		h["last_error"] = e
+	}
+	return h
+}
+
+func (w *World) call(ctx context.Context, method, url string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return w.do(req, out)
+}
+
+func (w *World) do(req *http.Request, out any) error {
+	resp, err := w.Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return errGone
+	case http.StatusConflict:
+		return errClosed
+	case http.StatusServiceUnavailable:
+		return errNoSense
+	}
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s %s: %d %s", req.Method, req.URL, resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func keysBool(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

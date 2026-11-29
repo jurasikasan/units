@@ -1,0 +1,132 @@
+name: space-showcase
+
+# Space on its own Postgres and Redis, with a real body host behind it: real
+# hearing (silero VAD, whisper STT), real sight (words only: no picture is
+# sent, so no vision model and no artifact_store), real speaking (piper TTS).
+# Locations come from seed.json: a tavern with a bard (hearing) and a painting
+# (sight), and an empty square.
+#
+# demo.sh is the application: it makes three bodies on the host, puts them in
+# locations through space's API and checks what they hear and see. Space has
+# to be restarted between its two phases, from outside: run.sh does it all.
+#   bash space/showcase/run.sh       (KEEP=1 leaves it up)
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  space_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: space
+      POSTGRES_PASSWORD: space
+      POSTGRES_DB: space
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "space"]
+      interval: 1s
+      retries: 30
+
+  vad:
+    build: ../../engines/vad/silero
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8096/health')"]
+      interval: 3s
+      start_period: 60s
+
+  whisper:
+    build: ../../engines/stt/whisper
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_VAD_FILTER: "false"   # hearing has cut the clip with its own VAD
+    volumes: [hf-cache:/root/.cache/huggingface]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      start_period: 600s
+
+  piper:
+    build: ../../engines/tts/piper
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      STT_URL: http://whisper:8001/v1
+      STT_MODEL: whisper
+      VAD_URL: http://vad:8096
+      AUDIO_IN_HOST: hearing
+    depends_on:
+      redis: {condition: service_healthy}
+      vad: {condition: service_healthy}
+      whisper: {condition: service_healthy}
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  speaking:
+    build: ../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      TTS_URL: http://piper:8000/v1
+    depends_on:
+      redis: {condition: service_healthy}
+      piper: {condition: service_healthy}
+
+  bodies:
+    build: ../../body
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+    depends_on:
+      redis: {condition: service_healthy}
+      hearing: {condition: service_started}
+      sight: {condition: service_started}
+      speaking: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  space:
+    build: ..
+    image: units-space:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://space:space@space_db:5432/space?sslmode=disable
+      REDIS_ADDR: redis:6379
+      SEED_FILE: /seed.json
+      SPACE_RECONCILE: 5s
+    volumes: [./seed.json:/seed.json:ro]
+    depends_on:
+      redis: {condition: service_healthy}
+      space_db: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      space: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    volumes: [./demo.sh:/demo.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/demo.sh"]
+
+volumes:
+  hf-cache:

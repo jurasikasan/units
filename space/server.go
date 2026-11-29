@@ -1,0 +1,208 @@
+package space
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+)
+
+// MaxLocation is the largest location a PUT takes: a few pictures in it.
+const MaxLocation = 8 << 20
+
+// Server is space's HTTP face.
+type Server struct {
+	Store Store
+	World *World
+}
+
+// Handler routes the contract's calls.
+func (s *Server) Handler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /health", s.health)
+	m.HandleFunc("GET /locations", s.locations)
+	m.HandleFunc("GET /locations/{name}", s.location)
+	m.HandleFunc("PUT /locations/{name}", s.putLocation)
+	m.HandleFunc("GET /occupants", s.occupants)
+	m.HandleFunc("GET /occupants/{body}", s.occupant)
+	m.HandleFunc("PUT /occupants/{body}", s.putOccupant)
+	m.HandleFunc("DELETE /occupants/{body}", s.deleteOccupant)
+	return m
+}
+
+// view is a location with who is there, by body name.
+type view struct {
+	Location
+	Occupants []string `json:"occupants"`
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	h := s.World.Health()
+	h["status"] = "ok"
+	if occ, err := s.Store.Occupants(r.Context()); err == nil {
+		h["occupants"] = len(occ)
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+func (s *Server) who(r *http.Request) (map[string][]string, error) {
+	occ, err := s.Store.Occupants(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, o := range occ {
+		out[o.Location] = append(out[o.Location], o.Name)
+	}
+	return out, nil
+}
+
+func (s *Server) locations(w http.ResponseWriter, r *http.Request) {
+	ls, err := s.Store.Locations(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	who, err := s.who(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]view, 0, len(ls))
+	for _, l := range ls {
+		out = append(out, view{l, nonNil(who[l.Name])})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) location(w http.ResponseWriter, r *http.Request) {
+	l, err := s.Store.Location(r.Context(), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	who, err := s.who(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view{l, nonNil(who[l.Name])})
+}
+
+func (s *Server) putLocation(w http.ResponseWriter, r *http.Request) {
+	var l Location
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxLocation)).Decode(&l); err != nil {
+		writeErr(w, http.StatusBadRequest, "a JSON body: title, sources")
+		return
+	}
+	l.Name = r.PathValue("name")
+	l, err := l.Check()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// If-None-Match: * makes it only if it is not there (RFC 9110 §13.1.2).
+	created, err := s.Store.PutLocation(r.Context(), l, r.Header.Get("If-None-Match") == "*")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, l)
+}
+
+func (s *Server) occupants(w http.ResponseWriter, r *http.Request) {
+	occ, err := s.Store.Occupants(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if occ == nil {
+		occ = []Occupant{}
+	}
+	writeJSON(w, http.StatusOK, occ)
+}
+
+func (s *Server) occupant(w http.ResponseWriter, r *http.Request) {
+	o, err := s.Store.Occupant(r.Context(), r.PathValue("body"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, o)
+}
+
+func (s *Server) putOccupant(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Location string `json:"location"`
+		Body     string `json:"body"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "a JSON body: location, body")
+		return
+	}
+	o, err := CheckOccupant(Occupant{Name: r.PathValue("body"), Location: in.Location, Body: in.Body})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	now, prev, err := s.Store.PutOccupant(r.Context(), o)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if prev == nil || prev.Location != now.Location || prev.Body != now.Body {
+		s.World.Enter(r.Context(), now, prev)
+	}
+	code := http.StatusOK
+	if prev == nil {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, now)
+}
+
+func (s *Server) deleteOccupant(w http.ResponseWriter, r *http.Request) {
+	o, err := s.Store.DeleteOccupant(r.Context(), r.PathValue("body"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.World.Leave(r.Context(), o)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeErr(w, http.StatusNotFound, "not_found: "+err.Error())
+	case errors.Is(err, ErrExists):
+		writeErr(w, http.StatusPreconditionFailed, "exists: "+err.Error())
+	case errors.Is(err, ErrInvalid):
+		writeErr(w, http.StatusBadRequest, "bad_request: "+err.Error())
+	case errors.Is(err, ErrUnknownLocation):
+		writeErr(w, http.StatusBadRequest, "unknown_location: "+err.Error())
+	default:
+		slog.Warn("store failed", "err", err.Error())
+		writeErr(w, http.StatusBadGateway, "store: something behind space failed")
+	}
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

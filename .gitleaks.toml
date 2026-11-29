@@ -19,7 +19,7 @@ keywords = ["://"]
   [[rules.allowlists]]
   regexTarget = "secret"
   regexes = [
-    '''^(auth|board|reins|store|subjects|threads|t|postgres|password|pass|secret|user)$''',
+    '''^(auth|board|reins|space|store|subjects|threads|t|postgres|password|pass|secret|user)$''',
     '''^\$''',
     '''^(…|\*+|x+|<[^>]*>|REDACTED)$''',
   ]

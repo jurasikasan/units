@@ -1,0 +1,117 @@
+// Package space knows where bodies are and makes them perceive by it.
+//
+// A location is made before anybody comes into it and holds its sources —
+// things a sense takes in, each on its own: a bard singing, a fire in the
+// hearth, a painting on the wall. An occupant is a body in a location. Space
+// pairs every mouth with every other ear in the same location, and sends what
+// is there to each perceiving organ's ready bus (body CONTRACT §2.7) as SenML:
+// on coming in, on a body made anew, on a sense attached behind an organ, on a
+// look_around. What a source becomes for an organ is the sense table's
+// (senses.go).
+package space
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Location is a place, made before anybody comes into it.
+type Location struct {
+	Name    string   `json:"name"`
+	Title   string   `json:"title"`
+	Sources []Source `json:"sources"`
+}
+
+// Source is a thing in a location that a sense takes in. Name addresses it
+// (SenML bn urn:space:<location>:<source>:); Description is what a perceiver
+// may call it, stored and served, not delivered yet; Content is OpenAI's
+// content parts.
+type Source struct {
+	Name        string          `json:"name"`
+	Sense       string          `json:"sense"`
+	Description string          `json:"description,omitempty"`
+	Content     json.RawMessage `json:"content"`
+}
+
+// Part is one OpenAI content part, as far as it is read here.
+type Part struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"`
+	} `json:"image_url,omitempty"`
+}
+
+// Occupant is a body in a location: Name is the body's name (its stream is
+// body_<name>_events), Body its base URL on its host
+// (http://bodies:8080/bodies/a), Entered when it came into this location.
+type Occupant struct {
+	Name     string    `json:"name"`
+	Location string    `json:"location"`
+	Body     string    `json:"body"`
+	Entered  time.Time `json:"entered_at"`
+}
+
+var (
+	ErrNotFound        = errors.New("not found")
+	ErrExists          = errors.New("a location of that name is there already")
+	ErrInvalid         = errors.New("invalid")
+	ErrUnknownLocation = errors.New("no such location")
+)
+
+var (
+	nameRule = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+	bodyRule = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`) // as the body host names a body
+)
+
+// bodySource is the segment others' bodies are named under in bn
+// (urn:space:<location>:body:<name>:); no source may take it.
+const bodySource = "body"
+
+// Check holds a location to the contract: names, a title, each source of a
+// sense the table knows with parts that sense takes. It answers the location
+// as it is kept: title trimmed, sources never null.
+func (l Location) Check() (Location, error) {
+	l.Title = strings.TrimSpace(l.Title)
+	if !nameRule.MatchString(l.Name) {
+		return l, fmt.Errorf("%w: a location is named 2 to 32 of a-z, 0-9, _ and -, starting with a letter", ErrInvalid)
+	}
+	if l.Title == "" {
+		return l, fmt.Errorf("%w: a location has a title", ErrInvalid)
+	}
+	seen := map[string]bool{}
+	for i, src := range l.Sources {
+		if !nameRule.MatchString(src.Name) || seen[src.Name] || src.Name == bodySource {
+			return l, fmt.Errorf("%w: source %d: a name of its own, named as a location is, not %q", ErrInvalid, i, bodySource)
+		}
+		seen[src.Name] = true
+		if _, err := Records(l.Name, src); err != nil {
+			return l, fmt.Errorf("%w: source %s: %v", ErrInvalid, src.Name, err)
+		}
+	}
+	if l.Sources == nil {
+		l.Sources = []Source{}
+	}
+	return l, nil
+}
+
+// CheckOccupant holds a PUT /occupants/{body} to the contract.
+func CheckOccupant(o Occupant) (Occupant, error) {
+	o.Body = strings.TrimRight(strings.TrimSpace(o.Body), "/")
+	if !bodyRule.MatchString(o.Name) {
+		return o, fmt.Errorf("%w: a body is named by lower-case letters, digits, _ and -", ErrInvalid)
+	}
+	if o.Location == "" {
+		return o, fmt.Errorf("%w: an occupant is in a location", ErrInvalid)
+	}
+	u, err := url.Parse(o.Body)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return o, fmt.Errorf("%w: body is the body's URL on its host, e.g. http://bodies:8080/bodies/%s", ErrInvalid, o.Name)
+	}
+	return o, nil
+}

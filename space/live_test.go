@@ -1,0 +1,156 @@
+package space
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-redis/redis/v8"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// The store's SQL against a real Postgres (SPACE_TEST_DATABASE_URL; check.sh
+// starts one in docker).
+func TestPGStore(t *testing.T) {
+	dsn := os.Getenv("SPACE_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("SPACE_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS occupants, sources, locations`); err != nil {
+		t.Fatal(err)
+	}
+	st, err := NewPGStore(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPGStore(ctx, pool); err != nil {
+		t.Fatalf("migrating twice is nothing: %v", err)
+	}
+
+	made, err := Seed(ctx, st, []Location{tavern(), {Name: "square", Title: "Square"}})
+	same(t, "seeded", []any{made, err}, []any{[]string{"tavern", "square"}, error(nil)})
+	made, _ = Seed(ctx, st, []Location{tavern()})
+	same(t, "seeded again: nothing made", len(made), 0)
+	l, err := st.Location(ctx, "tavern")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "sources kept in their order, with their descriptions", []string{l.Sources[0].Name, l.Sources[1].Name, l.Sources[0].Description},
+		[]string{"bard", "painting", "a bard by the fire"})
+	recs, err := Records(l.Name, l.Sources[0])
+	same(t, "content kept as parts", []any{len(recs), err}, []any{2, error(nil)})
+	ls, _ := st.Locations(ctx)
+	same(t, "every location", []any{len(ls), ls[1].Name, len(ls[1].Sources)}, []any{2, "tavern", 2})
+	if _, err := st.Location(ctx, "attic"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no attic: %v", err)
+	}
+	if _, err := st.PutLocation(ctx, tavern(), true); !errors.Is(err, ErrExists) {
+		t.Fatalf("fresh on one there: %v", err)
+	}
+
+	a := Occupant{Name: "a", Location: "tavern", Body: "http://bodies:8080/bodies/a"}
+	now, prev, err := st.PutOccupant(ctx, a)
+	if err != nil || prev != nil || now.Entered.IsZero() {
+		t.Fatalf("a comes in: %+v %+v %v", now, prev, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	again, prev, _ := st.PutOccupant(ctx, a)
+	same(t, "the same location again: entered kept, prev the same", []any{again.Entered.Equal(now.Entered), prev.Location}, []any{true, "tavern"})
+	a.Location = "square"
+	moved, prev, _ := st.PutOccupant(ctx, a)
+	same(t, "moved: entered anew, prev where it was", []any{moved.Entered.After(now.Entered), prev.Location}, []any{true, "tavern"})
+	a.Location = "attic"
+	if _, _, err := st.PutOccupant(ctx, a); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("an unknown location: %v", err)
+	}
+	occ, _ := st.Occupants(ctx)
+	same(t, "who is where", []any{len(occ), occ[0].Location}, []any{1, "square"})
+	gone, err := st.DeleteOccupant(ctx, "a")
+	same(t, "a leaves", []any{gone.Location, err}, []any{"square", error(nil)})
+	if _, err := st.DeleteOccupant(ctx, "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("gone already: %v", err)
+	}
+}
+
+// A body's stream read with space's group on a real Redis
+// (SPACE_TEST_REDIS_ADDR; check.sh starts one in docker).
+func TestStreams(t *testing.T) {
+	addr := os.Getenv("SPACE_TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("SPACE_TEST_REDIS_ADDR not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer func() { _ = rdb.Close() }()
+	rdb.Del(ctx, Stream("t1"), Stream("t2"))
+	add := func(body, typ string) {
+		rdb.XAdd(ctx, &redis.XAddArgs{Stream: Stream(body), Values: map[string]any{"ce_type": typ, "data": `{"organ":"ear"}`}})
+	}
+	add("t1", "body.made") // before space follows: not read
+
+	s := &Streams{Client: rdb, Group: "space-test", Consumer: "space", Log: quiet()}
+	var mu sync.Mutex
+	var seen []string
+	go s.Run(ctx, func(_ context.Context, body, typ string, data []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, body+" "+typ+" "+string(data))
+	})
+	if err := s.Follow(ctx, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	add("t1", "body.sense-attached")
+	add("t2", "body.made") // not followed
+	wait := func(n int) []string {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			got := append([]string(nil), seen...)
+			mu.Unlock()
+			if len(got) >= n {
+				return got
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d entries: %v", n, seen)
+		return nil
+	}
+	same(t, "read from when it was followed, its body named", wait(1), []string{`t1 body.sense-attached {"organ":"ear"}`})
+
+	if err := s.Follow(ctx, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	add("t2", "body.let-go")
+	same(t, "a stream followed later is read too", wait(2)[1], `t2 body.let-go {"organ":"ear"}`)
+	s.Unfollow("t2")
+	time.Sleep(1200 * time.Millisecond)
+	add("t2", "body.made")
+	add("t1", "body.let-go")
+	got := wait(3)
+	same(t, "unfollowed: not read", got[2], `t1 body.let-go {"organ":"ear"}`)
+	pending, _ := rdb.XPending(ctx, Stream("t1"), "space-test").Result()
+	same(t, "each acknowledged", pending.Count, int64(0))
+
+	// space restarted: the group is there from the run before, moved to the end.
+	add("t1", "body.made")
+	s2 := &Streams{Client: rdb, Group: "space-test", Consumer: "space", Log: quiet()}
+	cancel()
+	if err := s2.Follow(context.Background(), "t1"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rdb.XReadGroup(context.Background(), &redis.XReadGroupArgs{Group: "space-test", Consumer: "space",
+		Streams: []string{Stream("t1"), ">"}, Count: 10, Block: -1}).Result()
+	if !errors.Is(err, redis.Nil) && (err != nil || len(res[0].Messages) != 0) {
+		t.Fatalf("a restart follows from now, what was missed the reload covers: %v %v", res, err)
+	}
+}

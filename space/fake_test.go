@@ -1,0 +1,312 @@
+package space
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jurasikasan/units/shared/events"
+)
+
+// memStore is the Store in memory, as PGStore behaves.
+type memStore struct {
+	mu   sync.Mutex
+	locs map[string]Location
+	occ  map[string]Occupant
+	now  time.Time
+}
+
+func newMemStore(ls ...Location) *memStore {
+	m := &memStore{locs: map[string]Location{}, occ: map[string]Occupant{}, now: time.Unix(1795813200, 0).UTC()}
+	for _, l := range ls {
+		m.locs[l.Name] = l
+	}
+	return m
+}
+
+func (m *memStore) Locations(context.Context) ([]Location, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Location{}
+	for _, l := range m.locs {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *memStore) Location(_ context.Context, name string) (Location, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.locs[name]
+	if !ok {
+		return Location{}, ErrNotFound
+	}
+	return l, nil
+}
+
+func (m *memStore) PutLocation(_ context.Context, l Location, fresh bool) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, there := m.locs[l.Name]
+	if there && fresh {
+		return false, ErrExists
+	}
+	m.locs[l.Name] = l
+	return !there, nil
+}
+
+func (m *memStore) Occupants(context.Context) ([]Occupant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Occupant{}
+	for _, o := range m.occ {
+		out = append(out, o)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *memStore) Occupant(_ context.Context, name string) (Occupant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.occ[name]
+	if !ok {
+		return Occupant{}, ErrNotFound
+	}
+	return o, nil
+}
+
+func (m *memStore) PutOccupant(_ context.Context, o Occupant) (Occupant, *Occupant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.locs[o.Location]; !ok {
+		return Occupant{}, nil, ErrUnknownLocation
+	}
+	var prev *Occupant
+	if was, ok := m.occ[o.Name]; ok {
+		prev = &was
+	}
+	m.now = m.now.Add(time.Second)
+	o.Entered = m.now
+	if prev != nil && prev.Location == o.Location {
+		o.Entered = prev.Entered
+	}
+	m.occ[o.Name] = o
+	return o, prev, nil
+}
+
+func (m *memStore) DeleteOccupant(_ context.Context, name string) (Occupant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.occ[name]
+	if !ok {
+		return Occupant{}, ErrNotFound
+	}
+	delete(m.occ, name)
+	return o, nil
+}
+
+// pubs records what space published.
+type pubs struct {
+	mu  sync.Mutex
+	got []events.Event
+}
+
+func (p *pubs) Publish(_ context.Context, e events.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, e)
+	return nil
+}
+
+func (p *pubs) said() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, e := range p.got {
+		out = append(out, e.Type+" "+e.Data["body"].(string)+" "+e.Data["location"].(string))
+	}
+	return out
+}
+
+// follows records which streams space follows.
+type follows struct {
+	mu sync.Mutex
+	on map[string]bool
+}
+
+func (f *follows) Follow(_ context.Context, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.on == nil {
+		f.on = map[string]bool{}
+	}
+	f.on[body] = true
+	return nil
+}
+
+func (f *follows) Unfollow(body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.on, body)
+}
+
+// packet is one pack a fake body's organ took on its ready bus.
+type packet struct {
+	Body, Organ string
+	Pack        []Record
+}
+
+// bodies is a fake body host: GET /bodies/{name}, the ready buses, the
+// mouth's targets, answering as body CONTRACT §2.4 and §2.7 say.
+type bodies struct {
+	t    *testing.T
+	srv  *httptest.Server
+	mu   sync.Mutex
+	self map[string]*Self
+	got  []packet
+	port int
+}
+
+func newBodies(t *testing.T) *bodies {
+	b := &bodies{t: t, self: map[string]*Self{}, port: 46000}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil {
+			http.Error(w, "no such body", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
+	})
+	m.HandleFunc("POST /bodies/{name}/{organ}/in", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil {
+			http.Error(w, "no such body", http.StatusNotFound)
+			return
+		}
+		o := s.organ(r.PathValue("organ"))
+		if o == nil {
+			http.Error(w, "no such organ", http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/senml+json" {
+			t.Errorf("a pack is application/senml+json, not %q", r.Header.Get("Content-Type"))
+		}
+		if !o.Open {
+			http.Error(w, "closed", http.StatusConflict)
+			return
+		}
+		if !o.Sense {
+			http.Error(w, "no_sense", http.StatusServiceUnavailable)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var pack []Record
+		if err := json.Unmarshal(raw, &pack); err != nil {
+			t.Errorf("not SenML: %s", raw)
+		}
+		b.got = append(b.got, packet{r.PathValue("name"), r.PathValue("organ"), pack})
+		writeJSON(w, http.StatusAccepted, map[string]int{"accepted": len(pack)})
+	})
+	m.HandleFunc("PUT /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil || s.Mouth == nil {
+			http.Error(w, "no mouth", http.StatusNotFound)
+			return
+		}
+		var in struct{ To string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		s.Mouth.Targets[r.PathValue("id")] = in.To
+		writeJSON(w, http.StatusCreated, s.Mouth)
+	})
+	m.HandleFunc("DELETE /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil || s.Mouth == nil || s.Mouth.Targets[r.PathValue("id")] == "" {
+			http.Error(w, "no such target", http.StatusNotFound)
+			return
+		}
+		delete(s.Mouth.Targets, r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	b.srv = httptest.NewServer(m)
+	t.Cleanup(b.srv.Close)
+	return b
+}
+
+// make makes a body anew: an ear and an eye, both with a sense behind them
+// unless attached is false, and a mouth paired with nobody.
+func (b *bodies) make(name, description string, attached bool) *Self {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.port += 4
+	s := &Self{Name: name, Description: description,
+		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), Open: true, Sense: attached}},
+		Eyes:  []Organ{{VideoIn: "bodies:" + itoa(b.port+2), Open: true, Sense: attached}},
+		Mouth: &Mouth{Open: true, Targets: map[string]string{}}}
+	b.self[name] = s
+	cp := *s
+	return &cp
+}
+
+func (b *bodies) letGo(name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.self, name)
+}
+
+func (b *bodies) attach(name, organ string, on bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.self[name].organ(organ).Sense = on
+}
+
+func (b *bodies) url(name string) string { return b.srv.URL + "/bodies/" + name }
+
+func (b *bodies) targets(name string) map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range b.self[name].Mouth.Targets {
+		out[k] = v
+	}
+	return out
+}
+
+func (b *bodies) ear(name string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.self[name].Ears[0].AudioIn
+}
+
+// taken are the packs taken since the last call.
+func (b *bodies) taken() []packet {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.got
+	b.got = nil
+	return out
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
