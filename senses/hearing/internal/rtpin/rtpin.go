@@ -25,7 +25,6 @@ package rtpin
 import (
 	"encoding/binary"
 	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -92,14 +91,12 @@ type pend struct {
 	t       time.Time
 }
 
-// New listens on host:port for RTP. port 0 lets the kernel pick a
-// free port. maxSources caps the senders heard at once; 0 is no cap.
-func New(host string, port, maxSources int) (*In, error) {
-	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return nil, err
-	}
-	conn, err := net.ListenUDP("udp", addr)
+// New listens for RTP on port, on every interface: a sender reaches it
+// by whatever name resolves to this host on its own network. port 0 lets
+// the kernel pick a free port. maxSources caps the senders heard at once;
+// 0 is no cap.
+func New(port, maxSources int) (*In, error) {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
 	if err != nil {
 		return nil, err
 	}
@@ -117,18 +114,8 @@ func New(host string, port, maxSources int) (*In, error) {
 // Out is the stream of decoded frames. It is closed when Stop is called.
 func (in *In) Out() <-chan Frame { return in.out }
 
-// AddrString is "host:port" as bound.
-func (in *In) AddrString() string {
-	a := in.conn.LocalAddr().(*net.UDPAddr)
-	return net.JoinHostPort(in.hostPart(a.IP), strconv.Itoa(a.Port))
-}
-
-func (in *In) hostPart(ip net.IP) string {
-	if ip.IsUnspecified() {
-		return "0.0.0.0"
-	}
-	return ip.String()
-}
+// Port is the port as bound.
+func (in *In) Port() int { return in.conn.LocalAddr().(*net.UDPAddr).Port }
 
 func (in *In) clock() time.Time {
 	if in.now != nil {

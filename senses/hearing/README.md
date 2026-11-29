@@ -126,7 +126,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `HEARING_MAX_SESSIONS` | `4` | concurrent `open` sessions |
 | `HEARING_MAX_SOURCES` | `8` | senders (SSRCs) heard at once in one session |
 | `HEARING_IDLE_TIMEOUT` | `2m` | silent-for-this-long sessions close with `reason: idle` (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session |
-| `AUDIO_IN_HOST` | `hearing` | host advertised in `audio_in` |
+| `AUDIO_IN_HOST` | `hearing` | host advertised in `audio_in`, as is; the port listens on every interface |
 | `AUDIO_IN_PORT_MIN` / `AUDIO_IN_PORT_MAX` | `44000` / `44199` | UDP port range for `audio_in` |
 | `HEARING_IN_URL` | `http://hearing:8080` | the base advertised in `hearing_in` |
 

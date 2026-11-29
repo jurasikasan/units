@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,7 +280,7 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 	s.mu.Unlock()
 	// The session outlives the open call, whose context ends when it answers.
 	go se.worker(context.WithoutCancel(ctx))
-	return id, in.AddrString(), nil
+	return id, net.JoinHostPort(s.cfg.AudioInHost, strconv.Itoa(in.Port())), nil
 }
 
 // Close closes a session: it stops listening, ends any in-progress
@@ -301,14 +303,14 @@ func (s *Service) Close(sessionID string) error {
 func (s *Service) allocateIn() (*rtpin.In, error) {
 	var lastErr error
 	if s.cfg.PortMin < 0 {
-		in, err := rtpin.New(s.cfg.AudioInHost, 0, s.cfg.MaxSources)
+		in, err := rtpin.New(0, s.cfg.MaxSources)
 		if err != nil {
 			return nil, fmt.Errorf("capacity: cannot bind audio_in: %w", err)
 		}
 		return in, nil
 	}
 	for p := s.cfg.PortMin; p <= s.cfg.PortMax; p++ {
-		in, err := rtpin.New(s.cfg.AudioInHost, p, s.cfg.MaxSources)
+		in, err := rtpin.New(p, s.cfg.MaxSources)
 		if err == nil {
 			return in, nil
 		}

@@ -191,7 +191,9 @@ silence longer than half a wrap still reads forward.
 ### 4.1 `audio_in`: sound as RTP
 
 RTP over UDP to `audio_in`. One port per session from `44000–44199`, on the internal
-network only.
+network only. The port listens on every interface hearing has, and `audio_in` names it by
+`AUDIO_IN_HOST` as given, never resolved inside hearing: a sender on any of hearing's networks
+resolves that name on its own side.
 
 | Payload type | Format | From whom |
 |---|---|---|
@@ -287,7 +289,7 @@ a name, a time and a string is what they are.
 | `HEARING_MAX_SESSIONS` | sessions at once | `4` |
 | `HEARING_MAX_SOURCES` | senders heard at once in one session (§4) | `8` |
 | `HEARING_IDLE_TIMEOUT` | no packets this long closes a session (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session | `2m` |
-| `AUDIO_IN_HOST` | the name senders reach hearing by | `hearing` |
+| `AUDIO_IN_HOST` | the name senders reach hearing by, given out as is | `hearing` |
 | `AUDIO_IN_PORT_MIN` / `MAX` | the `audio_in` range | `44000` / `44199` |
 | `HEARING_IN_URL` | the base senders reach hearing by; `hearing_in` is `{HEARING_IN_URL}/in/{session_id}` | `http://hearing:8080` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |

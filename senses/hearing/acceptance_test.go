@@ -1629,3 +1629,19 @@ func TestSessionsHaveTheirOwnEarAndMergeWindow(t *testing.T) {
 		t.Fatalf("a negative timing: %v, want bad_argument", err)
 	}
 }
+
+// UNIT-141: audio_in is AUDIO_IN_HOST as given, never resolved inside
+// hearing, and the port listens on every interface, so a sender on any of
+// hearing's networks reaches it by the name its own side resolves.
+func TestAudioInIsTheNameOnEveryInterface(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.AudioInHost = "hearing-ear.invalid" })
+	_, addr := h.open(t)
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "hearing-ear.invalid" {
+		t.Fatalf("audio_in = %q, want hearing-ear.invalid:<port>", addr)
+	}
+	s := newSender(t, net.JoinHostPort("127.0.0.1", port), 0xEA2)
+	s.tone(0, 8000, 0, 1.0)
+	s.silence(0, 1.0, 1.0)
+	h.waitType(t, "speechrecog.recognition-complete", 1, 5*time.Second)
+}
