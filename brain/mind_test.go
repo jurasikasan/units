@@ -574,3 +574,55 @@ func TestSourcesToldApart(t *testing.T) {
 	// Memory keeps the lines as the model read them.
 	eventually(t, "remembered", func() bool { return strings.Contains(fmt.Sprint(r.threads.all()), `hearing, voice 2] "here"`) })
 }
+
+// UNIT-161: a scene perceived again unchanged is a repeat — not buffered, no
+// tick, not remembered; a source that changed is new and ticks. A percept
+// with no source is never a repeat.
+func TestRepeatsDropped(t *testing.T) {
+	r := newRig(t, nil)
+	sha := r.store.put([]byte("the shop"))
+	seen := func(id, from, text, frame string, at time.Time) {
+		data := map[string]any{"request_id": id, "completion_cause": "success", "text": text, "input_type": "video",
+			"source": from, "started_at": stamp(at), "ended_at": stamp(at)}
+		if frame != "" {
+			data["frame"] = map[string]any{"sha256": frame, "space": "sight", "name": id + ".jpg", "content_type": "image/jpeg", "at": stamp(at)}
+		}
+		r.send("/bodies/ann/sight", "sightrecog.recognition-complete", data)
+	}
+	scene := func(n int, at time.Time, clock string) {
+		seen(fmt.Sprint(n, "a"), "urn:space:shop:interier:", "a shop, shelves", sha, at)
+		seen(fmt.Sprint(n, "b"), "urn:space:shop:clock:", clock, "", at)
+	}
+	entries := func() int { return len(r.threads.all()) }
+
+	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-3 * time.Second)
+	scene(1, t0, "the clock ticks")
+	eventually(t, "the first look thought about", func() bool { return len(r.model.got()) == 1 })
+	eventually(t, "remembered", func() bool { return entries() >= 4 }) // join, 2 percepts, thought
+	before := entries()
+
+	// The same scene again, later: two repeats, no tick, nothing remembered.
+	scene(2, t0.Add(time.Second), "the clock ticks")
+	eventually(t, "counted as repeats", func() bool { return r.mind.Counts.Repeats.Load() == 2 })
+	time.Sleep(300 * time.Millisecond) // past settle: a tick would have fired
+	if n := len(r.model.got()); n != 1 || entries() != before || r.mind.Buffered() != 0 {
+		t.Fatalf("a repeat ticked: %d requests, %d entries (was %d), %d buffered", n, entries(), before, r.mind.Buffered())
+	}
+
+	// One source changed: a tick with that one percept only.
+	scene(3, t0.Add(2*time.Second), "the clock strikes nine")
+	eventually(t, "the change thought about", func() bool { return len(r.model.got()) == 2 })
+	parts := userParts(t, r.model.got()[1])
+	if len(parts) != 1 || !strings.HasSuffix(parts[0]["text"].(string), "sight, clock] the clock strikes nine") {
+		t.Fatalf("the changed scene: %v", parts)
+	}
+	if c := r.mind.Counts.Snapshot(); c["repeats"] != 3 {
+		t.Fatalf("counts: %v", c)
+	}
+
+	// With no source, the same words are new each time.
+	r.see("n1", "a draft", t0.Add(2500*time.Millisecond), "")
+	eventually(t, "a sourceless percept thought about", func() bool { return len(r.model.got()) == 3 })
+	r.see("n2", "a draft", t0.Add(2600*time.Millisecond), "")
+	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 4 })
+}

@@ -186,9 +186,31 @@ check(lines == [f'[{t2:%H:%M:%S}.000 hearing, bard] "Once there lived Ragnar the
                 f'[{t2:%H:%M:%S}.600 hearing, voice 1] "hello?"'],
       "three sources told apart: two by the names they gave, a voice by a number")
 
+# Repeats (UNIT-161): a look around in an unchanged room sees the same scene
+# again; the brain drops it — no tick, nothing remembered.
+def look(n, at):
+    publish("sight_events", "/senses/sight", "sightrecog.recognition-complete", "sg-demo",
+            {"session_id": "sg-demo", "request_id": f"look-{n}", "completion_cause": "success",
+             "input_type": "video", "text": "a shop, shelves and a clock", "source": "urn:space:shop:interier:",
+             "started_at": iso(at), "ended_at": iso(at),
+             "frame": {"sha256": sha, "space": "sight", "name": "sg-demo.obs-1.change.jpg",
+                       "content_type": "image/jpeg", "at": iso(at)}})
+
+
+t4 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+look(1, t4)
+thread_entries(4)
+look(2, t4 + timedelta(milliseconds=500))
+time.sleep(4)  # past settle and max wait: a tick would have fired
+check(len(get(MODEL + "/requests")) == 4 and get(BRAIN + "/health")["counts"]["repeats"] == 1,
+      "the same scene seen again: a repeat, counted, no new thought")
+_, es = thread_entries(4)
+check(sum(1 for e in es for b in e.get("content", []) if "a shop, shelves" in (b.get("text") or "")) == 1,
+      "the scene remembered once")
+
 counts = get(BRAIN + "/health")["counts"]
 print("health counts:", counts)
-check(counts["thoughts"] == 3 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+check(counts["thoughts"] == 4 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
 # Reframe (UNIT-136): a brain whose policy reframes, at a door that holds
 # each request for seconds as a person at a seat would.
 def put(url, obj):

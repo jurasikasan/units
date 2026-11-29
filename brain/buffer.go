@@ -29,6 +29,7 @@ type Counts struct {
 	OwnActs      atomic.Int64 // the body's records of the brain's own acts, passed over
 	Withdrawn    atomic.Int64 // thoughts ended by a policy change before the answer came
 	Reframed     atomic.Int64 // thoughts withdrawn to be framed anew with new percepts
+	Repeats      atomic.Int64 // percepts equal to the last from their source, dropped
 }
 
 // Snapshot is the counts as a map, for the health answer.
@@ -41,7 +42,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"memory_errors": c.MemoryErrs.Load(), "acts": c.Acts.Load(), "act_errors": c.ActErrors.Load(),
 		"ignored_calls": c.IgnoredCalls.Load(), "skips": c.Skips.Load(), "body_errors": c.BodyErrors.Load(),
 		"unthought": c.Unthought.Load(), "own_acts": c.OwnActs.Load(), "withdrawn": c.Withdrawn.Load(),
-		"reframed": c.Reframed.Load(),
+		"reframed": c.Reframed.Load(), "repeats": c.Repeats.Load(),
 	}
 }
 

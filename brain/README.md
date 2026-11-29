@@ -22,7 +22,8 @@ working inside it.
   place that reads a sense's data.
 - `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
   moments, the counts.
-- `mind.go` — the loop: gate, buffers, tick (settle, max wait, one thought in flight), the
+- `mind.go` — the loop: gate, repeats (a percept equal to the last from its source is
+  dropped), buffers, tick (settle, max wait, one thought in flight), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
   name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
@@ -63,7 +64,8 @@ and S3) and a model door that echoes what it was given; no senses: `demo.sh` pub
 their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
 bytes — the fake model answers `/v1/model/info` as LiteLLM, its group `brain` seeing), the thread's entries with `occurred`, recall in the second request, three senders
-told apart (two named, one RTP voice), the thought in the brain's log, and a brain made
+told apart (two named, one RTP voice), the same scene seen twice dropped as a repeat (no
+new thought, remembered once), the thought in the brain's log, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a seat would): its thought withdrawn when new words come, the next
 request carrying the old words and the new:

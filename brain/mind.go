@@ -113,6 +113,9 @@ type Mind struct {
 	carried []Percept
 	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
 	seen    *recent
+	// last is, per channel and source, what the last percept from it held:
+	// one equal to it is a repeat (CONTRACT §3). In the process only.
+	last map[string]string
 	// Since the last tick: a recognition came; when the last event came;
 	// when the oldest buffered percept came.
 	recognized bool
@@ -170,6 +173,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.bufs = &Buffers{Keep: m.Cfg.Keep, KeepDefault: m.Cfg.KeepDefault, Max: m.Cfg.BufferMax, Counts: m.Counts}
 	m.opens = map[string]time.Time{}
 	m.seen = newRecent(4096)
+	m.last = map[string]string{}
 
 	poll := m.Cfg.Settle / 5
 	if poll < 5*time.Millisecond {
@@ -343,12 +347,37 @@ func (m *Mind) take(ev Event) {
 		m.Counts.Empty.Add(1)
 		return
 	}
+	if m.repeat(p) {
+		m.Counts.Repeats.Add(1)
+		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
+		return
+	}
 	if m.bufs.Len() == 0 {
 		m.waiting = now
 	}
 	m.recognized = true
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
+}
+
+// repeat: p holds what the last percept from its source on its channel
+// held — the same text, read and frame, times aside — however long ago.
+// Otherwise p is the last from its source now. A percept with no source is
+// never a repeat: nobody to compare it with.
+func (m *Mind) repeat(p Percept) bool {
+	if p.From == "" {
+		return false
+	}
+	key := p.Channel + "\x00" + p.From
+	what := p.Text + "\x00" + p.Read + "\x00"
+	if p.Frame != nil {
+		what += p.Frame.SHA256
+	}
+	if m.last[key] == what {
+		return true
+	}
+	m.last[key] = what
+	return false
 }
 
 // due: something is buffered, and either the channels have settled after a

@@ -1,5 +1,8 @@
 # brain — contract
 
+Revision 12 (UNIT-161): a percept equal to the last one from its source on its channel is
+a repeat — not buffered, no tick, not remembered, counted (`repeats`); kept in the
+process only (§3).
 Revision 11 (UNIT-162): a sender's label belongs to the source, not to the source on a
 channel — a body heard and then seen is one label; the whole name only for a different
 source whose short name is already given (§2.3).
@@ -330,7 +333,8 @@ reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty`, `expired
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
-be framed anew with new percepts, §2.7).
+be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
+source, dropped, §3). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -420,7 +424,20 @@ and for the env's brain `buffered` and `counts` at the top as well.
 1. **Gate.** Per channel, open (default) or closed (`BRAIN_GATE`). A closed channel's
    events — starts too — are dropped before the buffer and counted. Attention plugs in here
    later; now only open or closed.
-2. **Buffers** (sensory memory). One per channel, ordered by `started_at`. A percept lives
+2. **Repeats.** What is perceived again unchanged is not new. The brain keeps, per
+   channel and source (`data.source`), what the last percept from it held: its `text`,
+   `read` and frame `sha256`. A percept equal to it — times, ids and `request_id` aside —
+   is a **repeat**: not buffered, it does not tick, it is not remembered; counted
+   (`repeats`). "The last" is the last from that source however long ago: back in a room
+   an hour later and nothing changed, nothing is new. A percept that differs becomes the
+   last. A percept with **no source** is never a repeat (nobody to compare it with), nor
+   is an empty one (it is dropped as empty) or a body's act. So a look around an
+   unchanged room sees the whole room (the senses send it all) and makes no tick; only
+   what changed is thought about — a look around each turn has nothing to feed on, and
+   no cap on self-caused ticks is needed. Nothing says "nothing new" to the model now.
+   What was last is kept in the process only: after a restart (or a brain made anew) the
+   first sighting of each source is new again; seeding it from recall is not needed now.
+3. **Buffers** (sensory memory). One per channel, ordered by `started_at`. A percept lives
    `BRAIN_KEEP` for its channel, measured on **that channel's own clock**: the latest
    `ended_at` it has reported. When a newer percept of the channel ends more than the
    lifetime after an older one ended, the older is dropped and counted (`expired`). Aged on
@@ -428,7 +445,7 @@ and for the env's brain `buffered` and `counts` at the top as well.
    what they tell of (a vision model's latency); a backlog read after a restart keeps only
    each channel's last lifetime. At most `BRAIN_BUFFER_MAX` per channel, the oldest pushed
    out (`overflow`).
-3. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
+4. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
    wait, and either
    - a recognition came since the last tick, no start-of-input is open, and `BRAIN_SETTLE`
      has passed since the last event; or
@@ -438,13 +455,13 @@ and for the env's brain `buffered` and `counts` at the top as well.
    Settle and max wait run on the brain's clock: they are about when it may think, not about
    when things happened. While a thought is made, percepts accumulate. The tick takes
    everything buffered, ordered by perception time.
-4. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
+5. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
    that moment's end (overlapping is within) and the moment holds another channel than its
    own: the senses' reports of one moment bind; two utterances alone are two moments.
-5. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
+6. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
    nothing remembered, counted (`unthought`). The world does not wait for a player; what
    happened meanwhile is learned later, from carriers or from others.
-6. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
+7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
    (§2.4). The tick is not free again until the act is answered: one thought and one act
    at a time, turn by turn. A policy change withdraws a thought still waiting for its
    answer, its percepts given back (§2.7).
