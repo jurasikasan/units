@@ -106,6 +106,11 @@ cannot make a record of (an image by link, not a JPEG or PNG), is skipped, not r
 an appearance is the body's, not put here. A body with no appearance is not seen. A body
 host of the release before tells a `description` instead: read as one text part
 (UNIT-155, for one release).
+A source's, a thing's or a body's words and picture reach an eye in one pack under one
+`bn`, so the eye takes them as **one observation, the words its description** — the
+picture travels, the vision model is not asked (sight CONTRACT §4.2, UNIT-158). A picture
+without words is described by the eye's model; two pictures of one source keep the words
+apart.
 
 **What is there** for one organ of a body: every record of every source of the organ's
 sense in its location, in the sources' order, then (for the eye) the others' appearances

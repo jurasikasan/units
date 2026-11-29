@@ -54,6 +54,11 @@ times. It decides nothing about what it saw.
   remembered by the sha256 of its bytes (last 64 per session), so the same bytes are not
   asked of the vision model twice; a `recognizer-error` is not remembered, and the frame
   sent again is asked again.
+- A **single frame with its sender's words** in the same pack (a `description` and/or a
+  `read` of the same base name, in any order) is one observation: the words are its
+  description, `input_type: frame` with `text`/`read` the words and the frame kept — no
+  vision call. A source with two or more frames in the pack keeps its words apart
+  (UNIT-158).
 - **Already-worded** input (`description`, `read`) goes straight to
   `recognition-complete`, at its own time, with no detector and no model.
 - Every `start-of-input` gets exactly one `recognition-complete` with the same

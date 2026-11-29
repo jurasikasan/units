@@ -237,7 +237,9 @@ func TestFrameAndWordsCarryTheInputsTimes(t *testing.T) {
 	frame["bn"] = "urn:dev:dungeon:" // the base name before every record's own
 	pack := []map[string]any{
 		frame,
-		{"n": "description", "t": at(1500 * time.Millisecond), "vs": "torchlight flickers on wet walls"},
+		// The words are another sender's: words of the frame's own sender
+		// would be its description (TestWordsWithTheirPictureAreItsDescription).
+		{"bn": "urn:dev:dungeon:wall:", "n": "description", "t": at(1500 * time.Millisecond), "vs": "torchlight flickers on wet walls"},
 		{"n": "read", "t": at(4 * time.Second), "vs": "BEWARE THE STAIRS"},
 	}
 	if code := h.send(t, id, pack); code != http.StatusAccepted {
@@ -294,10 +296,105 @@ func TestFrameAndWordsCarryTheInputsTimes(t *testing.T) {
 		t.Error("words carry a frame")
 	}
 	// UNIT-147: each names its sender, the pack's base name, as hearing does.
-	for _, d := range []map[string]any{start, seen, said, read} {
-		if d["source"] != "urn:dev:dungeon:" {
-			t.Errorf("%v: source %v, want urn:dev:dungeon:", d["input_type"], d["source"])
+	for _, c := range []struct {
+		d    map[string]any
+		want string
+	}{{start, "urn:dev:dungeon:"}, {seen, "urn:dev:dungeon:"}, {said, "urn:dev:dungeon:wall:"}, {read, "urn:dev:dungeon:wall:"}} {
+		if c.d["source"] != c.want {
+			t.Errorf("%v: source %v, want %s", c.d["input_type"], c.d["source"], c.want)
 		}
+	}
+}
+
+// UNIT-158: a source's words and its one picture in a pack are one
+// observation — the words are the picture's description, whatever their
+// order, and the model is not asked. A picture of another source without
+// words, in the same pack, is described as ever.
+func TestWordsWithTheirPictureAreItsDescription(t *testing.T) {
+	h := newHarness(t, nil)
+	id := h.open(t, Options{Language: "en"})
+	cyril := frameRec(t, 2*time.Second, true)
+	pack := []map[string]any{
+		{"bn": "urn:dev:shop:cyril-figgis:", "n": "description", "t": at(time.Second), "vs": "a nervous man in a brown suit"},
+		cyril,
+		{"n": "read", "t": at(3 * time.Second), "vs": "ISIS"},
+		func() map[string]any {
+			f := frameRec(t, 4*time.Second, false)
+			f["bn"] = "urn:dev:shop:wall:"
+			return f
+		}(),
+	}
+	if code := h.send(t, id, pack); code != http.StatusAccepted {
+		t.Fatalf("send: %d", code)
+	}
+	evs := h.close(t, id)
+	seen := observations(t, evs)
+	if len(seen) != 2 || len(evs) != 5 {
+		t.Fatalf("events: %s", types(evs))
+	}
+	got := seen[0]
+	if got["input_type"] != "frame" || got["completion_cause"] != CauseSuccess ||
+		got["text"] != "a nervous man in a brown suit" || got["read"] != "ISIS" ||
+		got["started_at"] != "2026-11-27T21:00:02.000Z" || got["source"] != "urn:dev:shop:cyril-figgis:" {
+		t.Errorf("cyril seen: %v", got)
+	}
+	if b, _, _ := h.store.get(fmt.Sprint(h.frameOf(t, evs[1])["sha256"])); !bytes.Equal(b, snapshot(t, true)) {
+		t.Error("the picture with words did not travel")
+	}
+	if seen[1]["source"] != "urn:dev:shop:wall:" || seen[1]["text"] != "A stone corridor lit by a torch." {
+		t.Errorf("the unworded picture: %v", seen[1])
+	}
+	if h.vision.count() != 1 {
+		t.Errorf("vision asked %d times, want once (the unworded picture only)", h.vision.count())
+	}
+}
+
+// A picture that came with words alone is not remembered as described: the
+// same bytes sent later without words are asked of the model.
+func TestGivenWordsAreNotRemembered(t *testing.T) {
+	h := newHarness(t, nil)
+	id := h.open(t, Options{})
+	worded := frameRec(t, 0, true)
+	worded["bn"] = "urn:dev:shop:cyril-figgis:"
+	h.send(t, id, []map[string]any{worded, {"n": "description", "vs": "a nervous man"}})
+	again := frameRec(t, time.Second, true)
+	again["bn"] = "urn:dev:shop:cyril-figgis:"
+	h.send(t, id, []map[string]any{again})
+	seen := observations(t, h.close(t, id))
+	if len(seen) != 2 || seen[0]["text"] != "a nervous man" || seen[1]["text"] != "A stone corridor lit by a torch." {
+		t.Fatalf("seen: %v", seen)
+	}
+	if h.vision.count() != 1 {
+		t.Errorf("vision asked %d times, want once (the unworded sending)", h.vision.count())
+	}
+}
+
+// A source with two pictures keeps its words apart: which picture they are
+// for is not guessed, each picture is described and the words are their own
+// observation.
+func TestTwoPicturesKeepTheirWordsApart(t *testing.T) {
+	h := newHarness(t, nil)
+	id := h.open(t, Options{})
+	first := frameRec(t, 0, true)
+	first["bn"] = "urn:dev:shop:"
+	pack := []map[string]any{first, {"n": "description", "t": at(time.Second), "vs": "a shop"}, frameRec(t, 2*time.Second, false)}
+	h.send(t, id, pack)
+	evs := h.close(t, id)
+	want := strings.Join([]string{TypeStartOfInput, TypeRecognitionComplete, TypeRecognitionComplete,
+		TypeStartOfInput, TypeRecognitionComplete, TypeSessionClosed}, " ")
+	if types(evs) != want {
+		t.Fatalf("events: %s", types(evs))
+	}
+	if d := data(evs[2]); d["input_type"] != "description" || d["text"] != "a shop" {
+		t.Errorf("words: %v", d)
+	}
+	for _, i := range []int{1, 4} {
+		if data(evs[i])["text"] != "A stone corridor lit by a torch." {
+			t.Errorf("picture %d: %v", i, data(evs[i]))
+		}
+	}
+	if h.vision.count() != 2 {
+		t.Errorf("vision asked %d times", h.vision.count())
 	}
 }
 
