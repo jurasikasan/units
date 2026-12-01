@@ -1,0 +1,66 @@
+name: recorder-showcase
+
+# The recorder on its own, with what it writes into: artifact_store (its own
+# Postgres and an S3) and Redis. The demo plays both ends of a call and the
+# hearing that would listen behind the recorder.
+services:
+  redis:
+    image: redis:7-alpine
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: store
+      POSTGRES_PASSWORD: store
+      POSTGRES_DB: store
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "store"]
+      interval: 1s
+      retries: 30
+
+  s3:
+    # as artifact_store's own showcase: small, independent of the host disk
+    image: chrislusf/seaweedfs:4.01
+    command: ["server", "-dir=/data", "-s3", "-s3.port=9000",
+              "-volume.max=16", "-master.volumeSizeLimitMB=256",
+              "-master.volumePreallocate=false", "-volume.minFreeSpace=1GiB"]
+    environment:
+      AWS_ACCESS_KEY_ID: showcase
+      AWS_SECRET_ACCESS_KEY: showcase
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/healthz && wget -qO- http://127.0.0.1:9333/dir/assign | grep -q fid"]
+      interval: 1s
+      retries: 60
+
+  artifact_store:
+    build: ../../../artifact_store
+    depends_on:
+      postgres: {condition: service_healthy}
+      s3: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://store:store@postgres:5432/store?sslmode=disable
+      MINIO_ENDPOINT: s3:9000
+      MINIO_ACCESS_KEY_ID: showcase
+      MINIO_SECRET_ACCESS_KEY: showcase
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8094/health"]
+      interval: 1s
+      retries: 30
+
+  recorder:
+    build: ..
+    environment:
+      REDIS_ADDR: redis:6379
+      ARTIFACT_URL: http://artifact_store:8094
+      RECORDER_HOST: recorder
+    depends_on:
+      redis: {condition: service_started}
+      artifact_store: {condition: service_healthy}
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      recorder: {condition: service_started}
+    volumes:
+      - ./:/showcase:ro
+    entrypoint: ["sh", "/showcase/demo.sh"]

@@ -1,0 +1,52 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: devices/recorder
+kind: device            # a device: a tape recorder on the line, RTP the wire
+summary: A call recorder. Takes RTP on one UDP port per leg (PCMU, PCMA, L16 48 kHz), places every leg on one timeline by its RTP clock checked against arrival, and on close writes a WAV per leg and their mix into artifact_store; can relay each leg on, byte for byte, so it sits in a line that has one destination. Reports MRCP recorder events. Decides nothing, hears nothing.
+contract: CONTRACT.md
+maturity: probe         # probe | stable | legacy — happy path only
+
+provides:
+  mcp:
+    hub_name: recorder  # the prefix mcp-hub gives its tools: recorder.open, …
+    port: 8080
+    tools: [open, relay, close]
+  events:
+    stream: recorder_events
+    envelope: cloudevents-1.0     # contracts/events.md
+    source: /devices/recorder
+    types:
+      - recorder.start-of-input    # the first packet on a leg; data: session_id, leg, at
+      - recorder.record-complete   # the recording ended; data: the record, its files
+  health: GET :8080/health
+
+consumes:
+  units:
+    - unit: artifact_store
+      via: http
+      env: ARTIFACT_URL
+      calls: ["PUT /v1/{space}/{name}"]
+  infra: [redis]        # REDIS_ADDR, through units/shared/redis
+
+# One UDP port per leg, taken when a recording opens and given back when it
+# ends; meant for the box network (a line's listen, a body's mouth), never
+# published by the box.
+wire:
+  - 47000-47199/udp     # legs (RECORDER_PORT_MIN..MAX)
+  - 8080/tcp            # MCP, health
+
+config:
+  required:
+    REDIS_ADDR: where recorder_events goes
+  optional:
+    PORT: "8080"
+    RECORDER_HOST: recorder          # the host part of the legs' addresses
+    RECORDER_PORT_MIN: "47000"
+    RECORDER_PORT_MAX: "47199"
+    RECORDER_MAX_SESSIONS: "8"
+    RECORDER_MAX_DURATION: 30m       # a recording's longest, and the ceiling of open's max_duration_ms
+    RECORDER_IDLE_TIMEOUT: 60s       # nothing on any leg this long ends a recording; 0 never
+    RECORDER_SPACE: recordings       # the artifact_store space when open names none
+    ARTIFACT_URL: http://artifact_store:8094
+  secrets: {}
