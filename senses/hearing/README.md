@@ -1,8 +1,9 @@
 # hearing
 
 The sense of hearing (contract C5, `CONTRACT.md`): it listens to a stream of RTP
-audio, decides where speech starts and ends, transcribes each utterance, and
-publishes what it heard as events. Words already heard elsewhere (a line that
+audio and runs on it the recognisers a session asked for — `speech` decides
+where speech starts and ends and transcribes each utterance, `dtmf` hears the
+keys of a telephone keypad in the sound — and publishes what it heard as events. Words already heard elsewhere (a line that
 transcribes itself) come in as SenML on `hearing_in` and are reported the same
 way, so what is recognised is always said by the sense. It decides nothing else — acting on the
 words is someone else's job.
@@ -10,11 +11,14 @@ words is someone else's job.
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
-    `recognize` is a list; the only supported value is `"speech"` (also the
-    default). Over the session limit → tool error `capacity…`; an unknown
-    value → `unsupported_recognizer…`.
+    `recognize` is a list of `"speech"` (the default) and `"dtmf"`, e.g.
+    `["speech", "dtmf"]`; a recogniser not asked for is never made (a
+    dtmf-only session asks no VAD and no STT). `dtmf_interdigit_ms` and
+    `dtmf_term_char` are dtmf's own: given without `"dtmf"` they are
+    `bad_argument…`. Over the session limit → tool error `capacity…`; an
+    unknown value → `unsupported_recognizer…`.
   - `close(session_id)` → `{"ok": true}`. A session that no longer exists is
     the error `unknown_session…`. Closing twice is `{"ok": true}` and does
     not repeat events.
@@ -63,6 +67,18 @@ words is someone else's job.
 - What goes to STT starts `HEARING_PREROLL` (default 300 ms) before the first
   speech window, since the detector rises late on an onset consonant;
   `started_at` stays where speech was detected.
+- With `dtmf`, each source's 16 kHz sound also goes through Goertzel filters
+  at the eight DTMF frequencies, 20 ms blocks every 10 ms (`internal/dtmf`):
+  a key needs both tones for 40 ms (20 ms never is one), each above -38 dBFS,
+  twist within 8 dB normal / 4 dB reverse, each the clear peak of its group,
+  the pair most of the block's energy and no second harmonic — so a voice is
+  no key. 40 ms of pause parts two presses of one key. Keys within
+  `HEARING_DTMF_INTERDIGIT` (default 2 s, or the session's
+  `dtmf_interdigit_ms`) of each other are one run: `dtmfrecog.start-of-input`
+  at its first key, `dtmfrecog.recognition-complete` with the keys in
+  `digits` once the pause passes (on the RTP timeline, or by the clock when
+  the sender stops sending), the session's `dtmf_term_char` ends, the source
+  leaves or the session ends.
 - Every `speechrecog.start-of-input` gets exactly one
   `speechrecog.recognition-complete` with the same `request_id`, before
   `speechrecog.session-closed`; utterances of one source never overlap (of
@@ -77,16 +93,18 @@ words is someone else's job.
 CloudEvents 1.0 (binary mode) entries on the Redis stream
 **`hearing_events`** (`REDIS_ADDR`, via `units/shared/redis`), with
 `ce_source=/senses/hearing`, `ce_subject=<session_id>`, RFC 3339 UTC millisecond
-timestamps placed from the RTP timeline. The types are MRCPv2's speech
-recognizer's (RFC 6787 §9; CONTRACT.md §7):
+timestamps placed from the RTP timeline. The types are MRCPv2's speech and
+DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 
 | type | data |
 |---|---|
 | `speechrecog.start-of-input` | `request_id`, `source`, `input_type` (`speech`), `started_at` |
 | `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `started_at`, `ended_at` |
-| `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` |
+| `dtmfrecog.start-of-input` | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
+| `dtmfrecog.recognition-complete` | `request_id`, `source`, `input_type` (`dtmf`), `completion_cause` (`success`), `digits` (`"1234#"`), `started_at`, `ended_at` |
+| `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
 
-Ids are `hr-`/`utt-` plus 8 hex digits; `source` is the sender's RTP SSRC as
+Ids are `hr-`/`utt-`/`dtmf-` plus 8 hex digits; `source` is the sender's RTP SSRC as
 8 hex digits, or, for words that came on `hearing_in`, the sender's SenML base
 name (`urn:dev:line7:`).
 
@@ -129,10 +147,12 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `AUDIO_IN_HOST` | `hearing` | host advertised in `audio_in`, as is; the port listens on every interface |
 | `AUDIO_IN_PORT_MIN` / `AUDIO_IN_PORT_MAX` | `44000` / `44199` | UDP port range for `audio_in` |
 | `HEARING_IN_URL` | `http://hearing:8080` | the base advertised in `hearing_in` |
+| `HEARING_DTMF_INTERDIGIT` | `2s` | a pause this long after a key completes the run of keys (a session's `dtmf_interdigit_ms` instead) |
 
 ## Not here
 
-Partial results, echo cancellation, recognizers other than speech, Opus,
+Partial results, echo cancellation, recognizers other than speech and dtmf
+(how the next ones are built is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
 compose wiring, and mcp-hub are out of scope for this unit.
 
 ## Showcase
@@ -143,10 +163,12 @@ cd showcase && docker compose up --build --abort-on-container-exit demo
 
 Builds hearing with the units it needs (`engines/vad/silero`,
 `engines/stt/whisper` with the `base` model) and `engines/tts/piper` as the
-voice. piper says a sentence, the demo opens a session, sends the audio to its
-`audio_in` as RTP (PCMU, in real time), closes it, and prints the events hearing
-published: `start-of-input`, `recognition-complete` with the text,
-`session-closed`.
+voice. piper says a sentence, the demo opens a session with
+`recognize: ["speech", "dtmf"]`, sends the audio to its `audio_in` as RTP
+(PCMU, in real time) followed by the keys `1234#` made in the demo, closes it,
+and prints the events hearing published: `speechrecog.start-of-input`,
+`speechrecog.recognition-complete` with the text, `dtmfrecog.start-of-input`,
+`dtmfrecog.recognition-complete` with the digits, `speechrecog.session-closed`.
 
 ## Check
 

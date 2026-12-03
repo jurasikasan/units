@@ -1,5 +1,8 @@
 # hearing — contract (C5)
 
+Revision 7 (UNIT-169): a second recogniser, `dtmf`, beside `speech`, chosen through `recognize`
+(§2.1); its events are MRCP's DTMF recognizer's, `dtmfrecog.*` (§3); how a recogniser is
+built, so the next ones follow it (§8).
 Revision 6 (UNIT-138): words already heard come in as SenML on the session's `hearing_in`
 (§4.2) and go out as hearing's own recognitions, `source` the sender's base name.
 Revision 5 (UNIT-131): `open` may set the session's idle timeout, `0` for never (§2.1).
@@ -17,11 +20,17 @@ audio there — a phone line, a browser line, a recording played back — is lis
 **Hearing is wider than speech.** Taking sound in is always on; what is recognised in
 it is the driver's choice, made per session (`recognize`, §2.1): speech today, other
 sounds — noise, music, a door, silence on a line — later, as recognisers of their own
-next to it. This step has one recogniser, `speech`: it notices when someone starts
-speaking, collects what they say into utterances, has them transcribed and reports
-them. Its events are MRCPv2's speech recognizer's (resource `speechrecog`, RFC 6787 §9),
-so that other recognisers come as resources of their own — as MRCP has `dtmfrecog`
-beside it — instead of bending these.
+next to it. This step has two:
+
+- `speech` notices when someone starts speaking, collects what they say into
+  utterances, has them transcribed and reports them. Its events are MRCPv2's speech
+  recognizer's (resource `speechrecog`, RFC 6787 §9).
+- `dtmf` hears the keys of a telephone keypad sent in the sound (in-band DTMF, ITU-T
+  Q.23) and reports them in runs. Its events are MRCPv2's DTMF recognizer's (resource
+  `dtmfrecog`), the same shape as speech's.
+
+Each recogniser is a resource of its own, as MRCP has `dtmfrecog` beside `speechrecog`,
+instead of bending another's events; how one is built is §8.
 
 - **Tools** over MCP, through mcp-hub under the server name `hearing`: `open`, `close`.
 - **Audio** comes in as RTP to the session's `audio_in` (§4.1). hearing does not know what
@@ -33,7 +42,7 @@ beside it — instead of bending these.
 - **Events** on the Redis stream `hearing_events`, in the envelope of
   [`contracts/events.md`](../../contracts/events.md).
   `ce_source` is `/senses/hearing` (the sense), `ce_type` is the MRCP resource's
-  (`speechrecog.*`), `ce_subject` is the `session_id`.
+  (`speechrecog.*`, `dtmfrecog.*`), `ce_subject` is the `session_id`.
 - **Transcription** is an STT engine's, through OpenAI's `POST /v1/audio/transcriptions`
   — a router (LiteLLM) or one engine at `STT_URL` — the ear's inner part, as TTS is
   speech's. **Voice activity** is a VAD engine's ([`engines/vad/silero`](../../engines/vad/silero/)), or an energy detector in process.
@@ -58,11 +67,11 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?)` → `session_id`, `audio_in`, `hearing_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list; default and only value in this step `["speech"]` |
+| `recognize` | no | what to recognise in the sound: a list of `speech` and `dtmf`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -70,10 +79,16 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | `merge_window_ms` | no | this session's `HEARING_MERGE_WINDOW`: the pause that ends an utterance; default the deployment's |
 | `preroll_ms` | no | this session's `HEARING_PREROLL`; `0` is none; default the deployment's |
 | `idle_timeout_ms` | no | this session's `HEARING_IDLE_TIMEOUT`: how long without a packet or a pack closes it; `0` is never — silence is heard, the ear stays where it is until `close`; default the deployment's |
+| `dtmf_interdigit_ms` | no | with `dtmf`: this session's `HEARING_DTMF_INTERDIGIT` — a pause this long after a key with no next key completes the run (§3, DTMF); MRCP's Dtmf-Interdigit-Timeout; default the deployment's |
+| `dtmf_term_char` | no | with `dtmf`: one key (`0`–`9`, `*`, `#`, `A`–`D`) that completes the run as soon as its tone ends, the key itself the run's last; MRCP's Dtmf-Term-Char; default none |
 
 Who picked the ear and the timings — a person in a page, a subject's preferences, a
 call's protocol (OpenAI Realtime's `audio.input.transcription` and `turn_detection`) — is
-the opener's business; hearing only holds each session to its own. A timing below zero
+the opener's business; hearing only holds each session to its own. A recogniser's own
+arguments are named for it (`dtmf_…`); one given without that recogniser in `recognize`
+is `bad_argument`, so a forgotten `"dtmf"` does not open a session deaf to keys. Speech's
+arguments predate that rule and keep their names; a session without speech ignores them.
+A `dtmf_term_char` that is not one key is `bad_argument`. A timing below zero
 is `bad_argument`; zero (or absent) keeps the deployment's, except `preroll_ms`, where `0`
 means none, and `idle_timeout_ms`, where `0` means never. An ear that is always there — a
 body's, in the air — is opened with `idle_timeout_ms: 0`: with nobody speaking it would
@@ -93,7 +108,8 @@ with no free port in the `audio_in` range, `open` fails at once with `capacity`.
 ### 2.2 `close(session_id)`
 
 Stops listening and frees `audio_in`; `hearing_in` answers `410` from now on. Speech that is in progress is cut: if a
-`start-of-input` was reported, its `recognition-complete` follows with what there is. Then
+`start-of-input` was reported, its `recognition-complete` follows with what there is; a run
+of keys is completed with the keys heard so far. Then
 `speechrecog.session-closed`. Closing a closed session is `{"ok": true}`, no second event.
 
 A session that receives no packets and no packs for its idle timeout (`idle_timeout_ms`, or
@@ -107,7 +123,7 @@ Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 | `capacity` | the session limit is reached, or no port in the `audio_in` range is free |
 | `unsupported_recognizer` | `recognize` names something hearing cannot recognise |
 | `unknown_session` | no such session (`close` of an id hearing never gave) |
-| `bad_argument` | a timing below zero |
+| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key |
 
 ## 3. Events
 
@@ -117,6 +133,9 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 |---|---|---|
 | `speechrecog.start-of-input` | speech has gone on for `HEARING_ONSET`; or a shorter burst was transcribed to words (then late, with its `recognition-complete`, see Short); or words came on `hearing_in` (with their `recognition-complete`, §4.2) | `request_id`, `source`, `input_type` (`speech`), `started_at` |
 | `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `started_at`, `ended_at` |
+| `dtmfrecog.start-of-input` | with `dtmf`: the first key of a run has sounded for the minimum tone length | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
+| `dtmfrecog.recognition-complete` | the run is complete: no next key began `HEARING_DTMF_INTERDIGIT` after the last one ended, or the session's `dtmf_term_char` ended, or the session ended, or its source left it | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`dtmf`), `digits`, `started_at`, `ended_at` |
+| `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
 
 `source` is the sender the utterance came from (§4): its RTP SSRC as 8 lowercase hex
 digits (`000a11ce`). It is the sender's own name for its stream (RFC 3550), not one
@@ -126,15 +145,21 @@ the same as long as the sender keeps its stream — one that goes quiet past
 that reopens its stream comes back under another SSRC, so another `source`. Words that
 came on `hearing_in` carry the sender's SenML base name instead (`urn:dev:line7:`, §4.2):
 the sender's own name again, and never 8 hex digits, since it ends in a separator.
-| `speechrecog.session-closed` | the session is over | `reason`: `closed` / `idle` / `failed` |
+
+`speechrecog.session-closed` is the session's, not speech's: a session that recognises
+only keys ends with it too. It kept its name when the second recogniser came, so a reader
+that waits for it waits for one type whatever was asked; a `dtmfrecog.session-closed`
+would make two ends of one session.
 
 Guarantees:
 
-- every `start-of-input` is followed by exactly one `recognition-complete` with the same
-  `request_id`, before the session's `session-closed`;
-- utterances of one source do not overlap and come in order; utterances of different
-  sources of a session may overlap, and their events interleave;
-- every `open` ends with exactly one `closed`, its last event.
+- every `start-of-input` is followed by exactly one `recognition-complete` of the same
+  resource with the same `request_id`, before the session's `session-closed`;
+- utterances of one source do not overlap and come in order, and so do runs of keys;
+  utterances of different sources of a session may overlap, and their events interleave;
+  so may one source's utterance and its run of keys: each resource's events are in order,
+  and a transcription in flight never holds back a key;
+- every `open` ends with exactly one `session-closed`, its last event.
 
 ### What the timings mean
 
@@ -168,6 +193,39 @@ Guarantees:
   previous utterance: it is gathered only while no utterance is open.
 - **Cut.** An utterance that reaches `HEARING_MAX_UTTERANCE` is closed and transcribed
   there; if speech goes on, a new `start-of-input` follows at once.
+
+### DTMF
+
+The `dtmf` recogniser listens for the keypad's tones in the sound itself (in-band): one
+of four low frequencies (697, 770, 852, 941 Hz) with one of four high ones (1209, 1336,
+1477, 1633 Hz), sixteen keys. A key sent out of band (RFC 4733 telephone-events) never
+reaches hearing: the line that carries the call drops those packets or turns them into
+its own events.
+
+- **A key** is heard when both of its tones are there for at least 40 ms, each at least
+  -38 dBFS, the high one no more than 4 dB above the low one and the low one no more
+  than 8 dB above the high one (twist: a line loses highs), each clearly the strongest of
+  its group, the two together most of the sound, and neither with a second harmonic. A
+  voice has harmonics, and many of them; so speech, even a voice whose harmonics fall on
+  a row and a column, is no key (talk-off). A tone of 20 ms or less is never a key, one
+  of 40 ms always is.
+- **The same key twice** needs a pause between: 40 ms always parts two presses, a dropout
+  of 20 ms or less inside a tone never does.
+- **A run** is the keys of one source with less than `HEARING_DTMF_INTERDIGIT` (or the
+  session's `dtmf_interdigit_ms`) between one key's end and the next one's start. Its
+  `start-of-input` goes out when its first key is heard, so a driver may stop a prompt at
+  the first key; its `recognition-complete` carries the keys in order in `digits`
+  (`"1234#"`). A run is complete when that pause passes — on the RTP timeline while
+  packets come, by the clock when the sender stops sending — or when the session's
+  `dtmf_term_char` ends (the key is the run's last), or when its source leaves or the
+  session ends. A driver that wants every key on its own sets a short `dtmf_interdigit_ms`.
+- **Times** — `started_at` is when the run's first tone began, `ended_at` when its last
+  tone ended, both on the RTP timeline as speech's are, to within 10 ms.
+- `completion_cause` is `success`: a run is only ever made of keys heard.
+
+The keys are found in the 16 kHz sound every payload type is brought to (§4.1), the same
+stream the speech detector gets: written once, it hears PCMU, PCMA and L16 alike, and the
+keypad's band and its second harmonics (up to 3.3 kHz) are well inside it.
 
 ### `recognition-complete`
 
@@ -292,6 +350,7 @@ a name, a time and a string is what they are.
 | `AUDIO_IN_HOST` | the name senders reach hearing by, given out as is | `hearing` |
 | `AUDIO_IN_PORT_MIN` / `MAX` | the `audio_in` range | `44000` / `44199` |
 | `HEARING_IN_URL` | the base senders reach hearing by; `hearing_in` is `{HEARING_IN_URL}/in/{session_id}` | `http://hearing:8080` |
+| `HEARING_DTMF_INTERDIGIT` | a pause this long after a key completes the run (§3, DTMF); a session's `dtmf_interdigit_ms` instead | `2s` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |
 | `PORT` | MCP, `hearing_in` and `GET /health` | `8080` |
 
@@ -300,8 +359,11 @@ The defaults for onset and merge were paid for in real calls
 
 ## 6. Open
 
-- **Other recognisers** — sound level and noise, sound classes (music, a ring tone, a
-  door), silence on a line — each with its own events, chosen through `recognize`.
+- **Other recognisers** — tones by a per-session tone plan (ring-back, busy, special
+  information), line level and silence, RTP quality, sound classes (music, a door) — each
+  a resource with its own events, chosen through `recognize`, built as §8 says.
+- **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
+  `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
 - **Attention at runtime** — a tool to change `recognize` of a live session (start or
   stop transcribing without reopening), when a driver needs it.
 - **Partial transcripts** (MRCP has none; a `speechrecog.partial` of our own) while someone is still talking —
@@ -331,3 +393,45 @@ Completion-Cause. The sense that hosts it is named for the persona (`senses/hear
   not hearing's: hearing decides nothing.
 - Sessions are opened and closed over MCP, not as MRCP channels over SIP/SDP;
   `session-closed` has no MRCP event behind it.
+
+The keys are MRCPv2's DTMF recognizer's (resource `dtmfrecog`): START-OF-INPUT with
+Input-Type `dtmf`, RECOGNITION-COMPLETE with its Completion-Cause, and two of its headers
+as `open`'s arguments — Dtmf-Interdigit-Timeout (`dtmf_interdigit_ms`) and Dtmf-Term-Char
+(`dtmf_term_char`). Where this leaves MRCP: no grammar, so no `match` or `no-match` against
+one — every run is a `success`; the keys are a plain string in `digits`, not NLSML's
+`<input mode="dtmf">`; there is no Dtmf-Term-Timeout and no Dtmf-Buffer-Time, since hearing
+listens all the time and a run is complete on the inter-digit pause alone.
+
+## 8. Recognisers: the pattern
+
+`dtmf` is the first recogniser after `speech`, and the next ones (tones by a tone plan,
+line level and silence, RTP quality) are built the same way:
+
+- **Name and resource.** A recogniser has a short name for `recognize` (`dtmf`) and an
+  MRCP-style resource for its events, `<name>recog` (`dtmfrecog`), even where MRCP has
+  none. Its events are `<resource>.start-of-input` when something begins and
+  `<resource>.recognition-complete` when it is complete — `request_id`, `source`,
+  `input_type` (its name), `completion_cause`, `started_at`, `ended_at` and what it
+  recognised under a field of its own (`digits`). A recogniser whose finding has no start
+  and end (a measurement over a span) may report only `recognition-complete`; it says so
+  here. The session's end is `speechrecog.session-closed`, one per session; a recogniser
+  has none of its own.
+- **Per session.** Asked for in `recognize`; never made otherwise, so a session pays only
+  for what it asked. Its own arguments are `<name>_<what>` on `open` (`dtmf_term_char`),
+  MRCP's header names where MRCP has the header, deployment defaults in `HEARING_<NAME>_…`;
+  one given without its recogniser is `bad_argument`.
+- **Where it taps.** The 16 kHz mono samples of each source (§4.1), with their RTP-placed
+  times, after decoding and resampling: one instance per source, as speech has one
+  detector per source. Times in its events are that timeline's. A recogniser that needs
+  what decoding throws away (RTP quality: loss, jitter, sequence) taps `rtpin` per source
+  instead, and says so here.
+- **In the code.** What finds things is a package of its own, `internal/<name>`, that
+  knows samples and times only — no session, no events, no I/O — and is tested on
+  synthetic signals. Beside it, `<name>recog.go` in the unit's package turns its findings
+  into events for one source: it implements the source's `recognizer` (`hear` the samples,
+  `quiet` when the sender sent nothing for a while, `end` when the source or session ends,
+  `release` what it holds outside), and has an emitter of its own, so its events are in
+  order and never wait for another recogniser's.
+- **Guarantees** are §3's: every `start-of-input` has exactly one `recognition-complete`
+  of its resource, before the session's one `session-closed`; what is open when the
+  source leaves or the session ends is reported with what there is.

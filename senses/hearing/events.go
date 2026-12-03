@@ -38,6 +38,14 @@ const (
 	TypeSessionClosed       = "speechrecog.session-closed"
 )
 
+// Event types of the dtmf recognizer (C5 §3), MRCPv2's DTMF recognizer's
+// (resource dtmfrecog, RFC 6787 §9). A session ends with the one
+// speechrecog.session-closed whatever it recognised.
+const (
+	TypeDTMFStartOfInput        = "dtmfrecog.start-of-input"
+	TypeDTMFRecognitionComplete = "dtmfrecog.recognition-complete"
+)
+
 // Completion causes of RECOGNITION-COMPLETE (RFC 6787 §9.4.11) hearing reports.
 const (
 	CauseSuccess         = "success"          // 000
