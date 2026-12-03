@@ -1,7 +1,8 @@
 // Package hearing is the sense of hearing (contract C5): it opens audio
-// sessions that receive RTP speech, runs voice activity detection and
-// speech-to-text on the utterances, and reports what was heard on the
-// hearing_events stream.
+// sessions that receive RTP sound and runs on it the recognizers each
+// session asked for — speech (voice activity detection and speech-to-text on
+// the utterances), dtmf (in-band DTMF keys) — and reports what was heard on
+// the hearing_events stream.
 package hearing
 
 import (
@@ -20,6 +21,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jurasikasan/units/senses/hearing/internal/dtmf"
 	"github.com/jurasikasan/units/senses/hearing/internal/rtpin"
 	"github.com/jurasikasan/units/senses/hearing/internal/stt"
 	"github.com/jurasikasan/units/senses/hearing/internal/vad"
@@ -86,8 +88,17 @@ func plausibleShort(text string, onset time.Duration) bool {
 	return float64(letters) <= shortLettersPerSecond*onset.Seconds()
 }
 
-// RecognizerSpeech is the only recognizer this step supports.
-const RecognizerSpeech = "speech"
+// The recognizers a session may ask for in recognize (C5 §2.1, §8).
+const (
+	// RecognizerSpeech hears speech and has it transcribed: speechrecog.*.
+	RecognizerSpeech = "speech"
+	// RecognizerDTMF hears in-band DTMF digits: dtmfrecog.*.
+	RecognizerDTMF = "dtmf"
+)
+
+// DefaultDTMFInterDigit is HEARING_DTMF_INTERDIGIT: how long after a digit's
+// tone ends with no next digit the run of digits is complete (C5 §3).
+const DefaultDTMFInterDigit = 2 * time.Second
 
 // windowSamples is one VAD window: 32 ms at 16 kHz.
 const windowSamples = 512
@@ -119,7 +130,8 @@ type Config struct {
 	AudioInHost     string
 	PortMin         int
 	PortMax         int
-	InURL           string // the base senders reach hearing by; hearing_in is {InURL}/in/{session_id}
+	InURL           string        // the base senders reach hearing by; hearing_in is {InURL}/in/{session_id}
+	DTMFInterDigit  time.Duration // a pause this long after a digit completes the run (C5 §3)
 	HTTPClient      *http.Client
 }
 
@@ -184,6 +196,9 @@ func NewService(cfg Config) *Service {
 	if cfg.InURL == "" {
 		cfg.InURL = DefaultInURL
 	}
+	if cfg.DTMFInterDigit <= 0 {
+		cfg.DTMFInterDigit = DefaultDTMFInterDigit
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -215,6 +230,11 @@ type Options struct {
 	MergeWindow time.Duration
 	PreRoll     *time.Duration
 	IdleTimeout *time.Duration
+
+	// The dtmf recognizer's own (C5 §2.1): given without "dtmf" in Recognize
+	// they are bad_argument.
+	DTMFInterDigit time.Duration // the session's HEARING_DTMF_INTERDIGIT; 0 keeps the deployment's
+	DTMFTermChar   string        // a key that completes the run at once; "" none
 }
 
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
@@ -242,10 +262,32 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 	if len(recognize) == 0 {
 		recognize = []string{RecognizerSpeech}
 	}
+	var want recognizers
 	for _, r := range recognize {
-		if r != RecognizerSpeech {
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer in this step", r)
+		switch r {
+		case RecognizerSpeech:
+			want.speech = true
+		case RecognizerDTMF:
+			want.dtmf = true
+		default:
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF)
 		}
+	}
+	if !want.dtmf && (o.DTMFInterDigit != 0 || o.DTMFTermChar != "") {
+		return "", "", fmt.Errorf("bad_argument: dtmf_* given, but recognize does not ask for dtmf")
+	}
+	if o.DTMFInterDigit < 0 {
+		return "", "", fmt.Errorf("bad_argument: a timing below zero")
+	}
+	if o.DTMFInterDigit > 0 {
+		cfg.DTMFInterDigit = o.DTMFInterDigit
+	}
+	if o.DTMFTermChar != "" {
+		if _, _, ok := dtmf.Freqs(o.DTMFTermChar[0]); len(o.DTMFTermChar) != 1 || !ok {
+			return "", "", fmt.Errorf("bad_argument: dtmf_term_char %q is not one key of 0-9 * # A-D", o.DTMFTermChar)
+		}
+		want.dtmfTerm = o.DTMFTermChar[0]
 	}
 	s.mu.Lock()
 	if s.active >= s.cfg.MaxSessions {
@@ -271,6 +313,7 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 		sources:     map[uint32]*source{},
 		created:     time.Now(),
 		cfg:         cfg,
+		want:        want,
 		prompt:      o.STTPrompt,
 		language:    language,
 		traceparent: traceparent,
@@ -332,11 +375,12 @@ func (s *Service) newDetector(id string) vad.Detector {
 
 // session is one open hearing session. After creation it is driven by
 // one worker goroutine, which is the only place events are queued. Each
-// sender heard on audio_in is a source of its own (C5 §4), with its own
-// detector, utterances and emitter; the emitter sends a source's events in
-// the order queued, so the order per source is total and a transcription in
-// flight holds back only that source's events after it, never the audio and
-// never another source's.
+// sender heard on audio_in is a source of its own (C5 §4), with a recognizer
+// of its own for each the session asked for, and each recognizer has its own
+// emitter: it sends that recognizer's events in the order queued, so the
+// order per source and resource is total, and a transcription in flight holds
+// back only that source's speech events after it — never the audio, another
+// source's events, or another recognizer's.
 type session struct {
 	id      string
 	svc     *Service
@@ -354,6 +398,9 @@ type session struct {
 	cfg Config
 	// prompt is passed to STT with every utterance; "" = none.
 	prompt string
+	// want is what the open asked to recognise; a recognizer not in it is
+	// never made.
+	want recognizers
 
 	closeMu     sync.Mutex
 	closing     bool
@@ -371,11 +418,71 @@ type session struct {
 	lastPack atomic.Int64
 }
 
+// recognizers is what a session recognises (C5 §2.1, recognize).
+type recognizers struct {
+	speech, dtmf bool
+	dtmfTerm     byte // dtmf_term_char; 0 none
+}
+
+// recognizer hears one source's sound for one resource (C5 §8). It gets the
+// source's 16 kHz samples as they are decoded, and queues its events on an
+// emitter of its own, so its events are in order and never wait for another
+// recognizer's (a transcription in flight holds back speech, not digits).
+type recognizer interface {
+	// hear takes the next samples of the source, the first one at first
+	// on the RTP timeline.
+	hear(ctx context.Context, pcm []int16, first time.Time)
+	// quiet says the source has sent nothing for silent and nothing of it
+	// is left to hear: a sender that suppresses silence gives no audio to
+	// measure a pause by.
+	quiet(ctx context.Context, silent time.Duration)
+	// end reports what is open with what there is and stops the emitter;
+	// nothing is heard after it.
+	end(ctx context.Context)
+	// release frees what the recognizer holds outside hearing (the VAD
+	// engine's state). It may be called from another goroutine than hear.
+	release()
+}
+
 // source is one sender on the session's audio_in: one RTP SSRC, heard as a
-// stream of its own (C5 §4).
+// stream of its own (C5 §4), by each recognizer the session asked for.
 type source struct {
 	se *session
 	// name is the SSRC as 8 hex digits, the events' "source".
+	name string
+	recs []recognizer
+}
+
+func (src *source) hear(ctx context.Context, pcm []int16, first time.Time) {
+	for _, r := range src.recs {
+		r.hear(ctx, pcm, first)
+	}
+}
+
+func (src *source) quiet(ctx context.Context, silent time.Duration) {
+	for _, r := range src.recs {
+		r.quiet(ctx, silent)
+	}
+}
+
+// end finishes a source: each recognizer reports what is open, and its
+// emitter stops once it has sent everything queued.
+func (src *source) end(ctx context.Context) {
+	for _, r := range src.recs {
+		r.end(ctx)
+	}
+}
+
+func (src *source) release() {
+	for _, r := range src.recs {
+		r.release()
+	}
+}
+
+// speechRecog is the speech recognizer of one source (resource speechrecog):
+// its detector, its utterances and its transcriptions.
+type speechRecog struct {
+	se   *session
 	name string
 	det  vad.Detector
 
@@ -386,7 +493,7 @@ type source struct {
 	// most PreRoll long; a new candidate starts with it (C5 §3, Pre-roll).
 	preroll []int16
 
-	out chan func() // the source's events in order, sent by its emitter
+	out chan func() // the recognizer's events in order, sent by its emitter
 }
 
 type utterance struct {
@@ -418,35 +525,79 @@ func (se *session) transcribe(ctx context.Context, audio []int16) *transcription
 	return tr
 }
 
-// sourceOf is the source of ssrc, made when it is first heard.
+// sourceOf is the source of ssrc, made when it is first heard, with a
+// recognizer for each the session asked for and none other.
 func (se *session) sourceOf(ssrc uint32) *source {
 	if src := se.sources[ssrc]; src != nil {
 		return src
 	}
 	name := fmt.Sprintf("%08x", ssrc)
-	src := &source{se: se, name: name, det: se.svc.newDetector(se.id + "-" + name), out: make(chan func(), 64)}
+	src := &source{se: se, name: name}
+	if se.want.speech {
+		src.recs = append(src.recs, &speechRecog{se: se, name: name,
+			det: se.svc.newDetector(se.id + "-" + name), out: se.emitter()})
+	}
+	if se.want.dtmf {
+		src.recs = append(src.recs, newDTMFRecog(se, name))
+	}
 	se.srcMu.Lock()
 	se.sources[ssrc] = src
 	se.srcMu.Unlock()
-	se.emitters.Add(1)
-	go func() {
-		defer se.emitters.Done()
-		for send := range src.out {
-			send()
-		}
-	}()
 	return src
 }
 
-// end finishes a source: a started utterance is reported with what there
-// is, and its emitter stops once it has sent everything queued.
-func (src *source) end(ctx context.Context) {
+// emitter starts a goroutine that runs the functions sent to it in order,
+// one recognizer's of one source; closing the channel ends it once it has
+// run them all. The session's close waits for every emitter.
+func (se *session) emitter() chan func() {
+	out := make(chan func(), 64)
+	se.emitters.Add(1)
+	go func() {
+		defer se.emitters.Done()
+		for send := range out {
+			send()
+		}
+	}()
+	return out
+}
+
+func (src *speechRecog) hear(ctx context.Context, pcm []int16, first time.Time) {
+	for i, s := range pcm {
+		src.win = append(src.win, s)
+		if len(src.win) == windowSamples {
+			winEnd := first.Add(time.Duration(i+1) * (time.Second / 16000))
+			// A window is exactly windowSamples at 16 kHz long.
+			winStart := winEnd.Add(-time.Duration(windowSamples) * (time.Second / 16000))
+			src.processWindow(ctx, src.win, winStart, winEnd)
+			src.win = src.win[:0]
+		}
+	}
+}
+
+// quiet: no audio at all from the sender for the merge window ends an open
+// utterance as a silence gap would; its times stay the RTP timeline's.
+func (src *speechRecog) quiet(ctx context.Context, silent time.Duration) {
+	if src.cand == nil || silent < src.se.cfg.MergeWindow {
+		return
+	}
+	if src.cand.started {
+		src.emitHeard(ctx, src.cand, false)
+	} else {
+		src.closeShort(ctx, src.cand)
+	}
+	src.cand = nil
+}
+
+// end: a started utterance is reported with what there is.
+func (src *speechRecog) end(ctx context.Context) {
 	if src.cand != nil && src.cand.started {
 		src.emitHeard(ctx, src.cand, false)
 	}
 	src.cand = nil
 	close(src.out)
 }
+
+func (src *speechRecog) release() { src.det.Forget(context.Background()) }
 
 // dropSource lets a sender that has been silent for long leave the session
 // (rtpin already forgot it): its place is free for another.
@@ -459,7 +610,7 @@ func (se *session) dropSource(ctx context.Context, ssrc uint32) {
 	se.srcMu.Lock()
 	delete(se.sources, ssrc)
 	se.srcMu.Unlock()
-	src.det.Forget(context.Background())
+	src.release()
 }
 
 func (se *session) beginClose(reason string) bool {
@@ -478,7 +629,7 @@ func (se *session) beginClose(reason string) bool {
 	se.svc.mu.Unlock()
 	se.srcMu.Lock()
 	for _, src := range se.sources {
-		src.det.Forget(context.Background())
+		src.release()
 	}
 	se.srcMu.Unlock()
 	se.in.Stop()
@@ -505,17 +656,7 @@ func (se *session) worker(ctx context.Context) {
 					Data: map[string]any{"session_id": se.id, "reason": se.closeReason}})
 				return
 			}
-			src := se.sourceOf(f.Source)
-			for i, s := range f.Pcm {
-				src.win = append(src.win, s)
-				if len(src.win) == windowSamples {
-					winEnd := f.FirstTime.Add(time.Duration(i+1) * (time.Second / 16000))
-					// A window is exactly windowSamples at 16 kHz long.
-					winStart := winEnd.Add(-time.Duration(windowSamples) * (time.Second / 16000))
-					src.processWindow(ctx, src.win, winStart, winEnd)
-					src.win = src.win[:0]
-				}
-			}
+			se.sourceOf(f.Source).hear(ctx, f.Pcm, f.FirstTime)
 		case <-idle.C:
 			ref := se.created
 			if lp := se.in.LastPacket(); lp.After(ref) {
@@ -529,23 +670,18 @@ func (se *session) worker(ctx context.Context) {
 			}
 			// A sender that stops sending after it spoke (silence suppressed,
 			// a mouth that is quiet between phrases) closes no silence window,
-			// so the utterance would wait for the next packet. No audio at all
-			// from it for the merge window, with nothing left to process, ends
-			// it as a silence gap would; its times stay the RTP timeline's.
-			heard := se.in.Sources()
-			for ssrc, src := range se.sources {
-				if src.cand == nil || len(frames) != 0 {
-					continue
+			// so what it said would wait for the next packet. Each recognizer
+			// is told how long the sender has been silent, once nothing of it
+			// is left to process, and ends what that silence ends.
+			if len(frames) == 0 {
+				heard := se.in.Sources()
+				for ssrc, src := range se.sources {
+					silent := time.Duration(1<<63 - 1) // gone from rtpin: silent for good
+					if lp, live := heard[ssrc]; live {
+						silent = time.Since(lp)
+					}
+					src.quiet(ctx, silent)
 				}
-				if lp, live := heard[ssrc]; live && time.Since(lp) < se.cfg.MergeWindow {
-					continue
-				}
-				if src.cand.started {
-					src.emitHeard(ctx, src.cand, false)
-				} else {
-					src.closeShort(ctx, src.cand)
-				}
-				src.cand = nil
 			}
 			// A sender silent for HEARING_IDLE_TIMEOUT leaves the session's
 			// set; if it speaks again it is heard anew. That is the
@@ -560,7 +696,7 @@ func (se *session) worker(ctx context.Context) {
 
 // processWindow advances the utterance state machine with one 32 ms
 // window of 16 kHz samples.
-func (src *source) processWindow(ctx context.Context, win []int16, winStart, winEnd time.Time) {
+func (src *speechRecog) processWindow(ctx context.Context, win []int16, winStart, winEnd time.Time) {
 	se := src.se
 	speech, err := src.det.Speech(ctx, win)
 	if err != nil {
@@ -652,7 +788,7 @@ func (src *source) processWindow(ctx context.Context, win []int16, winStart, win
 // on, which is what the onset is for. Empty text or a failed transcription
 // reports nothing: it may have been a cough. Under ShortDrop, nothing; its
 // audio is kept as the next candidate's pre-roll.
-func (src *source) closeShort(ctx context.Context, u *utterance) {
+func (src *speechRecog) closeShort(ctx context.Context, u *utterance) {
 	se := src.se
 	if se.cfg.ShortWords != ShortTranscribe {
 		src.keepPreroll(u.audio)
@@ -692,7 +828,7 @@ func (src *source) closeShort(ctx context.Context, u *utterance) {
 }
 
 // keepPreroll appends samples to the pre-roll and keeps its last PreRoll.
-func (src *source) keepPreroll(samples []int16) {
+func (src *speechRecog) keepPreroll(samples []int16) {
 	se := src.se
 	limit := int(se.cfg.PreRoll / (time.Second / 16000))
 	if limit <= 0 {
@@ -705,7 +841,7 @@ func (src *source) keepPreroll(samples []int16) {
 }
 
 // takePreroll hands the pre-roll to a new candidate and starts a new one.
-func (src *source) takePreroll() []int16 {
+func (src *speechRecog) takePreroll() []int16 {
 	audio := src.preroll
 	src.preroll = nil
 	return audio
@@ -713,7 +849,7 @@ func (src *source) takePreroll() []int16 {
 
 // cutAt finalizes the current utterance at cut and opens the next one
 // at the same instant (which is reported started at once).
-func (src *source) cutAt(ctx context.Context, cut time.Time, win []int16, winStart, winEnd time.Time) {
+func (src *speechRecog) cutAt(ctx context.Context, cut time.Time, win []int16, winStart, winEnd time.Time) {
 	se := src.se
 	old := src.cand
 	idx := int(cut.Sub(winStart) / (time.Second / 16000))
@@ -749,7 +885,7 @@ func (src *source) cutAt(ctx context.Context, cut time.Time, win []int16, winSta
 // success-maxtime for an utterance cut at HEARING_MAX_UTTERANCE, no-match when
 // the words came back empty, recognizer-error (with an empty text) when
 // transcription failed.
-func (src *source) emitHeard(ctx context.Context, u *utterance, maxtime bool) {
+func (src *speechRecog) emitHeard(ctx context.Context, u *utterance, maxtime bool) {
 	se := src.se
 	tr := u.guess
 	if tr == nil {
@@ -783,12 +919,12 @@ func (src *source) emitHeard(ctx context.Context, u *utterance, maxtime bool) {
 	})
 }
 
-func (src *source) emit(ctx context.Context, typ string, data map[string]any) {
+func (src *speechRecog) emit(ctx context.Context, typ string, data map[string]any) {
 	src.queue(ctx, typ, data, nil)
 }
 
 // queue hands an event to the emitter; before, if set, runs there first.
-func (src *source) queue(ctx context.Context, typ string, data map[string]any, before func()) {
+func (src *speechRecog) queue(ctx context.Context, typ string, data map[string]any, before func()) {
 	se := src.se
 	data["session_id"] = se.id
 	data["source"] = src.name

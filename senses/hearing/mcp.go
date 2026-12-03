@@ -13,7 +13,7 @@ func NewMCPServer(svc *Service) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "hearing", Version: "0.1.0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "open",
-		Description: "Open a hearing session and get its audio_in address (\"host:port\", RTP/UDP), and its hearing_in URL: POST SenML packs (RFC 8428, application/senml+json) there of words already heard, records named speech (vs: the words) with the sender in bn and the time in t. Optional argument recognize: list of recognizers to enable; the only value this step supports is \"speech\" (the default). Optional speech_language: the session's language (ISO 639-1, e.g. \"ru\", MRCP Speech-Language), a hint passed to STT with every utterance; empty lets STT guess. Optional, the session's own instead of the deployment's: stt_model (OpenAI's model, e.g. the router's group), stt_prompt (OpenAI's prompt), onset_ms, merge_window_ms, preroll_ms (0 is none), idle_timeout_ms (how long without a packet closes the session; 0 is never).",
+		Description: "Open a hearing session and get its audio_in address (\"host:port\", RTP/UDP), and its hearing_in URL: POST SenML packs (RFC 8428, application/senml+json) there of words already heard, records named speech (vs: the words) with the sender in bn and the time in t. Optional argument recognize: what to recognise, a list of \"speech\" (speechrecog.* events: utterances transcribed; the default) and \"dtmf\" (dtmfrecog.* events: in-band DTMF keys, digits in runs), e.g. [\"speech\",\"dtmf\"]. Optional speech_language: the session's language (ISO 639-1, e.g. \"ru\", MRCP Speech-Language), a hint passed to STT with every utterance; empty lets STT guess. Optional, the session's own instead of the deployment's: stt_model (OpenAI's model, e.g. the router's group), stt_prompt (OpenAI's prompt), onset_ms, merge_window_ms, preroll_ms (0 is none), idle_timeout_ms (how long without a packet closes the session; 0 is never). With dtmf only: dtmf_interdigit_ms (a pause this long after a key completes the run of keys), dtmf_term_char (a key, e.g. \"#\", that completes the run at once).",
 	}, openTool(svc))
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "close",
@@ -31,6 +31,10 @@ type openIn struct {
 	MergeWindowMS  int      `json:"merge_window_ms,omitempty"`
 	PrerollMS      *int     `json:"preroll_ms,omitempty"`
 	IdleTimeoutMS  *int     `json:"idle_timeout_ms,omitempty"`
+	// The dtmf recognizer's own, named after MRCP's Dtmf-Interdigit-Timeout
+	// and Dtmf-Term-Char.
+	DTMFInterDigitMS int    `json:"dtmf_interdigit_ms,omitempty"`
+	DTMFTermChar     string `json:"dtmf_term_char,omitempty"`
 }
 
 type openOut struct {
@@ -50,7 +54,8 @@ type closeOut struct {
 func openTool(svc *Service) mcp.ToolHandlerFor[openIn, openOut] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in openIn) (*mcp.CallToolResult, openOut, error) {
 		o := Options{Recognize: in.Recognize, Language: in.SpeechLanguage, STTModel: in.STTModel, STTPrompt: in.STTPrompt,
-			Onset: ms(in.OnsetMS), MergeWindow: ms(in.MergeWindowMS)}
+			Onset: ms(in.OnsetMS), MergeWindow: ms(in.MergeWindowMS),
+			DTMFInterDigit: ms(in.DTMFInterDigitMS), DTMFTermChar: in.DTMFTermChar}
 		if in.PrerollMS != nil {
 			p := ms(*in.PrerollMS)
 			o.PreRoll = &p

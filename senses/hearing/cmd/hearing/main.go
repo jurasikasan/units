@@ -38,6 +38,7 @@ func main() {
 		PortMin:         envInt("AUDIO_IN_PORT_MIN", hearing.DefaultPortMin),
 		PortMax:         envInt("AUDIO_IN_PORT_MAX", hearing.DefaultPortMax),
 		InURL:           envStr("HEARING_IN_URL", hearing.DefaultInURL),
+		DTMFInterDigit:  envDur("HEARING_DTMF_INTERDIGIT", hearing.DefaultDTMFInterDigit),
 	}
 	// Create the sink first: a Redis outage fails the service fast.
 	svc := hearing.NewService(appendSink(cfg, hearing.NewRedisSink(context.Background())))
