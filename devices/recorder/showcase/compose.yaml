@@ -22,7 +22,7 @@ services:
     # as artifact_store's own showcase: small, independent of the host disk
     image: chrislusf/seaweedfs:4.01
     command: ["server", "-dir=/data", "-s3", "-s3.port=9000",
-              "-volume.max=16", "-master.volumeSizeLimitMB=256",
+              "-volume.max=100", "-master.volumeSizeLimitMB=256",
               "-master.volumePreallocate=false", "-volume.minFreeSpace=1GiB"]
     environment:
       AWS_ACCESS_KEY_ID: showcase
