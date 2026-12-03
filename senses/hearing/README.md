@@ -28,7 +28,10 @@ words is someone else's job.
   its stream): its own jitter buffer, VAD, utterances and STT, named in the
   events as `source`. At most `HEARING_MAX_SOURCES` (default 8) at once; a
   source silent for `HEARING_IDLE_TIMEOUT` leaves the session and frees its
-  place. A source keeps its first payload type; another SSRC may use another.
+  place. A source follows its sender's payload type: PCMU and PCMA are told
+  apart per packet, so a line whose answer switches G.711 flavour is heard
+  across the switch; onto another clock (G.711 and L16) the source starts over
+  (CONTRACT §4.1).
 - Serves `hearing_in` on the same `PORT`: `POST /in/{session_id}` with a
   SenML pack (RFC 8428, `application/senml+json`; `application/json` too) of
   records named `speech`, `vs` the words, the sender named in `bn`

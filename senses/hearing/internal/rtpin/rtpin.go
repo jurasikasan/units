@@ -3,10 +3,16 @@
 //
 // Rules implemented (C5 section 4):
 //   - one port per session, several senders on it: each SSRC is a stream
-//     of its own, with its own payload type, jitter buffer and time
-//     placement, up to a cap of streams at once; a packet of a new SSRC
-//     over the cap, and a packet of a known SSRC with another payload
-//     type than its first, are dropped;
+//     of its own, with its own jitter buffer and time placement, up to a
+//     cap of streams at once; a packet of a new SSRC over the cap is
+//     dropped;
+//   - a stream follows its sender's payload type (RFC 3550 §5.1 lets one
+//     SSRC change it): between payload types of one clock (PCMU and PCMA)
+//     each packet is decoded by its own type and nothing else changes;
+//     onto another clock (G.711 and L16) the stream starts over, its time
+//     base read anew from arrival but never behind what it already placed,
+//     and what waited in the jitter buffer is dropped; a payload type
+//     outside the three (a telephone-event, comfort noise) is dropped;
 //   - PT 0 (PCMU) and PT 8 (PCMA) at 8 kHz are decoded per ITU-T G.711
 //     and linearly interpolated to 16 kHz; PT 96 (L16 48 kHz mono,
 //     network byte order) is averaged every 3 to 16 kHz;
@@ -81,11 +87,13 @@ type stream struct {
 	firstWall    time.Time // the wall clock, read once, at the stream's first packet
 	extTS        int64     // the newest extended RTP timestamp seen
 	refWall      time.Time // when the packet that set extTS arrived
+	placedEnd    time.Time // where the last sample placed so far ends
 	lastPacket   time.Time
 	lastSrcCount int
 }
 
 type pend struct {
+	pt      byte
 	payload []byte
 	ts      int64 // the packet's extended RTP timestamp
 	t       time.Time
@@ -214,35 +222,14 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 		if in.maxSources > 0 && len(in.streams) >= in.maxSources {
 			return Frame{}, false // the ear is full: a new sender waits for a place
 		}
-		var rate int
-		switch pkt.PayloadType {
-		case 0, 8:
-			rate = 8000
-		case 96:
-			rate = 48000
-		default:
+		rate := clockOf(pkt.PayloadType)
+		if rate == 0 {
 			return Frame{}, false
 		}
-		// C5 §3: times are placed by the RTP timestamps. The wall clock is
-		// read exactly once, here, at the stream's first packet; from then
-		// on packet times derive from pkt.Timestamp, arrival only choosing
-		// the wrap cycle (extend).
-		st = &stream{
-			ssrc:         pkt.SSRC,
-			pt:           pkt.PayloadType,
-			rate:         rate,
-			baseSeq:      pkt.SequenceNumber,
-			pending:      map[int]*pend{},
-			firstWall:    now,
-			firstTS:      int64(pkt.Timestamp),
-			extTS:        int64(pkt.Timestamp),
-			refWall:      now,
-			lastSrcCount: 160,
-		}
-		st.resampler.SetRate(rate)
+		st = newStream(pkt, rate, now)
 		in.streams[pkt.SSRC] = st
-	} else if pkt.PayloadType != st.pt {
-		return Frame{}, false // one sender changing codec mid-stream is not followed
+	} else if clockOf(pkt.PayloadType) == 0 {
+		return Frame{}, false // a telephone-event, comfort noise: not sound to hear
 	}
 
 	// The offset is extended past the 16-bit wrap (RFC 3550 A.1): it is
@@ -254,6 +241,31 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 		return Frame{}, false // late past its window, or a duplicate
 	}
 
+	// The sender changed its payload type (RFC 3550 §5.1 allows it within
+	// an SSRC; a line switches G.711 flavour when the answer picks another
+	// than early media had). On the same clock each packet is decoded by its
+	// own type (pushPayload), and the sequence, the time base and the
+	// interpolation go on. On another clock the timestamps of before and
+	// after cannot be read against each other (RFC 7160), so the stream
+	// starts over from this packet: its times are read anew from arrival,
+	// never behind what was already placed, and packets still waiting in
+	// the jitter buffer, at most JitterWindow of them, are dropped. A late
+	// packet of the old clock is then older than the new start and dropped
+	// above, so it cannot switch the stream back.
+	if pkt.PayloadType != st.pt {
+		if rate := clockOf(pkt.PayloadType); rate != st.rate {
+			from := now
+			if st.placedEnd.After(from) {
+				from = st.placedEnd
+			}
+			st = newStream(pkt, rate, from)
+			st.refWall = now
+			in.streams[pkt.SSRC] = st
+			offset = 0
+		}
+		st.pt = pkt.PayloadType
+	}
+
 	ts := st.extend(pkt.Timestamp, now)
 	if ts > st.extTS {
 		st.extTS, st.refWall = ts, now
@@ -262,11 +274,11 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 	in.lastPacket = now
 
 	if offset == st.nextOffset {
-		st.pushPayload(pkt.Payload, ts)
+		st.pushPayload(pkt.PayloadType, pkt.Payload, ts)
 		st.nextOffset++
 		st.drainPending()
 	} else if _, exists := st.pending[offset]; !exists {
-		st.pending[offset] = &pend{payload: pkt.Payload, ts: ts, t: now}
+		st.pending[offset] = &pend{pt: pkt.PayloadType, payload: pkt.Payload, ts: ts, t: now}
 		st.flushStale(now)
 	}
 
@@ -277,6 +289,38 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 	st.outAcc = nil
 	st.haveAccStart = false
 	return frame, true
+}
+
+// clockOf is a payload type's RTP clock, or 0 for one hearing does not hear.
+func clockOf(pt byte) int {
+	switch pt {
+	case 0, 8:
+		return 8000
+	case 96:
+		return 48000
+	}
+	return 0
+}
+
+// newStream is a stream whose first packet is pkt, its time base at wall.
+// C5 §3: times are placed by the RTP timestamps. The wall clock is read
+// exactly once, at the stream's first packet; from then on packet times
+// derive from pkt.Timestamp, arrival only choosing the wrap cycle (extend).
+func newStream(pkt *rtp.Packet, rate int, wall time.Time) *stream {
+	st := &stream{
+		ssrc:         pkt.SSRC,
+		pt:           pkt.PayloadType,
+		rate:         rate,
+		baseSeq:      pkt.SequenceNumber,
+		pending:      map[int]*pend{},
+		firstWall:    wall,
+		firstTS:      int64(pkt.Timestamp),
+		extTS:        int64(pkt.Timestamp),
+		refWall:      wall,
+		lastSrcCount: 160,
+	}
+	st.resampler.SetRate(rate)
+	return st
 }
 
 // extend places a 32-bit RTP timestamp on the stream's 64-bit timeline.
@@ -299,7 +343,7 @@ func (st *stream) drainPending() {
 			return
 		}
 		delete(st.pending, st.nextOffset)
-		st.pushPayload(p.payload, p.ts)
+		st.pushPayload(p.pt, p.payload, p.ts)
 		st.nextOffset++
 	}
 }
@@ -321,13 +365,15 @@ func (st *stream) flushStale(now time.Time) {
 		st.nextOffset++
 	}
 	delete(st.pending, minOff)
-	st.pushPayload(minP.payload, minP.ts)
+	st.pushPayload(minP.pt, minP.payload, minP.ts)
 	st.nextOffset++
 }
 
-func (st *stream) pushPayload(payload []byte, ts int64) {
+// pushPayload decodes one packet by its own payload type: a sender that
+// switched between PCMU and PCMA has packets of both in the buffer.
+func (st *stream) pushPayload(pt byte, payload []byte, ts int64) {
 	var src []int16
-	switch st.pt {
+	switch pt {
 	case 0:
 		src = make([]int16, len(payload))
 		for i, b := range payload {
@@ -358,6 +404,8 @@ func (st *stream) pushSilence() {
 }
 
 func (st *stream) pushSamples(src []int16, ts int64) {
+	at := st.firstWall.Add(ticks(ts-st.firstTS, st.rate))
+	st.placedEnd = at.Add(ticks(int64(len(src)), st.rate))
 	if !st.haveAccStart {
 		// C5 §3: "placed by the RTP timestamps of the packets". The
 		// time of this sample is firstWall + (pkt.Timestamp -
@@ -366,7 +414,7 @@ func (st *stream) pushSamples(src []int16, ts int64) {
 		// 32-bit wrap (extend), so a session longer than a wrap keeps its
 		// times increasing. Packet gaps (a sender suppressing silence) land
 		// where the RTP clock says; arrival only chooses the wrap cycle.
-		st.outAccStart = st.firstWall.Add(ticks(ts-st.firstTS, st.rate))
+		st.outAccStart = at
 		st.haveAccStart = true
 	}
 	out := st.resampler.Push(src)

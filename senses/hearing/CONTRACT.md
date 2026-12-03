@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 8 (UNIT-174): a source that changes its payload type is followed, not dropped (§4.1):
+PCMU and PCMA are told apart per packet; onto another clock the source starts over.
 Revision 7 (UNIT-169): a second recogniser, `dtmf`, beside `speech`, chosen through `recognize`
 (§2.1); its events are MRCP's DTMF recognizer's, `dtmfrecog.*` (§3); how a recogniser is
 built, so the next ones follow it (§8).
@@ -274,8 +276,18 @@ Opus (111) when a browser line needs it.
   new SSRC over that is dropped. A source that sends nothing for
   `HEARING_IDLE_TIMEOUT` leaves the session (an utterance in progress is reported first),
   and its place is free; if it sends again it is heard anew.
-- A source keeps the payload type of its first packet: the same SSRC on another payload
-  type is dropped. Another SSRC on another payload type is another source, and fine.
+- **A source follows its payload type.** RFC 3550 lets one SSRC change payload type, and a
+  line does: early media in PCMA, the answer in PCMU, one stream with its sequence and
+  timestamps going on. Between payload types of one clock (PCMU and PCMA) each packet is
+  decoded by its own type and nothing else changes — the jitter buffer, the time placement
+  and the utterance in progress go on, so a word across the change is one word. Onto
+  another clock (G.711 at 8 kHz and L16 at 48 kHz) the source starts over: timestamps of
+  two clocks cannot be read against each other (RFC 7160), so its times are placed anew
+  from arrival, never before what it already placed, and what waited in the jitter buffer
+  (at most 60 ms) is dropped; it stays the same `source`, and a late packet of the old
+  clock is dropped rather than switching it back. A payload type outside the table (an
+  RFC 4733 telephone-event, comfort noise) is dropped and changes nothing. Another SSRC
+  on another payload type is another source, and fine.
 - Packets of each source are ordered by sequence number in a short jitter buffer
   (`60 ms`); a lost packet is silence.
 
