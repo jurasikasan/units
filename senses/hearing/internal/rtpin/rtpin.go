@@ -45,11 +45,32 @@ import (
 const JitterWindow = 60 * time.Millisecond
 
 // Frame is a burst of 16 kHz samples of one stream, with the RTP-placed
-// time of its first sample.
+// time of its first sample. On an In that observes, it carries the packet
+// that released it too, and a packet that released no samples (a late one,
+// a duplicate, one held in the jitter buffer) comes as a Frame with Packets
+// and no Pcm.
 type Frame struct {
 	Source    uint32 // the stream's SSRC
 	Pcm       []int16
 	FirstTime time.Time
+	Packets   []Packet
+}
+
+// Packet is how one packet of a stream came, for whoever measures the way
+// (C5 §8: a recogniser of RTP quality taps rtpin, not the samples). Every
+// packet of a stream's SSRC is one, whatever became of it: placed, held,
+// dropped as late or as a duplicate, or not sound at all.
+type Packet struct {
+	Seq       uint16
+	Timestamp uint32
+	// Rate is the payload type's clock; 0 for a payload type that is not
+	// sound (a telephone-event), whose timestamps are not the sound's.
+	Rate    int
+	Arrival time.Time // the arrival clock's
+	// Played is whether its place had been played out already when it
+	// came: the jitter buffer had released the packets after it, or filled
+	// its place with silence.
+	Played bool
 }
 
 // In is one session's audio input socket.
@@ -64,6 +85,8 @@ type In struct {
 	maxSources int
 	// now is the arrival clock; nil is time.Now. Tests set it.
 	now func() time.Time
+	// observe makes every packet of a stream a Packet in the frames (Observe).
+	observe bool
 
 	mu         sync.Mutex
 	streams    map[uint32]*stream
@@ -168,6 +191,15 @@ func (in *In) DropIdle(before time.Time) []uint32 {
 	return gone
 }
 
+// Observe makes the frames carry every packet of a stream as it came
+// (Frame.Packets), for a recogniser of the way rather than the sound. An In
+// that does not observe carries none and pays nothing for it.
+func (in *In) Observe() {
+	in.mu.Lock()
+	in.observe = true
+	in.mu.Unlock()
+}
+
 // Stop closes the socket and the frame stream.
 func (in *In) Stop() {
 	in.closeOnce.Do(func() {
@@ -214,6 +246,41 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 	defer in.mu.Unlock()
 
 	now := in.clock()
+	if !in.observe {
+		return in.place(pkt, now)
+	}
+	// Observed before it is placed: whether its place was played out yet is
+	// the stream's state before this packet.
+	var seen *Packet
+	if st := in.streams[pkt.SSRC]; st != nil {
+		seen = st.observe(pkt, now)
+	}
+	frame, have := in.place(pkt, now)
+	if seen == nil && in.streams[pkt.SSRC] != nil {
+		seen = &Packet{Seq: pkt.SequenceNumber, Timestamp: pkt.Timestamp, Rate: clockOf(pkt.PayloadType), Arrival: now}
+	}
+	if seen == nil {
+		return frame, have // not a stream: over the cap, or not sound
+	}
+	frame.Source = pkt.SSRC
+	frame.Packets = []Packet{*seen}
+	return frame, true
+}
+
+// observe is what a packet of the stream says about the way it came.
+func (st *stream) observe(pkt *rtp.Packet, now time.Time) *Packet {
+	expected := st.baseSeq + uint16(st.nextOffset)
+	return &Packet{
+		Seq:       pkt.SequenceNumber,
+		Timestamp: pkt.Timestamp,
+		Rate:      clockOf(pkt.PayloadType),
+		Arrival:   now,
+		Played:    int16(pkt.SequenceNumber-expected) < 0,
+	}
+}
+
+// place takes a packet into its stream, and gives the samples it releases.
+func (in *In) place(pkt *rtp.Packet, now time.Time) (Frame, bool) {
 	st, known := in.streams[pkt.SSRC]
 	if !known {
 		if pkt.SSRC == 0 {
@@ -367,6 +434,10 @@ func (st *stream) flushStale(now time.Time) {
 	delete(st.pending, minOff)
 	st.pushPayload(minP.pt, minP.payload, minP.ts)
 	st.nextOffset++
+	// The packets right behind it are here already: they play now, not one
+	// per packet that comes later, which kept the stream a buffer behind
+	// for good after every loss.
+	st.drainPending()
 }
 
 // pushPayload decodes one packet by its own payload type: a sender that

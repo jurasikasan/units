@@ -328,3 +328,29 @@ func TestSendersAreCappedAndIdleOnesLeave(t *testing.T) {
 		t.Fatalf("sources %v, want b and c", got)
 	}
 }
+
+// UNIT-172: once a lost packet's place is filled, the packets already
+// waiting behind it play at once; they used to come out one per later
+// packet, the stream a jitter buffer behind for good after every loss.
+func TestAfterALossTheBufferDrains(t *testing.T) {
+	clk := &fakeClock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	in := newTestIn()
+	in.now = clk.now
+	in.handle(pcmu(0, 0))
+	// 1 is lost; 2..4 wait for it, inside the window
+	for i := 2; i <= 4; i++ {
+		clk.t = clk.t.Add(20 * time.Millisecond)
+		if _, ok := in.handle(pcmu(uint16(i), uint32(i)*160)); ok {
+			t.Fatalf("packet %d played before the window passed", i)
+		}
+	}
+	// 5 comes when 2 has waited the window: 1 is silence, 2..5 play at once
+	clk.t = clk.t.Add(20 * time.Millisecond)
+	f, ok := in.handle(pcmu(5, 5*160))
+	if !ok || len(f.Pcm) != 5*320 {
+		t.Fatalf("%d samples, want %d: the lost one's silence and 2..5 at once", len(f.Pcm), 5*320)
+	}
+	if st := in.streams[42]; st.nextOffset != 6 || len(st.pending) != 0 {
+		t.Fatalf("next %d, %d pending; want 6 and none", st.nextOffset, len(st.pending))
+	}
+}

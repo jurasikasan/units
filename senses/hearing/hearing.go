@@ -138,7 +138,9 @@ type Config struct {
 	LevelSilenceDBFS float64
 	LevelSilence     time.Duration
 	LevelInterval    time.Duration
-	HTTPClient       *http.Client
+	// The quality recognizer's: a source's figures every QualityInterval.
+	QualityInterval time.Duration
+	HTTPClient      *http.Client
 }
 
 // Service runs hearing sessions.
@@ -214,6 +216,9 @@ func NewService(cfg Config) *Service {
 	if cfg.LevelInterval <= 0 {
 		cfg.LevelInterval = DefaultLevelInterval
 	}
+	if cfg.QualityInterval <= 0 {
+		cfg.QualityInterval = DefaultQualityInterval
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -255,6 +260,9 @@ type Options struct {
 	LevelSilenceDBFS float64       // the session's HEARING_LEVEL_SILENCE_DBFS
 	LevelSilence     time.Duration // the session's HEARING_LEVEL_SILENCE
 	LevelInterval    time.Duration // the session's HEARING_LEVEL_INTERVAL
+
+	// The quality recognizer's own; 0 keeps the deployment's.
+	QualityInterval time.Duration // the session's HEARING_QUALITY_INTERVAL
 }
 
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
@@ -291,9 +299,11 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			want.dtmf = true
 		case RecognizerLevel:
 			want.level = true
+		case RecognizerQuality:
+			want.quality = true
 		default:
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s)",
-				r, RecognizerSpeech, RecognizerDTMF, RecognizerLevel)
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF, RecognizerLevel, RecognizerQuality)
 		}
 	}
 	if !want.dtmf && (o.DTMFInterDigit != 0 || o.DTMFTermChar != "") {
@@ -314,6 +324,9 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 	if err := levelOptions(o, want.level, &cfg); err != nil {
 		return "", "", err
 	}
+	if err := qualityOptions(o, want.quality, &cfg); err != nil {
+		return "", "", err
+	}
 	s.mu.Lock()
 	if s.active >= s.cfg.MaxSessions {
 		s.mu.Unlock()
@@ -328,6 +341,9 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 		s.active--
 		s.mu.Unlock()
 		return "", "", err
+	}
+	if want.quality {
+		in.Observe() // the quality recognizer taps rtpin, not the samples (C5 §8)
 	}
 
 	id := newID("hr")
@@ -448,6 +464,7 @@ type recognizers struct {
 	speech, dtmf bool
 	dtmfTerm     byte // dtmf_term_char; 0 none
 	level        bool
+	quality      bool
 }
 
 // recognizer hears one source's sound for one resource (C5 §8). It gets the
@@ -482,6 +499,16 @@ type source struct {
 func (src *source) hear(ctx context.Context, pcm []int16, first time.Time) {
 	for _, r := range src.recs {
 		r.hear(ctx, pcm, first)
+	}
+}
+
+// packets hands the packets of the source, as they came, to the recognizers
+// that measure the way rather than the sound (packetTap).
+func (src *source) packets(ctx context.Context, ps []rtpin.Packet) {
+	for _, r := range src.recs {
+		if t, ok := r.(packetTap); ok {
+			t.packets(ctx, ps)
+		}
 	}
 }
 
@@ -568,6 +595,9 @@ func (se *session) sourceOf(ssrc uint32) *source {
 	}
 	if se.want.level {
 		src.recs = append(src.recs, newLevelRecog(se, name))
+	}
+	if se.want.quality {
+		src.recs = append(src.recs, newQualityRecog(se, name))
 	}
 	se.srcMu.Lock()
 	se.sources[ssrc] = src
@@ -685,7 +715,13 @@ func (se *session) worker(ctx context.Context) {
 					Data: map[string]any{"session_id": se.id, "reason": se.closeReason}})
 				return
 			}
-			se.sourceOf(f.Source).hear(ctx, f.Pcm, f.FirstTime)
+			src := se.sourceOf(f.Source)
+			if len(f.Packets) > 0 {
+				src.packets(ctx, f.Packets)
+			}
+			if len(f.Pcm) > 0 {
+				src.hear(ctx, f.Pcm, f.FirstTime)
+			}
 		case <-idle.C:
 			ref := se.created
 			if lp := se.in.LastPacket(); lp.After(ref) {

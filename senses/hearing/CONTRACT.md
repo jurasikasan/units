@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 10 (UNIT-172): a `quality` recogniser, RTP loss and jitter per source (§3, Quality),
+the first to tap `rtpin` instead of the samples (§8).
 Revision 9 (UNIT-171): a `level` recogniser, silence and the line's level (§3, Level); §8 lets a
 recogniser report spans and measurements both, told apart by `finding`.
 Revision 8 (UNIT-174): a source that changes its payload type is followed, not dropped (§4.1):
@@ -35,6 +37,9 @@ next to it. This step has two:
 - `level` measures the sound's level and reports silence on it: when a silence began and
   ended, and the level over every interval (resource `levelrecog`). Facts only: what a
   silence means is the driver's.
+- `quality` measures the way the sound came rather than the sound: per source, the RTP
+  packets received, lost, late, reordered and duplicated, and the interarrival jitter
+  (resource `qualityrecog`).
 
 Each recogniser is a resource of its own, as MRCP has `dtmfrecog` beside `speechrecog`,
 instead of bending another's events; how one is built is §8.
@@ -74,11 +79,11 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?)` → `session_id`, `audio_in`, `hearing_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf` and `level`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
+| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `level` and `quality`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -91,6 +96,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | `level_silence_dbfs` | no | with `level`: this session's `HEARING_LEVEL_SILENCE_DBFS` — sound below this level, in dBFS, is silence (§3, Level); below zero; default the deployment's |
 | `level_silence_ms` | no | with `level`: this session's `HEARING_LEVEL_SILENCE` — a silence is reported once it has lasted this long; default the deployment's |
 | `level_interval_ms` | no | with `level`: this session's `HEARING_LEVEL_INTERVAL` — the level is reported over windows this long; default the deployment's |
+| `quality_interval_ms` | no | with `quality`: this session's `HEARING_QUALITY_INTERVAL` — a source's figures are reported this often while its packets come (§3, Quality); default the deployment's |
 
 Who picked the ear and the timings — a person in a page, a subject's preferences, a
 call's protocol (OpenAI Realtime's `audio.input.transcription` and `turn_detection`) — is
@@ -148,6 +154,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `dtmfrecog.recognition-complete` | the run is complete: no next key began `HEARING_DTMF_INTERDIGIT` after the last one ended, or the session's `dtmf_term_char` ended, or the session ended, or its source left it | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`dtmf`), `digits`, `started_at`, `ended_at` |
 | `levelrecog.start-of-input` | with `level`: a silence has lasted `HEARING_LEVEL_SILENCE` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
+| `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
 
 `source` is the sender the utterance came from (§4): its RTP SSRC as 8 lowercase hex
@@ -269,6 +276,40 @@ the floor — digital silence, or nothing sent at all, which has no level in dec
   changes of state, and nothing goes out per block.
 - **Facts only.** Whether a silence is dead air, one-way audio, a hold or a pause for
   breath is the driver's to decide, and so is what a level says about the line.
+
+### Quality
+
+The `quality` recogniser does not listen: it counts the RTP packets of each source as they
+came, taken from `rtpin` before decoding, every packet of the source's SSRC whatever
+became of it (§8). The figures are counted from the source's first packet:
+
+- `received` — every packet that arrived, a duplicate's copies and late ones included,
+  as RFC 3550 counts them;
+- `expected` — the highest sequence number seen, extended past the 16-bit wrap, less the
+  first one, plus one (RFC 3550 §6.4.1);
+- `lost` — expected packets that have not arrived; never below zero. A packet still on
+  its way when a report goes out counts as lost in it and not in the next. One that
+  comes after its place was played is not lost but late;
+- `late` — arrived after its place was played out: the jitter buffer (§4.1) had moved
+  past it, so what was heard there was silence;
+- `reordered` — arrived after a packet with a higher sequence number; every late packet
+  is reordered too;
+- `duplicated` — a copy of a sequence number that had arrived already, told within the
+  last 4096;
+- `jitter_ms` — RFC 3550's interarrival jitter (§6.4.1, A.8), J += (|D| − J)/16 over
+  consecutively arrived packets, D the difference of their transit times with each RTP
+  timestamp read on its own payload type's clock, in milliseconds to the microsecond.
+  Packets that are not sound (a telephone-event, comfort noise) are counted but not in
+  the jitter, and a change of clock (§4.1) starts the differences over.
+
+`started_at` is the source's first packet's arrival and `ended_at` its latest one's, both
+on hearing's clock: what is measured is the arrival, so these times are not the RTP
+timeline the other recognisers' are. A report goes out once `HEARING_QUALITY_INTERVAL`
+(the session's `quality_interval_ms`) of arrivals has passed since the last one — so a
+source that sends nothing reports nothing new — and a final one, `final: true`, when the
+source leaves the session or the session ends. Each report has a `request_id` of its own
+and no `start-of-input`: a measurement, as §8 allows. What the figures say about a route
+is the driver's.
 
 ### `recognition-complete`
 
@@ -407,6 +448,7 @@ a name, a time and a string is what they are.
 | `HEARING_LEVEL_SILENCE_DBFS` | sound below this level is silence (§3, Level); a session's `level_silence_dbfs` instead | `-40` |
 | `HEARING_LEVEL_SILENCE` | a silence is reported once it has lasted this long; a session's `level_silence_ms` instead | `2s` |
 | `HEARING_LEVEL_INTERVAL` | the level is reported over windows this long; a session's `level_interval_ms` instead | `1s` |
+| `HEARING_QUALITY_INTERVAL` | a source's RTP figures are reported this often while its packets come; a session's `quality_interval_ms` instead | `5s` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |
 | `PORT` | MCP, `hearing_in` and `GET /health` | `8080` |
 
@@ -416,7 +458,7 @@ The defaults for onset and merge were paid for in real calls
 ## 6. Open
 
 - **Other recognisers** — tones by a per-session tone plan (ring-back, busy, special
-  information), RTP quality, sound classes (music, a door) — each
+  information), sound classes (music, a door) — each
   a resource with its own events, chosen through `recognize`, built as §8 says.
 - **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
   `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
@@ -461,7 +503,7 @@ listens all the time and a run is complete on the inter-digit pause alone.
 ## 8. Recognisers: the pattern
 
 `dtmf` is the first recogniser after `speech`, and the next ones (tones by a tone plan,
-line level and silence, RTP quality) are built the same way; `level` is one:
+line level and silence, RTP quality) are built the same way; `level` and `quality` are:
 
 - **Name and resource.** A recogniser has a short name for `recognize` (`dtmf`) and an
   MRCP-style resource for its events, `<name>recog` (`dtmfrecog`), even where MRCP has
@@ -486,7 +528,11 @@ line level and silence, RTP quality) are built the same way; `level` is one:
   times, after decoding and resampling: one instance per source, as speech has one
   detector per source. Times in its events are that timeline's. A recogniser that needs
   what decoding throws away (RTP quality: loss, jitter, sequence) taps `rtpin` per source
-  instead, and says so here.
+  instead, and says so here. `quality` does: an `rtpin` of a session that asked for it
+  hands each packet of a source as it came — sequence number, timestamp, clock, arrival,
+  and whether its place was already played — beside the samples, and such a recogniser
+  takes them as well as (or instead of) `hear`ing; a session that did not ask pays
+  nothing for it.
 - **In the code.** What finds things is a package of its own, `internal/<name>`, that
   knows samples and times only — no session, no events, no I/O — and is tested on
   synthetic signals. Beside it, `<name>recog.go` in the unit's package turns its findings
