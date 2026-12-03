@@ -3,7 +3,7 @@
 
 unit: senses/hearing
 kind: sense             # a sense: the ear is the device on the wire, RTP the nerve
-summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text) and dtmf (in-band keypad keys, reported in runs); takes words already heard as SenML and reports them the same way. Decides nothing.
+summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text) dtmf (in-band keypad keys, reported in runs) and tones (call-progress tones of a tone plan the session gives, by frequency and cadence); takes words already heard as SenML and reports them the same way. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 
@@ -12,7 +12,7 @@ provides:
     hub_name: hearing   # the prefix mcp-hub gives its tools: hearing.open, …
     port: 8080
     tools: [open, close]
-    recognize: [speech, dtmf]   # open's recognize values; default [speech]
+    recognize: [speech, dtmf, tones]   # open's recognize values; default [speech]
   events:
     stream: hearing_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -23,6 +23,8 @@ provides:
       - speechrecog.session-closed    # the session's one end, whatever it recognised
       - dtmfrecog.start-of-input
       - dtmfrecog.recognition-complete
+      - tonerecog.start-of-input
+      - tonerecog.recognition-complete
   health: GET :8080/health
 
 consumes:
@@ -67,3 +69,4 @@ config:
     AUDIO_IN_PORT_MAX: "44199"
     HEARING_IN_URL: http://hearing:8080   # the base senders reach hearing by; hearing_in is {HEARING_IN_URL}/in/{session_id}
     HEARING_DTMF_INTERDIGIT: 2s    # a pause this long after a key completes the run; a session's dtmf_interdigit_ms instead
+    HEARING_TONES_PLAN: ""         # a shipped tone plan (eu, na) for a session with tones and no tones_plan; empty: none

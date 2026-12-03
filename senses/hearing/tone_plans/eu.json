@@ -1,0 +1,28 @@
+{
+  "plan": "eu",
+  "about": "Generic European call-progress tones: the CEPT values ITU-T E.180 recommends (425 Hz), ITU-T SIT, a voicemail beep, fax calling and answer tones (ITU-T T.30). Ranges are wide enough for the national variants of the region and for a line's timing.",
+  "hz_tolerance": 15,
+  "tones": [
+    {"name": "ringback", "about": "ringing tone: 1 s on, 4 s off; E.180 allows 0.67-1.5 s on, 3-5 s off",
+     "cadence": [{"hz": [425], "on_ms": [650, 1600], "off_ms": [2800, 5200]}]},
+    {"name": "busy", "about": "busy tone: 0.5 s on, 0.5 s off",
+     "cadence": [{"hz": [425], "on_ms": [350, 650], "off_ms": [350, 650]}]},
+    {"name": "congestion", "about": "congestion tone: 0.25 s on, 0.25 s off, or 0.2 s on, 0.3 s off",
+     "cadence": [{"hz": [425], "on_ms": [150, 330], "off_ms": [150, 380]}]},
+    {"name": "dial", "about": "dial tone: continuous",
+     "cadence": [{"hz": [425], "on_ms": [3000, 0]}]},
+    {"name": "sit", "once": true, "hz_tolerance": 50,
+     "about": "special information tone (ITU-T Q.35): 950, 1400, 1800 Hz, 330 ms each; the tolerance takes in the North American 913.8, 1370.6, 1776.7 Hz",
+     "cadence": [
+       {"hz": [950], "on_ms": [230, 420], "off_ms": [0, 100]},
+       {"hz": [1400], "on_ms": [230, 420], "off_ms": [0, 100]},
+       {"hz": [1800], "on_ms": [230, 420]}]},
+    {"name": "beep", "once": true, "hz_tolerance": 25,
+     "about": "a voicemail or answering machine beep: about 1000 Hz, then silence",
+     "cadence": [{"hz": [1000], "on_ms": [150, 2000], "off_ms": [300, 0]}]},
+    {"name": "fax-cng", "hz_tolerance": 38, "about": "fax calling tone (T.30): 1100 Hz, 0.5 s on, 3 s off",
+     "cadence": [{"hz": [1100], "on_ms": [400, 650], "off_ms": [2500, 3500]}]},
+    {"name": "fax-ced", "about": "fax or modem answer tone (T.30, V.25): 2100 Hz for 2.6-4 s",
+     "cadence": [{"hz": [2100], "on_ms": [2000, 0]}]}
+  ]
+}

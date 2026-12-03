@@ -40,6 +40,13 @@ func main() {
 		InURL:           envStr("HEARING_IN_URL", hearing.DefaultInURL),
 		DTMFInterDigit:  envDur("HEARING_DTMF_INTERDIGIT", hearing.DefaultDTMFInterDigit),
 	}
+	// A deployment's tone plan, if any, must be one hearing ships: a typo
+	// would otherwise fail every open that asks for tones.
+	if cfg.TonesPlan = envStr("HEARING_TONES_PLAN", ""); cfg.TonesPlan != "" {
+		if _, err := hearing.ShippedTonePlan(cfg.TonesPlan); err != nil {
+			log.Fatalf("hearing: HEARING_TONES_PLAN: %v", err)
+		}
+	}
 	// Create the sink first: a Redis outage fails the service fast.
 	svc := hearing.NewService(appendSink(cfg, hearing.NewRedisSink(context.Background())))
 

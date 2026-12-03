@@ -43,10 +43,10 @@ services:
       whisper:
         condition: service_healthy
 
-  # piper says a sentence, then the keys 1234# are played (tones made here);
-  # it all goes to hearing as RTP (PCMU, 20 ms packets, in real time) to a
-  # session that recognises speech and dtmf; hearing's events are read back
-  # from Redis and printed.
+  # piper says a sentence, then the keys 1234# are played, then European busy
+  # (all tones made here); it all goes to hearing as RTP (PCMU, 20 ms packets,
+  # in real time) to a session that recognises speech, dtmf and tones by the
+  # shipped plan "eu"; hearing's events are read back from Redis and printed.
   demo:
     image: python:3.12-alpine
     depends_on:
@@ -76,7 +76,11 @@ services:
                                                    + 6000 * math.sin(2 * math.pi * cols[c] * n / 8000)))
                             for n in range(8 * ms))
         tones = b"".join(key(k) + b"\0" * 2 * 8 * 80 for k in keys)
-        ulaw = audioop.lin2ulaw(b"\0" * 8000 + pcm + b"\0" * 8000 + tones + b"\0" * 16000, 2)
+        # busy: 425 Hz, 0.5 s on, 0.5 s off, three times
+        busy = (b"".join(struct.pack("<h", int(4000 * math.sin(2 * math.pi * 425 * n / 8000)))
+                         for n in range(4000)) + b"\0" * 2 * 4000) * 3
+        ulaw = audioop.lin2ulaw(b"\0" * 8000 + pcm + b"\0" * 8000 + tones + b"\0" * 8000 + busy
+                                + b"\0" * 16000, 2)
 
         def call(name, args):
             body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -87,7 +91,8 @@ services:
 
         for _ in range(30):
             try:
-                s = call("open", {"recognize": ["speech", "dtmf"], "speech_language": "en"}); break
+                s = call("open", {"recognize": ["speech", "dtmf", "tones"], "tones_plan": "eu",
+                                  "speech_language": "en"}); break
             except Exception:
                 time.sleep(1)
         host, port = s["audio_in"].rsplit(":", 1)
@@ -110,6 +115,7 @@ services:
             return rest.decode()
         print(f"said:  {said}")
         print(f"keyed: {keys}")
+        print("toned: busy (eu)")
         for _, f in read():
             e = dict(zip(f[::2], f[1::2]))
             print(f"event: {e['ce_type']:36} {e['data']}")

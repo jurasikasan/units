@@ -46,6 +46,13 @@ const (
 	TypeDTMFRecognitionComplete = "dtmfrecog.recognition-complete"
 )
 
+// Event types of the tones recognizer (C5 §3, Tones), resource tonerecog,
+// built as MRCP's recognizers are though MRCP has no such resource.
+const (
+	TypeTonesStartOfInput        = "tonerecog.start-of-input"
+	TypeTonesRecognitionComplete = "tonerecog.recognition-complete"
+)
+
 // Completion causes of RECOGNITION-COMPLETE (RFC 6787 §9.4.11) hearing reports.
 const (
 	CauseSuccess         = "success"          // 000
