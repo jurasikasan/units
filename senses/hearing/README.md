@@ -3,7 +3,8 @@
 The sense of hearing (contract C5, `CONTRACT.md`): it listens to a stream of RTP
 audio and runs on it the recognisers a session asked for — `speech` decides
 where speech starts and ends and transcribes each utterance, `dtmf` hears the
-keys of a telephone keypad in the sound — and publishes what it heard as events. Words already heard elsewhere (a line that
+keys of a telephone keypad in the sound, `level` reports silence and the
+line's level, `quality` the RTP loss and jitter of each sender — and publishes what it heard as events. Words already heard elsewhere (a line that
 transcribes itself) come in as SenML on `hearing_in` and are reported the same
 way, so what is recognised is always said by the sense. It decides nothing else — acting on the
 words is someone else's job.
@@ -11,13 +12,15 @@ words is someone else's job.
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
-    `recognize` is a list of `"speech"` (the default) and `"dtmf"`, e.g.
+    `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"level"` and `"quality"`, e.g.
     `["speech", "dtmf"]`; a recogniser not asked for is never made (a
     dtmf-only session asks no VAD and no STT). `dtmf_interdigit_ms` and
     `dtmf_term_char` are dtmf's own: given without `"dtmf"` they are
-    `bad_argument…`. Over the session limit → tool error `capacity…`; an
+    `bad_argument…`, and so are `level_silence_dbfs`, `level_silence_ms`
+    and `level_interval_ms` without `"level"`, and `quality_interval_ms`
+    without `"quality"`. Over the session limit → tool error `capacity…`; an
     unknown value → `unsupported_recognizer…`.
   - `close(session_id)` → `{"ok": true}`. A session that no longer exists is
     the error `unknown_session…`. Closing twice is `{"ok": true}` and does
@@ -28,7 +31,10 @@ words is someone else's job.
   its stream): its own jitter buffer, VAD, utterances and STT, named in the
   events as `source`. At most `HEARING_MAX_SOURCES` (default 8) at once; a
   source silent for `HEARING_IDLE_TIMEOUT` leaves the session and frees its
-  place. A source keeps its first payload type; another SSRC may use another.
+  place. A source follows its sender's payload type: PCMU and PCMA are told
+  apart per packet, so a line whose answer switches G.711 flavour is heard
+  across the switch; onto another clock (G.711 and L16) the source starts over
+  (CONTRACT §4.1).
 - Serves `hearing_in` on the same `PORT`: `POST /in/{session_id}` with a
   SenML pack (RFC 8428, `application/senml+json`; `application/json` too) of
   records named `speech`, `vs` the words, the sender named in `bn`
@@ -79,6 +85,24 @@ words is someone else's job.
   `digits` once the pause passes (on the RTP timeline, or by the clock when
   the sender stops sending), the session's `dtmf_term_char` ends, the source
   leaves or the session ends.
+- With `level`, each source's 16 kHz sound is read in 20 ms blocks
+  (`internal/level`): a block below `HEARING_LEVEL_SILENCE_DBFS` (default
+  -40 dBFS, or the session's `level_silence_dbfs`) is silent, and so is time
+  with nothing sent. A silence that lasts `HEARING_LEVEL_SILENCE` (default 2 s,
+  `level_silence_ms`) is `levelrecog.start-of-input`; the first block back at
+  or above the threshold is its `levelrecog.recognition-complete`
+  (`finding: silence`, the silence's own level). Every
+  `HEARING_LEVEL_INTERVAL` (default 1 s, `level_interval_ms`) of the timeline
+  a `levelrecog.recognition-complete` with `finding: level` gives the RMS and
+  peak level of what was heard in the window, in dBFS (`-96` the floor).
+- With `quality`, the session's RTP input hands every packet of a source as it
+  came to `internal/quality`, beside the samples: `received` (copies and late
+  ones included), `expected`, `lost`, `late` (arrived after the jitter buffer
+  played its place), `reordered`, `duplicated` and RFC 3550's interarrival
+  `jitter_ms`, counted from the source's first packet, reported as
+  `qualityrecog.recognition-complete` every `HEARING_QUALITY_INTERVAL`
+  (default 5 s, `quality_interval_ms`) of arrivals while packets come and a
+  last time, `final: true`, when the source leaves or the session ends.
 - Every `speechrecog.start-of-input` gets exactly one
   `speechrecog.recognition-complete` with the same `request_id`, before
   `speechrecog.session-closed`; utterances of one source never overlap (of
@@ -102,9 +126,12 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | `request_id`, `source`, `input_type` (`dtmf`), `completion_cause` (`success`), `digits` (`"1234#"`), `started_at`, `ended_at` |
+| `levelrecog.start-of-input` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
+| `levelrecog.recognition-complete` | `request_id`, `source`, `input_type` (`level`), `completion_cause` (`success`), `finding` (`silence` — its start's `request_id` — or `level`, a window, no start), `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
+| `qualityrecog.recognition-complete` | `request_id`, `source`, `input_type` (`quality`), `completion_cause` (`success`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at` and `ended_at` (first and latest arrival) — no start-of-input |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
 
-Ids are `hr-`/`utt-`/`dtmf-` plus 8 hex digits; `source` is the sender's RTP SSRC as
+Ids are `hr-`/`utt-`/`dtmf-`/`level-`/`quality-` plus 8 hex digits; `source` is the sender's RTP SSRC as
 8 hex digits, or, for words that came on `hearing_in`, the sender's SenML base
 name (`urn:dev:line7:`).
 
@@ -148,10 +175,14 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `AUDIO_IN_PORT_MIN` / `AUDIO_IN_PORT_MAX` | `44000` / `44199` | UDP port range for `audio_in` |
 | `HEARING_IN_URL` | `http://hearing:8080` | the base advertised in `hearing_in` |
 | `HEARING_DTMF_INTERDIGIT` | `2s` | a pause this long after a key completes the run of keys (a session's `dtmf_interdigit_ms` instead) |
+| `HEARING_LEVEL_SILENCE_DBFS` | `-40` | below this level is silence (a session's `level_silence_dbfs` instead) |
+| `HEARING_LEVEL_SILENCE` | `2s` | a silence is reported once it has lasted this long (`level_silence_ms`) |
+| `HEARING_LEVEL_INTERVAL` | `1s` | the level is reported over windows this long (`level_interval_ms`) |
+| `HEARING_QUALITY_INTERVAL` | `5s` | a source's RTP figures are reported this often while packets come (`quality_interval_ms`) |
 
 ## Not here
 
-Partial results, echo cancellation, recognizers other than speech and dtmf
+Partial results, echo cancellation, recognizers other than speech, dtmf, level and quality
 (how the next ones are built is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
 compose wiring, and mcp-hub are out of scope for this unit.
 

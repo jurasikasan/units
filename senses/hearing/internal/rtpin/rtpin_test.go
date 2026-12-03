@@ -196,9 +196,111 @@ func TestSendersAreStreamsOfTheirOwn(t *testing.T) {
 		}
 		clk.t = clk.t.Add(20 * time.Millisecond)
 	}
-	// a sender changing its codec mid-stream is not followed
-	if _, ok := in.handle(from(l16(60, 5000+50*160), 0xA)); ok {
-		t.Fatal("A's packet on another payload type gave audio")
+	// UNIT-174: this used to assert that A's packet on another payload type
+	// gave no audio — a sender changing codec was not followed, and a call
+	// whose answer picked another codec than its early media went deaf. A
+	// change is followed now; onto another clock (8 kHz to 48 kHz) the stream
+	// starts over, its time read anew and never behind what it placed.
+	fa, ok := in.handle(from(l16(60, 777), 0xA))
+	if !ok || fa.Source != 0xA || len(fa.Pcm) != 320 {
+		t.Fatalf("A's packet on L16 after PCMU: %d samples, %v", len(fa.Pcm), ok)
+	}
+	if want := start.Add(50 * 20 * time.Millisecond); !fa.FirstTime.Equal(want) {
+		t.Fatalf("A on its new clock at %v, want %v: the arrival, where its PCMU ended", fa.FirstTime, want)
+	}
+	// B, on its own, is untouched
+	if fb, ok := in.handle(from(l16(60050, 900000+50*960), 0xB)); !ok || !fb.FirstTime.Equal(start.Add(time.Second)) {
+		t.Fatalf("B after A's change: %v %v", fb.FirstTime, ok)
+	}
+}
+
+func pcma(seq uint16, ts uint32, v byte) *rtp.Packet {
+	p := pcmu(seq, ts)
+	p.PayloadType = 8
+	for i := range p.Payload {
+		p.Payload[i] = v
+	}
+	return p
+}
+
+// UNIT-174: a sender that switches between PCMA and PCMU on one SSRC, its
+// sequence and timestamps going on (early media in one flavour, the answer
+// in another), is followed: every packet is decoded by its own payload type,
+// the audio is continuous and its times are the RTP clock's, across the
+// change and across a reorder that straddles it.
+func TestASenderSwitchingG711FlavourIsFollowed(t *testing.T) {
+	clk := &fakeClock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	in := newTestIn()
+	in.now = clk.now
+	start := clk.t
+	const aLoud = 0xAA // an A-law code far from silence
+	var got []int16
+	var times []time.Time
+	push := func(p *rtp.Packet) {
+		f, ok := in.handle(p)
+		if ok {
+			got = append(got, f.Pcm...)
+			times = append(times, f.FirstTime)
+		}
+		clk.t = clk.t.Add(20 * time.Millisecond)
+	}
+	for i := 0; i < 10; i++ {
+		push(pcma(uint16(i), uint32(i)*160, aLoud))
+	}
+	// the change, with the first PCMU packet arriving before the last PCMA one
+	push(pcmu(11, 11*160))
+	push(pcma(10, 10*160, aLoud))
+	for i := 12; i < 20; i++ {
+		push(pcmu(uint16(i), uint32(i)*160))
+	}
+	if want := 20*320 - 1; len(got) != want { // the interpolation holds back one sample
+		t.Fatalf("%d samples, want %d: every packet of both flavours heard", len(got), want)
+	}
+	loud := func(v int16) bool { return v > 500 }
+	for i, v := range got {
+		if inA := i < 11*320; inA != loud(v) { // the last is half way to the first PCMU sample
+			t.Fatalf("sample %d = %d: PCMA's part is loud, PCMU's silence (each decoded by its own table)", i, v)
+		}
+	}
+	for i := 1; i < len(times); i++ {
+		if !times[i].After(times[i-1]) {
+			t.Fatalf("frame %d at %v is not after %v", i, times[i], times[i-1])
+		}
+	}
+	if last := times[len(times)-1]; !last.Equal(start.Add(19 * 20 * time.Millisecond)) {
+		t.Fatalf("last frame at %v, want %v by the RTP clock", last, start.Add(19*20*time.Millisecond))
+	}
+	// A telephone-event (RFC 4733, PT 101) on the same SSRC is not sound and
+	// does not switch anything.
+	ev := pcmu(20, 20*160)
+	ev.PayloadType = 101
+	if _, ok := in.handle(ev); ok {
+		t.Fatal("a telephone-event gave audio")
+	}
+	if st := in.streams[42]; st.pt != 0 || st.rate != 8000 {
+		t.Fatalf("after a telephone-event the stream is pt %d at %d Hz", st.pt, st.rate)
+	}
+}
+
+// UNIT-174: onto another clock the stream starts over, and a late packet of
+// the old clock, older than the new start, is dropped instead of switching
+// it back.
+func TestALatePacketOfTheOldClockIsDropped(t *testing.T) {
+	clk := &fakeClock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	in := newTestIn()
+	in.now = clk.now
+	for i := 0; i < 5; i++ {
+		in.handle(pcmu(uint16(i), uint32(i)*160))
+		clk.t = clk.t.Add(20 * time.Millisecond)
+	}
+	if _, ok := in.handle(l16(6, 123456)); !ok {
+		t.Fatal("the first L16 packet gave no audio")
+	}
+	if _, ok := in.handle(pcmu(5, 5*160)); ok {
+		t.Fatal("a late PCMU packet from before the change gave audio")
+	}
+	if st := in.streams[42]; st.pt != 96 || st.rate != 48000 {
+		t.Fatalf("the late packet switched the stream back to pt %d at %d Hz", st.pt, st.rate)
 	}
 }
 
@@ -224,5 +326,31 @@ func TestSendersAreCappedAndIdleOnesLeave(t *testing.T) {
 	}
 	if got := in.Sources(); len(got) != 2 || !got[0xB].Equal(clk.t) || !got[0xC].Equal(clk.t) {
 		t.Fatalf("sources %v, want b and c", got)
+	}
+}
+
+// UNIT-172: once a lost packet's place is filled, the packets already
+// waiting behind it play at once; they used to come out one per later
+// packet, the stream a jitter buffer behind for good after every loss.
+func TestAfterALossTheBufferDrains(t *testing.T) {
+	clk := &fakeClock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	in := newTestIn()
+	in.now = clk.now
+	in.handle(pcmu(0, 0))
+	// 1 is lost; 2..4 wait for it, inside the window
+	for i := 2; i <= 4; i++ {
+		clk.t = clk.t.Add(20 * time.Millisecond)
+		if _, ok := in.handle(pcmu(uint16(i), uint32(i)*160)); ok {
+			t.Fatalf("packet %d played before the window passed", i)
+		}
+	}
+	// 5 comes when 2 has waited the window: 1 is silence, 2..5 play at once
+	clk.t = clk.t.Add(20 * time.Millisecond)
+	f, ok := in.handle(pcmu(5, 5*160))
+	if !ok || len(f.Pcm) != 5*320 {
+		t.Fatalf("%d samples, want %d: the lost one's silence and 2..5 at once", len(f.Pcm), 5*320)
+	}
+	if st := in.streams[42]; st.nextOffset != 6 || len(st.pending) != 0 {
+		t.Fatalf("next %d, %d pending; want 6 and none", st.nextOffset, len(st.pending))
 	}
 }
