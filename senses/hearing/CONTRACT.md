@@ -1,5 +1,9 @@
 # hearing — contract (C5)
 
+Revision 11 (UNIT-170): a third recogniser, `tones`, hears the tones of a tone plan the
+session gives (`tones_plan`, §2.1) — ringback, busy, SIT, a beep, fax — by frequency and
+cadence; resource `tonerecog` (§3, Tones). §8: a start-of-input may name what was
+recognised, when the recogniser knows it by then.
 Revision 10 (UNIT-172): a `quality` recogniser, RTP loss and jitter per source (§3, Quality),
 the first to tap `rtpin` instead of the samples (§8).
 Revision 9 (UNIT-171): a `level` recogniser, silence and the line's level (§3, Level); §8 lets a
@@ -34,6 +38,10 @@ next to it. This step has two:
 - `dtmf` hears the keys of a telephone keypad sent in the sound (in-band DTMF, ITU-T
   Q.23) and reports them in runs. Its events are MRCPv2's DTMF recognizer's (resource
   `dtmfrecog`), the same shape as speech's.
+- `tones` hears the tones a session's tone plan names — ringback, busy, special
+  information, a beep, fax — by their frequencies and cadence, and reports each with
+  what was measured of it. Resource `tonerecog`, built as MRCP's recognizers are,
+  though MRCP has none for tones.
 - `level` measures the sound's level and reports silence on it: when a silence began and
   ended, and the level over every interval (resource `levelrecog`). Facts only: what a
   silence means is the driver's.
@@ -79,11 +87,11 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `session_id`, `audio_in`, `hearing_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `level` and `quality`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
+| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level` and `quality`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -93,6 +101,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | `idle_timeout_ms` | no | this session's `HEARING_IDLE_TIMEOUT`: how long without a packet or a pack closes it; `0` is never — silence is heard, the ear stays where it is until `close`; default the deployment's |
 | `dtmf_interdigit_ms` | no | with `dtmf`: this session's `HEARING_DTMF_INTERDIGIT` — a pause this long after a key with no next key completes the run (§3, DTMF); MRCP's Dtmf-Interdigit-Timeout; default the deployment's |
 | `dtmf_term_char` | no | with `dtmf`: one key (`0`–`9`, `*`, `#`, `A`–`D`) that completes the run as soon as its tone ends, the key itself the run's last; MRCP's Dtmf-Term-Char; default none |
+| `tones_plan` | with `tones`, unless the deployment sets `HEARING_TONES_PLAN` | the tones to know (§3, Tones): the name of a plan hearing ships (`"eu"`, `"na"`), or a plan object of the session's own. A detector knows no tone of its own: `tones` with neither is `bad_argument` |
 | `level_silence_dbfs` | no | with `level`: this session's `HEARING_LEVEL_SILENCE_DBFS` — sound below this level, in dBFS, is silence (§3, Level); below zero; default the deployment's |
 | `level_silence_ms` | no | with `level`: this session's `HEARING_LEVEL_SILENCE` — a silence is reported once it has lasted this long; default the deployment's |
 | `level_interval_ms` | no | with `level`: this session's `HEARING_LEVEL_INTERVAL` — the level is reported over windows this long; default the deployment's |
@@ -104,8 +113,9 @@ the opener's business; hearing only holds each session to its own. A recogniser'
 arguments are named for it (`dtmf_…`); one given without that recogniser in `recognize`
 is `bad_argument`, so a forgotten `"dtmf"` does not open a session deaf to keys. Speech's
 arguments predate that rule and keep their names; a session without speech ignores them.
-A `dtmf_term_char` that is not one key is `bad_argument`, and so is a `level_silence_dbfs` above
-zero (`0` keeps the deployment's). A timing below zero
+A `dtmf_term_char` that is not one key is `bad_argument`; so is a `tones_plan` that names no
+shipped plan or is not a plan (the error says what is wrong with it), and a
+`level_silence_dbfs` above zero (`0` keeps the deployment's). A timing below zero
 is `bad_argument`; zero (or absent) keeps the deployment's, except `preroll_ms`, where `0`
 means none, and `idle_timeout_ms`, where `0` means never. An ear that is always there — a
 body's, in the air — is opened with `idle_timeout_ms: 0`: with nobody speaking it would
@@ -140,7 +150,7 @@ Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 | `capacity` | the session limit is reached, or no port in the `audio_in` range is free |
 | `unsupported_recognizer` | `recognize` names something hearing cannot recognise |
 | `unknown_session` | no such session (`close` of an id hearing never gave) |
-| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; a `level_silence_dbfs` above zero |
+| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero |
 
 ## 3. Events
 
@@ -152,6 +162,8 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | with `dtmf`: the first key of a run has sounded for the minimum tone length | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | the run is complete: no next key began `HEARING_DTMF_INTERDIGIT` after the last one ended, or the session's `dtmf_term_char` ended, or the session ended, or its source left it | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`dtmf`), `digits`, `started_at`, `ended_at` |
+| `tonerecog.start-of-input` | with `tones`: a tone of the plan has been recognised — its cadence heard (§3, Tones) | `request_id`, `source`, `input_type` (`tones`), `tone`, `started_at` |
+| `tonerecog.recognition-complete` | the tone has ended: its cadence broke, its silence ran past the plan's, or its source left, or the session ended | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`tones`), `tone`, `cadence`, `cycles`, `started_at`, `ended_at` |
 | `levelrecog.start-of-input` | with `level`: a silence has lasted `HEARING_LEVEL_SILENCE` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
@@ -177,8 +189,9 @@ Guarantees:
   resource with the same `request_id`, before the session's `session-closed`;
 - utterances of one source do not overlap and come in order, and so do runs of keys;
   utterances of different sources of a session may overlap, and their events interleave;
-  so may one source's utterance and its run of keys: each resource's events are in order,
-  and a transcription in flight never holds back a key;
+  so may one source's utterance, its run of keys and its tones: each resource's events
+  are in order, and a transcription in flight never holds back a key or a tone; two tones
+  of one source overlap only when the plan has two that fit the same sound;
 - every `open` ends with exactly one `session-closed`, its last event.
 
 ### What the timings mean
@@ -246,6 +259,85 @@ its own events.
 The keys are found in the 16 kHz sound every payload type is brought to (§4.1), the same
 stream the speech detector gets: written once, it hears PCMU, PCMA and L16 alike, and the
 keypad's band and its second harmonics (up to 3.3 kHz) are well inside it.
+
+### Tones
+
+The `tones` recogniser hears the tones of the session's **tone plan**: a tone is a name,
+its frequencies and its cadence, given as data. What a tone *means* for a call — that
+ringback heard after the answer is a fake one, that busy means the route failed — is the
+consumer's; hearing reports which tone of the plan it heard, when, and what it measured.
+
+**A plan** (`tones_plan`, a JSON object; the shipped ones are files of the same shape):
+
+```json
+{"plan": "eu", "hz_tolerance": 15, "tones": [
+  {"name": "busy", "cadence": [{"hz": [425], "on_ms": [350, 650], "off_ms": [350, 650]}]},
+  {"name": "sit", "once": true, "hz_tolerance": 50, "cadence": [
+    {"hz": [950], "on_ms": [230, 420], "off_ms": [0, 100]},
+    {"hz": [1400], "on_ms": [230, 420], "off_ms": [0, 100]},
+    {"hz": [1800], "on_ms": [230, 420]}]},
+  {"name": "dial", "cadence": [{"hz": [425], "on_ms": [3000, 0]}]}]}
+```
+
+- A tone's `cadence` is its steps in order. A step is one frequency or two sounding
+  together (`hz`, 100–3900 Hz), sounding for `on_ms`, then silent for `off_ms`, each
+  `[min, max]` in milliseconds. The steps repeat, unless the tone is `once`.
+- `hz_tolerance` is how far (Hz, either side, at most 200) a frequency may be off: the
+  tone's own, or the plan's. There is no default: a plan says it.
+- A max of `0` is no bound, in two places only: the `on_ms` of a **continuous** tone (one
+  step, no `off_ms`: a dial tone), and the `off_ms` after a `once` tone's last step (only
+  its min counts: that much silence must follow, as after a beep).
+- A repeating tone needs `off_ms` on every step; a `once` tone's last step may have none.
+  An `on_ms` min under 40 ms, two frequencies of a step within twice the tolerance, a
+  name given twice, an unknown field: the plan is refused, with the reason.
+- `plan` and `about` (on the plan and on a tone) are for readers; the plan's name is not
+  reported.
+
+**Shipped plans** (`tone_plans/` in the unit):
+
+| Plan | Tones |
+|---|---|
+| `eu` — generic European, CEPT values of ITU-T E.180 | `ringback` 425 Hz 1 s on / 4 s off; `busy` 425 Hz 0.5/0.5; `congestion` 425 Hz 0.25/0.25 or 0.2/0.3; `dial` 425 Hz continuous; `sit` 950/1400/1800 Hz, 330 ms steps (±50 Hz, which takes in the North American 913.8/1370.6/1776.7); `beep` ~1000 Hz then silence; `fax-cng` 1100 Hz 0.5/3; `fax-ced` 2100 Hz |
+| `na` — North American, the precise tone plan | `ringback` 440+480 Hz 2/4 s; `busy` 480+620 Hz 0.5/0.5; `reorder` 480+620 Hz 0.25/0.25; `dial` 350+440 Hz continuous; `sit` 913.8 or 985.2 / 1370.6 or 1428.5 / 1776.7 Hz, 274 or 380 ms steps; `beep`; `fax-cng`; `fax-ced` |
+
+The ranges in them are wide enough for the national variants and a line's timing; a
+session that needs one country's exact plan passes it.
+
+**How a tone is heard.**
+
+- The detector looks only at the plan's frequencies: a bank of Goertzel filters across
+  each frequency's tolerance, on 64 ms Hann-windowed blocks every 10 ms. A block holds a
+  tone when one frequency, or two that are a pair of the plan, hold at least 85% of its
+  energy, each at least about -47 dBFS, a pair within 10 dB of each other, and neither has
+  anything an octave below or above it within 20 dB: a tone is a sine, a voice is a pulse
+  train whose harmonics have neighbours. Edges are told by each 10 ms frame's energy,
+  so on and off are measured to within about 10 ms.
+- A dropout of up to 60 ms (a lost packet is 20 ms) does not part a burst.
+- **A repeating tone is recognised once its cadence has been heard**: every step's on
+  and off within range, and its first step again (on, off, on for busy). One burst is no
+  cadence, and a vowel that happens to be steady is no busy tone. `start-of-input` then
+  goes out, `started_at` reaching back to the first burst: European busy is named about
+  1.5 s after it began, ringback about 6 s.
+- **A `once` tone** (SIT, a beep) is recognised when its last step ends and the silence
+  the plan asks after it has passed; its `start-of-input` and `recognition-complete` go
+  out together.
+- **A continuous tone** is recognised once it has sounded its `on_ms` min, and is
+  complete when it stops.
+- **A recognised tone ends** when a burst does not fit the next step, when the silence
+  after a step runs past its `off_ms` max (on the RTP timeline while packets come, by the
+  clock when the sender stops sending), or when the source leaves or the session ends.
+- Every tone of the plan is followed at once; a plan whose tones overlap gets each that
+  fits reported. What fits no tone of the plan — another frequency, another cadence — is
+  not reported: the detector looks only where the plan says, so it has no "unknown" tone
+  to tell of. A consumer that wants to know of a tone puts it in the plan.
+
+**What is reported.** `tone` is the plan's name for it. On `recognition-complete`,
+`cadence` is what was measured of each step of the plan's cadence, averaged over every
+time it was heard: `{"hz": [425.1], "on_ms": 498, "off_ms": 502}`, frequencies to 0.1 Hz;
+`off_ms` is absent where no off of that step was heard between two bursts (the tone
+ended there, or the step has none). `cycles` is how many times the whole cadence was
+heard. `started_at` is when the first burst began, `ended_at` when the last one ended.
+`completion_cause` is `success`: a tone is only reported once heard.
 
 ### Level
 
@@ -445,6 +537,7 @@ a name, a time and a string is what they are.
 | `AUDIO_IN_PORT_MIN` / `MAX` | the `audio_in` range | `44000` / `44199` |
 | `HEARING_IN_URL` | the base senders reach hearing by; `hearing_in` is `{HEARING_IN_URL}/in/{session_id}` | `http://hearing:8080` |
 | `HEARING_DTMF_INTERDIGIT` | a pause this long after a key completes the run (§3, DTMF); a session's `dtmf_interdigit_ms` instead | `2s` |
+| `HEARING_TONES_PLAN` | the shipped tone plan (`eu`, `na`) of a session that asks for `tones` and gives no `tones_plan`; empty: such a session is `bad_argument`. A name hearing does not ship stops it at start | — |
 | `HEARING_LEVEL_SILENCE_DBFS` | sound below this level is silence (§3, Level); a session's `level_silence_dbfs` instead | `-40` |
 | `HEARING_LEVEL_SILENCE` | a silence is reported once it has lasted this long; a session's `level_silence_ms` instead | `2s` |
 | `HEARING_LEVEL_INTERVAL` | the level is reported over windows this long; a session's `level_interval_ms` instead | `1s` |
@@ -457,9 +550,9 @@ The defaults for onset and merge were paid for in real calls
 
 ## 6. Open
 
-- **Other recognisers** — tones by a per-session tone plan (ring-back, busy, special
-  information), sound classes (music, a door) — each
-  a resource with its own events, chosen through `recognize`, built as §8 says.
+- **Other recognisers** — sound classes (music, a door), a speaker embedding per
+  utterance — each a resource with its own events, chosen through `recognize`, built as §8
+  says.
 - **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
   `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
 - **Attention at runtime** — a tool to change `recognize` of a live session (start or
@@ -500,17 +593,21 @@ one — every run is a `success`; the keys are a plain string in `digits`, not N
 `<input mode="dtmf">`; there is no Dtmf-Term-Timeout and no Dtmf-Buffer-Time, since hearing
 listens all the time and a run is complete on the inter-digit pause alone.
 
+MRCP has no resource for call-progress tones; `tonerecog` is ours, made the shape of its
+recognizers (§8). Its Input-Type, `tones`, is not one of MRCP's either: what was heard
+was no person's input but the line's.
+
 ## 8. Recognisers: the pattern
 
-`dtmf` is the first recogniser after `speech`, and the next ones (tones by a tone plan,
-line level and silence, RTP quality) are built the same way; `level` and `quality` are:
+`dtmf` was the first recogniser after `speech`; `tones`, `level` and `quality` came after
+it and are built the same way:
 
 - **Name and resource.** A recogniser has a short name for `recognize` (`dtmf`) and an
   MRCP-style resource for its events, `<name>recog` (`dtmfrecog`), even where MRCP has
   none. Its events are `<resource>.start-of-input` when something begins and
   `<resource>.recognition-complete` when it is complete — `request_id`, `source`,
   `input_type` (its name), `completion_cause`, `started_at`, `ended_at` and what it
-  recognised under a field of its own (`digits`). A recogniser whose finding has no start
+  recognised under a field of its own (`digits`, `tone`). A recogniser whose finding has no start
   and end (a measurement over a span) may report only `recognition-complete`; it says so
   here. One that finds both — `level`: silences, which begin and end, and the level over
   windows, which is measured — names what each event is in `finding` (`silence`, `level`);
@@ -518,12 +615,19 @@ line level and silence, RTP quality) are built the same way; `level` and `qualit
   `start-of-input`, so the guarantee below still holds for every start, and a consumer
   that wants only one kind reads one value of `finding` instead of telling them apart by
   whether a start came. Two resources for one recogniser would split one `recognize` value
-  across two event families; one field keeps the resource the recogniser's. The session's end is `speechrecog.session-closed`, one per session; a recogniser
+  across two event families; one field keeps the resource the recogniser's. A recogniser that knows what it heard by
+  the time it reports the start names it on `start-of-input` too: `tones` can only tell a
+  tone's start once its cadence is heard, so its `start-of-input` comes then, `started_at`
+  reaching back, and carries `tone` — the moment a consumer can act on it is that event,
+  not the end. The session's end is `speechrecog.session-closed`, one per session; a recogniser
   has none of its own.
 - **Per session.** Asked for in `recognize`; never made otherwise, so a session pays only
   for what it asked. Its own arguments are `<name>_<what>` on `open` (`dtmf_term_char`),
   MRCP's header names where MRCP has the header, deployment defaults in `HEARING_<NAME>_…`;
-  one given without its recogniser is `bad_argument`.
+  one given without its recogniser is `bad_argument`. What a recogniser needs to know
+  before it can hear anything (a tone plan) is an argument too, never built into its
+  detector; a deployment may name a default of the ones the unit ships
+  (`HEARING_TONES_PLAN`), and without either the open is `bad_argument`.
 - **Where it taps.** The 16 kHz mono samples of each source (§4.1), with their RTP-placed
   times, after decoding and resampling: one instance per source, as speech has one
   detector per source. Times in its events are that timeline's. A recogniser that needs

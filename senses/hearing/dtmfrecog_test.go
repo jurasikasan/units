@@ -250,7 +250,7 @@ func TestDTMFOpenArguments(t *testing.T) {
 		o    Options
 		code string
 	}{
-		{"unknown recognizer", Options{Recognize: []string{"dtmf", "tones"}}, "unsupported_recognizer"},
+		{"unknown recognizer", Options{Recognize: []string{"dtmf", "music"}}, "unsupported_recognizer"},
 		{"dtmf_* without dtmf", Options{DTMFInterDigit: time.Second}, "bad_argument"},
 		{"term char without dtmf", Options{Recognize: []string{"speech"}, DTMFTermChar: "#"}, "bad_argument"},
 		{"term char not a key", Options{Recognize: []string{"dtmf"}, DTMFTermChar: "x"}, "bad_argument"},

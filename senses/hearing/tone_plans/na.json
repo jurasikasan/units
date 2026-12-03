@@ -1,0 +1,28 @@
+{
+  "plan": "na",
+  "about": "North American call-progress tones (the precise tone plan), North American SIT, a voicemail beep, fax calling and answer tones (ITU-T T.30).",
+  "hz_tolerance": 15,
+  "tones": [
+    {"name": "ringback", "about": "audible ringing: 440+480 Hz, 2 s on, 4 s off",
+     "cadence": [{"hz": [440, 480], "on_ms": [1600, 2500], "off_ms": [3200, 4800]}]},
+    {"name": "busy", "about": "busy: 480+620 Hz, 0.5 s on, 0.5 s off",
+     "cadence": [{"hz": [480, 620], "on_ms": [350, 650], "off_ms": [350, 650]}]},
+    {"name": "reorder", "about": "reorder (fast busy): 480+620 Hz, 0.25 s on, 0.25 s off",
+     "cadence": [{"hz": [480, 620], "on_ms": [150, 330], "off_ms": [150, 380]}]},
+    {"name": "dial", "about": "dial tone: 350+440 Hz, continuous",
+     "cadence": [{"hz": [350, 440], "on_ms": [3000, 0]}]},
+    {"name": "sit", "once": true, "hz_tolerance": 75,
+     "about": "special information tone: 913.8 or 985.2, 1370.6 or 1428.5, 1776.7 Hz, 274 or 380 ms each",
+     "cadence": [
+       {"hz": [913.8], "on_ms": [230, 420], "off_ms": [0, 100]},
+       {"hz": [1370.6], "on_ms": [230, 420], "off_ms": [0, 100]},
+       {"hz": [1776.7], "on_ms": [230, 420]}]},
+    {"name": "beep", "once": true, "hz_tolerance": 25,
+     "about": "a voicemail or answering machine beep: about 1000 Hz, then silence",
+     "cadence": [{"hz": [1000], "on_ms": [150, 2000], "off_ms": [300, 0]}]},
+    {"name": "fax-cng", "hz_tolerance": 38, "about": "fax calling tone (T.30): 1100 Hz, 0.5 s on, 3 s off",
+     "cadence": [{"hz": [1100], "on_ms": [400, 650], "off_ms": [2500, 3500]}]},
+    {"name": "fax-ced", "about": "fax or modem answer tone (T.30, V.25): 2100 Hz for 2.6-4 s",
+     "cadence": [{"hz": [2100], "on_ms": [2000, 0]}]}
+  ]
+}

@@ -3,7 +3,8 @@
 The sense of hearing (contract C5, `CONTRACT.md`): it listens to a stream of RTP
 audio and runs on it the recognisers a session asked for — `speech` decides
 where speech starts and ends and transcribes each utterance, `dtmf` hears the
-keys of a telephone keypad in the sound, `level` reports silence and the
+keys of a telephone keypad in the sound, `tones` hears call-progress tones (ringback,
+busy, SIT, a beep, fax) of a tone plan the session gives, `level` reports silence and the
 line's level, `quality` the RTP loss and jitter of each sender — and publishes what it heard as events. Words already heard elsewhere (a line that
 transcribes itself) come in as SenML on `hearing_in` and are reported the same
 way, so what is recognised is always said by the sense. It decides nothing else — acting on the
@@ -12,15 +13,18 @@ words is someone else's job.
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
-    `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"level"` and `"quality"`, e.g.
+    `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"tones"`, `"level"` and `"quality"`, e.g.
     `["speech", "dtmf"]`; a recogniser not asked for is never made (a
     dtmf-only session asks no VAD and no STT). `dtmf_interdigit_ms` and
     `dtmf_term_char` are dtmf's own: given without `"dtmf"` they are
     `bad_argument…`, and so are `level_silence_dbfs`, `level_silence_ms`
     and `level_interval_ms` without `"level"`, and `quality_interval_ms`
-    without `"quality"`. Over the session limit → tool error `capacity…`; an
+    without `"quality"`. `tones` needs `tones_plan`: a shipped plan's name (`"eu"`,
+    `"na"`, from `tone_plans/`) or a plan object (CONTRACT §3, Tones), unless
+    `HEARING_TONES_PLAN` names one; without either, or with a plan that is none,
+    `bad_argument…`. Over the session limit → tool error `capacity…`; an
     unknown value → `unsupported_recognizer…`.
   - `close(session_id)` → `{"ok": true}`. A session that no longer exists is
     the error `unknown_session…`. Closing twice is `{"ok": true}` and does
@@ -85,6 +89,18 @@ words is someone else's job.
   `digits` once the pause passes (on the RTP timeline, or by the clock when
   the sender stops sending), the session's `dtmf_term_char` ends, the source
   leaves or the session ends.
+- With `tones`, each source's sound goes through Goertzel filters over the
+  plan's frequencies only, 64 ms Hann blocks every 10 ms (`internal/tones`): a
+  block holds a tone when one frequency, or a pair of the plan, holds 85% of
+  its energy with nothing an octave either side, so a voice is no tone. Bursts
+  are matched against every tone's cadence at once (`[min, max]` per on and
+  off); a repeating tone is recognised once its cadence and its first step
+  again are heard (busy: on, off, on), a `once` tone (SIT, a beep) when it and
+  the silence after it are over, a continuous one when it has sounded its
+  minimum. `tonerecog.start-of-input` names the tone then, `started_at` its
+  first burst; `tonerecog.recognition-complete` follows when its cadence
+  breaks, with what was measured. A lost packet (20 ms) does not part a burst;
+  what fits no tone of the plan is not reported.
 - With `level`, each source's 16 kHz sound is read in 20 ms blocks
   (`internal/level`): a block below `HEARING_LEVEL_SILENCE_DBFS` (default
   -40 dBFS, or the session's `level_silence_dbfs`) is silent, and so is time
@@ -126,12 +142,14 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | `request_id`, `source`, `input_type` (`dtmf`), `completion_cause` (`success`), `digits` (`"1234#"`), `started_at`, `ended_at` |
+| `tonerecog.start-of-input` | `request_id`, `source`, `input_type` (`tones`), `tone` (`"busy"`), `started_at` |
+| `tonerecog.recognition-complete` | `request_id`, `source`, `input_type` (`tones`), `completion_cause` (`success`), `tone`, `cadence` (`[{"hz": [425], "on_ms": 498, "off_ms": 502}]`, per step), `cycles`, `started_at`, `ended_at` |
 | `levelrecog.start-of-input` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | `request_id`, `source`, `input_type` (`level`), `completion_cause` (`success`), `finding` (`silence` — its start's `request_id` — or `level`, a window, no start), `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | `request_id`, `source`, `input_type` (`quality`), `completion_cause` (`success`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at` and `ended_at` (first and latest arrival) — no start-of-input |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
 
-Ids are `hr-`/`utt-`/`dtmf-`/`level-`/`quality-` plus 8 hex digits; `source` is the sender's RTP SSRC as
+Ids are `hr-`/`utt-`/`dtmf-`/`tone-`/`level-`/`quality-` plus 8 hex digits; `source` is the sender's RTP SSRC as
 8 hex digits, or, for words that came on `hearing_in`, the sender's SenML base
 name (`urn:dev:line7:`).
 
@@ -175,6 +193,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `AUDIO_IN_PORT_MIN` / `AUDIO_IN_PORT_MAX` | `44000` / `44199` | UDP port range for `audio_in` |
 | `HEARING_IN_URL` | `http://hearing:8080` | the base advertised in `hearing_in` |
 | `HEARING_DTMF_INTERDIGIT` | `2s` | a pause this long after a key completes the run of keys (a session's `dtmf_interdigit_ms` instead) |
+| `HEARING_TONES_PLAN` | — | a shipped tone plan (`eu`, `na`) for a session that asks for `tones` without `tones_plan`; a name not shipped stops hearing at start |
 | `HEARING_LEVEL_SILENCE_DBFS` | `-40` | below this level is silence (a session's `level_silence_dbfs` instead) |
 | `HEARING_LEVEL_SILENCE` | `2s` | a silence is reported once it has lasted this long (`level_silence_ms`) |
 | `HEARING_LEVEL_INTERVAL` | `1s` | the level is reported over windows this long (`level_interval_ms`) |
@@ -182,7 +201,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 
 ## Not here
 
-Partial results, echo cancellation, recognizers other than speech, dtmf, level and quality
+Partial results, echo cancellation, recognizers other than speech, dtmf, tones, level and quality
 (how the next ones are built is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
 compose wiring, and mcp-hub are out of scope for this unit.
 
@@ -195,11 +214,13 @@ cd showcase && docker compose up --build --abort-on-container-exit demo
 Builds hearing with the units it needs (`engines/vad/silero`,
 `engines/stt/whisper` with the `base` model) and `engines/tts/piper` as the
 voice. piper says a sentence, the demo opens a session with
-`recognize: ["speech", "dtmf"]`, sends the audio to its `audio_in` as RTP
-(PCMU, in real time) followed by the keys `1234#` made in the demo, closes it,
-and prints the events hearing published: `speechrecog.start-of-input`,
+`recognize: ["speech", "dtmf", "tones"]` and `tones_plan: "eu"`, sends the
+audio to its `audio_in` as RTP (PCMU, in real time) followed by the keys
+`1234#` and three cycles of European busy made in the demo, closes it, and
+prints the events hearing published: `speechrecog.start-of-input`,
 `speechrecog.recognition-complete` with the text, `dtmfrecog.start-of-input`,
-`dtmfrecog.recognition-complete` with the digits, `speechrecog.session-closed`.
+`dtmfrecog.recognition-complete` with the digits, `tonerecog.start-of-input`
+and `tonerecog.recognition-complete` naming `busy`, `speechrecog.session-closed`.
 
 ## Check
 

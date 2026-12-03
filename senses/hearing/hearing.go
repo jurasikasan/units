@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -24,6 +25,7 @@ import (
 	"github.com/jurasikasan/units/senses/hearing/internal/dtmf"
 	"github.com/jurasikasan/units/senses/hearing/internal/rtpin"
 	"github.com/jurasikasan/units/senses/hearing/internal/stt"
+	"github.com/jurasikasan/units/senses/hearing/internal/tones"
 	"github.com/jurasikasan/units/senses/hearing/internal/vad"
 )
 
@@ -94,6 +96,8 @@ const (
 	RecognizerSpeech = "speech"
 	// RecognizerDTMF hears in-band DTMF digits: dtmfrecog.*.
 	RecognizerDTMF = "dtmf"
+	// RecognizerTones hears the tones of a tone plan: tonerecog.*.
+	RecognizerTones = "tones"
 )
 
 // DefaultDTMFInterDigit is HEARING_DTMF_INTERDIGIT: how long after a digit's
@@ -140,6 +144,7 @@ type Config struct {
 	LevelInterval    time.Duration
 	// The quality recognizer's: a source's figures every QualityInterval.
 	QualityInterval time.Duration
+	TonesPlan       string // the shipped tone plan a session with tones and no tones_plan gets; "" none
 	HTTPClient      *http.Client
 }
 
@@ -263,6 +268,9 @@ type Options struct {
 
 	// The quality recognizer's own; 0 keeps the deployment's.
 	QualityInterval time.Duration // the session's HEARING_QUALITY_INTERVAL
+	// The tones recognizer's own: a shipped plan's name as a JSON string, or
+	// a plan as a JSON object (C5 §2.1); empty takes HEARING_TONES_PLAN.
+	TonesPlan json.RawMessage
 }
 
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
@@ -301,10 +309,15 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			want.level = true
 		case RecognizerQuality:
 			want.quality = true
+		case RecognizerTones:
+			want.tones = true
 		default:
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s)",
-				r, RecognizerSpeech, RecognizerDTMF, RecognizerLevel, RecognizerQuality)
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF, RecognizerTones, RecognizerLevel, RecognizerQuality)
 		}
+	}
+	if err := want.planTones(o.TonesPlan, s.cfg.TonesPlan); err != nil {
+		return "", "", err
 	}
 	if !want.dtmf && (o.DTMFInterDigit != 0 || o.DTMFTermChar != "") {
 		return "", "", fmt.Errorf("bad_argument: dtmf_* given, but recognize does not ask for dtmf")
@@ -461,10 +474,11 @@ type session struct {
 
 // recognizers is what a session recognises (C5 §2.1, recognize).
 type recognizers struct {
-	speech, dtmf bool
-	dtmfTerm     byte // dtmf_term_char; 0 none
-	level        bool
-	quality      bool
+	speech, dtmf, tones bool
+	dtmfTerm            byte        // dtmf_term_char; 0 none
+	tonesPlan           *tones.Plan // tones_plan, or HEARING_TONES_PLAN
+	level               bool
+	quality             bool
 }
 
 // recognizer hears one source's sound for one resource (C5 §8). It gets the
@@ -598,6 +612,9 @@ func (se *session) sourceOf(ssrc uint32) *source {
 	}
 	if se.want.quality {
 		src.recs = append(src.recs, newQualityRecog(se, name))
+	}
+	if se.want.tones {
+		src.recs = append(src.recs, newTonesRecog(se, name))
 	}
 	se.srcMu.Lock()
 	se.sources[ssrc] = src
