@@ -132,7 +132,13 @@ type Config struct {
 	PortMax         int
 	InURL           string        // the base senders reach hearing by; hearing_in is {InURL}/in/{session_id}
 	DTMFInterDigit  time.Duration // a pause this long after a digit completes the run (C5 §3)
-	HTTPClient      *http.Client
+	// The level recognizer's (C5 §3, Level): below LevelSilenceDBFS is
+	// silent, silence shorter than LevelSilence is not reported, the level
+	// is reported every LevelInterval.
+	LevelSilenceDBFS float64
+	LevelSilence     time.Duration
+	LevelInterval    time.Duration
+	HTTPClient       *http.Client
 }
 
 // Service runs hearing sessions.
@@ -199,6 +205,15 @@ func NewService(cfg Config) *Service {
 	if cfg.DTMFInterDigit <= 0 {
 		cfg.DTMFInterDigit = DefaultDTMFInterDigit
 	}
+	if cfg.LevelSilenceDBFS >= 0 { // 0 dBFS and above: everything would be silence
+		cfg.LevelSilenceDBFS = DefaultLevelSilenceDBFS
+	}
+	if cfg.LevelSilence <= 0 {
+		cfg.LevelSilence = DefaultLevelSilence
+	}
+	if cfg.LevelInterval <= 0 {
+		cfg.LevelInterval = DefaultLevelInterval
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -235,6 +250,11 @@ type Options struct {
 	// they are bad_argument.
 	DTMFInterDigit time.Duration // the session's HEARING_DTMF_INTERDIGIT; 0 keeps the deployment's
 	DTMFTermChar   string        // a key that completes the run at once; "" none
+
+	// The level recognizer's own (C5 §2.1); 0 keeps the deployment's.
+	LevelSilenceDBFS float64       // the session's HEARING_LEVEL_SILENCE_DBFS
+	LevelSilence     time.Duration // the session's HEARING_LEVEL_SILENCE
+	LevelInterval    time.Duration // the session's HEARING_LEVEL_INTERVAL
 }
 
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
@@ -269,9 +289,11 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			want.speech = true
 		case RecognizerDTMF:
 			want.dtmf = true
+		case RecognizerLevel:
+			want.level = true
 		default:
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s)",
-				r, RecognizerSpeech, RecognizerDTMF)
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF, RecognizerLevel)
 		}
 	}
 	if !want.dtmf && (o.DTMFInterDigit != 0 || o.DTMFTermChar != "") {
@@ -288,6 +310,9 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			return "", "", fmt.Errorf("bad_argument: dtmf_term_char %q is not one key of 0-9 * # A-D", o.DTMFTermChar)
 		}
 		want.dtmfTerm = o.DTMFTermChar[0]
+	}
+	if err := levelOptions(o, want.level, &cfg); err != nil {
+		return "", "", err
 	}
 	s.mu.Lock()
 	if s.active >= s.cfg.MaxSessions {
@@ -422,6 +447,7 @@ type session struct {
 type recognizers struct {
 	speech, dtmf bool
 	dtmfTerm     byte // dtmf_term_char; 0 none
+	level        bool
 }
 
 // recognizer hears one source's sound for one resource (C5 §8). It gets the
@@ -539,6 +565,9 @@ func (se *session) sourceOf(ssrc uint32) *source {
 	}
 	if se.want.dtmf {
 		src.recs = append(src.recs, newDTMFRecog(se, name))
+	}
+	if se.want.level {
+		src.recs = append(src.recs, newLevelRecog(se, name))
 	}
 	se.srcMu.Lock()
 	se.sources[ssrc] = src

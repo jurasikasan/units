@@ -40,6 +40,9 @@ func main() {
 		InURL:           envStr("HEARING_IN_URL", hearing.DefaultInURL),
 		DTMFInterDigit:  envDur("HEARING_DTMF_INTERDIGIT", hearing.DefaultDTMFInterDigit),
 	}
+	cfg.LevelSilenceDBFS = envFloat("HEARING_LEVEL_SILENCE_DBFS", hearing.DefaultLevelSilenceDBFS)
+	cfg.LevelSilence = envDur("HEARING_LEVEL_SILENCE", hearing.DefaultLevelSilence)
+	cfg.LevelInterval = envDur("HEARING_LEVEL_INTERVAL", hearing.DefaultLevelInterval)
 	// Create the sink first: a Redis outage fails the service fast.
 	svc := hearing.NewService(appendSink(cfg, hearing.NewRedisSink(context.Background())))
 
