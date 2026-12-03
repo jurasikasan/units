@@ -128,6 +128,15 @@ type Call struct {
 	answeredAt  time.Time
 	mu          sync.Mutex
 	answered    bool
+	// early is media up before the answer: a 180/183 with SDP (§2.3). listen
+	// is allowed from then on, and the far end's audio flows to it across the
+	// 200 OK on the same stream.
+	early    bool
+	readOnce sync.Once // the far end's audio is read once, from early media or the answer
+	// farReason is the far end's Reason header (RFC 3326) on whatever ended
+	// the call: its BYE, CANCEL or final response. First one wins.
+	farReason atomic.Pointer[FarReason]
+	sipCallID string // the dialog's Call-ID, for a BYE to find its call
 
 	// Inbound (taken) calls. The dialog context is the source of truth:
 	// CANCEL cancels it with sip.ErrTransactionCanceled (sipgo has sent 487),
@@ -163,6 +172,7 @@ type Manager struct {
 	calls      map[string]*Call
 	seenIDs    sync.Map // every call_id we ever gave out: answer of an ended call is not_ringing, not unknown_call
 	inboundDlg sync.Map // *sipgo.DialogServerSession -> *Call, for re-INVITEs in the dialog
+	bySIPCall  sync.Map // SIP Call-ID -> *Call, for the Reason of a BYE
 	wg         sync.WaitGroup
 
 	// OnAnswered runs once media is up, before answered is published: what
@@ -205,6 +215,13 @@ func (m *Manager) rtpIdleTimeout() time.Duration {
 // call the caller is hanging up (dsc) or an outbound one (dc). A dialog
 // phone never had gets 481.
 func (m *Manager) OnBye(req *sip.Request, tx sip.ServerTransaction) {
+	// The Reason goes on the call before the dialog ends: ending it is what
+	// lets the call's goroutine publish ended.
+	if cid := req.CallID(); cid != nil {
+		if cv, ok := m.bySIPCall.Load(cid.Value()); ok {
+			cv.(*Call).noteFarReason(req)
+		}
+	}
 	if err := m.dsc.ReadBye(req, tx); err != nil {
 		if err := m.dc.ReadBye(req, tx); err != nil {
 			_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call/Transaction Does Not Exist", nil))
@@ -277,21 +294,27 @@ func (m *Manager) OnInvite(req *sip.Request, tx sip.ServerTransaction) {
 			offer.Addr = &net.UDPAddr{IP: via, Port: offer.Addr.Port}
 		}
 	}
+	c := &Call{
+		ID:       newCallID("call-in-"),
+		inbound:  true,
+		codec:    codec,
+		hangupCh: make(chan struct{}),
+		answerCh: make(chan struct{}),
+	}
+	if cid := req.CallID(); cid != nil {
+		c.sipCallID = cid.Value()
+	}
+	// Registered before ReadInvite's own: sipgo runs CANCEL callbacks in the
+	// order given, and the dialog's ends the call, so its Reason must already
+	// be on it.
+	tx.OnCancel(func(r *sip.Request) { c.noteFarReason(r) })
 	dlg, err := m.dsc.ReadInvite(req, tx)
 	if err != nil {
 		log.Printf("[call] inbound INVITE: %v", err)
 		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusRequestTimeout, "Request Timeout", nil))
 		return
 	}
-
-	c := &Call{
-		ID:       newCallID("call-in-"),
-		inbound:  true,
-		dlg:      dlg,
-		codec:    codec,
-		hangupCh: make(chan struct{}),
-		answerCh: make(chan struct{}),
-	}
+	c.dlg = dlg
 	media, err := rtp.NewSession(offer.Addr, m.cfg.RTPPortMin, m.cfg.RTPPortMax, codec)
 	if err != nil {
 		_ = dlg.Close()
@@ -309,6 +332,9 @@ func (m *Manager) OnInvite(req *sip.Request, tx sip.ServerTransaction) {
 	m.mu.Unlock()
 	m.seenIDs.Store(c.ID, struct{}{})
 	m.inboundDlg.Store(dlg, c)
+	if c.sipCallID != "" {
+		m.bySIPCall.Store(c.sipCallID, c)
+	}
 	m.wg.Add(1)
 
 	// Provisionals are fire-and-forget; the final 200 SDP comes from
@@ -443,15 +469,15 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 // Listen moves the call's far-end audio to to (host:port, UDP) — §2.3: the
 // G.711 the call carries as it arrives, no transcoding. One destination per
 // call: a second Listen with a different to moves the stream there. to:""
-// stops it. Refusals: unknown_call, not_answered (before answered),
-// bad_target (to is not a resolvable host:port).
+// stops it. Refusals: unknown_call, not_answered (before answered and with
+// no early media yet), bad_target (to is not a resolvable host:port).
 func (m *Manager) Listen(id, to string) error {
 	c := m.Get(id)
 	if c == nil {
 		return &Error{CodeUnknownCall, fmt.Sprintf("no call %s", id)}
 	}
-	if !c.Answered() {
-		return &Error{CodeNotAnswered, fmt.Sprintf("call %s has not answered yet", id)}
+	if !c.hasMedia() {
+		return &Error{CodeNotAnswered, fmt.Sprintf("call %s has not answered yet and has no early media", id)}
 	}
 	if to == "" {
 		c.listener.SetDest(nil)
@@ -551,19 +577,29 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 		return
 	}
 	defer sess.Close() //nolint:errcheck
+	if cid := sess.InviteRequest.CallID(); cid != nil {
+		c.sipCallID = cid.Value()
+		m.bySIPCall.Store(c.sipCallID, c)
+	}
 
-	var ringing sync.Once
+	// The far end's audio is read from early media on, if it comes, until
+	// the call ends: one stream across the answer (§2.3).
+	mediaCtx, stopMedia := context.WithCancel(context.Background())
+	defer stopMedia()
+	rang := false
 	err = sess.WaitAnswer(ctx, sipgo.AnswerOptions{
 		Username: m.cfg.Username,
 		Password: m.cfg.Password,
 		OnResponse: func(r *sip.Response) error {
-			if r.StatusCode == sip.StatusRinging || r.StatusCode == sip.StatusSessionInProgress {
-				ringing.Do(func() { m.publish(c, events.CallRinging, nil) })
-			}
+			m.provisional(mediaCtx, c, r, &rang)
 			return nil
 		},
 	})
 	if err != nil {
+		var dr *sipgo.ErrDialogResponse
+		if errors.As(err, &dr) {
+			c.noteFarReason(dr.Res)
+		}
 		reason, status := notAnswered(err, context.Cause(ctx))
 		m.end(c, reason, status, err)
 		return
@@ -607,6 +643,72 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	}
 }
 
+// provisional handles a 180 or 183 of an outbound call (§3): the first one
+// is ringing; a 180/183 with SDP brings early media up (§2.3) — before the
+// event, so a driver reacting to it can listen at once. Early media that
+// comes up on a later provisional, after a ringing without it, is reported
+// once as progress. Runs on WaitAnswer's goroutine, one response at a time.
+func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, rang *bool) {
+	if r.StatusCode != sip.StatusRinging && r.StatusCode != sip.StatusSessionInProgress {
+		return
+	}
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	kind := strconv.Itoa(int(r.StatusCode))
+	early := false
+	if len(r.Body()) > 0 {
+		ans, err := sdp.ParseAnswer(string(r.Body()))
+		if err != nil {
+			log.Printf("[call %s] %d with SDP phone cannot use, no early media: %v", c.ID, r.StatusCode, err)
+		} else {
+			c.media.EarlyMedia(ans.Addr, ans.Codec)
+			early = true
+		}
+	}
+	c.mu.Lock()
+	newlyEarly := early && !c.early
+	if early {
+		c.early = true
+	}
+	c.mu.Unlock()
+	if newlyEarly {
+		m.startReading(ctx, c)
+	}
+	switch {
+	case !*rang:
+		*rang = true
+		m.publish(c, events.CallRinging, map[string]any{"kind": kind, "early_media": early, "ringing_at": at})
+	case newlyEarly:
+		m.publish(c, events.CallProgress, map[string]any{"kind": kind, "early_media": true, "progress_at": at})
+	}
+}
+
+// startReading starts mirroring the far end's audio to the listen
+// destination (§2.3), once per call: from early media, or else from the
+// answer.
+func (m *Manager) startReading(ctx context.Context, c *Call) {
+	c.readOnce.Do(func() {
+		go c.media.ReadLoop(ctx, func(payload []byte) {
+			c.listener.Send(c.media.PayloadType(), payload)
+		})
+	})
+}
+
+// hasMedia reports whether listen may name a destination: the call is
+// answered, or early media is up.
+func (c *Call) hasMedia() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answered || c.early
+}
+
+// noteFarReason keeps the Reason header of what the far end ended the call
+// with, if it carried one and none was kept before.
+func (c *Call) noteFarReason(msg sip.Message) {
+	if r := farReasonOf(msg); !r.empty() {
+		c.farReason.CompareAndSwap(nil, &r)
+	}
+}
+
 // up brings an answered call's media up, the same for both directions:
 // the far end's audio mirrored to the listen destination (§2.3), audio_in
 // opened and forwarded down the RTP leg (§2.2), then answered published.
@@ -617,9 +719,7 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	go c.media.ReadLoop(ctx, func(payload []byte) {
-		c.listener.Send(c.media.PayloadType(), payload)
-	})
+	m.startReading(ctx, c)
 
 	// One sender owns the call: the first SSRC seen on audio_in becomes its
 	// source; everything else (other senders, non-L16) is dropped.
@@ -807,15 +907,28 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 		dur = time.Since(c.answeredAt).Milliseconds()
 	}
 	c.answered = false
+	c.early = false
 	c.mu.Unlock()
+	// Sending to the listener stops with the call, even if a packet is still
+	// in the socket while the media closes.
+	if c.listener != nil {
+		c.listener.SetDest(nil)
+	}
 	if m.OnEnding != nil {
 		m.OnEnding(c)
 	}
 	if c.dlg != nil {
 		m.inboundDlg.CompareAndDelete(c.dlg, c)
 	}
+	if c.sipCallID != "" {
+		m.bySIPCall.CompareAndDelete(c.sipCallID, c)
+	}
 	m.forget(c.ID)
-	m.publish(c, events.CallEnded, map[string]any{"reason": reason, "sip_status": status, "duration_ms": dur})
+	data := map[string]any{"reason": reason, "sip_status": status, "duration_ms": dur}
+	if r := c.farReason.Load(); r != nil {
+		r.fields(data)
+	}
+	m.publish(c, events.CallEnded, data)
 }
 
 func (m *Manager) forget(id string) {
