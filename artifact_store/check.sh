@@ -49,7 +49,7 @@ live_store() {
        -p 127.0.0.1::5432 postgres:16-alpine) || { echo "Postgres did not start"; return 1; }
   S3=$(docker run -d --rm -e AWS_ACCESS_KEY_ID=storetest -e AWS_SECRET_ACCESS_KEY=storetest \
        -p 127.0.0.1::9000 "$SEAWEEDFS" server -dir=/data -s3 -s3.port=9000 \
-       -volume.max=16 -master.volumeSizeLimitMB=256 -master.volumePreallocate=false \
+       -volume.max=100 -master.volumeSizeLimitMB=256 -master.volumePreallocate=false \
        -volume.minFreeSpace=1GiB) || { echo "S3 ($SEAWEEDFS) did not start"; return 1; }
   local ok=""
   for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && { ok=1; break; }; sleep 0.5; done
@@ -82,6 +82,31 @@ if [ -z "${STORE_TEST_DATABASE_URL:-}" ]; then
 fi
 
 run "test" go test -count=1 ./...
+
+# SeaweedFS keeps one collection per bucket and claims up to 7 volume slots
+# for each on its first write; with too few slots the second or third bucket
+# finds none and every write fails ("failed to pick 1 from 0 node
+# candidates"). So the live test runs again into a second bucket, and the
+# master must still have free slots after both. -master.volumePreallocate=false
+# makes an unused slot cost no disk; -volume.minFreeSpace guards the host.
+if [ -n "$S3" ]; then
+  run "test, second bucket" env MINIO_BUCKET=artifact-store-second \
+    go test -count=1 -run TestMinioStoreLive ./internal/store/
+  free_slots() {
+    local status free
+    status=$(docker exec "$S3" wget -qO- http://127.0.0.1:9333/dir/status) || { echo "master /dir/status did not answer"; return 1; }
+    free=$(printf '%s' "$status" | python3 -c 'import json,sys; t=json.load(sys.stdin)["Topology"]; print(t["Max"], t["Free"])') ||
+      { echo "no Topology Max/Free in /dir/status: $status"; return 1; }
+    echo "volume slots after two buckets: Max ${free% *}, Free ${free#* }"
+    [ "${free#* }" -gt 0 ] || { echo "no free volume slots left"; return 1; }
+  }
+  if out=$(free_slots 2>&1); then
+    echo "  ✓ free volume slots ($out)"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ free volume slots"; FAIL=$((FAIL + 1))
+    ERRORS="$ERRORS\n--- free volume slots ---\n$out"
+  fi
+fi
 
 swag_check() {
   git ls-files --error-unmatch docs/swagger.json >/dev/null 2>&1 || return 0
