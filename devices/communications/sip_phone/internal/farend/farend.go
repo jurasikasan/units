@@ -6,6 +6,7 @@ package farend
 import (
 	"bytes"
 	"context"
+	"math"
 	"net"
 	"strconv"
 	"sync/atomic"
@@ -17,6 +18,8 @@ import (
 	"github.com/icholy/digest"
 	pionrtp "github.com/pion/rtp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jurasikasan/units/devices/communications/sip_phone/internal/rtp"
 )
 
 const (
@@ -27,6 +30,19 @@ const (
 	Auth          = "+380000000005"
 	AnswerAndHold = "+380000000006"
 	NotFound      = "+380000000007"
+
+	// EarlyMediaThenAnswer is a far end that plays before it answers (CONTRACT
+	// §2.3, revision 6): 183 with SDP (PCMA), EarlyTone for EarlyToneFrames
+	// from the early media port, then 200 OK whose SDP moves the media to
+	// another port and to PCMU, AnswerTone for AnswerToneFrames from there,
+	// then a BYE carrying ByeReason.
+	EarlyMediaThenAnswer = "+380000000008"
+	// RingThenAnswer rings (180, no SDP) for RingThenAnswerHold, then answers
+	// and holds until phone hangs up.
+	RingThenAnswer = "+380000000009"
+	// RingThenEarlyMedia rings (180, no SDP), then sends 183 with SDP and
+	// rings until cancelled.
+	RingThenEarlyMedia = "+380000000010"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -43,6 +59,18 @@ func AnswerSDP(port int) string {
 // answered call, so a test reading media must not share it with tests in other
 // packages running at the same time.
 const DefaultAnswerMediaPort = 40000
+
+// The early-media far end's script, for tests to hold it to.
+const (
+	EarlyTone          = 425.0 // Hz: European ringback, the classic fake one
+	AnswerTone         = 1000.0
+	EarlyToneFrames    = 50 // 20 ms each: one second
+	AnswerToneFrames   = 50
+	EarlyToneDelay     = 200 * time.Millisecond // after 183, before the tone: time for a driver to listen
+	ByeReason          = `Q.850;cause=16;text="Normal call clearing"`
+	BusyReason         = `Q.850;cause=17;text="User busy"`
+	RingThenAnswerHold = 700 * time.Millisecond
+)
 
 // AnswerPayloadType is the G.711 the far end answers with and sends in SendRTP.
 const AnswerPayloadType = uint8(8) // PCMA
@@ -147,12 +175,16 @@ func Start(t *testing.T) *FarEnd {
 			return
 		}
 		defer dlg.Close() //nolint:errcheck
-		_ = dlg.Respond(sip.StatusRinging, "Ringing", nil)
 		// A trunk sends the call's audio to the address in our offer; record
 		// it so SendRTP can aim the far end's RTP there.
 		if port := offerPort(req.Body()); port > 0 {
 			fe.Media.Store(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		}
+		if "+"+req.Recipient.User == EarlyMediaThenAnswer {
+			fe.earlyMediaThenAnswer(t, dlg, tx)
+			return
+		}
+		_ = dlg.Respond(sip.StatusRinging, "Ringing", nil)
 
 		// A real far end rings for a while; a final response hard on the heels
 		// of 180 can overtake WaitAnswer starting to read, and ringing is not
@@ -161,7 +193,7 @@ func Start(t *testing.T) *FarEnd {
 
 		switch "+" + req.Recipient.User {
 		case Busy:
-			_ = dlg.Respond(sip.StatusBusyHere, "Busy Here", nil)
+			_ = dlg.Respond(sip.StatusBusyHere, "Busy Here", nil, sip.NewHeader("Reason", BusyReason))
 		case Decline:
 			_ = dlg.Respond(sip.StatusGlobalDecline, "Decline", nil)
 		case NotFound:
@@ -177,12 +209,89 @@ func Start(t *testing.T) *FarEnd {
 		case AnswerAndHold:
 			_ = dlg.RespondSDP(fe.answerSDP())
 			<-dlg.Context().Done()
+		case RingThenAnswer:
+			select {
+			case <-time.After(RingThenAnswerHold):
+			case <-tx.Done():
+				return
+			}
+			_ = dlg.RespondSDP(fe.answerSDP())
+			<-dlg.Context().Done()
+		case RingThenEarlyMedia:
+			early, port := ListenUDP(t)
+			defer early.Close() //nolint:errcheck
+			_ = dlg.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(AnswerSDP(port)),
+				sip.NewHeader("Content-Type", "application/sdp"))
+			<-tx.Done()
 		}
 	})
 
 	go srv.ServeUDP(conn) //nolint:errcheck
 	t.Cleanup(func() { _ = ua.Close(); _ = conn.Close() })
 	return fe
+}
+
+// earlyMediaThenAnswer is the EarlyMediaThenAnswer script.
+func (fe *FarEnd) earlyMediaThenAnswer(t *testing.T, dlg *sipgo.DialogServerSession, tx sip.ServerTransaction) {
+	dst := fe.Media.Load()
+	if dst == nil {
+		return
+	}
+	early, earlyPort := ListenUDP(t)
+	defer early.Close() //nolint:errcheck
+	answer, answerPort := ListenUDP(t)
+	defer answer.Close() //nolint:errcheck
+
+	_ = dlg.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(AnswerSDP(earlyPort)),
+		sip.NewHeader("Content-Type", "application/sdp"))
+	select {
+	case <-time.After(EarlyToneDelay):
+	case <-tx.Done():
+		return
+	}
+	seq := sendTone(early, dst, rtp.PayloadTypePCMA, EarlyTone, EarlyToneFrames, 0)
+
+	pcmu := "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio " +
+		strconv.Itoa(answerPort) + " RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n"
+	if err := dlg.RespondSDP([]byte(pcmu)); err != nil {
+		return
+	}
+	sendTone(answer, dst, rtp.PayloadTypePCMU, AnswerTone, AnswerToneFrames, seq)
+
+	bye := sip.NewRequest(sip.BYE, dlg.InviteRequest.Contact().Address)
+	bye.AppendHeader(sip.NewHeader("Reason", ByeReason))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = dlg.WriteBye(ctx, bye)
+}
+
+// sendTone sends frames 20 ms packets of a sine at freq, paced in real time,
+// from conn to dst in the given G.711; seq is the first sequence number, and
+// the next one is returned.
+func sendTone(conn net.PacketConn, dst *net.UDPAddr, pt rtp.PayloadType, freq float64, frames int, seq uint16) uint16 {
+	const samples = rtp.SamplesPerFrame
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for i := 0; i < frames; i++ {
+		pcm := make([]int16, samples)
+		for j := range pcm {
+			n := float64(i*samples + j)
+			pcm[j] = int16(8000 * math.Sin(2*math.Pi*freq*n/8000))
+		}
+		pkt := pionrtp.Packet{
+			Header: pionrtp.Header{
+				Version: 2, PayloadType: uint8(pt),
+				SequenceNumber: seq, Timestamp: uint32(seq) * samples, SSRC: 0xEA21E,
+			},
+			Payload: pt.EncodePCM(pcm),
+		}
+		if buf, err := pkt.Marshal(); err == nil {
+			_, _ = conn.WriteTo(buf, dst)
+		}
+		seq++
+		<-tick.C
+	}
+	return seq
 }
 
 // SendRTP sends n 20 ms G.711 packets with the given payload toward the media

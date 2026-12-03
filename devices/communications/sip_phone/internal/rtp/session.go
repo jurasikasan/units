@@ -30,13 +30,16 @@ type Session struct {
 	// payloadType is the codec agreed in the SDP answer. Outbound packets are
 	// stamped with it; inbound packets carrying anything else (RFC 2833 DTMF,
 	// comfort noise) are dropped rather than fed to the decoder as audio.
-	payloadType PayloadType
+	// Atomic: early media (a 183 with SDP) starts ReadLoop before the 200 OK
+	// may change the codec.
+	payloadType atomic.Uint32
 	// remoteAddr is where we send RTP. Seeded from the SDP offer, then latched
 	// to the actual packet source on first inbound RTP (symmetric RTP, RFC 4961)
 	// — switches/SBCs commonly send from a different port than they advertise.
 	// Read in WritePayload (audioOut goroutine), written in ReadLoop (audioIn
 	// goroutine), so it's an atomic pointer.
 	remoteAddr   atomic.Pointer[net.UDPAddr]
+	earlyAddr    atomic.Pointer[net.UDPAddr] // the SDP address of the last early-media provisional, if any
 	latched      atomic.Bool
 	lastInbound  atomic.Int64 // UnixNano of the last inbound RTP packet, or the answer time
 	sentFirst    atomic.Bool
@@ -58,27 +61,55 @@ func NewSession(remoteAddr *net.UDPAddr, portMin, portMax int, payloadType Paylo
 		return nil, fmt.Errorf("rtp: failed to open UDP socket: %w", err)
 	}
 	s := &Session{
-		conn:        conn,
-		payloadType: payloadType,
-		ssrc:        rand.Uint32(), //nolint:gosec
+		conn: conn,
+		ssrc: rand.Uint32(), //nolint:gosec
 	}
+	s.payloadType.Store(uint32(payloadType))
 	s.remoteAddr.Store(remoteAddr)
 	log.Printf("[rtp] session up: local=:%d  sdp-remote=%v  codec=%s", s.LocalPort(), remoteAddr, payloadType.Name())
 	return s, nil
 }
 
 // PayloadType returns the codec agreed for this call.
-func (s *Session) PayloadType() PayloadType { return s.payloadType }
+func (s *Session) PayloadType() PayloadType { return PayloadType(s.payloadType.Load()) }
+
+// EarlyMedia sets the codec and the remote address from the SDP of a
+// provisional response (180/183 with SDP, CONTRACT §2.3): media comes up
+// before the answer, so ReadLoop may start. A later provisional with SDP calls
+// it again and moves the stream. It does not start the inbound-media clock:
+// that is the answer's.
+func (s *Session) EarlyMedia(addr *net.UDPAddr, pt PayloadType) {
+	s.payloadType.Store(uint32(pt))
+	if addr == nil || addr.IP == nil {
+		return
+	}
+	if prev := s.earlyAddr.Swap(addr); prev != nil && prev.String() == addr.String() {
+		return
+	}
+	s.remoteAddr.Store(addr)
+	s.latched.Store(false)
+}
 
 // Answered sets the codec and the remote address from the SDP answer. As the
 // caller, phone opens the socket before it knows either: the port goes into
 // the offer. Call it before anything reads or writes media. It also starts
 // the inbound-media clock: from here, LastInbound is how long ago the last
 // inbound RTP arrived (now, since none has yet).
+//
+// After early media (EarlyMedia) the answer's SDP decides again: the same
+// address keeps the symmetric-RTP latch already made, a different one is
+// followed and the latch armed afresh, as on a re-INVITE.
 func (s *Session) Answered(addr *net.UDPAddr, pt PayloadType) {
-	s.payloadType = pt
+	s.payloadType.Store(uint32(pt))
 	if addr != nil && addr.IP != nil {
-		s.remoteAddr.Store(addr)
+		early := s.earlyAddr.Load()
+		if early == nil || early.String() != addr.String() {
+			s.remoteAddr.Store(addr)
+			if early != nil {
+				s.latched.Store(false)
+				log.Printf("[rtp] the answer moved the remote from %v to %v", early, addr)
+			}
+		}
 	}
 	s.lastInbound.Store(time.Now().UnixNano())
 }
@@ -138,7 +169,7 @@ func (s *Session) WritePayload(payload []byte) error {
 	pkt := pionrtp.Packet{
 		Header: pionrtp.Header{
 			Version:        2,
-			PayloadType:    uint8(s.payloadType),
+			PayloadType:    uint8(s.PayloadType()),
 			SequenceNumber: s.seq,
 			Timestamp:      s.timestamp,
 			SSRC:           s.ssrc,
@@ -193,10 +224,10 @@ func (s *Session) ReadLoop(ctx context.Context, onPayload func(payload []byte)) 
 		// Trunks multiplex RFC 2833 DTMF and comfort noise onto the same
 		// stream. Feeding those to the G.711 decoder produces noise bursts
 		// that trip the VAD, so drop anything that isn't the agreed codec.
-		if PayloadType(pkt.PayloadType) != s.payloadType {
+		if pt := s.PayloadType(); PayloadType(pkt.PayloadType) != pt {
 			if s.unexpectedPT.CompareAndSwap(false, true) {
 				log.Printf("[rtp] dropping non-audio payload type %d (call is %s/%d)",
-					pkt.PayloadType, s.payloadType.Name(), s.payloadType)
+					pkt.PayloadType, pt.Name(), pt)
 			}
 			continue
 		}

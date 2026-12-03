@@ -1,10 +1,13 @@
 # sip_phone — contract (C1)
 
-Revision 5. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 6. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
-quiet (§2.2).
+quiet (§2.2); 6 hears the far end before the answer — early media from a 180/183 with SDP
+(§2.3.1) — says what `ringing` was and adds `progress` (§3), and carries the far end's
+`Reason` header on `ended` (§3.2). Everything 6 adds is new fields, one new event and
+`listen` allowed earlier: a driver of revision 5 sees no difference.
 
 ## 1. What it is
 
@@ -18,8 +21,8 @@ dialogue engine, an LLM — calls its tools and reads its events.
 - **Audio into a call** is RTP sent to the call's `audio_in` address, which comes with
   `answered` (§2.2). Who sends it — the speech apparatus, a recorder, another line — is
   not phone's business.
-- **Audio out of a call** — what the far end says — is RTP phone sends to the address
-  given to `listen` (§2.3).
+- **Audio out of a call** — what the far end says, or plays before it answers — is RTP
+  phone sends to the address given to `listen` (§2.3).
 - **Events** on the Redis stream `phone_events`, in the envelope of
   [`contracts/events.md`](../../../contracts/events.md).
   `ce_source` is `/devices/communications/sip_phone`, `ce_subject` is the `call_id`.
@@ -90,8 +93,9 @@ in `phone.call.answered` (§3) — and forwards it into the call.
 
 ### 2.3 `listen(call_id, to)`
 
-Starts sending the far end's audio of an answered call as RTP to `to` (`host:port`,
-UDP) — e.g. a hearing session's `audio_in`.
+Starts sending the far end's audio of a call as RTP to `to` (`host:port`, UDP) — e.g. a
+hearing session's `audio_in`. The call must have media: answered, or early media up
+(§2.3.1).
 
 - **What it sends:** the G.711 the call carries (PCMU payload type 0 or PCMA 8), as it
   arrives from the trunk, in 20 ms packets with phone's own sequence, timestamp and one
@@ -107,12 +111,37 @@ UDP) — e.g. a hearing session's `audio_in`.
 {"ok": true}
 ```
 
-Errors: `unknown_call`, `not_answered` (before `answered`), `bad_target` (`to` is not
-`host:port` or does not resolve).
+Errors: `unknown_call`, `not_answered` (before `answered`, unless early media is up),
+`bad_target` (`to` is not `host:port` or does not resolve).
+
+#### 2.3.1 Early media
+
+An outbound call's far end may play audio before it answers — ringback of its own, an
+operator's announcement, a recorded message — in a `183 Session Progress` (or `180`)
+that carries SDP. phone brings the media up on the first such response:
+
+- **When:** a 180 or 183 with an SDP answer phone can use (one of the G.711 it offered).
+  A provisional without SDP brings nothing up; neither does one whose SDP phone cannot
+  use. `ringing` (or `progress`, §3) says `early_media: true` once media is up, and goes
+  out after it is up: a driver reacting to the event may `listen` at once.
+- **`listen`** is allowed from then on. Before it (a plain `180`, or nothing yet) it is
+  still `not_answered`.
+- **One stream across the answer:** what was set with `listen` goes on through the
+  `200 OK` to the same `to`, with the same SSRC, sequence and timestamp continuing — no
+  gap and no second `listen`. A later 18x with SDP, or the 200 OK's SDP, that moves the
+  far end's RTP address or changes the codec is followed; the payload type of the packets
+  sent to `to` follows the codec (PCMA early, PCMU answered is possible).
+- **Nothing is sent to the far end** before `answered`: `audio_in` and the silence that
+  holds the line (§2.2) begin with the answer, as before.
+- **Before and after the answer** are told apart by the events, not by the stream:
+  `answered_at` is the moment of the 200 OK. What a tone before it or after it means (free
+  ringback, charged fake ringback) is the consumer's to judge.
+- Inbound calls have no early media (§6.1).
 
 ### 2.4 `hangup(call_id)`
 
-Ends the call: BYE if answered, CANCEL if still ringing; `audio_in` closes. The `ended`
+Ends the call: BYE if answered, CANCEL if still ringing (early media or not); `audio_in`
+closes. The `ended`
 event follows (§3).
 
 ```json
@@ -135,7 +164,7 @@ follows.
 | `invalid_number` | `to` is not E.164 |
 | `from_not_allowed` | an allowlist is configured and `from` is not on it (§4) |
 | `unknown_call` | no such call (`hangup`, `listen` of an id phone never gave) |
-| `not_answered` | `listen` before the call is answered |
+| `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1) |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
 
@@ -160,18 +189,21 @@ Stream `phone_events`. `data` is JSON; every event carries `call_id`.
 | `ce_type` | When | `data` beyond `call_id` |
 |---|---|---|
 | `phone.call.incoming` | an INVITE arrived and is ringing (`100`, `180` sent) | `from`, `to`, `offered_at` |
-| `phone.call.ringing` | the far end reports ringing (180/183). Not guaranteed — some trunks send nothing until the answer | — |
+| `phone.call.ringing` | the far end's first 180/183. Not guaranteed — some trunks send nothing until the answer | `kind`, `early_media`, `ringing_at` (§3.1) |
+| `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at` |
 | `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in` |
-| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms` |
+| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2) |
 
 Guarantees a consumer may build on:
 
 - every `dial` that returned a `call_id` ends with exactly one `phone.call.ended`, and it
   is the call's last event;
-- `ringing` before `answered` before `ended`, when they occur;
+- `ringing` before `progress` before `answered` before `ended`, when they occur;
+- `ringing` at most once per call, `progress` at most once, and `progress` only after a
+  `ringing` with `early_media: false`;
 - every `incoming` ends with exactly one `phone.call.ended`, its last event; `incoming`
-  before `answered` before `ended`. An inbound call never has `ringing` (that event is
-  the far end ringing for us).
+  before `answered` before `ended`. An inbound call never has `ringing` or `progress`
+  (those are the far end ringing for us).
 
 In `incoming`:
 
@@ -185,6 +217,27 @@ In `incoming`:
 
 ```json
 {"call_id": "call-0b8e41f2", "answered_at": "2026-10-29T10:15:03.104Z", "audio_in": "phone:43012"}
+```
+
+### 3.1 `ringing` and `progress`
+
+`ringing` is the far end's first `180 Ringing` or `183 Session Progress`; later
+provisionals do not repeat it.
+
+- `kind` — `"180"` or `"183"`: which one it was.
+- `early_media` — `true` when that response carried SDP phone took, so the far end's audio
+  is flowing and `listen` is allowed (§2.3.1); `false` otherwise.
+- `ringing_at` — when phone received it, RFC 3339 UTC in the format of `answered_at`.
+
+`progress` reports early media that comes up later: the first 180/183 with usable SDP
+after a `ringing` whose `early_media` was `false`. Its `kind` is that response's,
+`early_media` is always `true` (the field is there so one decoder reads both events), and
+`progress_at` is when it arrived. A call whose first provisional already had SDP never has
+`progress`; a further SDP that only moves the media is followed (§2.3.1) and reported by
+nothing.
+
+```json
+{"call_id": "call-0b8e41f2", "kind": "183", "early_media": true, "ringing_at": "2026-10-29T10:15:01.230Z"}
 ```
 
 What the callee heard is not phone's to report in this revision: speech reports what it
@@ -208,11 +261,36 @@ A closed list:
 | `failed` | anything else: no route, 404/484, the trunk refused the caller ID, a network error | the code, or 0 if no response came |
 
 ```json
-{"call_id": "call-0b8e41f2", "reason": "remote-hangup", "sip_status": 0, "duration_ms": 14820}
+{"call_id": "call-0b8e41f2", "reason": "remote-hangup", "sip_status": 0, "duration_ms": 14820,
+ "q850_cause": 16, "q850_text": "Normal call clearing"}
 ```
 
 What a reason means for an errand (delivered, interrupted, unanswered) is decided by the
 consumer, not here.
+
+### 3.2 The far end's Reason
+
+When the message from the far end that ended the call — its BYE, its CANCEL of an inbound
+call, or its final non-2xx response to our INVITE — carries a `Reason` header (RFC 3326),
+`ended` carries what it said, per protocol:
+
+| Field | From | Type |
+|---|---|---|
+| `q850_cause` | `Reason: Q.850;cause=…` — the ISDN/SS7 cause a carrier maps through | integer, 1–127 |
+| `q850_text` | its `text=`, unquoted | string |
+| `sip_reason_cause` | `Reason: SIP;cause=…` | integer (a SIP status code) |
+| `sip_reason_text` | its `text=`, unquoted | string |
+
+- **Absent, not zero:** a protocol the far end did not give has no fields at all; a value
+  with no `text=` has no `…_text`. An `ended` without a far-end Reason looks as in
+  revision 5.
+- Several values (in one header, comma-separated, or in several headers): the first per
+  protocol counts. Other protocols, and values without a numeric `cause`, are ignored.
+- Only the far end's: our own BYE or CANCEL (`local-hangup`, `cancelled`, `no-answer`)
+  carries none, and phone does not report what it would have said.
+- phone passes the cause on; it does not map it onto `reason`. A `remote-hangup` with
+  `q850_cause: 16` and one with `q850_cause: 31` are the same `reason` here; what the
+  cause means is the consumer's.
 
 ## 4. Numbers and caller ID
 
@@ -236,6 +314,9 @@ consumer, not here.
 
 **SIP 5070/udp, RTP 42000–42199/udp**. G.711 only; PCMA or PCMU in the
 far end's order of preference.
+
+Outbound, early media (§2.3.1) is taken from an unreliable 180/183: phone does not offer
+`100rel`, so it sends no PRACK.
 
 `audio_in`: **43000–43199/udp**, one port per call, on the internal network only — not
 published. `AUDIO_IN_HOST` is the name senders reach phone by (default `phone`).

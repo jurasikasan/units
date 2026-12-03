@@ -46,8 +46,8 @@ func New(d *device.Device, version string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "dial",
 		Description: "Start a phone call and return its call_id before anyone answers. " +
-			"What happens next comes as events on phone_events: ringing, answered (with the audio_in " +
-			"socket to feed its audio), ended with a reason.",
+			"What happens next comes as events on phone_events: ringing (and progress, when early media " +
+			"comes up later), answered (with the audio_in socket to feed its audio), ended with a reason.",
 	}, func(_ context.Context, req *mcp.CallToolRequest, in DialIn) (*mcp.CallToolResult, DialOut, error) {
 		id, err := d.Dial(call.DialRequest{
 			To: in.To, From: in.From, RingTimeout: time.Duration(in.RingTimeoutS) * time.Second,
@@ -72,11 +72,13 @@ func New(d *device.Device, version string) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "listen",
-		Description: "Start sending the far end's audio of an answered call to to (host:port, UDP) as RTP: " +
+		Description: "Start sending the far end's audio of a call to to (host:port, UDP) as RTP, from the answer " +
+			"or, when the far end plays before answering (180/183 with SDP: early media), from then on, " +
+			"continuing across the answer on the same stream: " +
 			"its G.711 (PCMU or PCMA, as it arrives from the trunk, no transcoding), 20 ms packets, the " +
 			"call's own sequence, timestamp and one SSRC per call. One destination per call: a second " +
 			"listen moves the stream to the new address; to:\"\" stops it. Sending stops with the call. " +
-			"Refusals: unknown_call, not_answered (before answered), bad_target (to not a resolvable host:port).",
+			"Refusals: unknown_call, not_answered (before answered, with no early media), bad_target (to not a resolvable host:port).",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in ListenIn) (*mcp.CallToolResult, ListenOut, error) {
 		if r := refusal(d.Listen(in.CallID, in.To)); r != nil {
 			return r, ListenOut{}, nil

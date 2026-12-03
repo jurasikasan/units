@@ -193,6 +193,17 @@ func (call *Call) Bye(t *testing.T) {
 	require.NoError(t, call.Sess.Bye(ctx))
 }
 
+// ByeWithReason hangs up an answered call with a Reason header (RFC 3326),
+// e.g. `Q.850;cause=16`.
+func (call *Call) ByeWithReason(t *testing.T, reason string) {
+	t.Helper()
+	bye := sip.NewRequest(sip.BYE, call.Sess.InviteResponse.Contact().Address)
+	bye.AppendHeader(sip.NewHeader("Reason", reason))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, call.Sess.WriteBye(ctx, bye))
+}
+
 // ReInvite sends a re-INVITE in the answered dialog with a new offer and
 // returns phone's response.
 func (call *Call) ReInvite(t *testing.T, offer []byte) *sip.Response {

@@ -17,6 +17,7 @@ const (
 
 	CallIncoming = "phone.call.incoming"
 	CallRinging  = "phone.call.ringing"
+	CallProgress = "phone.call.progress"
 	CallAnswered = "phone.call.answered"
 	CallEnded    = "phone.call.ended"
 )

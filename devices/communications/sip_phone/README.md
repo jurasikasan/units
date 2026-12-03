@@ -3,7 +3,9 @@
 What it promises is `CONTRACT.md`; this file is for working inside it.
 
 - `internal/call` — the SIP side: dial, inbound INVITEs and answer, the dialog
-  until it ends, listen and hangup, and the call events. sipgo's dialog client
+  until it ends, listen and hangup, and the call events. Early media of an
+  outbound call (a 180/183 with SDP) starts the far end's audio before the
+  answer; `reason.go` reads the far end's Reason header for `ended`. sipgo's dialog client
   and server; the end reasons are mapped in one place. On answer it opens the call's audio_in and forwards
   what arrives — 48 kHz L16 downsampled to 8 kHz — onto the call's RTP leg,
   filling the leg with silence while audio_in is quiet (CONTRACT §2.2), and mirrors the far end's audio out to the `listen` destination.
@@ -35,6 +37,36 @@ The whole call runs inside sipgo's INVITE handler, on purpose: sipgo terminates
 an INVITE transaction whose handler returns before a final response, which
 would kill every ringing call at once.
 
+## Early media and the far end's Reason (contract revision 6, §2.3.1, §3)
+
+An outbound call's first 180/183 is `ringing`, with `kind`, `early_media` and
+`ringing_at`. A 180/183 whose SDP phone can use brings media up then: the
+session takes the provisional's address and codec (`rtp.Session.EarlyMedia`),
+the read loop that mirrors to `listen` starts, and `listen` is allowed. The
+read loop is started once per call (`Call.readOnce`), so the 200 OK only
+re-points the session (`Answered`: same address keeps the symmetric-RTP latch,
+a new one is followed) and the listener's stream goes on with the same SSRC,
+sequence and timestamp. The codec is atomic in the session because the read
+loop may already be running when the answer changes it. Early media that comes
+up after a `ringing` without it is `progress`, once. Nothing goes to the far
+end before the answer: `audio_in` and the silence fill start with `answered`.
+
+`ended` carries `q850_cause`/`q850_text` and `sip_reason_cause`/`sip_reason_text`
+from the far end's Reason header on its BYE (found by SIP Call-ID before the
+dialog is ended), its CANCEL of an inbound call (a CANCEL callback registered
+before sipgo's own), or its final response; absent when it sent none.
+
+Known limit: sipgo's `WaitAnswer` gives up after more than 10 responses to one
+INVITE, so a far end that repeats its 183 more often than that before
+answering ends the call `failed`.
+
+`internal/farend` plays the early-media far end in the tests:
+`EarlyMediaThenAnswer` (183 with SDP, a 425 Hz tone for 1 s, 200 OK moving the
+media to another port and PCMU, a 1000 Hz tone, BYE with a Q.850 Reason),
+`RingThenAnswer` (a plain 180) and `RingThenEarlyMedia` (180, then 183 with
+SDP). The showcase does not show early media: its far end is another line,
+and a line never plays before it answers.
+
 ## listen (contract revision 3, §2.3)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to
@@ -44,7 +76,7 @@ phone's own sequence (+1) and timestamp (+160 samples per packet), and one
 SSRC per call. One destination per call: a second `listen` moves the stream
 to the new address and the old one gets nothing more; `to: ""` stops it.
 Sending stops with the call. Refusals: `unknown_call`, `not_answered`
-(before answered), `bad_target` (`to` not a resolvable `host:port`). On
+(before answered, unless early media is up — revision 6), `bad_target` (`to` not a resolvable `host:port`). On
 success the result is `{"ok": true}` — including for `to: ""`.
 
 `to` is an address on the box network, like audio_in: it is never published

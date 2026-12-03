@@ -18,9 +18,10 @@ provides:
     source: /devices/communications/sip_phone
     types:
       - phone.call.incoming      # an INVITE is ringing; data: from, to, offered_at
-      - phone.call.ringing
+      - phone.call.ringing       # the far end's first 180/183; data: kind, early_media, ringing_at
+      - phone.call.progress      # early media came up after a ringing without it; data: kind, early_media, progress_at
       - phone.call.answered      # data carries the call's audio_in address
-      - phone.call.ended
+      - phone.call.ended         # data: reason, sip_status, duration_ms; q850_cause/_text, sip_reason_cause/_text when the far end sent a Reason
   health: GET :8080/health
 
 consumes:
