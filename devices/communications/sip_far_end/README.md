@@ -7,6 +7,11 @@ its early media, its answer or its final code, its BYE, each at the recorded
 time, and its audio sent back byte for byte. So a caller (a phone, a bench, a
 router) can be tested end to end on calls that really happened.
 
+It runs two ways: with `RECORD`, one leg fixed at start and replayed to every
+call; without, resident, told through MCP before each call which leg to play
+(see [Resident](#resident)), so a bench replays many recorded calls through one
+instance.
+
 It does not hear the caller. Whatever the recorded far end did because of what
 it heard (an IVR that waited for a key, a person who answered a question) is
 replayed at the recorded times regardless.
@@ -21,7 +26,9 @@ leg to a SIPp UAS scenario and a pcap of the far end's audio for SIPp's
 
 ```
 far_end generate -record leg.pcap -out dir     # dir/scenario.xml, dir/far_end.pcap, dir/record.json
-far_end serve                                  # generate from RECORD, run SIPp on SIP_PORT
+far_end serve                                  # with RECORD: generate from it, run SIPp on SIP_PORT
+                                               # without: resident, MCP on PORT, a leg loaded per call
+far_end load -pcap /rec/leg.pcap               # ask a resident far end (-mcp URL) to load a leg
 far_end probe -record leg.pcap -to host:5060   # call it as the record's caller did; compare
 far_end fixture -kind early_answer -out x.pcap # a synthetic leg (early_answer, refused_503, cancelled)
 ```
@@ -79,6 +86,37 @@ SIPp a caller's re-INVITE is an unexpected message, and it aborts the call), rel
 provisional responses (100rel/PRACK), forking (several To tags), anything
 after the caller cut in, and the far end's DTMF other than what is in its RTP.
 
+## Resident
+
+Without `RECORD`, `far_end serve` listens for MCP on `PORT` (8080; `tools/call`
+over streamable HTTP, `GET /health` beside it) and nothing answers SIP until a
+leg is loaded. Its one tool, `load` (`far_end.load` behind a hub):
+
+- **in**: exactly one of `pcap`, the leg's path inside the far end (a mounted
+  volume), and `url`, an http(s) URL it GETs (artifact_store's read URL is
+  one; at most 1 GiB).
+- **out**: what was read from the leg, `record.json` as above. It returns once
+  SIPp listens with the leg's scenario, so the INVITE may follow at once.
+- **refusals**: a tool error whose text starts with its code: `busy` (a call
+  is playing), `bad_source` (not exactly one of `pcap` and `url`, or it cannot
+  be read), `bad_record` (not a call leg this unit reads), `not_started`
+  (SIPp did not come up).
+
+One call per load, one at a time:
+
+- the leg is played to the next INVITE, and SIPp exits after that call; until
+  the next load nothing listens on the SIP port (an INVITE then gets an ICMP
+  port unreachable);
+- a leg loaded before the previous one was called replaces it;
+- a load while a call plays is refused `busy`; load again once it ended — when
+  its caller has seen it end;
+- a second INVITE while a call plays gets no answer at all: SIPp takes one
+  call per load and drops what it cannot place. Not a 486: an answer of
+  its own would need a SIP front of this unit's in front of SIPp.
+
+Each load gets a directory of its own under `WORK_DIR`; the previous one is
+removed with the next load.
+
 ## The audio
 
 `far_end.pcap` holds the far end's RTP packets as captured, at their captured
@@ -96,7 +134,16 @@ docker run --rm -p 5060:5060/udp -p 6000-6199:6000-6199/udp \
   -e SIP_ADVERTISE_ADDR=<the address callers reach> sip-far-end
 ```
 
-One instance replays one record, to every call that comes in, several at once.
+With `RECORD`, one instance replays one record, to every call that comes in,
+several at once. Resident, leave `RECORD` out, publish 8080 to whoever runs the
+calls, and mount the legs (or give URLs):
+
+```
+docker run --rm -p 8080:8080 -p 5060:5060/udp -p 6000-6199:6000-6199/udp \
+  -v /path/to/legs:/rec:ro -e SIP_ADVERTISE_ADDR=<the address callers reach> sip-far-end
+far_end load -mcp http://<far end>:8080/ -pcap /rec/leg.pcap
+```
+
 Config is in `unit.yaml`. A recorded leg holds real numbers, addresses and
 voices: it stays out of this repository; checks and the showcase use
 `far_end fixture`.
@@ -109,13 +156,19 @@ and, with docker, a replay: the image runs SIPp on each synthetic leg and
 `far_end probe`, in the same container, calls it as the leg's caller did. It
 passes when the same responses come in the same order, each within 200 ms of
 the record, the far end hangs up within 200 ms, and at least 90% of the
-recorded audio packets arrive with their payload byte for byte.
+recorded audio packets arrive with their payload byte for byte. Then the
+resident replay: one container without `RECORD` loads each synthetic leg
+through MCP and the probe calls it, three legs one after the other, and a load
+during the first call is refused `busy`. The unit tests drive the player with a
+stand-in for SIPp: replacing a leg not yet called, `busy`, fetching by URL, the
+refusals.
 
-`showcase/`: a `sip_phone` dials two replayed far ends — early media then
-answer then the far end's BYE, and a 503 at once — and passes the first call's
-audio through `listen` to `hearing`, which hears the ringback in the early
-media and the answered tone's level. `demo.sh` holds both calls to their
-records within 200 ms.
+`showcase/`: one resident far end; before each call the demo loads its leg
+through `far_end.load`, and a `sip_phone` dials it — early media then answer
+then the far end's BYE, then a 503 at once — and passes the first call's audio
+through `listen` to `hearing`, which hears the ringback in the early media and
+the answered tone's level. `demo.sh` holds both calls to their records within
+200 ms.
 
 ```
 cd showcase && docker compose up --build --abort-on-container-exit --exit-code-from demo

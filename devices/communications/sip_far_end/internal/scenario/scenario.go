@@ -48,6 +48,13 @@ type step struct {
 // Render writes the SIPp scenario for rec. audioPath is how the scenario
 // names the audio pcap (as SIPp will open it); empty when there is no audio.
 func Render(rec *record.Record, audioPath string) string {
+	return RenderMarking(rec, audioPath, "")
+}
+
+// RenderMarking is Render with a file the scenario creates as soon as the
+// INVITE is in: how a player that loaded it tells a call in progress from
+// one still awaited. Empty startedPath creates nothing.
+func RenderMarking(rec *record.Record, audioPath, startedPath string) string {
 	var steps []step
 	for _, p := range rec.Provisional {
 		steps = append(steps, step{at: p.AtMs, kind: stepProvisional, resp: p})
@@ -92,6 +99,9 @@ func Render(rec *record.Record, audioPath string) string {
 		b.WriteString(`      <ereg regexp="[^ ].*" search_in="hdr" header="From:" check_it="true" assign_to="caller"/>
       <ereg regexp="[^ ].*" search_in="hdr" header="To:" check_it="true" assign_to="callee"/>
 `)
+	}
+	if startedPath != "" {
+		fmt.Fprintf(&b, "      <exec command=\"touch %s\"/>\n", xmlAttr(shellQuote(startedPath)))
 	}
 	b.WriteString("    </action>\n  </recv>\n")
 	b.WriteString(response(100, "Trying", "", false, media))
@@ -262,6 +272,11 @@ func clean(s string) string {
 	}, s)
 	s = strings.ReplaceAll(s, "]]>", "")
 	return strings.ReplaceAll(s, "[", "(")
+}
+
+// shellQuote quotes s for sh, as SIPp's exec command runs it.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func xmlAttr(s string) string {

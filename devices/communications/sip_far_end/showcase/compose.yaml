@@ -1,56 +1,39 @@
 name: sip-far-end-showcase
 
-# Two far ends, each replaying a synthetic recorded leg (`far_end fixture`):
-# early media (European ringback) from a 183, the answer at 8 s, a 1 kHz tone,
-# the far end's BYE at 12 s; and a 503 at once. A sip_phone dials each; the
-# first call's audio goes through `listen` to hearing, which says what it
-# heard. demo.sh holds it all to the record.
+# One resident far end, no RECORD: before each call the demo loads the leg it
+# is to play through MCP (far_end.load), as a bench would. Two synthetic
+# recorded legs (`far_end fixture`), one after the other: early media
+# (European ringback) from a 183, the answer at 8 s, a 1 kHz tone, the far
+# end's BYE at 12 s; then a 503 at once. A sip_phone dials each; the first
+# call's audio goes through `listen` to hearing, which says what it heard.
+# demo.sh holds it all to the record.
 services:
-  redis-early:
-    image: redis:7-alpine
-  redis-refused:
+  redis:
     image: redis:7-alpine
 
-  far-end-early:
+  far-end:
     build: ..
     image: sip-far-end-showcase
-    command: ["sh", "-c", "far_end fixture -kind early_answer -out /tmp/leg.pcap && exec far_end serve"]
-    environment:
-      RECORD: /tmp/leg.pcap
+    command: ["sh", "-c", "for k in early_answer refused_503; do far_end fixture -kind $$k -out /tmp/$$k.pcap; done && exec far_end serve"]
 
-  far-end-refused:
-    image: sip-far-end-showcase
-    command: ["sh", "-c", "far_end fixture -kind refused_503 -out /tmp/leg.pcap && exec far_end serve"]
-    environment:
-      RECORD: /tmp/leg.pcap
-    depends_on: [far-end-early]   # built there
-
-  phone-early:
+  phone:
     build: ../../sip_phone
     image: sip-phone-far-end-showcase
     environment:
-      REDIS_ADDR: redis-early:6379
-      SIP_TRUNK: far-end-early:5060
-      AUDIO_IN_HOST: phone-early
-    depends_on: [redis-early, far-end-early]
-
-  phone-refused:
-    image: sip-phone-far-end-showcase
-    environment:
-      REDIS_ADDR: redis-refused:6379
-      SIP_TRUNK: far-end-refused:5060
-      AUDIO_IN_HOST: phone-refused
-    depends_on: [redis-refused, far-end-refused, phone-early]
+      REDIS_ADDR: redis:6379
+      SIP_TRUNK: far-end:5060
+      AUDIO_IN_HOST: phone
+    depends_on: [redis, far-end]
 
   hearing:
     build: ../../../../senses/hearing
     environment:
-      REDIS_ADDR: redis-early:6379
+      REDIS_ADDR: redis:6379
       AUDIO_IN_HOST: hearing
-    depends_on: [redis-early]
+    depends_on: [redis]
 
   demo:
     image: python:3.12-alpine
-    depends_on: [phone-early, phone-refused, hearing]
+    depends_on: [phone, far-end, hearing]
     volumes: ["./demo.sh:/demo.sh:ro"]
     command: ["sh", "/demo.sh"]

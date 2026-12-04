@@ -1,7 +1,9 @@
 // far_end: a SIP far end replayed from a recorded call leg.
 //
 //	far_end generate -record leg.pcap -out dir   scenario.xml, far_end.pcap, record.json
-//	far_end serve                                generate from RECORD, then run SIPp as the far end
+//	far_end serve                                with RECORD: generate from it, run SIPp for every call;
+//	                                             without: resident, MCP load names each call's leg
+//	far_end load -pcap leg.pcap | -url URL       ask a resident far end's MCP (-mcp) to load a leg
 //	far_end probe -record leg.pcap -to host:port  call the far end as the record's caller did, compare
 //	far_end fixture -kind early_answer -out x.pcap  a synthetic recorded leg, for checks and the showcase
 package main
@@ -21,9 +23,9 @@ import (
 	"time"
 
 	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/fixture"
+	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/player"
 	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/probe"
 	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/record"
-	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/scenario"
 )
 
 func main() {
@@ -35,7 +37,13 @@ func main() {
 	case "generate":
 		err = generateCmd(os.Args[2:])
 	case "serve":
-		err = serve()
+		if os.Getenv("RECORD") != "" {
+			err = serve()
+		} else {
+			err = resident()
+		}
+	case "load":
+		err = loadCmd(os.Args[2:])
 	case "probe":
 		err = probeCmd(os.Args[2:])
 	case "fixture":
@@ -54,6 +62,17 @@ func usage() {
 	os.Exit(2)
 }
 
+// sippArgs are SIPp's flags from the config, besides the scenario and -m.
+func sippArgs() []string {
+	args := []string{"-p", env("SIP_PORT", "5060"),
+		"-min_rtp_port", env("RTP_PORT_MIN", "6000"), "-max_rtp_port", env("RTP_PORT_MAX", "6199"),
+		"-nostdin"}
+	if ip := os.Getenv("SIP_ADVERTISE_ADDR"); ip != "" {
+		args = append(args, "-i", ip, "-mi", ip)
+	}
+	return args
+}
+
 func readRecord(path string) (*record.Record, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -66,33 +85,7 @@ func readRecord(path string) (*record.Record, error) {
 // generate writes scenario.xml, far_end.pcap (when the far end sent audio)
 // and record.json (what was read) into dir.
 func generate(recordPath, dir string) (*record.Record, error) {
-	rec, err := readRecord(recordPath)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", recordPath, err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	audio := ""
-	if len(rec.Audio) > 0 {
-		audio = "far_end.pcap"
-		f, err := os.Create(filepath.Join(dir, audio))
-		if err != nil {
-			return nil, err
-		}
-		if err := scenario.WriteAudio(f, rec); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		if err := f.Close(); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "scenario.xml"), []byte(scenario.Render(rec, audio)), 0o644); err != nil {
-		return nil, err
-	}
-	js, _ := json.MarshalIndent(rec, "", "  ")
-	return rec, os.WriteFile(filepath.Join(dir, "record.json"), append(js, '\n'), 0o644)
+	return player.Generate(recordPath, dir, "")
 }
 
 func generateCmd(args []string) error {
@@ -134,13 +127,7 @@ func serve() error {
 	}
 	js, _ := json.Marshal(rec)
 	fmt.Println("far_end: replaying", string(js))
-	args := []string{"-sf", filepath.Join(dir, "scenario.xml"),
-		"-p", env("SIP_PORT", "5060"),
-		"-min_rtp_port", env("RTP_PORT_MIN", "6000"), "-max_rtp_port", env("RTP_PORT_MAX", "6199"),
-		"-nostdin"}
-	if ip := os.Getenv("SIP_ADVERTISE_ADDR"); ip != "" {
-		args = append(args, "-i", ip, "-mi", ip)
-	}
+	args := append([]string{"-sf", filepath.Join(dir, "scenario.xml")}, sippArgs()...)
 	if max := os.Getenv("MAX_CALLS"); max != "" {
 		if _, err := strconv.Atoi(max); err != nil {
 			return fmt.Errorf("MAX_CALLS %q: %w", max, err)

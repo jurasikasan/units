@@ -68,8 +68,40 @@ replay() {
   return $rc
 }
 
+# One resident far end, no RECORD: each leg is loaded through MCP (far_end
+# load) and played to the probe's one call; a load while a call plays is
+# refused busy. Three legs, one after the other, through one instance.
+resident() {
+  local img=sip-far-end:check dir rc=0
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' RETURN
+  for kind in early_answer refused_503 cancelled; do
+    go run ./cmd/far_end fixture -kind "$kind" -out "$dir/$kind.pcap"
+  done
+  chmod -R a+rX "$dir"
+  docker run --rm -v "$dir:/rec:ro" "$img" sh -c '
+    far_end serve >/tmp/serve.log 2>&1 &
+    for _ in $(seq 50); do far_end load -pcap /rec/none.pcap 2>&1 | grep -q bad_source && break; sleep 0.1; done
+    fail() { echo "FAIL: $*"; cat /tmp/serve.log; exit 1; }
+    far_end load -pcap /rec/early_answer.pcap || fail "load early_answer"
+    far_end probe -record /rec/early_answer.pcap -to 127.0.0.1:5060 >/tmp/early_answer.out 2>&1 & probe=$!
+    sleep 2
+    out=$(far_end load -pcap /rec/refused_503.pcap 2>&1) && fail "load during a call was taken"
+    echo "$out" | grep -q "busy:" || fail "load during a call: $out"
+    echo "during the call: $out"
+    wait $probe || { cat /tmp/early_answer.out; fail "probe early_answer"; }
+    cat /tmp/early_answer.out
+    for kind in refused_503 cancelled; do
+      far_end load -pcap /rec/$kind.pcap || fail "load $kind"
+      far_end probe -record /rec/$kind.pcap -to 127.0.0.1:5060 || fail "probe $kind"
+    done' >"$dir/resident.out" 2>&1 || rc=1
+  cat "$dir/resident.out"
+  return $rc
+}
+
 if command -v docker &>/dev/null && docker info &>/dev/null; then
   run "replay" replay
+  run "resident" resident
 else
   echo "  - no docker: the replay through SIPp is not run"
 fi
