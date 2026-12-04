@@ -1,10 +1,11 @@
 # threads — contract
 
-Status: v0.3.0 — v0.2.0 plus an entry's optional `occurred`, when what it
-tells of happened (perception time beside `at`'s transport time); every
-entry valid under v0.2.0 is valid still. v0.2.0 added a `file` block, and a
-`tool_result` that carries what the tool returned beside its words
-(`media`).
+Status: v0.4.0 — v0.3.0 plus a `data` block, a JSON object for machines
+beside the words for people, under a schema its writer names; every entry
+valid under v0.3.0 is valid still. v0.3.0 added an entry's optional
+`occurred`, when what it tells of happened (perception time beside `at`'s
+transport time). v0.2.0 added a `file` block, and a `tool_result` that
+carries what the tool returned beside its words (`media`).
 
 The traces subjects leave in the world: a thread is a journal of what happened
 in one place — what was said, who came and went. Shared by whoever takes part,
@@ -80,6 +81,7 @@ uses today. A new kind is added when a writer needs it.
 | `file` | `url`, `media_type`, `sha256`, `name` (optional) — a document such as a PDF |
 | `tool_call` | `id`, `name`, `args` (a JSON object) |
 | `tool_result` | `call_id`, `text`, `is_error` (optional), `media` (optional) — a list of `image` and `audio` blocks |
+| `data` | `schema` (an absolute URI), `data` (a JSON object) |
 
 A `tool_result` is what a tool returned: its words in `text`, and in
 `media` a picture or a sound it made, each a block of its own type with
@@ -87,11 +89,19 @@ that type's fields. What a tool returns is the tool's: whoever made the
 call wrote it into the journal, but a picture in `media` is not the
 caller's own words or picture. A media block has no `media` of its own.
 
+A `data` block is what an entry says for machines: a JSON object in
+`data`, beside the `text` blocks that say it for people. Its writer names
+in `schema` the schema `data` follows — a URI, a URL or a URN, versioned
+as the writer sees fit. threads never fetches the schema nor checks `data`
+against it: it holds that `data` is an object and `schema` an absolute URI,
+and returns both as written. Whether `data` keeps its schema is between its
+writer and its readers.
+
 `url` is opaque here: threads never fetches it. `sha256` is the bytes'
 digest, so a reader can tell when what the url serves is no longer what was
 referenced; keeping those bytes is the writer's business.
 
-`tool_call` and `tool_result` are not ActivityStreams; `audio`, `image` and
+`tool_call`, `tool_result` and `data` are not ActivityStreams; `audio`, `image` and
 `file` follow its `Audio` / `Image` / `Document` objects (`url`, `mediaType`,
 `name`).
 

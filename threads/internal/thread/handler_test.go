@@ -60,6 +60,9 @@ func TestAppendStatus(t *testing.T) {
 		{"a field a block does not have", `{"sender":"` + alice.String() + `","kind":"create","content":[{"type":"text","text":"hi","role":"user"}]}`, nil, 400},
 		{"a join with content", `{"sender":"` + alice.String() + `","kind":"join","content":[{"type":"text","text":"hi"}]}`, nil, 400},
 		{"no such thread", `{"sender":"` + alice.String() + `","kind":"join"}`, ErrNotFound, 404},
+		{"a data block", `{"sender":"` + alice.String() + `","kind":"create","content":[{"type":"data","schema":"https://example.org/s/v1","data":{"a":1}}]}`, nil, 201},
+		{"a data block without schema", `{"sender":"` + alice.String() + `","kind":"create","content":[{"type":"data","data":{"a":1}}]}`, nil, 400},
+		{"a data block whose data is not an object", `{"sender":"` + alice.String() + `","kind":"create","content":[{"type":"data","schema":"https://example.org/s/v1","data":[1]}]}`, nil, 400},
 		{"occurred, a moment", `{"sender":"` + alice.String() + `","kind":"join","occurred":{"start":"2026-11-27T21:00:12.5Z"}}`, nil, 201},
 		{"occurred, a span", `{"sender":"` + alice.String() + `","kind":"join","occurred":{"start":"2026-11-27T21:00:12Z","end":"2026-11-27T21:00:13Z"}}`, nil, 201},
 		{"occurred ending before it starts", `{"sender":"` + alice.String() + `","kind":"join","occurred":{"start":"2026-11-27T21:00:13Z","end":"2026-11-27T21:00:12Z"}}`, nil, 400},
@@ -137,4 +140,14 @@ func TestBadIDs(t *testing.T) {
 	require.Equal(t, 400, serve(&fakeRepo{}, http.MethodGet, "/threads?member=nope", "").Code)
 	require.Equal(t, 404, serve(&fakeRepo{err: ErrNotFound}, http.MethodDelete, tid, "").Code)
 	require.Equal(t, 204, serve(&fakeRepo{}, http.MethodDelete, tid, "").Code)
+}
+
+// A data block comes back as written: its schema and its object, untouched.
+func TestAppendReturnsDataBlockAsWritten(t *testing.T) {
+	repo := &fakeRepo{}
+	block := `{"type":"data","schema":"https://example.org/s/v1","data":{"route":"tested","calls":[1,2],"ok":true}}`
+	rec := serve(repo, http.MethodPost, tid+"/entries", `{"sender":"`+alice.String()+`","kind":"create","content":[`+block+`]}`)
+	require.Equal(t, 201, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"content":[`+block+`]`)
+	require.Equal(t, "https://example.org/s/v1", repo.appended[0].Content[0].Schema)
 }

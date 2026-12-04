@@ -114,6 +114,17 @@ func TestValidateBlocks(t *testing.T) {
 		{"text with media", Block{Type: BlockText, Text: "hi", Media: []Block{{Type: BlockImage, URL: "u", MediaType: "image/png", SHA256: digest}}}, false},
 		{"tool_call with media", Block{Type: BlockToolCall, ID: "c1", Name: "look", Args: json.RawMessage(`{}`), Media: []Block{{Type: BlockImage, URL: "u", MediaType: "image/png", SHA256: digest}}}, false},
 		{"is_error on text", Block{Type: BlockText, Text: "x", IsError: true}, false},
+		{"data", Block{Type: BlockData, Schema: "https://example.org/schemas/route-result/v1", Data: json.RawMessage(`{"route":"tested","ok":true}`)}, true},
+		{"data, an empty object", Block{Type: BlockData, Schema: "urn:example:empty", Data: json.RawMessage(`{}`)}, true},
+		{"data without schema", Block{Type: BlockData, Data: json.RawMessage(`{"a":1}`)}, false},
+		{"data without data", Block{Type: BlockData, Schema: "https://example.org/s"}, false},
+		{"data with a relative schema", Block{Type: BlockData, Schema: "schemas/s.json", Data: json.RawMessage(`{"a":1}`)}, false},
+		{"data as a string", Block{Type: BlockData, Schema: "https://example.org/s", Data: json.RawMessage(`"{\"a\":1}"`)}, false},
+		{"data as a list", Block{Type: BlockData, Schema: "https://example.org/s", Data: json.RawMessage(`[1]`)}, false},
+		{"data as null", Block{Type: BlockData, Schema: "https://example.org/s", Data: json.RawMessage(`null`)}, false},
+		{"data with text", Block{Type: BlockData, Schema: "https://example.org/s", Data: json.RawMessage(`{}`), Text: "x"}, false},
+		{"text with a schema", Block{Type: BlockText, Text: "hi", Schema: "https://example.org/s"}, false},
+		{"text with data", Block{Type: BlockText, Text: "hi", Data: json.RawMessage(`{}`)}, false},
 		{"unknown type", Block{Type: "video", URL: "u"}, false},
 	}
 	for _, tc := range cases {
