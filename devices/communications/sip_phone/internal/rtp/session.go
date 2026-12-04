@@ -45,10 +45,21 @@ type Session struct {
 	sentFirst    atomic.Bool
 	unexpectedPT atomic.Bool // log unknown inbound payload types once, not per packet
 	ssrc         uint32
-	writeMu      sync.Mutex // seq and timestamp: audio_in and the silence fill both write
+	writeMu      sync.Mutex // seq and timestamp: audio_in, the silence fill and a press all write
 	seq          uint16
 	timestamp    uint32
+	// dtmf is the telephone-event payload type agreed in the SDP, 0 for none
+	// (a press is then in-band). pressing holds audio back while a digit is
+	// on the line: one source on the stream at a time.
+	dtmf     atomic.Uint32
+	pressing atomic.Bool
 }
+
+// SetDTMF records the telephone-event payload type the SDP agreed, 0 for none.
+func (s *Session) SetDTMF(pt PayloadType) { s.dtmf.Store(uint32(pt)) }
+
+// DTMF is the telephone-event payload type agreed, 0 for none.
+func (s *Session) DTMF() PayloadType { return PayloadType(s.dtmf.Load()) }
 
 // NewSession opens a UDP socket targeting remoteAddr (parsed from the inbound
 // SDP offer's c=/m=audio lines). When portMin/portMax define a range it binds
@@ -162,16 +173,28 @@ func (s *Session) LocalPort() int {
 	return s.conn.LocalAddr().(*net.UDPAddr).Port
 }
 
-// WritePayload sends one G.711 payload (160 bytes for a 20ms frame) as one RTP packet.
+// WritePayload sends one G.711 payload (160 bytes for a 20ms frame) as one
+// RTP packet. While a digit is pressed it is dropped: the press owns the
+// stream and keeps its timestamp running.
 func (s *Session) WritePayload(payload []byte) error {
+	if s.pressing.Load() {
+		return nil
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.writeLocked(s.PayloadType(), false, s.timestamp, payload)
+}
+
+// writeLocked sends one packet with the stream's next sequence number and
+// moves the timestamp on by a frame. writeMu is held.
+func (s *Session) writeLocked(pt PayloadType, marker bool, ts uint32, payload []byte) error {
 	pkt := pionrtp.Packet{
 		Header: pionrtp.Header{
 			Version:        2,
-			PayloadType:    uint8(s.PayloadType()),
+			Marker:         marker,
+			PayloadType:    uint8(pt),
 			SequenceNumber: s.seq,
-			Timestamp:      s.timestamp,
+			Timestamp:      ts,
 			SSRC:           s.ssrc,
 		},
 		Payload: payload,

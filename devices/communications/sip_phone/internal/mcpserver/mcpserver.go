@@ -40,6 +40,12 @@ type ListenOut struct {
 	OK bool `json:"ok"`
 }
 
+type PressIn struct {
+	CallID     string `json:"call_id"`
+	Digits     string `json:"digits" jsonschema:"the keys to press, in order: 0-9 * # A-D, 1 to 32 of them"`
+	DurationMs int    `json:"duration_ms,omitempty" jsonschema:"how long each digit is held, ms, 40 to 1000; 100 if left out"`
+}
+
 func New(d *device.Device, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "phone", Version: version}, nil)
 
@@ -84,6 +90,21 @@ func New(d *device.Device, version string) *mcp.Server {
 			return r, ListenOut{}, nil
 		}
 		return nil, ListenOut{OK: true}, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "press",
+		Description: "Press DTMF digits on an answered call, in order, each held duration_ms (default 100) with 100 ms between them. " +
+			"Returns at once; each digit, once over, comes as phone.call.pressed with digit, method, pressed_at and duration_ms. " +
+			"Sent as RFC 4733 telephone-events when the call's SDP agreed telephone-event (method rfc4733), else as the digit's two tones " +
+			"in the call's G.711 (method inband); the call's own audio is held back while a digit is on the line. Presses on one call " +
+			"queue and go one after another. Refusals: unknown_call, not_answered (not answered yet, early media included), " +
+			"bad_digits, bad_duration, busy (8 presses already waiting).",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in PressIn) (*mcp.CallToolResult, HangupOut, error) {
+		if r := refusal(d.Press(in.CallID, in.Digits, time.Duration(in.DurationMs)*time.Millisecond)); r != nil {
+			return r, HangupOut{}, nil
+		}
+		return nil, HangupOut{OK: true}, nil
 	})
 
 	mcp.AddTool(s, &mcp.Tool{

@@ -1,10 +1,12 @@
-// Package device is phone as its contract describes it: dial, answer, listen
-// and hangup over calls (phone/CONTRACT.md §2). Audio rides the answered
+// Package device is phone as its contract describes it: dial, answer, listen,
+// press and hangup over calls (phone/CONTRACT.md §2). Audio rides the answered
 // call's audio_in socket, opened by the call layer; the device only places,
 // takes, listens and ends calls.
 package device
 
 import (
+	"time"
+
 	"github.com/jurasikasan/units/devices/communications/sip_phone/internal/call"
 )
 
@@ -27,3 +29,8 @@ func (d *Device) Answer(callID string) error { return d.Calls.Answer(callID) }
 func (d *Device) Listen(callID, to string) error { return d.Calls.Listen(callID, to) }
 
 func (d *Device) Hangup(callID string) { d.Calls.Hangup(callID) }
+
+// Press sends DTMF digits down an answered call (revision 7, §2.7).
+func (d *Device) Press(callID, digits string, dur time.Duration) error {
+	return d.Calls.Press(callID, digits, dur)
+}
