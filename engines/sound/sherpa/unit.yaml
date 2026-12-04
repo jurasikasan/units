@@ -1,0 +1,26 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in README.md; this is what a validator and an assembler read.
+
+unit: engines/sound/sherpa
+kind: engine
+summary: The sound classes heard in a WAV clip (AudioSet's 527 — speech, music, a dog, traffic, a beep), each with its score — CED-tiny on sherpa-onnx, CPU. Names what was heard; what it means is the caller's.
+contract: README.md
+maturity: probe
+
+provides:
+  http:
+    port: 8098
+    calls: ["POST /v1/audio/classifications", "GET /health"]
+  health: GET :8098/health
+
+consumes: {}
+
+wire: []
+
+config:
+  optional:
+    SOUND_ONNX: /models/model.int8.onnx                 # the tagger sherpa-onnx runs; CED-tiny baked in
+    SOUND_LABELS: /models/class_labels_indices.csv      # its class names
+    SOUND_MODEL_NAME: ced-tiny-audioset                 # the answer's model
+    SOUND_THREADS: "1"                                  # onnxruntime threads per clip
+    SOUND_MAX_UPLOAD_BYTES: "26214400"                  # 25 MiB

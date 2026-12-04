@@ -14,6 +14,7 @@ others or about a router.
 | [`images/cloudflare`](images/cloudflare/) | `POST /v1/images/generations`, `/edits` | Cloudflare Workers AI's image models (FLUX, Leonardo, SDXL), each request built from the model's schema |
 | [`images/diffusers`](images/diffusers/) | `POST /v1/images/generations`, `/edits` | one diffusers pipeline (FLUX.2 klein, SDXL, ...) from mounted weights, on Intel XPU or CUDA, offline |
 | [`vad/silero`](vad/silero/) | `POST /vad/{session}` | Silero VAD: speech probability per 32 ms window; its own API, OpenAI has none for this |
+| [`sound/sherpa`](sound/sherpa/) | `POST /v1/audio/classifications` | the sound classes in a clip (AudioSet's 527): CED-tiny on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as Hugging Face's audio-classification `{label, score}` items |
 | [`voice/sherpa`](voice/sherpa/) | `POST /v1/audio/embeddings` | a speaker embedding of a clip: 3D-Speaker's CAM++ on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as its embeddings, since OpenAI has no audio embeddings |
 
 What the speech engines (`tts`, `stt`) share beyond OpenAI's shape:

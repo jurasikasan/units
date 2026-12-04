@@ -1,0 +1,64 @@
+name: sound-showcase
+
+services:
+  sound:
+    build: ..
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8098/health')"]
+      interval: 3s
+      start_period: 30s
+
+  piper:
+    build: ../../../tts/piper
+
+  # Synthetic clips only, made here or said by piper: a chord tune, a beep,
+  # white noise, silence and a spoken sentence, each 2 s; each is classified
+  # wideband and cut to the phone's 8 kHz, and the top three classes printed.
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      sound:
+        condition: service_healthy
+      piper:
+        condition: service_healthy
+    command:
+      - python3
+      - -u
+      - -c
+      - |
+        import io, json, math, random, struct, wave, urllib.request as u
+        R = 16000
+        def wav(x, rate=R):
+            b = io.BytesIO(); w = wave.open(b, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+            w.writeframes(struct.pack(f"<{len(x)}h", *[max(-32768, min(32767, int(v * 32767))) for v in x])); w.close()
+            return b.getvalue()
+        def tune(i):  # C major chord, five harmonics, a beat every half second
+            t = i / R
+            return 0.05 * sum(sum(math.sin(2 * math.pi * f * h * t) / h for h in range(1, 6))
+                              for f in (261.6, 329.6, 392.0, 523.3)) * math.exp(-3 * (t % 0.5))
+        r = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
+                      data=json.dumps({"model": "piper", "input": "Hello, is anybody there? Please call me back.",
+                                       "voice": "lessac"}).encode())
+        w = wave.open(io.BytesIO(u.urlopen(r).read())); n = w.getnframes(); rate = w.getframerate()
+        said = [v / 32768 for v in struct.unpack(f"<{n}h", w.readframes(n))]
+        speech = [said[int(i * rate / R)] for i in range(min(2 * R, int(n * R / rate)))]
+        clips = {
+            "chord tune": [tune(i) for i in range(2 * R)],
+            "1 kHz beep": [0.3 * math.sin(2 * math.pi * 1000 * i / R) for i in range(2 * R)],
+            "white noise": [random.gauss(0, 0.1) for _ in range(2 * R)],
+            "silence": [0.0] * (2 * R),
+            "piper speech": speech,
+        }
+        def classify(body):
+            form = (b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n\r\n' + body +
+                    b'\r\n--x\r\nContent-Disposition: form-data; name="top_k"\r\n\r\n3\r\n--x--\r\n')
+            r = u.Request("http://sound:8098/v1/audio/classifications", data=form,
+                          headers={"Content-Type": "multipart/form-data; boundary=x"})
+            a = json.load(u.urlopen(r))
+            return a["model"], ", ".join(f"{d['label']} {d['score']:.2f}" for d in a["data"])
+        for name, x in clips.items():
+            model, wide = classify(wav(x))
+            _, phone = classify(wav([sum(x[i:i + 2]) / 2 for i in range(0, len(x) - 1, 2)], 8000))
+            print(f"{name:13} wideband: {wide}")
+            print(f"{'':13} 8 kHz:    {phone}")
+        print(f"model: {model}")
