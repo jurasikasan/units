@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 7. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 8. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -9,7 +9,9 @@ quiet (§2.2); 6 hears the far end before the answer — early media from a 180/
 `Reason` header on `ended` (§3.2). Everything 6 adds is new fields, one new event and
 `listen` allowed earlier: a driver of revision 5 sees no difference. 7 adds `press`
 (§2.7), DTMF into an answered call, and its event `pressed` (§3); for it phone offers
-`telephone-event` in its SDP (§6). A driver of revision 6 sees no difference.
+`telephone-event` in its SDP (§6). A driver of revision 6 sees no difference. 8 lets
+`dial` name a route (§2.1, §4): the trunk prefix per call, `to` staying E.164; the
+route's name is on the call's events (§3). A driver of revision 7 sees no difference.
 
 ## 1. What it is
 
@@ -54,7 +56,7 @@ event nobody asked for, `phone.call.incoming`; phone rings it and waits for a dr
 Errors are MCP tool errors (`isError: true`) whose text starts with a code from §2.5.
 The examples show `arguments` and `structuredContent`.
 
-### 2.1 `dial(to, from?, ring_timeout_s?)` → `call_id`
+### 2.1 `dial(to, from?, ring_timeout_s?, route?)` → `call_id`
 
 Starts a call and returns before anyone answers.
 
@@ -63,15 +65,18 @@ Starts a call and returns before anyone answers.
 | `to` | yes | E.164: `+` and digits (§4) |
 | `from` | no | caller ID as the caller wants it, passed on as given (§4); empty = the trunk's own |
 | `ring_timeout_s` | no | how long to let it ring; default and ceiling from env |
+| `route` | no | a route phone knows by name (§4): its digits go in front of the number instead of the default prefix |
 
 ```json
-{"to": "+380441234567", "from": "+380501112233", "ring_timeout_s": 30}
+{"to": "+380441234567", "from": "+380501112233", "ring_timeout_s": 30, "route": "alt1"}
 ```
 ```json
 {"call_id": "call-0b8e41f2"}
 ```
 
-Over the call limit `dial` fails at once with `capacity`; it does not queue (§5).
+Over the call limit `dial` fails at once with `capacity`; it does not queue (§5). A
+`route` phone does not know fails with `unknown_route` and nothing is dialled — never
+the number without the route's digits.
 
 ### 2.2 Audio into the call
 
@@ -168,6 +173,7 @@ follows.
 | `unknown_call` | no such call (`hangup`, `listen`, `press` of an id phone never gave) |
 | `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
+| `unknown_route` | `dial` with a `route` not in `SIP_ROUTES` (§4) |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
 | `bad_digits` | `press` with no digits, more than 32, or a key outside `0-9 * # A-D` |
 | `bad_duration` | `press` with `duration_ms` outside 40–1000 |
@@ -223,7 +229,8 @@ Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
 
 ## 3. Events
 
-Stream `phone_events`. `data` is JSON; every event carries `call_id`.
+Stream `phone_events`. `data` is JSON; every event carries `call_id`. Every event of a
+call dialled with a `route` also carries `route`, the route's name (never its digits).
 
 | `ce_type` | When | `data` beyond `call_id` |
 |---|---|---|
@@ -336,7 +343,12 @@ call, or its final non-2xx response to our INVITE — carries a `Reason` header 
 ## 4. Numbers and caller ID
 
 - `to` is E.164. Turning it into what the trunk wants (no `+`, a prefix) is phone's job,
-  from env.
+  from env: `SIP_STRIP_PLUS` drops the `+`, then a prefix goes in front.
+- The prefix is `SIP_NUMBER_PREFIX`, or, when `dial` names a `route`, that route's digits
+  from `SIP_ROUTES` instead: comma-separated `name:digits`, a name of `A-Z a-z 0-9 _ -`,
+  digits of `0-9 * #`, e.g. `tested:7001#,alt1:7002`. The digits are the deployment's
+  and stay in its env; drivers know routes by name only. `#` and `*` go into the
+  Request-URI as they are. A `SIP_ROUTES` phone cannot read stops it at start.
 - `from` is passed on as given — it may come from an incoming SMS, so it can be anything
   the sender used. phone does not judge it; if the trunk refuses it, the call ends
   `failed` with the trunk's code. An optional allowlist in env limits it; with no

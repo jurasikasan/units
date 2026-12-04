@@ -21,6 +21,7 @@ provides:
       - phone.call.ringing       # the far end's first 180/183; data: kind, early_media, ringing_at
       - phone.call.progress      # early media came up after a ringing without it; data: kind, early_media, progress_at
       - phone.call.answered      # data carries the call's audio_in address
+      # every event of a call dialled with a route carries route (its name)
       - phone.call.pressed       # a key of a press is over; data: digit, method (rfc4733|inband), pressed_at, duration_ms
       - phone.call.ended         # data: reason, sip_status, duration_ms; q850_cause/_text, sip_reason_cause/_text when the far end sent a Reason
   health: GET :8080/health
@@ -47,6 +48,7 @@ config:
     SIP_FROM_ALLOW: comma list; empty = any
     SIP_STRIP_PLUS: true drops the + of E.164
     SIP_NUMBER_PREFIX: prepended to the number
+    SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002); dial's route picks one instead of SIP_NUMBER_PREFIX; empty = none"
     RTP_PORT_MIN: "42000"
     RTP_PORT_MAX: "42199"
     AUDIO_IN_HOST: phone

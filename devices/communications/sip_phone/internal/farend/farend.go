@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,6 +54,21 @@ const (
 	Password = "trunkpass"
 )
 
+// scripts are the numbers whose script the far end plays.
+var scripts = []string{AnswerThenBye, Busy, RingForever, Decline, Auth, AnswerAndHold, NotFound,
+	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed}
+
+// scriptUser is the script number (without +) that user ends with, or user
+// itself when none.
+func scriptUser(user string) string {
+	for _, n := range scripts {
+		if strings.HasSuffix(user, n[1:]) {
+			return n[1:]
+		}
+	}
+	return user
+}
+
 // AnswerSDP is what the far end answers with: PCMA on loopback, media at port.
 func AnswerSDP(port int) string {
 	return "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio " +
@@ -88,6 +104,7 @@ const AnswerPayloadType = uint8(8) // PCMA
 // its Via and Contact name.
 type InviteSeen struct {
 	Source      string
+	User        string // the Request-URI's user part, as the trunk would route it
 	ViaPort     int
 	ContactPort int
 }
@@ -148,7 +165,10 @@ func Start(t *testing.T) *FarEnd {
 	})
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) {
 		fe.Invites.Add(1)
-		seen := &InviteSeen{Source: req.Source()}
+		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User}
+		// A route prefix may stand in front of the number: the script is the
+		// number the user part ends with.
+		user := scriptUser(req.Recipient.User)
 		if v := req.Via(); v != nil {
 			seen.ViaPort = v.Port
 		}
@@ -164,7 +184,7 @@ func Start(t *testing.T) *FarEnd {
 			return
 		}
 
-		if req.Recipient.User == Auth[1:] {
+		if user == Auth[1:] {
 			h := req.GetHeader("Proxy-Authorization")
 			if h == nil {
 				res := sip.NewResponseFromRequest(req, sip.StatusProxyAuthRequired, "Proxy Authentication Required", nil)
@@ -191,7 +211,7 @@ func Start(t *testing.T) *FarEnd {
 		if port := offerPort(req.Body()); port > 0 {
 			fe.Media.Store(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		}
-		if "+"+req.Recipient.User == EarlyMediaThenAnswer {
+		if "+"+user == EarlyMediaThenAnswer {
 			fe.earlyMediaThenAnswer(t, dlg, tx)
 			return
 		}
@@ -202,7 +222,7 @@ func Start(t *testing.T) *FarEnd {
 		// guaranteed by the contract anyway.
 		time.Sleep(50 * time.Millisecond)
 
-		switch "+" + req.Recipient.User {
+		switch "+" + user {
 		case Busy:
 			_ = dlg.Respond(sip.StatusBusyHere, "Busy Here", nil, sip.NewHeader("Reason", BusyReason))
 		case Decline:

@@ -14,6 +14,7 @@ services:
       REDIS_ADDR: redis-alice:6379
       SIP_TRUNK: bob:5070
       AUDIO_IN_HOST: alice
+      SIP_ROUTES: lab:7001
     depends_on: [redis-alice, bob]
 
   bob:
@@ -23,7 +24,8 @@ services:
       AUDIO_IN_HOST: bob
     depends_on: [redis-bob]
 
-  # alice dials, bob answers when it rings, a 440 Hz tone goes into alice's
+  # alice dials through her route "lab" (bob sees its digits in front of the
+  # number, alice's events carry its name), bob answers when it rings, a 440 Hz tone goes into alice's
   # audio_in, bob's listen sends the call's audio out to the demo, which counts
   # it; alice presses 1# (RFC 4733, since bob answered telephone-event) and her
   # pressed events must say so; then alice hangs up and both lines' events are
@@ -85,10 +87,13 @@ services:
 
         for _ in range(30):
             try:
-                dialled = call("alice", "dial", {"to": "+15550100"}); break
+                dialled = call("alice", "dial", {"to": "+15550100", "route": "lab"}); break
             except Exception:
                 time.sleep(1)
         incoming = wait("redis-bob", "phone.call.incoming")
+        if incoming["to"] != "7001+15550100":
+            raise SystemExit(f"route lab: bob was called as {incoming['to']}, not 7001+15550100")
+        print(f"alice dialled +15550100 through route lab: bob was called as {incoming['to']}")
         call("bob", "answer", {"call_id": incoming["call_id"]})
         answered = wait("redis-alice", "phone.call.answered")
 
@@ -119,6 +124,9 @@ services:
         print(f"alice pressed {keys}: " + ", ".join(f"{p['digit']} {p['method']} {p['duration_ms']} ms" for p in pressed))
         call("alice", "hangup", {"call_id": dialled["call_id"]})
         wait("redis-bob", "phone.call.ended")
+        unrouted = [e["ce_type"] for _, e in events("redis-alice") if json.loads(e["data"]).get("route") != "lab"]
+        if unrouted:
+            raise SystemExit(f"alice's events without route lab: {unrouted}")
 
         print(f"bob's listen sent the demo {got} packets of the call's audio for 100 put into alice's audio_in")
         for host in ("redis-alice", "redis-bob"):

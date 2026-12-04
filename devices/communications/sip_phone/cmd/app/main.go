@@ -130,6 +130,11 @@ func configFromEnv() (call.Config, string, error) {
 		InboundAnswerTimeout: envDuration("INBOUND_ANSWER_TIMEOUT", 30*time.Second),
 		RTPIdleTimeout:       envDuration("RTP_IDLE_TIMEOUT", 60*time.Second),
 	}
+	routes, err := call.ParseRoutes(os.Getenv("SIP_ROUTES"))
+	if err != nil {
+		log.Fatalf("phone: %v", err)
+	}
+	cfg.Routes = routes
 	if v := os.Getenv("SIP_FROM_ALLOW"); v != "" {
 		cfg.FromAllow = strings.Split(v, ",")
 	}
