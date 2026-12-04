@@ -1,0 +1,59 @@
+name: voice-showcase
+
+services:
+  voice:
+    build: ..
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8097/health')"]
+      interval: 3s
+      start_period: 30s
+
+  piper:
+    build: ../../../tts/piper
+
+  # Four of piper's voices each say two different sentences; each clip is
+  # embedded, wideband and cut to the phone's 8 kHz, and the cosines printed:
+  # one voice's two sentences against each other, and every two voices.
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      voice:
+        condition: service_healthy
+      piper:
+        condition: service_healthy
+    command:
+      - python3
+      - -u
+      - -c
+      - |
+        import io, itertools, json, struct, wave, urllib.request as u
+        A = "Здравствуйте, вас беспокоят из банка по поводу вашей карты."
+        B = "Абонент временно недоступен, перезвоните позже пожалуйста."
+        V = ["denis", "dmitri", "ruslan", "irina"]
+        def say(voice, text):
+            r = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
+                          data=json.dumps({"model": "piper", "input": text, "voice": voice}).encode())
+            return u.urlopen(r).read()
+        def phone(wav):  # to 8 kHz, a mean over each step: a rough low-pass
+            w = wave.open(io.BytesIO(wav)); n = w.getnframes(); step = w.getframerate() / 8000
+            src = struct.unpack(f"<{n}h", w.readframes(n)); k = max(1, int(step))
+            out = [sum(src[int(i * step):int(i * step) + k]) // k for i in range(int(n / step))]
+            b = io.BytesIO(); o = wave.open(b, "wb"); o.setnchannels(1); o.setsampwidth(2); o.setframerate(8000)
+            o.writeframes(struct.pack(f"<{len(out)}h", *out)); o.close(); return b.getvalue()
+        def embed(wav):
+            body = (b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
+                    b'Content-Type: audio/wav\r\n\r\n' + wav + b'\r\n--x--\r\n')
+            r = u.Request("http://voice:8097/v1/audio/embeddings", data=body,
+                          headers={"Content-Type": "multipart/form-data; boundary=x"})
+            a = json.load(u.urlopen(r)); return a["model"], a["data"][0]["embedding"]
+        cos = lambda a, b: sum(x * y for x, y in zip(a, b))
+        clips = {(v, s): say(v, t) for v in V for s, t in (("A", A), ("B", B))}
+        for band, f in (("wideband", lambda w: w), ("8 kHz", phone)):
+            e = {}
+            for k, w in clips.items():
+                model, e[k] = embed(f(w))
+            print(f"--- {band}, {model}, {len(e[k])} dimensions")
+            for v in V:
+                print(f"same voice  {v:6s}          {cos(e[(v, 'A')], e[(v, 'B')]):.3f}")
+            for a, b in itertools.combinations(V, 2):
+                print(f"two voices  {a:6s} ~ {b:6s} {cos(e[(a, 'A')], e[(b, 'B')]):.3f}")
