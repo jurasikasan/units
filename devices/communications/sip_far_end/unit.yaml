@@ -3,29 +3,35 @@
 
 unit: devices/communications/sip_far_end
 kind: device            # a device: the far end of a line, replayed from a recorded call
-summary: A SIP far end replayed from a recorded call leg. Answers every INVITE as the record's far end did — its 18x with or without SDP, its early media, its answer or final code, its hangup — at the recorded times, its audio sent back byte for byte. Hears nothing the caller says.
+summary: A SIP far end replayed from a recorded call leg — one fixed at start (RECORD), or one loaded through MCP before each call. Answers the INVITE as the record's far end did — its 18x with or without SDP, its early media, its answer or final code, its hangup — at the recorded times, its audio sent back byte for byte. Hears nothing the caller says.
 contract: README.md
-maturity: probe         # probe | stable | legacy — UDP, IPv4, one recorded call per instance
+maturity: probe         # probe | stable | legacy — UDP, IPv4; resident: one call at a time
 
 provides:
+  mcp:                  # resident mode only (no RECORD)
+    hub_name: far_end   # far_end.load
+    port: 8080
+    tools: [load]       # the leg the next INVITE is played, by pcap path or http(s) URL; returns its record.json
+  health: GET :8080/health   # resident mode only
   sip:
-    port: 5060          # UDP; SIPp, driven by a scenario generated from RECORD
+    port: 5060          # UDP; SIPp, driven by a scenario generated from the leg
   rtp: 6000-6199/udp    # the far end's audio, one port per call
 
 consumes:
-  outside: [recorded-leg]   # RECORD: a classic pcap of one call leg, its SIP and RTP both ways
+  outside: [recorded-leg]   # a classic pcap of one call leg, its SIP and RTP both ways: RECORD, or load's pcap path or url (artifact_store's read URL is one)
 
 wire:
   - 5060/udp
+  # 8080/tcp (MCP) is for whoever runs the calls, on the box network
   - 6000-6199/udp
 
 config:
-  required:
-    RECORD: the recorded leg, a classic pcap (Ethernet, Linux cooked or raw IPv4) holding the call's SIP and the far end's RTP
   optional:
+    RECORD: the recorded leg, a classic pcap (Ethernet, Linux cooked or raw IPv4) holding the call's SIP and the far end's RTP, replayed to every call; empty = resident, each call's leg loaded through MCP
+    PORT: "8080"        # MCP and health, resident mode
     SIP_PORT: "5060"
     RTP_PORT_MIN: "6000"
     RTP_PORT_MAX: "6199"
     SIP_ADVERTISE_ADDR: the IP put in Via, Contact and SDP; SIPp's guess from the route when empty
-    MAX_CALLS: how many calls to take before SIPp exits; empty = no limit
-    WORK_DIR: where the scenario, the audio pcap and record.json are written; /tmp/far_end
+    MAX_CALLS: with RECORD, how many calls to take before SIPp exits; empty = no limit
+    WORK_DIR: where the scenario, the audio pcap and record.json are written (resident, a directory per load); /tmp/far_end

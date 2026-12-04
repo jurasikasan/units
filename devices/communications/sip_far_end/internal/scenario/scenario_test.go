@@ -65,7 +65,11 @@ func outline(t *testing.T, x string) []string {
 					out = append(out, "recv "+attr["request"]+attr["response"])
 				}
 			case "exec":
-				out = append(out, "play")
+				if attr["command"] != "" {
+					out = append(out, "mark")
+				} else {
+					out = append(out, "play")
+				}
 			}
 		case xml.CharData:
 			if m := regexp.MustCompile(`(?m)^\s*(SIP/2\.0 (\d+)|BYE) `).FindStringSubmatch(string(e)); m != nil {
@@ -172,5 +176,22 @@ func TestAudioKeepsSpacing(t *testing.T) {
 		if dgs[i].Src.Port() != dgs[0].Src.Port() || dgs[i].Dst.Port() != dgs[0].Dst.Port() {
 			t.Fatal("one stream is written with more than one port pair")
 		}
+	}
+}
+
+func TestMarkingTouchesTheStartedFileOnTheInvite(t *testing.T) {
+	r := rec(t, "refused_503")
+	if strings.Contains(Render(r, ""), "touch") {
+		t.Fatal("Render without a marker creates a file")
+	}
+	x := RenderMarking(r, "", "/work/call-1/it's started")
+	plain := outline(t, Render(r, ""))
+	want := append([]string{plain[0], "mark"}, plain[1:]...)
+	if got := outline(t, x); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("with the marker\n got %v\nwant %v", got, want)
+	}
+	invite := x[strings.Index(x, `<recv request="INVITE"`):strings.Index(x, "</recv>")]
+	if !strings.Contains(invite, `<exec command="touch '/work/call-1/it'\''s started'"/>`) {
+		t.Fatalf("the INVITE's recv does not touch the quoted marker:\n%s", invite)
 	}
 }
