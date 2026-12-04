@@ -1,0 +1,43 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: devices/communications/sip_capture
+kind: device            # a device: a recorder of the wire beside a phone
+summary: A sidecar in a sip_phone's network namespace. Keeps each call the phone makes or takes as one classic pcap — its SIP and RTP both ways, cut by SIP Call-ID and the media its SDP named — in artifact_store, and says so on its stream with the pcap's URL, its sha256, the SIP Call-ID, From/To and times. Decides nothing.
+contract: CONTRACT.md
+maturity: probe         # probe | stable | legacy — UDP, IPv4
+
+provides:
+  events:
+    stream: capture_events
+    envelope: cloudevents-1.0     # contracts/events.md
+    source: /devices/communications/sip_capture
+    types:
+      - capture.call.stored      # subject: the SIP Call-ID; data: url, space, name, sha256, bytes, packets, sip_call_id, from, to, started_at, ended_at, cut, truncated?
+  health: GET :8081/health       # in the phone's namespace: not 8080, which is the phone's
+
+consumes:
+  infra: [redis]        # REDIS_ADDR, through units/shared/redis
+  units:
+    - unit: artifact_store
+      via: http
+      env: ARTIFACT_URL
+      calls: ["PUT /v1/{space}/{name}"]   # the event's url is the store's GET /v1/_sha256/{hex}
+  # the phone's network namespace (network_mode: service:<phone>) and
+  # CAP_NET_RAW, for a raw AF_PACKET socket; the phone is not called
+
+wire: []                # opens nothing: it only listens to the phone's traffic
+
+config:
+  required:
+    ARTIFACT_URL: artifact_store's base URL, e.g. http://artifact_store:8094; the event's url is its read by sha256
+  optional:
+    CAPTURE_SPACE: "captures"      # artifact_store space; how long captures live is that store's RETENTION
+    SIP_LISTEN: "0.0.0.0:5070"     # the phone's, same name: only its port is used
+    RTP_PORT_MIN: "42000"          # the phone's, same name
+    RTP_PORT_MAX: "42199"          # the phone's, same name
+    CAPTURE_IFACE: the interface to capture on; empty = every one but loopback
+    CAPTURE_LINGER: "2s"           # kept open after the call's end for what still comes (the ACK, late RTP)
+    CAPTURE_IDLE_TIMEOUT: "90s"    # a call nothing is seen of this long is stored as it stands, cut idle
+    CAPTURE_MAX_MB: "400"          # a call's frames past this are left out, truncated true
+    PORT: "8081"
