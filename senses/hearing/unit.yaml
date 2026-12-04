@@ -3,7 +3,7 @@
 
 unit: senses/hearing
 kind: sense             # a sense: the ear is the device on the wire, RTP the nerve
-summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text), dtmf (in-band keypad keys, reported in runs), tones (call-progress tones of a tone plan the session gives, by frequency and cadence), level (silence and the line's level in dBFS) quality (RTP loss and jitter per source) and voice (a speaker embedding of each utterance speech reports, from a voice engine); takes words already heard as SenML and reports them the same way. Decides nothing.
+summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text), dtmf (in-band keypad keys, reported in runs), tones (call-progress tones of a tone plan the session gives, by frequency and cadence), level (silence and the line's level in dBFS) quality (RTP loss and jitter per source) voice (a speaker embedding of each utterance speech reports, from a voice engine) and sound (the kinds of sound heard — speech, music, a dog, a beep — in spans over windows, from a sound engine); takes words already heard as SenML and reports them the same way. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 
@@ -12,7 +12,7 @@ provides:
     hub_name: hearing   # the prefix mcp-hub gives its tools: hearing.open, …
     port: 8080
     tools: [open, close]
-    recognize: [speech, dtmf, tones, level, quality, voice]   # open's recognize values; default [speech]; voice only beside speech
+    recognize: [speech, dtmf, tones, level, quality, voice, sound]   # open's recognize values; default [speech]; voice only beside speech
   events:
     stream: hearing_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -29,6 +29,8 @@ provides:
       - levelrecog.recognition-complete  # a silence ended, or a level window passed (finding)
       - qualityrecog.recognition-complete  # RTP loss and jitter per source, periodic and final
       - voicerecog.recognition-complete    # a speaker embedding per utterance, under its request_id
+      - soundrecog.start-of-input          # a sound class's span began
+      - soundrecog.recognition-complete    # ... and ended, with its mean and peak score
   health: GET :8080/health
 
 consumes:
@@ -41,6 +43,10 @@ consumes:
       via: http
       env: VOICE_URL
       calls: [POST /v1/audio/embeddings]
+    - unit: engines/sound/sherpa
+      via: http
+      env: SOUND_URL
+      calls: [POST /v1/audio/classifications]
     - unit: engines/vad/silero
       via: http
       env: VAD_URL
@@ -86,3 +92,8 @@ config:
     VOICE_KEY: ""                      # its bearer; empty for an engine
     VOICE_MODEL: voice                 # the model named to it
     HEARING_VOICE_MIN: 1s              # an utterance shorter than this is not measured
+    SOUND_URL: http://sound:8098/v1    # the sound engine (engines/sound/sherpa)
+    SOUND_KEY: ""                      # its bearer; empty for an engine
+    SOUND_MODEL: sound                 # the model named to it
+    HEARING_SOUND_WINDOW: 2s           # the windows classified; a session's sound_window_ms instead
+    HEARING_SOUND_MIN_SCORE: "0.3"     # a class under this in a window is not in it; a session's sound_min_score instead

@@ -1,5 +1,8 @@
 # hearing — contract (C5)
 
+Revision 13 (UNIT-178): a `sound` recogniser names the kinds of sound heard — speech, music,
+a dog, traffic, a beep: AudioSet's classes, from a sound engine — in spans over windows
+(§3, Sound); what a sound means for a call stays the consumer's.
 Revision 12 (UNIT-177): a `voice` recogniser beside `speech` measures the voice of each
 utterance speech reports — a speaker embedding from a voice engine, under the utterance's own
 `request_id` and times (§3, Voice); what voices are alike, and who they are, stays the
@@ -56,6 +59,10 @@ next to it. This step has two:
   vector close for two utterances of one voice and far for two voices (resource
   `voicerecog`). It rides on speech, so it is asked for beside it. Whether two voices are
   one person, and what is remembered of a voice, is the consumer's.
+- `sound` names the kinds of sound heard — speech, music, a dog, traffic, a beep — from
+  a sound engine's classes over windows of the sound, and reports each class heard in
+  consecutive windows as a span (resource `soundrecog`). That music is a radio and the
+  call was answered by one is the consumer's to say.
 
 Each recogniser is a resource of its own, as MRCP has `dtmfrecog` beside `speechrecog`,
 instead of bending another's events; how one is built is §8.
@@ -75,7 +82,9 @@ instead of bending another's events; how one is built is §8.
   — a router (LiteLLM) or one engine at `STT_URL` — the ear's inner part, as TTS is
   speech's. **A voice's embedding** is a voice engine's ([`engines/voice/sherpa`](../../engines/voice/sherpa/)),
   `POST /v1/audio/embeddings` at `VOICE_URL`, shaped as OpenAI's transcriptions and
-  answered as its embeddings. **Voice activity** is a VAD engine's ([`engines/vad/silero`](../../engines/vad/silero/)), or an energy detector in process.
+  answered as its embeddings. **Sound classes** are a sound engine's
+  ([`engines/sound/sherpa`](../../engines/sound/sherpa/)), `POST /v1/audio/classifications` at
+  `SOUND_URL`. **Voice activity** is a VAD engine's ([`engines/vad/silero`](../../engines/vad/silero/)), or an energy detector in process.
 
 **How senses and abilities meet devices**, the same rule as speech and phone: the organ is
 the device at the far end (a microphone, a line), the RTP between them is the nerve; a
@@ -97,11 +106,11 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `session_id`, `audio_in`, `hearing_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality` and `voice`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
+| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality`, `voice` and `sound`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -116,6 +125,8 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | `level_silence_ms` | no | with `level`: this session's `HEARING_LEVEL_SILENCE` — a silence is reported once it has lasted this long; default the deployment's |
 | `level_interval_ms` | no | with `level`: this session's `HEARING_LEVEL_INTERVAL` — the level is reported over windows this long; default the deployment's |
 | `quality_interval_ms` | no | with `quality`: this session's `HEARING_QUALITY_INTERVAL` — a source's figures are reported this often while its packets come (§3, Quality); default the deployment's |
+| `sound_window_ms` | no | with `sound`: this session's `HEARING_SOUND_WINDOW` — the sound is classified in windows this long (§3, Sound), 500 to 30000; default the deployment's |
+| `sound_min_score` | no | with `sound`: this session's `HEARING_SOUND_MIN_SCORE` — a class scoring less in a window is not in it, above 0 up to 1; default the deployment's |
 
 Who picked the ear and the timings — a person in a page, a subject's preferences, a
 call's protocol (OpenAI Realtime's `audio.input.transcription` and `turn_detection`) — is
@@ -160,7 +171,7 @@ Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 | `capacity` | the session limit is reached, or no port in the `audio_in` range is free |
 | `unsupported_recognizer` | `recognize` names something hearing cannot recognise |
 | `unknown_session` | no such session (`close` of an id hearing never gave) |
-| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero; `voice` without `speech` |
+| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero; `voice` without `speech`; a `sound_window_ms` outside 500–30000 or a `sound_min_score` outside 0–1 |
 
 ## 3. Events
 
@@ -178,6 +189,8 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
 | `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice). No `start-of-input` | `request_id` (the utterance's), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `started_at`, `ended_at` (the utterance's) |
+| `soundrecog.start-of-input` | with `sound`: a window classified with a class at or over the threshold that the window before did not have (§3, Sound) | `request_id`, `source`, `input_type` (`sound`), `sound`, `score`, `started_at` |
+| `soundrecog.recognition-complete` | the class's span is over: a window came without it, or after a gap, or the sender went quiet for a window, or its source left, or the session ended | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`sound`), `sound`, `score`, `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
 
 `source` is the sender the utterance came from (§4): its RTP SSRC as 8 lowercase hex
@@ -444,6 +457,41 @@ recogniser reports, and nothing else: it hears no samples of its own, and speech
   across calls or not, is the consumer's: hearing keeps no voice from one utterance to the
   next.
 
+### Sound
+
+The `sound` recogniser names the kinds of sound in each source's 16 kHz sound, as a sound
+engine classifies them: the engine's classes, AudioSet's 527 from
+`engines/sound/sherpa` — `Speech`, `Music`, `Dog`, `Traffic noise, roadway noise`,
+`Television`, `Beep, bleep`, `Silence`, and the rest, broad and narrow both (`Animal` and
+`Dog` together).
+
+- **Windows.** The source's timeline is cut into windows of `HEARING_SOUND_WINDOW` (the
+  session's `sound_window_ms`; default 2 s) from its first sample, each sent to the engine
+  as it fills (`SOUND_URL`, `POST /audio/classifications`, a WAV as `file`, `SOUND_MODEL`
+  as `model`, `top_k`). A tagger trained on 10 s clips wavers on 1 s windows and settles
+  on 2. A stretch with no packets ends the window being filled, and so does a sender gone
+  quiet by the clock for a window, the source leaving and the session ending: a window cut
+  short is classified when it holds half a window, dropped otherwise.
+- **Spans.** A class scoring at least `HEARING_SOUND_MIN_SCORE` (`sound_min_score`;
+  default 0.3) in a window is in it. A class in a window that the window before did not
+  have begins a span: `soundrecog.start-of-input` with the class in `sound` and its
+  `score`, `started_at` the window's start, as soon as that window is classified —
+  about a window after the sound began, the moment a consumer can act. The first window
+  without it ends the span: `soundrecog.recognition-complete`, the start's `request_id`,
+  `ended_at` the end of its last window, `score` the mean over its `windows` and
+  `peak_score` the highest. Windows more than half a window apart (a gap in the
+  packets, a window the engine failed on) are not consecutive, so every span ends at a
+  gap. A sender that stopped sending for a window ends its spans then, by the clock.
+- **Overlaps.** Each class has spans of its own: speech over music is two spans at once,
+  and so is a class with its broader one. Spans of one class do not overlap and come in
+  order.
+- **Scores** are the engine's, to 0.001, each class on its own (0–1), not shares of a
+  whole. `model` is the engine's name for the model that classified.
+- **The engine failed** on a window: that window is skipped (and logged), and the gap it
+  leaves ends the spans; nothing is reported of it.
+- **Facts only.** What a class means for a call — that music after the answer is a
+  radio, that a beep is a voicemail's — is the consumer's.
+
 ### `recognition-complete`
 
 - `text` — the transcription as STT returned it; may be empty (it was speech
@@ -587,6 +635,11 @@ a name, a time and a string is what they are.
 | `VOICE_KEY` | its bearer; empty for an engine | — |
 | `VOICE_MODEL` | the `model` named to it | `voice` |
 | `HEARING_VOICE_MIN` | an utterance shorter than this is not measured (`no-match`) | `1s` |
+| `SOUND_URL` | the sound engine's base: `POST {SOUND_URL}/audio/classifications` (§3, Sound) | `http://sound:8098/v1` |
+| `SOUND_KEY` | its bearer; empty for an engine | — |
+| `SOUND_MODEL` | the `model` named to it | `sound` |
+| `HEARING_SOUND_WINDOW` | the sound is classified in windows this long; a session's `sound_window_ms` instead | `2s` |
+| `HEARING_SOUND_MIN_SCORE` | a class scoring less in a window is not in it; a session's `sound_min_score` instead | `0.3` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |
 | `PORT` | MCP, `hearing_in` and `GET /health` | `8080` |
 
@@ -595,8 +648,8 @@ The defaults for onset and merge were paid for in real calls
 
 ## 6. Open
 
-- **Other recognisers** — sound classes (music, a door) — each a resource with its own
-  events, chosen through `recognize`, built as §8 says.
+- **Other recognisers** — each a resource with its own events, chosen through
+  `recognize`, built as §8 says.
 - **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
   `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
 - **Attention at runtime** — a tool to change `recognize` of a live session (start or
@@ -646,9 +699,12 @@ Nor has it one for a voice: MRCPv2's speaker verification resource (`speakverify
 to the consumer. `voicerecog` only measures, in the shape of the recognizers; its
 `request_id` is the utterance's own, since what it measures is that utterance.
 
+`soundrecog` is ours too, and so is its Input-Type, `sound`: what was heard is whatever
+made the sound, a person or not.
+
 ## 8. Recognisers: the pattern
 
-`dtmf` was the first recogniser after `speech`; `tones`, `level`, `quality` and `voice` came after
+`dtmf` was the first recogniser after `speech`; `tones`, `level`, `quality`, `voice` and `sound` came after
 it and are built the same way:
 
 - **Name and resource.** A recogniser has a short name for `recognize` (`dtmf`) and an
@@ -691,7 +747,9 @@ it and are built the same way:
   only beside the one it taps.
 - **In the code.** What finds things is a package of its own, `internal/<name>`, that
   knows samples and times only — no session, no events, no I/O — and is tested on
-  synthetic signals. Beside it, `<name>recog.go` in the unit's package turns its findings
+  synthetic signals. Where an engine finds them (`sound`), the package cuts the windows and
+  makes the spans of the engine's scores, and the engine's client is a package beside it
+  (`internal/classify`). Beside it, `<name>recog.go` in the unit's package turns its findings
   into events for one source: it implements the source's `recognizer` (`hear` the samples,
   `quiet` when the sender sent nothing for a while, `end` when the source or session ends,
   `release` what it holds outside), and has an emitter of its own, so its events are in

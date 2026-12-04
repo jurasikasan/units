@@ -6,7 +6,8 @@ where speech starts and ends and transcribes each utterance, `dtmf` hears the
 keys of a telephone keypad in the sound, `tones` hears call-progress tones (ringback,
 busy, SIT, a beep, fax) of a tone plan the session gives, `level` reports silence and the
 line's level, `quality` the RTP loss and jitter of each sender, `voice` a speaker
-embedding of each utterance — and publishes what it heard as events. Words already heard elsewhere (a line that
+embedding of each utterance, `sound` the kinds of sound heard (speech, music, a dog,
+a beep) in spans — and publishes what it heard as events. Words already heard elsewhere (a line that
 transcribes itself) come in as SenML on `hearing_in` and are reported the same
 way, so what is recognised is always said by the sense. It decides nothing else — acting on the
 words is someone else's job.
@@ -14,9 +15,9 @@ words is someone else's job.
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
-    `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"tones"`, `"level"`, `"quality"` and `"voice"` (only beside `"speech"`), e.g.
+    `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"tones"`, `"level"`, `"quality"`, `"voice"` (only beside `"speech"`) and `"sound"`, e.g.
     `["speech", "dtmf"]`; a recogniser not asked for is never made (a
     dtmf-only session asks no VAD and no STT). `dtmf_interdigit_ms` and
     `dtmf_term_char` are dtmf's own: given without `"dtmf"` they are
@@ -128,6 +129,17 @@ words is someone else's job.
   `HEARING_VOICE_MIN` (default 1 s) is `no-match`, unmeasured; a failed engine
   is `recognizer-error`. Comparing voices, and remembering them, is the
   consumer's.
+- With `sound`, each source's sound is cut into windows of
+  `HEARING_SOUND_WINDOW` (default 2 s, `sound_window_ms`) on its timeline,
+  each classified by the sound engine (`SOUND_URL`, `POST
+  /audio/classifications`, [`engines/sound/sherpa`](../../engines/sound/sherpa/),
+  AudioSet's classes). A class scoring at least `HEARING_SOUND_MIN_SCORE`
+  (default 0.3, `sound_min_score`) in consecutive windows is a span:
+  `soundrecog.start-of-input` naming it (`sound`) once its first window is
+  back, `soundrecog.recognition-complete` when a window comes without it, with
+  its mean `score`, `peak_score` and `windows`. Spans of different classes
+  overlap; a gap in the packets, a quiet sender or a window the engine failed
+  on ends them.
 - Every `speechrecog.start-of-input` gets exactly one
   `speechrecog.recognition-complete` with the same `request_id`, before
   `speechrecog.session-closed`; utterances of one source never overlap (of
@@ -157,6 +169,8 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `levelrecog.recognition-complete` | `request_id`, `source`, `input_type` (`level`), `completion_cause` (`success`), `finding` (`silence` — its start's `request_id` — or `level`, a window, no start), `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | `request_id`, `source`, `input_type` (`quality`), `completion_cause` (`success`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at` and `ended_at` (first and latest arrival) — no start-of-input |
 | `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats) — no start-of-input |
+| `soundrecog.start-of-input` | `request_id`, `source`, `input_type` (`sound`), `sound` (`"Music"`), `score`, `started_at` |
+| `soundrecog.recognition-complete` | `request_id`, `source`, `input_type` (`sound`), `completion_cause` (`success`), `sound`, `score` (mean), `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
 
 Ids are `hr-`/`utt-`/`dtmf-`/`tone-`/`level-`/`quality-` plus 8 hex digits; `source` is the sender's RTP SSRC as
@@ -212,10 +226,15 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `VOICE_KEY` | — | its bearer; empty for an engine |
 | `VOICE_MODEL` | `voice` | the `model` named to it |
 | `HEARING_VOICE_MIN` | `1s` | an utterance shorter than this is not measured |
+| `SOUND_URL` | `http://sound:8098/v1` | the sound engine: `POST /audio/classifications` (multipart `file`, WAV, `model`, `top_k`) → `{"data": [{"label", "score"}]}` |
+| `SOUND_KEY` | — | its bearer; empty for an engine |
+| `SOUND_MODEL` | `sound` | the `model` named to it |
+| `HEARING_SOUND_WINDOW` | `2s` | the sound is classified in windows this long (`sound_window_ms`) |
+| `HEARING_SOUND_MIN_SCORE` | `0.3` | a class scoring less in a window is not in it (`sound_min_score`) |
 
 ## Not here
 
-Partial results, echo cancellation, recognizers other than speech, dtmf, tones, level, quality and voice
+Partial results, echo cancellation, recognizers other than speech, dtmf, tones, level, quality, voice and sound
 (how the next ones are built is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
 compose wiring, and mcp-hub are out of scope for this unit.
 
@@ -226,16 +245,19 @@ cd showcase && docker compose up --build --abort-on-container-exit demo
 ```
 
 Builds hearing with the units it needs (`engines/vad/silero`,
-`engines/stt/whisper` with the `base` model, `engines/voice/sherpa`) and
+`engines/stt/whisper` with the `base` model, `engines/voice/sherpa`,
+`engines/sound/sherpa`) and
 `engines/tts/piper` as the voice. piper says a sentence, the demo opens a session with
-`recognize: ["speech", "voice", "dtmf", "tones"]` and `tones_plan: "eu"`, sends the
+`recognize: ["speech", "voice", "dtmf", "tones", "sound"]` and `tones_plan: "eu"`, sends the
 audio to its `audio_in` as RTP (PCMU, in real time) followed by the keys
 `1234#` and three cycles of European busy made in the demo, closes it, and
 prints the events hearing published: `speechrecog.start-of-input`,
 `speechrecog.recognition-complete` with the text, `voicerecog.recognition-complete`
 under the same `request_id` with the embedding (its first values), `dtmfrecog.start-of-input`,
 `dtmfrecog.recognition-complete` with the digits, `tonerecog.start-of-input`
-and `tonerecog.recognition-complete` naming `busy`, `speechrecog.session-closed`.
+and `tonerecog.recognition-complete` naming `busy`, the `soundrecog` spans of what
+the sound was taken for (piper as `Speech synthesizer` and `Speech`, the keys as
+`Dial tone`, busy as `Busy signal`), `speechrecog.session-closed`.
 
 ## Check
 

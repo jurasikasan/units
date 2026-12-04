@@ -34,6 +34,13 @@ services:
       interval: 3s
       start_period: 30s
 
+  sound:
+    build: ../../../engines/sound/sherpa
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8098/health')"]
+      interval: 3s
+      start_period: 30s
+
   hearing:
     build: ..
     environment:
@@ -42,6 +49,7 @@ services:
       STT_MODEL: whisper
       VAD_URL: http://vad:8096
       VOICE_URL: http://voice:8097/v1
+      SOUND_URL: http://sound:8098/v1
       AUDIO_IN_HOST: hearing
     depends_on:
       redis:
@@ -52,10 +60,12 @@ services:
         condition: service_healthy
       voice:
         condition: service_healthy
+      sound:
+        condition: service_healthy
 
   # piper says a sentence, then the keys 1234# are played, then European busy
   # (all tones made here); it all goes to hearing as RTP (PCMU, 20 ms packets,
-  # in real time) to a session that recognises speech, voice, dtmf and tones by
+  # in real time) to a session that recognises speech, voice, dtmf, tones and sound, tones by
   # the shipped plan "eu"; hearing's events are read back from Redis and
   # printed, an embedding cut to its first values.
   demo:
@@ -102,7 +112,7 @@ services:
 
         for _ in range(30):
             try:
-                s = call("open", {"recognize": ["speech", "voice", "dtmf", "tones"], "tones_plan": "eu",
+                s = call("open", {"recognize": ["speech", "voice", "dtmf", "tones", "sound"], "tones_plan": "eu",
                                   "speech_language": "en"}); break
             except Exception:
                 time.sleep(1)
