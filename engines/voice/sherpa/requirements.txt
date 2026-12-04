@@ -1,0 +1,10 @@
+# Pinned 2026-12-04; fastapi, its opentelemetry-api, uvicorn and multipart as
+# the whisper image runs them: fastapi 0.163+ calls opentelemetry's logger in a
+# way 1.46 refuses, so every request was a 500.
+sherpa-onnx==2.0.3
+sherpa-onnx-core==2.0.3
+numpy==2.5.5
+fastapi==0.163.1
+opentelemetry-api==1.45.2
+uvicorn==0.54.0
+python-multipart==0.0.33

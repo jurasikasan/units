@@ -1,0 +1,25 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in README.md; this is what a validator and an assembler read.
+
+unit: engines/voice/sherpa
+kind: engine
+summary: A speaker embedding of the voice in a WAV clip, behind HTTP in OpenAI's embeddings shape — 3D-Speaker's CAM++ on sherpa-onnx, CPU. Measures; matching voices is the caller's.
+contract: README.md
+maturity: probe
+
+provides:
+  http:
+    port: 8097
+    calls: ["POST /v1/audio/embeddings", "GET /health"]
+  health: GET :8097/health
+
+consumes: {}
+
+wire: []
+
+config:
+  optional:
+    VOICE_ONNX: /models/voice.onnx       # the speaker-embedding model sherpa-onnx runs; CAM++ baked in
+    VOICE_MODEL_NAME: 3dspeaker-campplus-zh-en-16k-common-advanced   # the answer's model
+    VOICE_THREADS: "1"                   # onnxruntime threads per embedding
+    VOICE_MAX_UPLOAD_BYTES: "26214400"   # 25 MiB

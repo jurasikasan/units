@@ -44,6 +44,10 @@ func main() {
 	cfg.LevelSilence = envDur("HEARING_LEVEL_SILENCE", hearing.DefaultLevelSilence)
 	cfg.LevelInterval = envDur("HEARING_LEVEL_INTERVAL", hearing.DefaultLevelInterval)
 	cfg.QualityInterval = envDur("HEARING_QUALITY_INTERVAL", hearing.DefaultQualityInterval)
+	cfg.VoiceURL = envStr("VOICE_URL", hearing.DefaultVoiceURL)
+	cfg.VoiceKey = envStr("VOICE_KEY", "")
+	cfg.VoiceModel = envStr("VOICE_MODEL", hearing.DefaultVoiceModel)
+	cfg.VoiceMin = envDur("HEARING_VOICE_MIN", hearing.DefaultVoiceMin)
 	// A deployment's tone plan, if any, must be one hearing ships: a typo
 	// would otherwise fail every open that asks for tones.
 	if cfg.TonesPlan = envStr("HEARING_TONES_PLAN", ""); cfg.TonesPlan != "" {
