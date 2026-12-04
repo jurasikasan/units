@@ -49,6 +49,10 @@ const (
 	// (UNIT-175), then answers, sends AnswerTone for RefreshedToneFrames and
 	// holds until phone hangs up.
 	EarlyMediaRefreshed = "+380000000013"
+	// EarlySDPNoMedia sends 183 with SDP and no RTP for SilentEarly — a
+	// promise of early media never kept (UNIT-184) — then answers, sends
+	// AnswerTone for RefreshedToneFrames and holds until phone hangs up.
+	EarlySDPNoMedia = "+380000000014"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -56,7 +60,8 @@ const (
 
 // scripts are the numbers whose script the far end plays.
 var scripts = []string{AnswerThenBye, Busy, RingForever, Decline, Auth, AnswerAndHold, NotFound,
-	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed}
+	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed,
+	EarlySDPNoMedia}
 
 // scriptUser is the script number (without +) that user ends with, or user
 // itself when none.
@@ -95,6 +100,7 @@ const (
 	Refreshes           = 20
 	RefreshEvery        = 50 * time.Millisecond
 	RefreshedToneFrames = 10
+	SilentEarly         = 300 * time.Millisecond
 )
 
 // AnswerPayloadType is the G.711 the far end answers with and sends in SendRTP.
@@ -257,6 +263,8 @@ func Start(t *testing.T) *FarEnd {
 			fe.answerAndLog(t, dlg, false)
 		case EarlyMediaRefreshed:
 			fe.earlyMediaRefreshed(t, dlg, tx)
+		case EarlySDPNoMedia:
+			fe.earlySDPNoMedia(t, dlg, tx)
 		case RingThenEarlyMedia:
 			early, port := ListenUDP(t)
 			defer early.Close() //nolint:errcheck
@@ -321,6 +329,28 @@ func (fe *FarEnd) earlyMediaRefreshed(t *testing.T, dlg *sipgo.DialogServerSessi
 		case <-tx.Done():
 			return
 		}
+	}
+	if err := dlg.RespondSDP([]byte(AnswerSDP(port))); err != nil {
+		return
+	}
+	sendTone(media, dst, rtp.PayloadTypePCMA, AnswerTone, RefreshedToneFrames, 0)
+	<-dlg.Context().Done()
+}
+
+// earlySDPNoMedia is the EarlySDPNoMedia script.
+func (fe *FarEnd) earlySDPNoMedia(t *testing.T, dlg *sipgo.DialogServerSession, tx sip.ServerTransaction) {
+	dst := fe.Media.Load()
+	if dst == nil {
+		return
+	}
+	media, port := ListenUDP(t)
+	defer media.Close() //nolint:errcheck
+	_ = dlg.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(AnswerSDP(port)),
+		sip.NewHeader("Content-Type", "application/sdp"))
+	select {
+	case <-time.After(SilentEarly):
+	case <-tx.Done():
+		return
 	}
 	if err := dlg.RespondSDP([]byte(AnswerSDP(port))); err != nil {
 		return

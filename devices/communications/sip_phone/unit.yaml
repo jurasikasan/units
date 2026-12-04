@@ -23,6 +23,7 @@ provides:
       - phone.call.answered      # data carries the call's audio_in address
       # every event of a call dialled with a route carries route (its name)
       - phone.call.pressed       # a key of a press is over; data: digit, method (rfc4733|inband), pressed_at, duration_ms
+      # ended of an outbound call: far_media {first_rtp_at?, early_packets} — what the far end really sent
       - phone.call.ended         # data: reason, sip_status, duration_ms; q850_cause/_text, sip_reason_cause/_text when the far end sent a Reason
   health: GET :8080/health
 

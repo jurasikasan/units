@@ -151,7 +151,7 @@ type Call struct {
 	// is allowed from then on, and the far end's audio flows to it across the
 	// 200 OK on the same stream.
 	early    bool
-	readOnce sync.Once // the far end's audio is read once, from early media or the answer
+	readOnce sync.Once // the far end's audio is read once: outbound from the INVITE, inbound from the answer
 	// farReason is the far end's Reason header (RFC 3326) on whatever ended
 	// the call: its BYE, CANCEL or final response. First one wins.
 	farReason atomic.Pointer[FarReason]
@@ -687,10 +687,12 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 		m.bySIPCall.Store(c.sipCallID, c)
 	}
 
-	// The far end's audio is read from early media on, if it comes, until
-	// the call ends: one stream across the answer (§2.3).
+	// The far end's audio is read from the INVITE on until the call ends: one
+	// stream across the answer (§2.3), and every packet the far end sends is
+	// counted for far_media (§3), whether or not early media was agreed.
 	mediaCtx, stopMedia := context.WithCancel(context.Background())
 	defer stopMedia()
+	m.startReading(mediaCtx, c)
 	rang := false
 	opts := sipgo.AnswerOptions{
 		Username: m.cfg.Username,
@@ -811,8 +813,8 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 }
 
 // startReading starts mirroring the far end's audio to the listen
-// destination (§2.3), once per call: from early media, or else from the
-// answer.
+// destination (§2.3), once per call: an outbound call's from the INVITE, an
+// inbound call's from the answer.
 func (m *Manager) startReading(ctx context.Context, c *Call) {
 	c.readOnce.Do(func() {
 		go c.media.ReadLoop(ctx, func(payload []byte) {
@@ -1059,7 +1061,21 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 	if r := c.farReason.Load(); r != nil {
 		r.fields(data)
 	}
+	if !c.inbound && c.media != nil {
+		data["far_media"] = farMedia(c.media)
+	}
 	m.publish(c, events.CallEnded, data)
+}
+
+// farMedia is ended's far_media (§3): the far end's first RTP packet's
+// arrival, absent when none came, and how many came before the answer.
+func farMedia(media *rtp.Session) map[string]any {
+	first, early := media.FarMedia()
+	fm := map[string]any{"early_packets": early}
+	if !first.IsZero() {
+		fm["first_rtp_at"] = first.UTC().Format(time.RFC3339Nano)
+	}
+	return fm
 }
 
 func (m *Manager) forget(id string) {
