@@ -225,3 +225,37 @@ func TestInboundByeReasonOnEnded(t *testing.T) {
 	assert.Equal(t, 200, d["sip_reason_cause"])
 	assert.Equal(t, "Call completed elsewhere", d["sip_reason_text"])
 }
+
+// UNIT-175: a far end that rings (180), then refreshes its 183 twenty times
+// before answering — more than sipgo's WaitAnswer reads in one go — is
+// answered all the same, and listen carries its audio after the answer. One
+// ringing, one progress: the refreshes bring nothing new.
+func TestManyProvisionalsBeforeTheAnswer(t *testing.T) {
+	fe := farend.Start(t)
+	m, rec := newPhone(t, fe, nil)
+	start := time.Now()
+	id, err := m.Dial(DialRequest{To: farend.EarlyMediaRefreshed})
+	require.NoError(t, err)
+
+	ringing := nextOf(t, rec, id)
+	require.Equal(t, events.CallRinging, ringing.Type)
+	assert.Equal(t, "180", ringing.Data["kind"])
+	progress := nextOf(t, rec, id)
+	require.Equal(t, events.CallProgress, progress.Type)
+	assert.Equal(t, "183", progress.Data["kind"])
+	ear, earPort := farend.ListenUDP(t)
+	require.NoError(t, m.Listen(id, fmt.Sprintf("127.0.0.1:%d", earPort)))
+
+	answered := nextOf(t, rec, id)
+	require.Equal(t, events.CallAnswered, answered.Type, "answered after %d refreshed 183s, not %v", farend.Refreshes, answered.Data)
+	assert.GreaterOrEqual(t, time.Since(start), farend.Refreshes*farend.RefreshEvery, "every 183 came before the answer")
+
+	pkts := readRTP(t, ear, farend.RefreshedToneFrames, 2*time.Second)
+	for _, p := range pkts {
+		assert.Equal(t, farend.AnswerPayloadType, p.PayloadType, "the far end's audio after the answer")
+	}
+
+	m.Hangup(id)
+	d := ended(t, rec.until(t, id))
+	assert.Equal(t, LocalHangup, d["reason"])
+}
