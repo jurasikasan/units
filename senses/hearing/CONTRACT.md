@@ -1,5 +1,9 @@
 # hearing — contract (C5)
 
+Revision 12 (UNIT-177): a `voice` recogniser beside `speech` measures the voice of each
+utterance speech reports — a speaker embedding from a voice engine, under the utterance's own
+`request_id` and times (§3, Voice); what voices are alike, and who they are, stays the
+consumer's.
 Revision 11 (UNIT-170): a third recogniser, `tones`, hears the tones of a tone plan the
 session gives (`tones_plan`, §2.1) — ringback, busy, SIT, a beep, fax — by frequency and
 cadence; resource `tonerecog` (§3, Tones). §8: a start-of-input may name what was
@@ -48,6 +52,10 @@ next to it. This step has two:
 - `quality` measures the way the sound came rather than the sound: per source, the RTP
   packets received, lost, late, reordered and duplicated, and the interarrival jitter
   (resource `qualityrecog`).
+- `voice` measures the voice of each utterance `speech` reports: a speaker embedding, a
+  vector close for two utterances of one voice and far for two voices (resource
+  `voicerecog`). It rides on speech, so it is asked for beside it. Whether two voices are
+  one person, and what is remembered of a voice, is the consumer's.
 
 Each recogniser is a resource of its own, as MRCP has `dtmfrecog` beside `speechrecog`,
 instead of bending another's events; how one is built is §8.
@@ -65,7 +73,9 @@ instead of bending another's events; how one is built is §8.
   (`speechrecog.*`, `dtmfrecog.*`), `ce_subject` is the `session_id`.
 - **Transcription** is an STT engine's, through OpenAI's `POST /v1/audio/transcriptions`
   — a router (LiteLLM) or one engine at `STT_URL` — the ear's inner part, as TTS is
-  speech's. **Voice activity** is a VAD engine's ([`engines/vad/silero`](../../engines/vad/silero/)), or an energy detector in process.
+  speech's. **A voice's embedding** is a voice engine's ([`engines/voice/sherpa`](../../engines/voice/sherpa/)),
+  `POST /v1/audio/embeddings` at `VOICE_URL`, shaped as OpenAI's transcriptions and
+  answered as its embeddings. **Voice activity** is a VAD engine's ([`engines/vad/silero`](../../engines/vad/silero/)), or an energy detector in process.
 
 **How senses and abilities meet devices**, the same rule as speech and phone: the organ is
 the device at the far end (a microphone, a line), the RTP between them is the nerve; a
@@ -91,7 +101,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level` and `quality`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys, one that asked for keys only asks no VAD and no STT |
+| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality` and `voice`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -150,7 +160,7 @@ Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 | `capacity` | the session limit is reached, or no port in the `audio_in` range is free |
 | `unsupported_recognizer` | `recognize` names something hearing cannot recognise |
 | `unknown_session` | no such session (`close` of an id hearing never gave) |
-| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero |
+| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero; `voice` without `speech` |
 
 ## 3. Events
 
@@ -167,6 +177,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `levelrecog.start-of-input` | with `level`: a silence has lasted `HEARING_LEVEL_SILENCE` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
+| `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice). No `start-of-input` | `request_id` (the utterance's), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `started_at`, `ended_at` (the utterance's) |
 | `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
 
 `source` is the sender the utterance came from (§4): its RTP SSRC as 8 lowercase hex
@@ -403,6 +414,36 @@ source leaves the session or the session ends. Each report has a `request_id` of
 and no `start-of-input`: a measurement, as §8 allows. What the figures say about a route
 is the driver's.
 
+### Voice
+
+The `voice` recogniser measures the voice of every utterance its source's `speech`
+recogniser reports, and nothing else: it hears no samples of its own, and speech's rules
+(onset, merge, short, cut) say what an utterance is.
+
+- **One event per utterance**, `voicerecog.recognition-complete`, with the utterance's own
+  `request_id`, `source`, `started_at` and `ended_at`, so a consumer joins it to
+  `speechrecog.recognition-complete` by `request_id`. It has no `start-of-input`: it is a
+  measurement of a span already found (§8). The two go out on emitters of their own and may
+  come in either order; an embedding never holds back a transcription.
+- **What is measured** is the audio that went to STT, pre-roll included: the voice
+  engine (`VOICE_URL`, `POST /audio/embeddings`, a 16 kHz WAV as `file`, `VOICE_MODEL` as
+  `model`) answers a vector. `embedding` is it as the engine gave it (length 1 from
+  `engines/voice/sherpa`, so a cosine is a dot product), `dim` its length, `model` the
+  model the engine names in its answer: embeddings of two models are not comparable, and a
+  consumer that keeps them keeps the model too.
+- **Too short to measure.** An utterance shorter than `HEARING_VOICE_MIN` (`ended_at` less
+  `started_at`; default 1 s) is not sent: `completion_cause: no-match`, no `embedding`,
+  `model` or `dim`. A second is about what a speaker embedding needs to say anything of a
+  voice.
+- **A short word** (§3, Short) is measured when speech reports it — words came back — and
+  not otherwise; under `HEARING_VOICE_MIN` it is a `no-match` like any short utterance.
+- **The engine failed** (unreachable, 5xx, no vector): `completion_cause: recognizer-error`,
+  no `embedding`. The utterance happened either way, and its words are reported as usual.
+- **Words that came on `hearing_in`** (§4.2) have no audio, so no voice.
+- **Facts only.** What distance means "the same person", what a voice is remembered as,
+  across calls or not, is the consumer's: hearing keeps no voice from one utterance to the
+  next.
+
 ### `recognition-complete`
 
 - `text` — the transcription as STT returned it; may be empty (it was speech
@@ -542,6 +583,10 @@ a name, a time and a string is what they are.
 | `HEARING_LEVEL_SILENCE` | a silence is reported once it has lasted this long; a session's `level_silence_ms` instead | `2s` |
 | `HEARING_LEVEL_INTERVAL` | the level is reported over windows this long; a session's `level_interval_ms` instead | `1s` |
 | `HEARING_QUALITY_INTERVAL` | a source's RTP figures are reported this often while its packets come; a session's `quality_interval_ms` instead | `5s` |
+| `VOICE_URL` | the voice engine's base: `POST {VOICE_URL}/audio/embeddings` (§3, Voice) | `http://voice:8097/v1` |
+| `VOICE_KEY` | its bearer; empty for an engine | — |
+| `VOICE_MODEL` | the `model` named to it | `voice` |
+| `HEARING_VOICE_MIN` | an utterance shorter than this is not measured (`no-match`) | `1s` |
 | `REDIS_ADDR` | where `hearing_events` goes | — |
 | `PORT` | MCP, `hearing_in` and `GET /health` | `8080` |
 
@@ -550,9 +595,8 @@ The defaults for onset and merge were paid for in real calls
 
 ## 6. Open
 
-- **Other recognisers** — sound classes (music, a door), a speaker embedding per
-  utterance — each a resource with its own events, chosen through `recognize`, built as §8
-  says.
+- **Other recognisers** — sound classes (music, a door) — each a resource with its own
+  events, chosen through `recognize`, built as §8 says.
 - **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
   `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
 - **Attention at runtime** — a tool to change `recognize` of a live session (start or
@@ -597,9 +641,14 @@ MRCP has no resource for call-progress tones; `tonerecog` is ours, made the shap
 recognizers (§8). Its Input-Type, `tones`, is not one of MRCP's either: what was heard
 was no person's input but the line's.
 
+Nor has it one for a voice: MRCPv2's speaker verification resource (`speakverify`, RFC 6787
+§11) enrolls voiceprints and verifies a claimed identity — the deciding this contract leaves
+to the consumer. `voicerecog` only measures, in the shape of the recognizers; its
+`request_id` is the utterance's own, since what it measures is that utterance.
+
 ## 8. Recognisers: the pattern
 
-`dtmf` was the first recogniser after `speech`; `tones`, `level` and `quality` came after
+`dtmf` was the first recogniser after `speech`; `tones`, `level`, `quality` and `voice` came after
 it and are built the same way:
 
 - **Name and resource.** A recogniser has a short name for `recognize` (`dtmf`) and an
@@ -636,7 +685,10 @@ it and are built the same way:
   hands each packet of a source as it came — sequence number, timestamp, clock, arrival,
   and whether its place was already played — beside the samples, and such a recogniser
   takes them as well as (or instead of) `hear`ing; a session that did not ask pays
-  nothing for it.
+  nothing for it. A recogniser that measures another's findings taps that recogniser:
+  `voice` is made by its source's `speech` recogniser and given each utterance it
+  reports, with its audio; it reports under the utterance's `request_id`, and is asked for
+  only beside the one it taps.
 - **In the code.** What finds things is a package of its own, `internal/<name>`, that
   knows samples and times only — no session, no events, no I/O — and is tested on
   synthetic signals. Beside it, `<name>recog.go` in the unit's package turns its findings

@@ -145,7 +145,13 @@ type Config struct {
 	// The quality recognizer's: a source's figures every QualityInterval.
 	QualityInterval time.Duration
 	TonesPlan       string // the shipped tone plan a session with tones and no tones_plan gets; "" none
-	HTTPClient      *http.Client
+	// The voice recognizer's engine (C5 §3, Voice), as STT's; an utterance
+	// shorter than VoiceMin is not measured.
+	VoiceURL   string
+	VoiceKey   string
+	VoiceModel string
+	VoiceMin   time.Duration
+	HTTPClient *http.Client
 }
 
 // Service runs hearing sessions.
@@ -223,6 +229,15 @@ func NewService(cfg Config) *Service {
 	}
 	if cfg.QualityInterval <= 0 {
 		cfg.QualityInterval = DefaultQualityInterval
+	}
+	if cfg.VoiceURL == "" {
+		cfg.VoiceURL = DefaultVoiceURL
+	}
+	if cfg.VoiceModel == "" {
+		cfg.VoiceModel = DefaultVoiceModel
+	}
+	if cfg.VoiceMin <= 0 {
+		cfg.VoiceMin = DefaultVoiceMin
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
@@ -311,10 +326,15 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			want.quality = true
 		case RecognizerTones:
 			want.tones = true
+		case RecognizerVoice:
+			want.voice = true
 		default:
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s, %s)",
-				r, RecognizerSpeech, RecognizerDTMF, RecognizerTones, RecognizerLevel, RecognizerQuality)
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s, %s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF, RecognizerTones, RecognizerLevel, RecognizerQuality, RecognizerVoice)
 		}
+	}
+	if err := voiceOptions(want); err != nil {
+		return "", "", err
 	}
 	if err := want.planTones(o.TonesPlan, s.cfg.TonesPlan); err != nil {
 		return "", "", err
@@ -479,6 +499,7 @@ type recognizers struct {
 	tonesPlan           *tones.Plan // tones_plan, or HEARING_TONES_PLAN
 	level               bool
 	quality             bool
+	voice               bool // with speech: an embedding per utterance
 }
 
 // recognizer hears one source's sound for one resource (C5 §8). It gets the
@@ -561,6 +582,10 @@ type speechRecog struct {
 	preroll []int16
 
 	out chan func() // the recognizer's events in order, sent by its emitter
+
+	// voice, when the session asked for it, measures each utterance this
+	// recognizer reports (C5 §3, Voice); nil otherwise.
+	voice *voiceRecog
 }
 
 type utterance struct {
@@ -601,8 +626,12 @@ func (se *session) sourceOf(ssrc uint32) *source {
 	name := fmt.Sprintf("%08x", ssrc)
 	src := &source{se: se, name: name}
 	if se.want.speech {
-		src.recs = append(src.recs, &speechRecog{se: se, name: name,
-			det: se.svc.newDetector(se.id + "-" + name), out: se.emitter()})
+		sr := &speechRecog{se: se, name: name,
+			det: se.svc.newDetector(se.id + "-" + name), out: se.emitter()}
+		if se.want.voice {
+			sr.voice = newVoiceRecog(se, name)
+		}
+		src.recs = append(src.recs, sr)
 	}
 	if se.want.dtmf {
 		src.recs = append(src.recs, newDTMFRecog(se, name))
@@ -671,6 +700,9 @@ func (src *speechRecog) end(ctx context.Context) {
 	}
 	src.cand = nil
 	close(src.out)
+	if src.voice != nil {
+		src.voice.end()
+	}
 }
 
 func (src *speechRecog) release() { src.det.Forget(context.Background()) }
@@ -877,6 +909,13 @@ func (src *speechRecog) closeShort(ctx context.Context, u *utterance) {
 		return
 	}
 	tr := se.transcribe(ctx, u.audio)
+	heard := func() bool {
+		<-tr.done
+		return tr.err == nil && strings.TrimSpace(tr.res.Text) != "" && plausibleShort(tr.res.Text, se.cfg.Onset)
+	}
+	if src.voice != nil {
+		src.voice.measure(ctx, u, heard)
+	}
 	src.out <- func() {
 		<-tr.done
 		if tr.err != nil || strings.TrimSpace(tr.res.Text) == "" {
@@ -972,6 +1011,9 @@ func (src *speechRecog) emitHeard(ctx context.Context, u *utterance, maxtime boo
 	tr := u.guess
 	if tr == nil {
 		tr = se.transcribe(ctx, u.audio)
+	}
+	if src.voice != nil {
+		src.voice.measure(ctx, u, nil)
 	}
 	data := map[string]any{
 		"session_id":       se.id,
