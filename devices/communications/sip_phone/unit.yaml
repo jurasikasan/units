@@ -21,6 +21,7 @@ provides:
       - phone.call.ringing       # the far end's first 180/183; data: kind, early_media, ringing_at
       - phone.call.progress      # early media came up after a ringing without it; data: kind, early_media, progress_at
       - phone.call.answered      # data carries the call's audio_in address
+      # every event carries sip_call_id (the dialog's SIP Call-ID) once the call has one
       # every event of a call dialled with a route carries route (its name)
       - phone.call.pressed       # a key of a press is over; data: digit, method (rfc4733|inband), pressed_at, duration_ms
       # ended of an outbound call: far_media {first_rtp_at?, early_packets} — what the far end really sent

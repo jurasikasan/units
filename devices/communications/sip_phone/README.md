@@ -72,6 +72,14 @@ media to another port and PCMU, a 1000 Hz tone, BYE with a Q.850 Reason),
 SDP) and `EarlyMediaRefreshed` (180, twenty 183s, the answer). The showcase does not show early media: its far end is another line,
 and a line never plays before it answers.
 
+## sip_call_id (contract revision 10, §3)
+
+`publish` adds the dialog's SIP Call-ID to every event once the call has one:
+outbound it is set in `run` as soon as the INVITE is out, before `WaitAnswer`;
+inbound before `incoming`. Every goroutine that publishes starts after that
+write, so the field needs no lock. The test far end keeps the Call-ID of the
+INVITE it received (`InviteSeen.CallID`).
+
 ## far_media (contract revision 9, §3.3)
 
 An outbound call's RTP is read from the INVITE on (`startReading` right after

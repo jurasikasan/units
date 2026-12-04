@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 9. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 10. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -13,7 +13,8 @@ quiet (§2.2); 6 hears the far end before the answer — early media from a 180/
 `dial` name a route (§2.1, §4): the trunk prefix per call, `to` staying E.164; the
 route's name is on the call's events (§3). A driver of revision 7 sees no difference. 9
 puts `far_media` on an outbound call's `ended` (§3.3): what the far end really sent, not
-what its SDP promised. A new field: a driver of revision 8 sees no difference.
+what its SDP promised. A new field: a driver of revision 8 sees no difference. 10 puts
+`sip_call_id` on every event (§3), how a call's capture is found. A new field again.
 
 ## 1. What it is
 
@@ -231,7 +232,11 @@ Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
 
 ## 3. Events
 
-Stream `phone_events`. `data` is JSON; every event carries `call_id`. Every event of a
+Stream `phone_events`. `data` is JSON; every event carries `call_id`, and `sip_call_id`,
+the SIP Call-ID of the call's dialog, from the first event that has a dialog: an
+outbound call's from the INVITE on (`ringing` onwards; an `ended` of a dial whose INVITE
+never went out has none), an inbound call's from `incoming`. It is what ties a call to
+anything kept by Call-ID outside phone, such as its capture (UNIT-183). Every event of a
 call dialled with a `route` also carries `route`, the route's name (never its digits).
 
 | `ce_type` | When | `data` beyond `call_id` |

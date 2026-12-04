@@ -1089,6 +1089,11 @@ func (m *Manager) publish(c *Call, typ string, data map[string]any) {
 		data = map[string]any{}
 	}
 	data["call_id"] = c.ID
+	// Written before any goroutine that publishes is started: outbound once
+	// the INVITE is out (in run, before WaitAnswer), inbound before incoming.
+	if c.sipCallID != "" {
+		data["sip_call_id"] = c.sipCallID
+	}
 	if c.route != "" {
 		data["route"] = c.route
 	}

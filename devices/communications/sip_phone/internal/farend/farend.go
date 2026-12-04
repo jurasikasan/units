@@ -111,6 +111,7 @@ const AnswerPayloadType = uint8(8) // PCMA
 type InviteSeen struct {
 	Source      string
 	User        string // the Request-URI's user part, as the trunk would route it
+	CallID      string // the INVITE's Call-ID
 	ViaPort     int
 	ContactPort int
 }
@@ -172,6 +173,9 @@ func Start(t *testing.T) *FarEnd {
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) {
 		fe.Invites.Add(1)
 		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User}
+		if cid := req.CallID(); cid != nil {
+			seen.CallID = cid.Value()
+		}
 		// A route prefix may stand in front of the number: the script is the
 		// number the user part ends with.
 		user := scriptUser(req.Recipient.User)
