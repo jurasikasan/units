@@ -5,6 +5,8 @@ definitions:
         type: object
       call_id:
         type: string
+      data:
+        type: object
       id:
         type: string
       is_error:
@@ -19,6 +21,12 @@ definitions:
       media_type:
         type: string
       name:
+        type: string
+      schema:
+        description: |-
+          Schema and Data: a data block's — a JSON object for machines, and the
+          URI of the schema its writer says it follows. threads never fetches
+          the schema nor checks data against it.
         type: string
       sha256:
         type: string

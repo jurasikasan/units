@@ -357,6 +357,9 @@
                 "call_id": {
                     "type": "string"
                 },
+                "data": {
+                    "type": "object"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -374,6 +377,10 @@
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "schema": {
+                    "description": "Schema and Data: a data block's — a JSON object for machines, and the\nURI of the schema its writer says it follows. threads never fetches\nthe schema nor checks data against it.",
                     "type": "string"
                 },
                 "sha256": {

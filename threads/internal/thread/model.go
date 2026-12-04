@@ -76,6 +76,7 @@ const (
 	BlockFile       = "file"
 	BlockToolCall   = "tool_call"
 	BlockToolResult = "tool_result"
+	BlockData       = "data"
 )
 
 // Block is one piece of an entry's content. One struct for every type: which
@@ -96,4 +97,9 @@ type Block struct {
 	// Media: a tool_result's only — what the tool returned beside its
 	// words, as image and audio blocks. The tool's, not the caller's.
 	Media []Block `json:"media,omitempty"`
+	// Schema and Data: a data block's — a JSON object for machines, and the
+	// URI of the schema its writer says it follows. threads never fetches
+	// the schema nor checks data against it.
+	Schema string          `json:"schema,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty" swaggertype:"object"`
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 
 	"github.com/google/uuid"
@@ -23,6 +24,7 @@ var blockFields = map[string]struct{ allowed, required []string }{
 	BlockFile:       {[]string{"url", "media_type", "sha256", "name"}, []string{"url", "media_type", "sha256"}},
 	BlockToolCall:   {[]string{"id", "name", "args"}, []string{"id", "name", "args"}},
 	BlockToolResult: {[]string{"call_id", "text", "is_error", "media"}, []string{"call_id"}},
+	BlockData:       {[]string{"schema", "data"}, []string{"schema", "data"}},
 }
 
 // mediaTypes: the blocks a tool_result's media may hold.
@@ -110,13 +112,25 @@ func validateBlock(b Block) error {
 			return fmt.Errorf("media %d: %w", i, err)
 		}
 	}
-	if b.Args != nil {
-		t := bytes.TrimSpace(b.Args)
-		if len(t) == 0 || t[0] != '{' {
-			return invalid("args is a JSON object")
+	if b.Args != nil && !jsonObject(b.Args) {
+		return invalid("args is a JSON object")
+	}
+	if b.Data != nil && !jsonObject(b.Data) {
+		return invalid("data is a JSON object")
+	}
+	if b.Schema != "" {
+		if u, err := url.Parse(b.Schema); err != nil || !u.IsAbs() {
+			return invalid("schema is an absolute URI, not %q", b.Schema)
 		}
 	}
 	return nil
+}
+
+// jsonObject says whether raw is a JSON object. It has been decoded already,
+// so its first byte tells.
+func jsonObject(raw []byte) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
 }
 
 // setFields: the JSON names of the block's fields that are not empty.
@@ -138,5 +152,7 @@ func setFields(b Block) []string {
 	add("call_id", b.CallID != "")
 	add("is_error", b.IsError)
 	add("media", len(b.Media) > 0)
+	add("schema", b.Schema != "")
+	add("data", len(b.Data) > 0)
 	return out
 }
