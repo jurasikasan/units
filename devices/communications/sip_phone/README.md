@@ -3,7 +3,7 @@
 What it promises is `CONTRACT.md`; this file is for working inside it.
 
 - `internal/call` — the SIP side: dial, inbound INVITEs and answer, the dialog
-  until it ends, listen and hangup, and the call events. Early media of an
+  until it ends, listen, press and hangup, and the call events. Early media of an
   outbound call (a 180/183 with SDP) starts the far end's audio before the
   answer; `reason.go` reads the far end's Reason header for `ended`. sipgo's dialog client
   and server; the end reasons are mapped in one place. On answer it opens the call's audio_in and forwards
@@ -17,7 +17,8 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
   call's audio_in closes before its `ended` goes out.
 - `internal/rtp` — the per-call
   `Session` owns the socket, symmetric RTP and the inbound loop; `Out` is the
-  `listen` egress — one destination, its own sequence/timestamp, its SSRC.
+  `listen` egress — one destination, its own sequence/timestamp, its SSRC;
+  `dtmf.go` holds a key on the line, RFC 4733 events or in-band tones.
 - `internal/farend` — the far end of the tests: an in-process sipgo UA whose
   script is picked by the number dialled, and `Caller`, which calls phone as a
   trunk does. check.sh needs no docker, so sipp is for
@@ -82,6 +83,24 @@ success the result is `{"ok": true}` — including for `to: ""`.
 `to` is an address on the box network, like audio_in: it is never published
 by the box and needs no environment variable of its own.
 
+## press (contract revision 7, §2.7)
+
+`press(call_id, digits, duration_ms?)` queues keys on an answered call: a
+worker per call, started with the media in `up`, plays the presses one after
+another and publishes `phone.call.pressed` per key once it is over. A key is
+`Session.PressDigit`: while it runs, `WritePayload` drops what audio_in and the
+silence fill write, and the key's own packets take the stream's sequence and
+timestamp, one frame each — RFC 4733 events (same timestamp for the whole
+event, the duration growing, the end sent three times) under the payload type
+the SDP agreed, else the key's two tones in the call's G.711.
+
+The SDP offer carries `telephone-event` as 101; the far end's answer (its 18x
+too) names the number phone sends with, and an inbound offer's own number is
+answered back. `farend.AnswerWithDTMF` (telephone-event as 96) and
+`farend.AnswerInband` (none) are far ends that log the keys they take off the
+line, the in-band ones by a Goertzel per 20 ms frame: the tests hold the
+digits, their order, their method and that no audio comes while a key is down.
+
 ## Environment
 
 | Variable | Default | Meaning |
@@ -114,7 +133,7 @@ docker compose -f docker-compose.sms-voice.yml up -d --build
 It runs in the SMS → voice app (`docker-compose.sms-voice.yml`), dials `sipp`
 (a callee that answers everything) unless `SIP_TRUNK` points elsewhere, and
 publishes only MCP on `127.0.0.1:8098`. That app's own mcp-hub lists its tools
-as `phone.dial`, `phone.answer`, `phone.listen` and `phone.hangup`; it starts after phone is
+as `phone.dial`, `phone.answer`, `phone.listen`, `phone.press` and `phone.hangup`; it starts after phone is
 healthy, because the hub reads tool lists once at startup. A `traceparent` in
 the call's
 `_meta` goes through the hub and onto every event of the call.
@@ -128,7 +147,8 @@ cd showcase && docker compose up --build --abort-on-container-exit demo
 Two lines, `alice` and `bob`, alice's trunk being bob. alice dials, bob answers
 when `incoming` arrives, a 440 Hz tone goes into alice's `audio_in`, bob's
 `listen` sends the call's audio to the demo, which counts the packets; alice
-hangs up, and both lines' events are printed.
+presses `1#` and her `pressed` events must say `rfc4733`; alice hangs up, and
+both lines' events are printed.
 
 ## Check
 

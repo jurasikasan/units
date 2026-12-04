@@ -25,7 +25,9 @@ services:
 
   # alice dials, bob answers when it rings, a 440 Hz tone goes into alice's
   # audio_in, bob's listen sends the call's audio out to the demo, which counts
-  # it; then alice hangs up and both lines' events are printed.
+  # it; alice presses 1# (RFC 4733, since bob answered telephone-event) and her
+  # pressed events must say so; then alice hangs up and both lines' events are
+  # printed.
   demo:
     image: python:3.12-alpine
     depends_on: [alice, bob]
@@ -105,6 +107,16 @@ services:
                 except socket.timeout:
                     break
             time.sleep(max(0, t0 + (n + 1) * 0.02 - time.monotonic()))
+        # alice presses two keys; bob answered with telephone-event, so they go as RFC 4733.
+        call("alice", "press", {"call_id": dialled["call_id"], "digits": "1#"})
+        end = time.time() + 5
+        while len(pressed := [json.loads(e["data"]) for _, e in events("redis-alice")
+                              if e["ce_type"] == "phone.call.pressed"]) < 2 and time.time() < end:
+            time.sleep(0.1)
+        keys = "".join(p["digit"] for p in pressed)
+        if keys != "1#" or any(p["method"] != "rfc4733" for p in pressed):
+            raise SystemExit(f"alice pressed 1#, her events say {pressed}")
+        print(f"alice pressed {keys}: " + ", ".join(f"{p['digit']} {p['method']} {p['duration_ms']} ms" for p in pressed))
         call("alice", "hangup", {"call_id": dialled["call_id"]})
         wait("redis-bob", "phone.call.ended")
 

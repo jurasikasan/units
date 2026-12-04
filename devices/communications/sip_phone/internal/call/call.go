@@ -32,6 +32,19 @@ import (
 const (
 	CodeNotAnswered = "not_answered"
 	CodeBadTarget   = "bad_target"
+	CodeBadDigits   = "bad_digits"
+	CodeBadDuration = "bad_duration"
+	CodeBusy        = "busy"
+)
+
+// Press limits (CONTRACT §2.7).
+const (
+	PressDefault   = 100 * time.Millisecond // how long a digit is held unless the press says
+	PressMin       = 40 * time.Millisecond
+	PressMax       = 1000 * time.Millisecond
+	PressGap       = 100 * time.Millisecond // between digits, and after the last of a press
+	PressMaxDigits = 32
+	pressQueue     = 8 // presses waiting on one call
 )
 
 const (
@@ -146,6 +159,15 @@ type Call struct {
 	codec      rtp.PayloadType // chosen at the offer; the 200 OK answers with it
 	answerCh   chan struct{}   // closed by Answer, once
 	answerOnce sync.Once
+
+	// presses waiting to go down the line, played one after another by the
+	// call's press worker (§2.7); made when the call is answered.
+	presses chan press
+}
+
+type press struct {
+	digits string
+	dur    time.Duration
 }
 
 // Answered reports whether the callee picked up and the call is still up.
@@ -321,6 +343,7 @@ func (m *Manager) OnInvite(req *sip.Request, tx sip.ServerTransaction) {
 		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusServiceUnavailable, "Service Unavailable", nil))
 		return
 	}
+	media.SetDTMF(offer.DTMF)
 	c.media = media
 	c.listener = media.NewOut()
 
@@ -401,7 +424,7 @@ func (m *Manager) handleReInvite(req *sip.Request, tx sip.ServerTransaction) boo
 	if offer, err := sdp.ParseOffer(string(req.Body())); err == nil && offer.Addr != nil {
 		c.media.SetRemote(offer.Addr)
 	}
-	res := sip.NewResponseFromRequest(req, sip.StatusOK, "OK", sdp.BuildAnswer(m.cfg.AdvertiseHost, c.media.LocalPort(), c.codec))
+	res := sip.NewResponseFromRequest(req, sip.StatusOK, "OK", sdp.BuildAnswer(m.cfg.AdvertiseHost, c.media.LocalPort(), c.codec, c.media.DTMF()))
 	res.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
 	res.AppendHeader(&m.contact)
 	_ = tx.Respond(res)
@@ -489,6 +512,74 @@ func (m *Manager) Listen(id, to string) error {
 	}
 	c.listener.SetDest(dst)
 	return nil
+}
+
+// Press queues digits to go down an answered call (§2.7), each held for dur
+// (0: PressDefault), PressGap apart; presses on one call go in the order
+// given. It returns at once; each digit is reported as pressed once it is
+// over. Refusals: unknown_call, not_answered, bad_digits (empty, over
+// PressMaxDigits, or a key outside 0-9 * # A-D), bad_duration (outside
+// PressMin..PressMax), busy (pressQueue presses already waiting).
+func (m *Manager) Press(id, digits string, dur time.Duration) error {
+	c := m.Get(id)
+	if c == nil {
+		return &Error{CodeUnknownCall, fmt.Sprintf("no call %s", id)}
+	}
+	digits = strings.ToUpper(digits)
+	if digits == "" || len(digits) > PressMaxDigits || strings.Trim(digits, rtp.Digits) != "" {
+		return &Error{CodeBadDigits, fmt.Sprintf("digits %q: 1 to %d of 0-9 * # A-D", digits, PressMaxDigits)}
+	}
+	if dur == 0 {
+		dur = PressDefault
+	}
+	if dur < PressMin || dur > PressMax {
+		return &Error{CodeBadDuration, fmt.Sprintf("duration %v: from %v to %v", dur, PressMin, PressMax)}
+	}
+	c.mu.Lock()
+	answered, presses := c.answered, c.presses
+	c.mu.Unlock()
+	if !answered || presses == nil {
+		return &Error{CodeNotAnswered, fmt.Sprintf("call %s has not answered", id)}
+	}
+	select {
+	case presses <- press{digits: digits, dur: dur}:
+		return nil
+	default:
+		return &Error{CodeBusy, fmt.Sprintf("call %s has %d presses waiting", id, pressQueue)}
+	}
+}
+
+// pressWorker plays a call's presses one after another until the call ends;
+// what is still queued then is dropped, a digit cut short is not reported.
+func (m *Manager) pressWorker(ctx context.Context, c *Call, presses <-chan press) {
+	for {
+		var p press
+		select {
+		case <-ctx.Done():
+			return
+		case p = <-presses:
+		}
+		for i := 0; i < len(p.digits); i++ {
+			done, err := c.media.PressDigit(ctx, p.digits[i], p.dur)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("[call %s] press %q: %v", c.ID, p.digits[i], err)
+				}
+				return
+			}
+			m.publish(c, events.CallPressed, map[string]any{
+				"digit":       string(done.Digit),
+				"method":      done.Method,
+				"pressed_at":  done.At.UTC().Format(time.RFC3339Nano),
+				"duration_ms": done.Duration.Milliseconds(),
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(PressGap):
+			}
+		}
+	}
 }
 
 // resolveTarget is a listen target: host:port, resolved, with a usable port.
@@ -617,6 +708,7 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 		return
 	}
 	c.media.Answered(ans.Addr, ans.Codec)
+	c.media.SetDTMF(ans.DTMF)
 
 	upCtx, stopUp := context.WithCancel(context.Background())
 	defer stopUp()
@@ -661,6 +753,7 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 			log.Printf("[call %s] %d with SDP phone cannot use, no early media: %v", c.ID, r.StatusCode, err)
 		} else {
 			c.media.EarlyMedia(ans.Addr, ans.Codec)
+			c.media.SetDTMF(ans.DTMF)
 			early = true
 		}
 	}
@@ -727,6 +820,8 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 	var lastIn atomic.Int64 // UnixNano of the last frame forwarded from audio_in
 	lastIn.Store(time.Now().UnixNano())
 	go keepAlive(ctx, c.media, &lastIn)
+	presses := make(chan press, pressQueue)
+	go m.pressWorker(ctx, c, presses)
 	go ln.Read(ctx, func(pt uint8, ssrc uint32, payload []byte) {
 		if pt != audioin.L16PayloadType {
 			return
@@ -749,6 +844,7 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 	c.mu.Lock()
 	c.answered = true
 	c.answeredAt = time.Now()
+	c.presses = presses
 	c.mu.Unlock()
 	if m.OnAnswered != nil {
 		m.OnAnswered(c)
@@ -814,7 +910,7 @@ func (m *Manager) runInbound(c *Call, dlg *sipgo.DialogServerSession, remote *ne
 
 	// 200 OK with the one-codec SDP; sipgo retransmits it until the ACK.
 	c.media.Answered(remote, c.codec)
-	if err := dlg.RespondSDP(sdp.BuildAnswer(m.cfg.AdvertiseHost, c.media.LocalPort(), c.codec)); err != nil {
+	if err := dlg.RespondSDP(sdp.BuildAnswer(m.cfg.AdvertiseHost, c.media.LocalPort(), c.codec, c.media.DTMF())); err != nil {
 		// The dialog can end while the 200 waits for its ACK: a CANCEL that
 		// won the race with answer, or the caller's BYE right after its ACK,
 		// which sipgo may see before the ACK. Only the first is abandoned.

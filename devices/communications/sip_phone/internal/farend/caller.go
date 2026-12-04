@@ -13,6 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// CallerDTMFPayloadType offered among a caller's payload types is
+// telephone-event: OfferSDP adds its rtpmap.
+const CallerDTMFPayloadType = 100
+
 // OfferSDP is a caller's offer: m=audio on mediaPort, the payload types in
 // the order given (the caller's order of preference).
 func OfferSDP(mediaPort int, pts ...string) []byte {
@@ -22,10 +26,14 @@ func OfferSDP(mediaPort int, pts ...string) []byte {
 // OfferSDPHost is OfferSDP with c= set to host, which need not be an IP.
 func OfferSDPHost(host string, mediaPort int, pts ...string) []byte {
 	m := "m=audio " + strconv.Itoa(mediaPort) + " RTP/AVP"
+	attrs := ""
 	for _, pt := range pts {
 		m += " " + pt
+		if pt == strconv.Itoa(CallerDTMFPayloadType) {
+			attrs += "a=rtpmap:" + pt + " telephone-event/8000\r\na=fmtp:" + pt + " 0-16\r\n"
+		}
 	}
-	return []byte("v=0\r\no=- 0 0 IN IP4 " + host + "\r\ns=-\r\nc=IN IP4 " + host + "\r\nt=0 0\r\n" + m + "\r\n")
+	return []byte("v=0\r\no=- 0 0 IN IP4 " + host + "\r\ns=-\r\nc=IN IP4 " + host + "\r\nt=0 0\r\n" + m + "\r\n" + attrs)
 }
 
 // Caller is the far end placing a call to phone, as a trunk does for an

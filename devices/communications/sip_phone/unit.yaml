@@ -3,15 +3,15 @@
 
 unit: devices/communications/sip_phone
 kind: device            # device | agent | gateway | service
-summary: A telephone line. Places and takes calls, carries the call's audio both ways, reports what happened. Decides nothing.
+summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), reports what happened. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy — happy path only
 
 provides:
   mcp:
-    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.hangup
+    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.press, phone.hangup
     port: 8080
-    tools: [dial, answer, hangup, listen]
+    tools: [dial, answer, hangup, listen, press]
   events:
     stream: phone_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -21,6 +21,7 @@ provides:
       - phone.call.ringing       # the far end's first 180/183; data: kind, early_media, ringing_at
       - phone.call.progress      # early media came up after a ringing without it; data: kind, early_media, progress_at
       - phone.call.answered      # data carries the call's audio_in address
+      - phone.call.pressed       # a key of a press is over; data: digit, method (rfc4733|inband), pressed_at, duration_ms
       - phone.call.ended         # data: reason, sip_status, duration_ms; q850_cause/_text, sip_reason_cause/_text when the far end sent a Reason
   health: GET :8080/health
 

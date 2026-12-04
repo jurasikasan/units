@@ -97,6 +97,8 @@ type FarEnd struct {
 	// AnswerMediaPort is the media port the far end answers with; 0 is
 	// DefaultAnswerMediaPort.
 	AnswerMediaPort atomic.Int32
+	// DTMF is what AnswerWithDTMF and AnswerInband heard pressed.
+	DTMF *DTMFLog
 }
 
 func (fe *FarEnd) answerSDP() []byte {
@@ -119,7 +121,7 @@ func ListenUDP(t *testing.T) (net.PacketConn, int) {
 func Start(t *testing.T) *FarEnd {
 	t.Helper()
 	conn, port := ListenUDP(t)
-	fe := &FarEnd{Addr: conn.LocalAddr().String(), GotBye: make(chan struct{}, 1)}
+	fe := &FarEnd{Addr: conn.LocalAddr().String(), GotBye: make(chan struct{}, 1), DTMF: &DTMFLog{}}
 
 	ua, err := sipgo.NewUA(sipgo.WithUserAgent("far-end"))
 	require.NoError(t, err)
@@ -217,6 +219,13 @@ func Start(t *testing.T) *FarEnd {
 			}
 			_ = dlg.RespondSDP(fe.answerSDP())
 			<-dlg.Context().Done()
+		case AnswerWithDTMF:
+			fe.DTMF.mu.Lock()
+			fe.DTMF.EventPT = DTMFPayloadType
+			fe.DTMF.mu.Unlock()
+			fe.answerAndLog(t, dlg, true)
+		case AnswerInband:
+			fe.answerAndLog(t, dlg, false)
 		case RingThenEarlyMedia:
 			early, port := ListenUDP(t)
 			defer early.Close() //nolint:errcheck

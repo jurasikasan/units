@@ -20,6 +20,7 @@ const (
 	CallProgress = "phone.call.progress"
 	CallAnswered = "phone.call.answered"
 	CallEnded    = "phone.call.ended"
+	CallPressed  = "phone.call.pressed"
 )
 
 // Event is one thing that happened to a call. Subject is the call_id.

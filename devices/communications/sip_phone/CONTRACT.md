@@ -1,13 +1,15 @@
 # sip_phone — contract (C1)
 
-Revision 6. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 7. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
 quiet (§2.2); 6 hears the far end before the answer — early media from a 180/183 with SDP
 (§2.3.1) — says what `ringing` was and adds `progress` (§3), and carries the far end's
 `Reason` header on `ended` (§3.2). Everything 6 adds is new fields, one new event and
-`listen` allowed earlier: a driver of revision 5 sees no difference.
+`listen` allowed earlier: a driver of revision 5 sees no difference. 7 adds `press`
+(§2.7), DTMF into an answered call, and its event `pressed` (§3); for it phone offers
+`telephone-event` in its SDP (§6). A driver of revision 6 sees no difference.
 
 ## 1. What it is
 
@@ -17,7 +19,7 @@ It executes and reports; it never decides. Whoever drives it — a script, a
 dialogue engine, an LLM — calls its tools and reads its events.
 
 - **Tools** over MCP, through mcp-hub under the server name `phone`: `dial`, `answer`,
-  `listen`, `hangup`. Each returns at once; what follows comes as events.
+  `listen`, `press`, `hangup`. Each returns at once; what follows comes as events.
 - **Audio into a call** is RTP sent to the call's `audio_in` address, which comes with
   `answered` (§2.2). Who sends it — the speech apparatus, a recorder, another line — is
   not phone's business.
@@ -163,10 +165,13 @@ follows.
 | `capacity` | the call limit is reached (§5) |
 | `invalid_number` | `to` is not E.164 |
 | `from_not_allowed` | an allowlist is configured and `from` is not on it (§4) |
-| `unknown_call` | no such call (`hangup`, `listen` of an id phone never gave) |
-| `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1) |
+| `unknown_call` | no such call (`hangup`, `listen`, `press` of an id phone never gave) |
+| `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
+| `bad_digits` | `press` with no digits, more than 32, or a key outside `0-9 * # A-D` |
+| `bad_duration` | `press` with `duration_ms` outside 40–1000 |
+| `busy` | `press` while 8 presses already wait on the call |
 
 ### 2.6 `answer(call_id)`
 
@@ -182,6 +187,40 @@ with `audio_in`, as for an outbound call.
 
 Errors: `unknown_call`; `not_ringing`.
 
+### 2.7 `press(call_id, digits, duration_ms?)`
+
+Presses keys on an answered call, as a person on a phone would: an IVR's menu, a PIN.
+Returns at once; each digit, once it is over, comes as `phone.call.pressed` (§3), so a
+press sits on the call's timeline beside what was heard.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `call_id` | yes | an answered call, either direction |
+| `digits` | yes | the keys in order, 1 to 32 of `0-9 * # A-D` (`a-d` are the same keys) |
+| `duration_ms` | no | how long each key is held, 40–1000, in whole 20 ms frames; `100` if left out |
+
+```json
+{"call_id": "call-0b8e41f2", "digits": "1#", "duration_ms": 120}
+```
+```json
+{"ok": true}
+```
+
+- **How it goes down the line.** When the call's SDP agreed `telephone-event` (§6), as
+  RFC 4733 events under the payload type the far end named: a packet every 20 ms on the
+  call's own stream (its SSRC, sequence and timestamp), the first with the marker bit,
+  volume 10 (−10 dBm0), the end sent three times. When it did not, in-band: the key's two
+  tones (ITU-T Q.23), about −7 dBm0 each, in the call's G.711. `pressed` says which.
+- **The call's audio** — what arrives at `audio_in`, or the silence that holds the line
+  (§2.2) — is held back while a key is down: it is dropped, not delayed. Between keys,
+  and after the last, 100 ms of the call's own audio.
+- **Order.** Presses on one call queue and go one after another, in the order given; at
+  most 8 wait. When the call ends, what waits is dropped, and a key cut short is not
+  reported.
+- Not before the answer: early media is the far end playing, not a line to press on.
+
+Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
+
 ## 3. Events
 
 Stream `phone_events`. `data` is JSON; every event carries `call_id`.
@@ -192,6 +231,7 @@ Stream `phone_events`. `data` is JSON; every event carries `call_id`.
 | `phone.call.ringing` | the far end's first 180/183. Not guaranteed — some trunks send nothing until the answer | `kind`, `early_media`, `ringing_at` (§3.1) |
 | `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at` |
 | `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in` |
+| `phone.call.pressed` | a key of a `press` went down the line and is over (§2.7) | `digit`, `method` (`rfc4733` or `inband`), `pressed_at` (when it began), `duration_ms` |
 | `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2) |
 
 Guarantees a consumer may build on:
@@ -199,6 +239,7 @@ Guarantees a consumer may build on:
 - every `dial` that returned a `call_id` ends with exactly one `phone.call.ended`, and it
   is the call's last event;
 - `ringing` before `progress` before `answered` before `ended`, when they occur;
+- `pressed` only between `answered` and `ended`, one per key, in the order pressed;
 - `ringing` at most once per call, `progress` at most once, and `progress` only after a
   `ringing` with `early_media: false`;
 - every `incoming` ends with exactly one `phone.call.ended`, its last event; `incoming`
@@ -313,7 +354,9 @@ call, or its final non-2xx response to our INVITE — carries a `Reason` header 
 ## 6. On the wire
 
 **SIP 5070/udp, RTP 42000–42199/udp**. G.711 only; PCMA or PCMU in the
-far end's order of preference.
+far end's order of preference. Beside it phone offers `telephone-event/8000` (RFC 4733,
+payload type 101, events 0–16) and sends `press` with the number the far end answers
+with; an answer without it means in-band keys (§2.7).
 
 Outbound, early media (§2.3.1) is taken from an unreliable 180/183: phone does not offer
 `100rel`, so it sends no PRACK.
@@ -328,14 +371,16 @@ On the same SIP port and RTP range as outbound, as a carrier SBC expects.
 - **INVITE** → `100 Trying`, `180 Ringing`, `incoming`. No early media: nothing is sent
   before `200 OK`.
 - **Codec:** one G.711 flavour in the answer, the first of PCMA/PCMU in the offer's own
-  order of preference. An offer with neither gets `488`, no events.
+  order of preference. An offer with neither gets `488`, no events. A `telephone-event`
+  in the offer is answered under the caller's own payload type.
 - **re-INVITE** keeps the socket and codec and may move the far end's RTP address.
   **OPTIONS** → `200` with `Allow`; **UPDATE** → `200`. **CANCEL** before the answer →
   `487` to the INVITE, `ended{abandoned}`; **BYE** → `ended{remote-hangup}`.
 - One To-tag per call on both `180` and `200`; Contact on every dialog-establishing
   response; SDP lines end in CRLF.
 - **RTP:** symmetric latching (RFC 4961) — audio goes where packets come from. Non-audio
-  payload types (RFC 2833 DTMF, comfort noise) are dropped, not passed to `listen`. No
+  payload types (RFC 4733 DTMF the far end sends, comfort noise) are dropped, not passed
+  to `listen`. No
   inbound RTP for `RTP_IDLE_TIMEOUT` on an answered call → BYE, `ended{failed}`.
 - Who may call in: `SIP_INBOUND_ALLOW` — a comma list of source IPs (the trunk's SBCs);
   empty = anyone. INVITEs from elsewhere get `403` and no events.
