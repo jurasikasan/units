@@ -1,0 +1,119 @@
+name: sip-capture-showcase
+
+# A sip_phone dials a far end playing a synthetic leg (early media from a 183,
+# answered at 8 s, the far end's BYE at 12 s). The capture sits in the phone's
+# network namespace and, once the call is over, stores it as one pcap in
+# artifact_store and says so on capture_events. demo.sh holds the event to
+# the phone's own (the same SIP Call-ID) and fetches the pcap; replay.sh then
+# loads it by its URL into a second, resident far end and calls that far end
+# as the recorded caller did: its answers must be the record's, in time, and
+# its audio the recorded far end's.
+#
+#   docker compose up -d --build --wait redis artifact_store far-end phone capture far-end-replay
+#   docker compose run --rm demo && docker compose run --rm replay
+#   docker compose down -v
+services:
+  redis:
+    image: redis:7-alpine
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: store
+      POSTGRES_PASSWORD: store
+      POSTGRES_DB: store
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "store"]
+      interval: 1s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs:4.01
+    command: ["server", "-dir=/data", "-s3", "-s3.port=9000",
+              "-volume.max=100", "-master.volumeSizeLimitMB=256",
+              "-master.volumePreallocate=false", "-volume.minFreeSpace=1GiB"]
+    environment:
+      AWS_ACCESS_KEY_ID: showcase
+      AWS_SECRET_ACCESS_KEY: showcase
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/healthz && wget -qO- http://127.0.0.1:9333/dir/assign | grep -q fid"]
+      interval: 1s
+      retries: 60
+
+  artifact_store:
+    build: ../../../../artifact_store
+    image: sip-capture-showcase-store
+    depends_on:
+      postgres: {condition: service_healthy}
+      s3: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://store:store@postgres:5432/store?sslmode=disable
+      MINIO_ENDPOINT: s3:9000
+      MINIO_ACCESS_KEY_ID: showcase
+      MINIO_SECRET_ACCESS_KEY: showcase
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8094/health"]
+      interval: 1s
+      retries: 30
+
+  # the line's far end: the synthetic leg, played to every call
+  far-end:
+    build: ../../sip_far_end
+    image: sip-capture-showcase-far-end
+    command: ["sh", "-c", "far_end fixture -kind early_answer -out /tmp/leg.pcap && RECORD=/tmp/leg.pcap exec far_end serve"]
+
+  phone:
+    build: ../../sip_phone
+    image: sip-capture-showcase-phone
+    environment:
+      REDIS_ADDR: redis:6379
+      SIP_TRUNK: far-end:5060
+      AUDIO_IN_HOST: phone
+    depends_on: [redis, far-end]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  # the sidecar: the phone's network, its own process
+  capture:
+    build: ..
+    image: sip-capture-showcase
+    network_mode: service:phone
+    cap_add: [NET_RAW]
+    environment:
+      REDIS_ADDR: redis:6379
+      ARTIFACT_URL: http://artifact_store:8094
+    depends_on:
+      phone: {condition: service_healthy}
+      artifact_store: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/health"]
+      interval: 1s
+      retries: 30
+
+  # the bench: a resident far end, told which leg to play through MCP
+  far-end-replay:
+    build: ../../sip_far_end
+    image: sip-capture-showcase-far-end
+    depends_on: [far-end]
+    healthcheck:
+      test: ["CMD-SHELL", "far_end load -pcap /none 2>&1 | grep -q bad_source"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    profiles: [run]
+    volumes: ["./demo.sh:/demo.sh:ro", "out:/out"]
+    command: ["sh", "/demo.sh"]
+
+  replay:
+    build: ../../sip_far_end
+    image: sip-capture-showcase-far-end
+    profiles: [run]
+    volumes: ["./replay.sh:/replay.sh:ro", "out:/out"]
+    command: ["sh", "/replay.sh"]
+
+volumes:
+  out:
