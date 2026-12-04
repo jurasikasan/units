@@ -57,15 +57,19 @@ from the far end's Reason header on its BYE (found by SIP Call-ID before the
 dialog is ended), its CANCEL of an inbound call (a CANCEL callback registered
 before sipgo's own), or its final response; absent when it sent none.
 
-Known limit: sipgo's `WaitAnswer` gives up after more than 10 responses to one
-INVITE, so a far end that repeats its 183 more often than that before
-answering ends the call `failed`.
+sipgo's `WaitAnswer` stops after more than 10 responses to one INVITE; a
+carrier refreshing its 183 through a long announcement sends more. `run`
+calls it again while the last response was provisional and the ring timeout
+has not run out: it checks the limit before reading, so it reads on from the
+same transaction and loses nothing (`EarlyMediaRefreshed`: a 180, then twenty
+183s, then the answer). sipgo names the limit only in its error's text; the
+test fails if that text changes.
 
 `internal/farend` plays the early-media far end in the tests:
 `EarlyMediaThenAnswer` (183 with SDP, a 425 Hz tone for 1 s, 200 OK moving the
 media to another port and PCMU, a 1000 Hz tone, BYE with a Q.850 Reason),
-`RingThenAnswer` (a plain 180) and `RingThenEarlyMedia` (180, then 183 with
-SDP). The showcase does not show early media: its far end is another line,
+`RingThenAnswer` (a plain 180), `RingThenEarlyMedia` (180, then 183 with
+SDP) and `EarlyMediaRefreshed` (180, twenty 183s, the answer). The showcase does not show early media: its far end is another line,
 and a line never plays before it answers.
 
 ## listen (contract revision 3, §2.3)

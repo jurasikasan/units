@@ -43,6 +43,11 @@ const (
 	// RingThenEarlyMedia rings (180, no SDP), then sends 183 with SDP and
 	// rings until cancelled.
 	RingThenEarlyMedia = "+380000000010"
+	// EarlyMediaRefreshed sends 183 with SDP Refreshes times, RefreshEvery
+	// apart, as a carrier refreshing it through a long announcement does
+	// (UNIT-175), then answers, sends AnswerTone for RefreshedToneFrames and
+	// holds until phone hangs up.
+	EarlyMediaRefreshed = "+380000000013"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -70,6 +75,10 @@ const (
 	ByeReason          = `Q.850;cause=16;text="Normal call clearing"`
 	BusyReason         = `Q.850;cause=17;text="User busy"`
 	RingThenAnswerHold = 700 * time.Millisecond
+
+	Refreshes           = 20
+	RefreshEvery        = 50 * time.Millisecond
+	RefreshedToneFrames = 10
 )
 
 // AnswerPayloadType is the G.711 the far end answers with and sends in SendRTP.
@@ -226,6 +235,8 @@ func Start(t *testing.T) *FarEnd {
 			fe.answerAndLog(t, dlg, true)
 		case AnswerInband:
 			fe.answerAndLog(t, dlg, false)
+		case EarlyMediaRefreshed:
+			fe.earlyMediaRefreshed(t, dlg, tx)
 		case RingThenEarlyMedia:
 			early, port := ListenUDP(t)
 			defer early.Close() //nolint:errcheck
@@ -272,6 +283,30 @@ func (fe *FarEnd) earlyMediaThenAnswer(t *testing.T, dlg *sipgo.DialogServerSess
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = dlg.WriteBye(ctx, bye)
+}
+
+// earlyMediaRefreshed is the EarlyMediaRefreshed script.
+func (fe *FarEnd) earlyMediaRefreshed(t *testing.T, dlg *sipgo.DialogServerSession, tx sip.ServerTransaction) {
+	dst := fe.Media.Load()
+	if dst == nil {
+		return
+	}
+	media, port := ListenUDP(t)
+	defer media.Close() //nolint:errcheck
+	for i := 0; i < Refreshes; i++ {
+		_ = dlg.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(AnswerSDP(port)),
+			sip.NewHeader("Content-Type", "application/sdp"))
+		select {
+		case <-time.After(RefreshEvery):
+		case <-tx.Done():
+			return
+		}
+	}
+	if err := dlg.RespondSDP([]byte(AnswerSDP(port))); err != nil {
+		return
+	}
+	sendTone(media, dst, rtp.PayloadTypePCMA, AnswerTone, RefreshedToneFrames, 0)
+	<-dlg.Context().Done()
 }
 
 // sendTone sends frames 20 ms packets of a sine at freq, paced in real time,

@@ -678,14 +678,20 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	mediaCtx, stopMedia := context.WithCancel(context.Background())
 	defer stopMedia()
 	rang := false
-	err = sess.WaitAnswer(ctx, sipgo.AnswerOptions{
+	opts := sipgo.AnswerOptions{
 		Username: m.cfg.Username,
 		Password: m.cfg.Password,
 		OnResponse: func(r *sip.Response) error {
 			m.provisional(mediaCtx, c, r, &rang)
 			return nil
 		},
-	})
+	}
+	for {
+		err = sess.WaitAnswer(ctx, opts)
+		if !tooManyResponses(ctx, err, sess) {
+			break
+		}
+	}
 	if err != nil {
 		var dr *sipgo.ErrDialogResponse
 		if errors.As(err, &dr) {
@@ -733,6 +739,21 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	case <-sess.Context().Done():
 		m.end(c, RemoteHangup, 0, nil)
 	}
+}
+
+// sipgoResponseLimit is the error sipgo v1.6.0's WaitAnswer returns once it
+// has read more than 10 responses to one INVITE. sipgo has no sentinel for
+// it; TestManyProvisionalsBeforeTheAnswer fails if the text changes.
+const sipgoResponseLimit = "more than 10 responses received"
+
+// tooManyResponses says whether WaitAnswer stopped only at its response
+// limit while the far end is still ringing (UNIT-175): a carrier refreshing
+// its 183 through a long announcement. WaitAnswer checks the limit before it
+// reads the next response, so nothing was lost, and called again it reads on
+// from the same INVITE transaction. The ring timeout still ends it.
+func tooManyResponses(ctx context.Context, err error, sess *sipgo.DialogClientSession) bool {
+	return err != nil && err.Error() == sipgoResponseLimit && ctx.Err() == nil &&
+		sess.InviteResponse != nil && sess.InviteResponse.IsProvisional()
 }
 
 // provisional handles a 180 or 183 of an outbound call (§3): the first one
