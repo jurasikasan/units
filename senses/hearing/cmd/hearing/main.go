@@ -48,6 +48,11 @@ func main() {
 	cfg.VoiceKey = envStr("VOICE_KEY", "")
 	cfg.VoiceModel = envStr("VOICE_MODEL", hearing.DefaultVoiceModel)
 	cfg.VoiceMin = envDur("HEARING_VOICE_MIN", hearing.DefaultVoiceMin)
+	cfg.SoundURL = envStr("SOUND_URL", hearing.DefaultSoundURL)
+	cfg.SoundKey = envStr("SOUND_KEY", "")
+	cfg.SoundModel = envStr("SOUND_MODEL", hearing.DefaultSoundModel)
+	cfg.SoundWindow = envDur("HEARING_SOUND_WINDOW", hearing.DefaultSoundWindow)
+	cfg.SoundMinScore = envFloat("HEARING_SOUND_MIN_SCORE", hearing.DefaultSoundMinScore)
 	// A deployment's tone plan, if any, must be one hearing ships: a typo
 	// would otherwise fail every open that asks for tones.
 	if cfg.TonesPlan = envStr("HEARING_TONES_PLAN", ""); cfg.TonesPlan != "" {

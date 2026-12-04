@@ -151,7 +151,14 @@ type Config struct {
 	VoiceKey   string
 	VoiceModel string
 	VoiceMin   time.Duration
-	HTTPClient *http.Client
+	// The sound recognizer's engine (C5 §3, Sound), and its windows and
+	// threshold.
+	SoundURL      string
+	SoundKey      string
+	SoundModel    string
+	SoundWindow   time.Duration
+	SoundMinScore float64
+	HTTPClient    *http.Client
 }
 
 // Service runs hearing sessions.
@@ -239,6 +246,18 @@ func NewService(cfg Config) *Service {
 	if cfg.VoiceMin <= 0 {
 		cfg.VoiceMin = DefaultVoiceMin
 	}
+	if cfg.SoundURL == "" {
+		cfg.SoundURL = DefaultSoundURL
+	}
+	if cfg.SoundModel == "" {
+		cfg.SoundModel = DefaultSoundModel
+	}
+	if cfg.SoundWindow <= 0 {
+		cfg.SoundWindow = DefaultSoundWindow
+	}
+	if cfg.SoundMinScore <= 0 || cfg.SoundMinScore > 1 {
+		cfg.SoundMinScore = DefaultSoundMinScore
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -286,6 +305,10 @@ type Options struct {
 	// The tones recognizer's own: a shipped plan's name as a JSON string, or
 	// a plan as a JSON object (C5 §2.1); empty takes HEARING_TONES_PLAN.
 	TonesPlan json.RawMessage
+
+	// The sound recognizer's own; 0 keeps the deployment's.
+	SoundWindow   time.Duration // the session's HEARING_SOUND_WINDOW
+	SoundMinScore float64       // the session's HEARING_SOUND_MIN_SCORE
 }
 
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
@@ -328,9 +351,11 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 			want.tones = true
 		case RecognizerVoice:
 			want.voice = true
+		case RecognizerSound:
+			want.sound = true
 		default:
-			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s, %s, %s)",
-				r, RecognizerSpeech, RecognizerDTMF, RecognizerTones, RecognizerLevel, RecognizerQuality, RecognizerVoice)
+			return "", "", fmt.Errorf("unsupported_recognizer: %q is not a recognizer hearing has (%s, %s, %s, %s, %s, %s, %s)",
+				r, RecognizerSpeech, RecognizerDTMF, RecognizerTones, RecognizerLevel, RecognizerQuality, RecognizerVoice, RecognizerSound)
 		}
 	}
 	if err := voiceOptions(want); err != nil {
@@ -358,6 +383,9 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 		return "", "", err
 	}
 	if err := qualityOptions(o, want.quality, &cfg); err != nil {
+		return "", "", err
+	}
+	if err := soundOptions(o, want.sound, &cfg); err != nil {
 		return "", "", err
 	}
 	s.mu.Lock()
@@ -500,6 +528,7 @@ type recognizers struct {
 	level               bool
 	quality             bool
 	voice               bool // with speech: an embedding per utterance
+	sound               bool
 }
 
 // recognizer hears one source's sound for one resource (C5 §8). It gets the
@@ -644,6 +673,9 @@ func (se *session) sourceOf(ssrc uint32) *source {
 	}
 	if se.want.tones {
 		src.recs = append(src.recs, newTonesRecog(se, name))
+	}
+	if se.want.sound {
+		src.recs = append(src.recs, newSoundRecog(se, name))
 	}
 	se.srcMu.Lock()
 	se.sources[ssrc] = src
