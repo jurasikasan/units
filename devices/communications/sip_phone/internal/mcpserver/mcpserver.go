@@ -17,6 +17,7 @@ type DialIn struct {
 	To           string `json:"to" jsonschema:"the number to call, E.164: + and digits"`
 	From         string `json:"from,omitempty" jsonschema:"caller ID, passed on as given; the trunk's own if left out"`
 	RingTimeoutS int    `json:"ring_timeout_s,omitempty" jsonschema:"how long to let it ring, seconds; the server's default if left out, capped by its maximum"`
+	Route        string `json:"route,omitempty" jsonschema:"a route the phone knows by name: its digits go in front of the number; the phone's default prefix if left out"`
 }
 
 type DialOut struct {
@@ -53,10 +54,12 @@ func New(d *device.Device, version string) *mcp.Server {
 		Name: "dial",
 		Description: "Start a phone call and return its call_id before anyone answers. " +
 			"What happens next comes as events on phone_events: ringing (and progress, when early media " +
-			"comes up later), answered (with the audio_in socket to feed its audio), ended with a reason.",
+			"comes up later), answered (with the audio_in socket to feed its audio), ended with a reason. " +
+			"route names one of the phone's routes (SIP_ROUTES): its digits go in front of the number instead of the default " +
+			"prefix, and every event of the call carries the route's name. Refusals include unknown_route: nothing is dialled.",
 	}, func(_ context.Context, req *mcp.CallToolRequest, in DialIn) (*mcp.CallToolResult, DialOut, error) {
 		id, err := d.Dial(call.DialRequest{
-			To: in.To, From: in.From, RingTimeout: time.Duration(in.RingTimeoutS) * time.Second,
+			To: in.To, From: in.From, RingTimeout: time.Duration(in.RingTimeoutS) * time.Second, Route: in.Route,
 			Traceparent: traceparent(req),
 		})
 		if r := refusal(err); r != nil {

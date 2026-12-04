@@ -116,6 +116,7 @@ digits, their order, their method and that no audio comes while a key is down.
 | `SIP_DEFAULT_FROM` | empty | caller ID when `dial` gives none; empty leaves it to the trunk |
 | `SIP_FROM_ALLOW` | empty | comma-separated caller IDs `dial` accepts; empty accepts any |
 | `SIP_STRIP_PLUS`, `SIP_NUMBER_PREFIX` | `false`, empty | E.164 → what the trunk dials |
+| `SIP_ROUTES` | empty | `name:digits,...`: `dial`'s `route` puts that route's digits in front instead of `SIP_NUMBER_PREFIX` (CONTRACT §4); unreadable stops phone at start |
 | `RTP_PORT_MIN`, `RTP_PORT_MAX` | `42000`, `42199` | one UDP port per call |
 | `AUDIO_IN_HOST` | `phone` | host part of the audio_in address the answered event reports |
 | `AUDIO_IN_PORT_MIN`, `AUDIO_IN_PORT_MAX` | `43000`, `43199` | one UDP port per call, freed when the call ends |
@@ -148,7 +149,9 @@ the call's
 cd showcase && docker compose up --build --abort-on-container-exit demo
 ```
 
-Two lines, `alice` and `bob`, alice's trunk being bob. alice dials, bob answers
+Two lines, `alice` and `bob`, alice's trunk being bob. alice dials through her
+route `lab` (`SIP_ROUTES=lab:7001`: bob is called as `7001+15550100`, and all
+alice's events carry `route: lab`), bob answers
 when `incoming` arrives, a 440 Hz tone goes into alice's `audio_in`, bob's
 `listen` sends the call's audio to the demo, which counts the packets; alice
 presses `1#` and her `pressed` events must say `rfc4733`; alice hangs up, and

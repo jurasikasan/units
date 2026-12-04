@@ -40,3 +40,10 @@ func TestPressToolContract(t *testing.T) {
 	callTool(t, cs, "hangup", map[string]any{"call_id": id}, nil)
 	p.waitFor(t, events.CallEnded)
 }
+
+// dial's route (revision 8): an unknown route is a tool error unknown_route.
+func TestDialUnknownRoute(t *testing.T) {
+	cs, _ := connect(t)
+	_, errText := callTool(t, cs, "dial", map[string]any{"to": farend.AnswerAndHold, "route": "nowhere"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "unknown_route:"), errText)
+}

@@ -30,11 +30,12 @@ import (
 
 // Error codes of CONTRACT.md §2.5 that dial, hangup and answer can return.
 const (
-	CodeNotAnswered = "not_answered"
-	CodeBadTarget   = "bad_target"
-	CodeBadDigits   = "bad_digits"
-	CodeBadDuration = "bad_duration"
-	CodeBusy        = "busy"
+	CodeNotAnswered  = "not_answered"
+	CodeBadTarget    = "bad_target"
+	CodeBadDigits    = "bad_digits"
+	CodeBadDuration  = "bad_duration"
+	CodeBusy         = "busy"
+	CodeUnknownRoute = "unknown_route"
 )
 
 // Press limits (CONTRACT §2.7).
@@ -97,6 +98,9 @@ type Config struct {
 	// StripPlus and Prefix turn E.164 into what the trunk dials.
 	StripPlus bool
 	Prefix    string
+	// Routes are named prefixes (SIP_ROUTES, CONTRACT §4): a dial naming one
+	// has its digits put in front of the number instead of Prefix.
+	Routes map[string]string
 	// AudioInHost is the host part of the audio_in address the answered
 	// event reports; AudioInPortMin/Max bound the per-call audio_in port.
 	AudioInHost    string
@@ -117,6 +121,7 @@ type Config struct {
 
 type DialRequest struct {
 	To          string
+	Route       string // a name in Config.Routes; empty: Prefix
 	From        string
 	RingTimeout time.Duration
 	Traceparent string
@@ -133,6 +138,7 @@ var (
 type Call struct {
 	ID          string
 	traceparent string
+	route       string // the route dialled, "" for none and for inbound calls
 	media       *rtp.Session
 	listener    *rtp.Out                // §2.3 egress; set once in Dial, moved by Listen
 	hangup      context.CancelCauseFunc // cancels the ringing phase (outbound)
@@ -453,6 +459,14 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	if len(m.cfg.FromAllow) > 0 && !slices.Contains(m.cfg.FromAllow, from) {
 		return "", &Error{CodeFromNotAllowed, fmt.Sprintf("from %q is not on the allowlist", from)}
 	}
+	prefix := m.cfg.Prefix
+	if req.Route != "" {
+		p, ok := m.cfg.Routes[req.Route]
+		if !ok {
+			return "", &Error{CodeUnknownRoute, fmt.Sprintf("no route %q", req.Route)}
+		}
+		prefix = p
+	}
 	ring := req.RingTimeout
 	if ring <= 0 {
 		ring = m.cfg.RingDefault
@@ -466,7 +480,7 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 		m.mu.Unlock()
 		return "", &Error{CodeCapacity, fmt.Sprintf("%d calls already up", len(m.calls))}
 	}
-	c := &Call{ID: newCallID("call-"), traceparent: req.Traceparent, hangupCh: make(chan struct{})}
+	c := &Call{ID: newCallID("call-"), traceparent: req.Traceparent, route: req.Route, hangupCh: make(chan struct{})}
 	for m.calls[c.ID] != nil {
 		c.ID = newCallID("call-")
 	}
@@ -485,7 +499,7 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	ringCtx, hangup := context.WithCancelCause(context.Background())
 	c.hangup = hangup
 	m.wg.Add(1)
-	go m.run(c, ringCtx, ring, m.uri(req.To), from)
+	go m.run(c, ringCtx, ring, m.uri(req.To, prefix), from)
 	return c.ID, nil
 }
 
@@ -635,12 +649,12 @@ func (m *Manager) Answer(id string) error {
 	return nil
 }
 
-func (m *Manager) uri(e164 string) sip.Uri {
+func (m *Manager) uri(e164, prefix string) sip.Uri {
 	user := e164
 	if m.cfg.StripPlus {
 		user = strings.TrimPrefix(user, "+")
 	}
-	user = m.cfg.Prefix + user
+	user = prefix + user
 	var u sip.Uri
 	_ = sip.ParseUri("sip:"+user+"@"+m.cfg.Trunk, &u)
 	return u
@@ -1059,10 +1073,42 @@ func (m *Manager) publish(c *Call, typ string, data map[string]any) {
 		data = map[string]any{}
 	}
 	data["call_id"] = c.ID
+	if c.route != "" {
+		data["route"] = c.route
+	}
 	e := events.Event{Type: typ, Subject: c.ID, Data: data, Traceparent: c.traceparent, Time: time.Now()}
 	if err := m.pub.Publish(context.Background(), e); err != nil {
 		log.Printf("[call %s] publish %s: %v", c.ID, typ, err)
 	}
+}
+
+var (
+	routeName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	routeDigits = regexp.MustCompile(`^[0-9*#]+$`)
+)
+
+// ParseRoutes reads SIP_ROUTES: comma-separated name:digits, a name of
+// letters, digits, _ and -, digits of 0-9 * #, each name once. Empty is no
+// routes. Anything else is an error: a phone that would dial a route without
+// its digits must not start.
+func ParseRoutes(v string) (map[string]string, error) {
+	routes := map[string]string{}
+	for _, item := range strings.Split(v, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		name, digits, ok := strings.Cut(item, ":")
+		name, digits = strings.TrimSpace(name), strings.TrimSpace(digits)
+		if !ok || !routeName.MatchString(name) || !routeDigits.MatchString(digits) {
+			return nil, fmt.Errorf("SIP_ROUTES: %q is not name:digits (name of A-Z a-z 0-9 _ -, digits of 0-9 * #)", name)
+		}
+		if _, dup := routes[name]; dup {
+			return nil, fmt.Errorf("SIP_ROUTES: route %q twice", name)
+		}
+		routes[name] = digits
+	}
+	return routes, nil
 }
 
 // newCallID is an id phone makes up: outbound "call-" plus 8 hex, inbound
