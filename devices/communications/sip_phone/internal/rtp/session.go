@@ -53,6 +53,22 @@ type Session struct {
 	// on the line: one source on the stream at a time.
 	dtmf     atomic.Uint32
 	pressing atomic.Bool
+	// What the far end really sent (§3, far_media): its first RTP packet's
+	// arrival, and how many came before the answer. Every packet counts,
+	// whatever its payload type, whether or not anyone listens.
+	firstRTP     atomic.Int64 // UnixNano, 0 = none yet
+	earlyPackets atomic.Int64
+	answered     atomic.Bool
+}
+
+// FarMedia is what the far end sent: when its first RTP packet arrived (zero
+// when none did) and how many arrived before the answer — before the end, for
+// a call never answered.
+func (s *Session) FarMedia() (first time.Time, early int64) {
+	if n := s.firstRTP.Load(); n != 0 {
+		first = time.Unix(0, n)
+	}
+	return first, s.earlyPackets.Load()
 }
 
 // SetDTMF records the telephone-event payload type the SDP agreed, 0 for none.
@@ -103,7 +119,8 @@ func (s *Session) EarlyMedia(addr *net.UDPAddr, pt PayloadType) {
 
 // Answered sets the codec and the remote address from the SDP answer. As the
 // caller, phone opens the socket before it knows either: the port goes into
-// the offer. Call it before anything reads or writes media. It also starts
+// the offer. Call it before anything writes media; reading may have begun
+// with the INVITE, the far end's packets before it counted as early. It also starts
 // the inbound-media clock: from here, LastInbound is how long ago the last
 // inbound RTP arrived (now, since none has yet).
 //
@@ -123,6 +140,7 @@ func (s *Session) Answered(addr *net.UDPAddr, pt PayloadType) {
 		}
 	}
 	s.lastInbound.Store(time.Now().UnixNano())
+	s.answered.Store(true)
 }
 
 // Latched reports whether any inbound RTP was ever received. False means the
@@ -231,7 +249,12 @@ func (s *Session) ReadLoop(ctx context.Context, onPayload func(payload []byte)) 
 			log.Printf("[rtp] read error: %v", err)
 			return
 		}
-		s.lastInbound.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		s.lastInbound.Store(now)
+		s.firstRTP.CompareAndSwap(0, now)
+		if !s.answered.Load() {
+			s.earlyPackets.Add(1)
+		}
 		// Symmetric RTP: latch outbound onto the address we actually receive
 		// from, overriding the SDP offer, on the first inbound packet.
 		if s.latched.CompareAndSwap(false, true) {

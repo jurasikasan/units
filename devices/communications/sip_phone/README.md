@@ -72,6 +72,16 @@ media to another port and PCMU, a 1000 Hz tone, BYE with a Q.850 Reason),
 SDP) and `EarlyMediaRefreshed` (180, twenty 183s, the answer). The showcase does not show early media: its far end is another line,
 and a line never plays before it answers.
 
+## far_media (contract revision 9, §3.3)
+
+An outbound call's RTP is read from the INVITE on (`startReading` right after
+the INVITE goes out, not from early media or the answer), so the session sees
+every packet the far end sends. `Session.ReadLoop` notes the first packet's
+arrival and counts packets until `Answered`, before the payload-type filter;
+`end` puts both on `ended` as `far_media`. `EarlyMediaThenAnswer` (played),
+`EarlySDPNoMedia` (183 with SDP, silence, then the answer and a tone) and
+`RingThenAnswer` (nothing at all) are the three cases the tests tell apart.
+
 ## listen (contract revision 3, §2.3)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to

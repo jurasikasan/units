@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 8. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 9. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -11,7 +11,9 @@ quiet (§2.2); 6 hears the far end before the answer — early media from a 180/
 (§2.7), DTMF into an answered call, and its event `pressed` (§3); for it phone offers
 `telephone-event` in its SDP (§6). A driver of revision 6 sees no difference. 8 lets
 `dial` name a route (§2.1, §4): the trunk prefix per call, `to` staying E.164; the
-route's name is on the call's events (§3). A driver of revision 7 sees no difference.
+route's name is on the call's events (§3). A driver of revision 7 sees no difference. 9
+puts `far_media` on an outbound call's `ended` (§3.3): what the far end really sent, not
+what its SDP promised. A new field: a driver of revision 8 sees no difference.
 
 ## 1. What it is
 
@@ -239,7 +241,7 @@ call dialled with a `route` also carries `route`, the route's name (never its di
 | `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at` |
 | `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in` |
 | `phone.call.pressed` | a key of a `press` went down the line and is over (§2.7) | `digit`, `method` (`rfc4733` or `inband`), `pressed_at` (when it began), `duration_ms` |
-| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2) |
+| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2); `far_media` on an outbound call (§3.3) |
 
 Guarantees a consumer may build on:
 
@@ -339,6 +341,28 @@ call, or its final non-2xx response to our INVITE — carries a `Reason` header 
 - phone passes the cause on; it does not map it onto `reason`. A `remote-hangup` with
   `q850_cause: 16` and one with `q850_cause: 31` are the same `reason` here; what the
   cause means is the consumer's.
+
+### 3.3 What the far end sent: `far_media`
+
+`early_media` on `ringing`/`progress` says a 180/183 carried SDP phone could take: a
+promise. `far_media` on an outbound call's `ended` says what came:
+
+- `first_rtp_at` — when phone received the far end's first RTP packet of the call;
+  absent when none came.
+- `early_packets` — how many of the far end's RTP packets arrived before the answer, or
+  before the end of a call never answered; `0` when none did.
+
+Every packet on the call's RTP port counts, whatever its payload type (audio, DTMF,
+comfort noise), from the INVITE on, whether or not anyone `listen`s. So early media that
+played has `early_packets` above zero and `first_rtp_at` before `answered_at`; a 183 with
+SDP and no audio has `early_media: true` and `early_packets: 0`; an answer that brought no
+audio at all has no `first_rtp_at`. A refused call has `far_media` too. Inbound calls
+have none.
+
+```json
+{"call_id": "call-0b8e41f2", "reason": "remote-hangup", "sip_status": 0, "duration_ms": 4002,
+ "far_media": {"first_rtp_at": "2026-10-29T10:15:01.251Z", "early_packets": 340}}
+```
 
 ## 4. Numbers and caller ID
 
