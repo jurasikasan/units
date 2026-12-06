@@ -43,9 +43,9 @@ MODELS_DIR = os.getenv("PIPER_MODELS_DIR", "/models")
 # a voices.json next to the models declares each mounted voice's
 # gender — the same file shape the cloning engines read — so a model added
 # by mounting can be described without an engine edit. GENDERS is the
-# fallback for the four voices baked into the image.
+# fallback for the three voices baked into the image.
 META = load_voice_meta(MODELS_DIR)
-GENDERS = {"denis": "male", "dmitri": "male", "irina": "female", "ruslan": "male", "lessac": "female"}
+GENDERS = {"denis": "male", "dmitri": "male", "ljspeech": "female"}
 
 
 class Voice:

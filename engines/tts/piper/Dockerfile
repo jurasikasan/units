@@ -8,12 +8,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certifi
 RUN pip install --no-cache-dir piper-tts==1.8.0 fastapi==0.162.0 uvicorn==0.54.0
 
 # Bake the voices in (~65 MB each) so a cold container needs no network.
-# lessac is English, for the SMS→voice demo's announcer.
-ARG PIPER_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main
-RUN mkdir -p /models && for lv in ru_RU/denis ru_RU/dmitri ru_RU/irina ru_RU/ruslan en_US/lessac; do \
+# Only voices whose whole training chain is on Piper's commercial-use list
+# (piper1-gpl docs/COMMERCIAL_USE.md); README "Voices" has each licence.
+# ljspeech is English, for the SMS→voice demo's announcer.
+# Pinned to one piper-voices commit: denis and dmitri qualify only in the
+# versions retrained off lessac, and main can change under a rebuild. Each
+# voice's MODEL_CARD, the only place its licence is stated, ships beside it.
+ARG PIPER_VOICES_REV=a6a610ca99eea18a5730d7db5b46ad129b80d5ac
+ARG PIPER_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REV}
+RUN mkdir -p /models && for lv in ru_RU/denis ru_RU/dmitri en_US/ljspeech; do \
       loc=${lv%/*}; v=${lv#*/}; dir="$PIPER_BASE/${loc%_*}/$loc/$v/medium"; \
       wget -q "$dir/$loc-$v-medium.onnx"      -O "/models/$loc-$v-medium.onnx" && \
-      wget -q "$dir/$loc-$v-medium.onnx.json" -O "/models/$loc-$v-medium.onnx.json" || exit 1; \
+      wget -q "$dir/$loc-$v-medium.onnx.json" -O "/models/$loc-$v-medium.onnx.json" && \
+      wget -q "$dir/MODEL_CARD"               -O "/models/$loc-$v-medium.MODEL_CARD" || exit 1; \
     done
 
 ENV PIPER_MODELS_DIR=/models

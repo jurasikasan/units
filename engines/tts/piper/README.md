@@ -7,7 +7,7 @@ client or a router such as LiteLLM.
 docker build -t piper .
 docker run -p 8000:8000 piper
 curl -o hi.wav http://localhost:8000/v1/audio/speech -H 'Content-Type: application/json' \
-  -d '{"model":"piper","input":"Hello there.","voice":"lessac"}'
+  -d '{"model":"piper","input":"Hello there.","voice":"ljspeech"}'
 ```
 
 Piper is a small non-autoregressive VITS model that runs far faster than real
@@ -32,12 +32,42 @@ GET  /health
 
 ## Voices
 
-Four Russian voices and one English are baked into the image at build time —
-`denis`, `dmitri`, `irina`, `ruslan`, `lessac` (en_US), ~65 MB each, downloaded from HuggingFace in
-`Dockerfile:9-13` — so a cold container needs no network. **Baked-in is the
-only way a voice gets here**: `PIPER_MODELS_DIR` is `/models` inside the image
-and nothing is mounted on it. Adding a voice is an edit of the
-Dockerfile's loop and a rebuild.
+Two Russian voices and one English are baked into the image at build time,
+~65 MB each, downloaded from HuggingFace in the `Dockerfile` loop — so a cold
+container needs no network. **Baked-in is the only way a voice gets here**:
+`PIPER_MODELS_DIR` is `/models` inside the image and nothing is mounted on it.
+Adding a voice is an edit of the Dockerfile's loop and a rebuild.
+
+| id | voice | gender | dataset licence | training chain |
+| -- | ----- | ------ | --------------- | -------------- |
+| `denis` | [ru_RU-denis-medium](https://huggingface.co/rhasspy/piper-voices/tree/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/ru/ru_RU/denis/medium) | male | CC0 | fine-tuned from rdh (nl_BE, CC0) |
+| `dmitri` | [ru_RU-dmitri-medium](https://huggingface.co/rhasspy/piper-voices/tree/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/ru/ru_RU/dmitri/medium) | male | CC0 | fine-tuned from hifi_tts_92 (Hi-Fi TTS reader 92, **CC BY 4.0**) |
+| `ljspeech` | [en_US-ljspeech-medium](https://huggingface.co/rhasspy/piper-voices/tree/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/en/en_US/ljspeech/medium) | female | public domain ([LJ Speech](https://keithito.com/LJ-Speech-Dataset/)) | trained from scratch |
+
+Only voices whose **whole training chain** is on Piper's
+[commercial-use list](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)
+are baked in. lessac (Blizzard 2013 licence, no commercial use), irina (no
+documented licence) and ruslan (CC BY-NC-SA) were dropped for that reason.
+`ljspeech` replaces lessac as the English voice: it is on the list as public
+domain and trained from scratch, so nothing upstream of it asks anything, it
+does not depend on which retrain of a voice was downloaded, and it is female
+like the lessac voice it replaces.
+
+- **The downloads are pinned** to one piper-voices commit, the
+  `PIPER_VOICES_REV` build arg. denis and dmitri qualify only in the versions
+  Piper retrained off lessac in late 2026; an older copy has the same file name
+  and does not qualify. Moving the pin is a deliberate edit — read the new
+  MODEL_CARDs first.
+- **Each voice's `MODEL_CARD` ships beside it**, as
+  `/models/<loc>-<voice>-medium.MODEL_CARD`. It is the only place a voice's
+  licence is stated; its `Training` section must name rdh or hifi_tts_92 for
+  denis and dmitri, never lessac.
+- **Attribution for `dmitri`**: its base voice is trained on reader 92 (Cori
+  Samuel) of the [Hi-Fi Multi-Speaker English TTS dataset](https://www.openslr.org/109/),
+  CC BY 4.0. Whoever ships audio or the model from this image credits that
+  dataset.
+- **GPL**: `piper-tts` is GPL-3.0, and `server.py` imports it in-process, so
+  this service's image is GPL-3.0 code. Callers reach it over HTTP only.
 
 Inside the image the id is the **second dash-separated field** of the filename
 (`ru_RU-denis-medium.onnx` → `denis`, `loader.py:17`) and the language is

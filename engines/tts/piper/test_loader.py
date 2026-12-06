@@ -128,12 +128,12 @@ class CollisionWarningTest(unittest.TestCase):
 
 
 # gender comes from a voices.json beside the models; the engine's
-# table is the fallback for the baked-in four. Expected values are the
+# table is the fallback for the baked-in three. Expected values are the
 # task's acceptance criteria, not this code's shape:
-#   * id NOT in the baked-in four, with a voices.json entry → that gender
+#   * id NOT in the baked-in three, with a voices.json entry → that gender
 #   * baked-in id, no file entry → the table's value
 #   * no voices.json at all → the table's value / "" for everything else
-GENDERS = {"denis": "male", "dmitri": "male", "irina": "female", "ruslan": "male"}
+GENDERS = {"denis": "male", "dmitri": "male", "ljspeech": "female"}
 
 
 # a file name without an underscore carries no language. Expected
@@ -174,14 +174,14 @@ class GenderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             meta = loader.load_voice_meta(d)
         self.assertEqual(meta, {})
-        self.assertEqual(loader.resolve_gender("irina", meta, GENDERS),
+        self.assertEqual(loader.resolve_gender("ljspeech", meta, GENDERS),
                          "female")
         self.assertEqual(loader.resolve_gender("sveta", meta, GENDERS), "")
 
     def test_file_entry_wins_over_table(self):
         with tempfile.TemporaryDirectory() as d:
-            meta = self._write_meta(d, {"irina": {"gender": "male"}})
-        self.assertEqual(loader.resolve_gender("irina", meta, GENDERS),
+            meta = self._write_meta(d, {"ljspeech": {"gender": "male"}})
+        self.assertEqual(loader.resolve_gender("ljspeech", meta, GENDERS),
                          "male")
 
     def test_malformed_file_is_fallback_not_a_crash(self):
