@@ -20,6 +20,7 @@ var ErrNotFound = errors.New("thread not found")
 type Filter struct {
 	Member *uuid.UUID
 	Parent *uuid.UUID
+	Name   *string // exactly the current name, from the last update
 }
 
 // Page picks entries by seq: Before > 0 reads the Limit entries before it,
@@ -107,7 +108,8 @@ func (r *PGXRepository) ListThreads(ctx context.Context, f Filter) ([]Thread, er
 		    SELECT e.kind FROM entries e
 		    WHERE e.thread = t.id AND e.sender = $2 AND e.kind IN ('join', 'leave')
 		    ORDER BY e.seq DESC LIMIT 1) = 'join')
-		ORDER BY t.created_at DESC, t.id`, f.Parent, f.Member)
+		  AND ($3::text IS NULL OR `+nameOf+` = $3)
+		ORDER BY t.created_at DESC, t.id`, f.Parent, f.Member, f.Name)
 	if err != nil {
 		return nil, err
 	}

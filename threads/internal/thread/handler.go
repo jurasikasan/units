@@ -87,11 +87,13 @@ func (h *Handler) Open(w http.ResponseWriter, r *http.Request) {
 // List godoc
 // @Summary      List threads
 // @Description  Newest first, each with its name. member: threads where the subject's last join/leave
-// @Description  is a join. parent: a thread's children. Both narrow together; neither lists every thread.
+// @Description  is a join. parent: a thread's children. name: threads whose current name (from their last
+// @Description  update) is exactly it; every match, unique or not. All narrow together.
 // @Tags         threads
 // @Produce      json
 // @Param        member query string false "subject id"
 // @Param        parent query string false "thread id"
+// @Param        name   query string false "current name, exact"
 // @Success      200  {array}   thread.Thread
 // @Failure      400  {string}  string "member or parent is not a uuid"
 // @Router       /threads [get]
@@ -108,6 +110,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		*dst = &id
+	}
+	if name := r.URL.Query().Get("name"); name != "" {
+		f.Name = &name
 	}
 	ts, err := h.service.List(r.Context(), f)
 	if err != nil {

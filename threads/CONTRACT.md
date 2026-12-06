@@ -1,8 +1,9 @@
 # threads — contract
 
-Status: v0.4.0 — v0.3.0 plus a `data` block, a JSON object for machines
-beside the words for people, under a schema its writer names; every entry
-valid under v0.3.0 is valid still. v0.3.0 added an entry's optional
+Status: v0.5.0 — v0.4.0 plus `GET /threads?name=`, threads found by their
+current name; nothing else changes. v0.4.0 added a `data` block, a JSON
+object for machines beside the words for people, under a schema its writer
+names. v0.3.0 added an entry's optional
 `occurred`, when what it tells of happened (perception time beside `at`'s
 transport time). v0.2.0 added a `file` block, and a `tool_result` that
 carries what the tool returned beside its words (`media`).
@@ -111,8 +112,10 @@ referenced; keeping those bytes is the writer's business.
   the parent does not exist.
 - `GET /threads` — newest first, each with its `name`. `?member={subject}`:
   threads where the subject's last `join`/`leave` is a `join`;
-  `?parent={id}`: a thread's children. Both narrow together; neither lists
-  every thread.
+  `?parent={id}`: a thread's children; `?name={name}`: threads whose current
+  name (from their last `update`) is exactly it — a rename moves a thread to
+  its new name, and every match comes back, since whether a name is unique is
+  its writer's business. All narrow together.
 - `GET /threads/{id}` — the thread with `name` (from its last `update`, empty
   if none) and `members` (subjects whose last `join`/`leave` is a `join`, in
   the order they joined).

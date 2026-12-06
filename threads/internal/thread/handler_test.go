@@ -18,6 +18,7 @@ import (
 type fakeRepo struct {
 	appended []*Entry
 	page     *Page
+	filter   *Filter
 	err      error
 }
 
@@ -25,7 +26,8 @@ func (f *fakeRepo) CreateThread(context.Context, *Thread) error { return f.err }
 func (f *fakeRepo) GetThread(context.Context, uuid.UUID) (*Thread, error) {
 	return nil, f.err
 }
-func (f *fakeRepo) ListThreads(context.Context, Filter) ([]Thread, error) {
+func (f *fakeRepo) ListThreads(_ context.Context, fl Filter) ([]Thread, error) {
+	f.filter = &fl
 	return []Thread{}, f.err
 }
 func (f *fakeRepo) DeleteThread(context.Context, uuid.UUID) error { return f.err }
@@ -150,4 +152,14 @@ func TestAppendReturnsDataBlockAsWritten(t *testing.T) {
 	require.Equal(t, 201, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), `"content":[`+block+`]`)
 	require.Equal(t, "https://example.org/s/v1", repo.appended[0].Content[0].Schema)
+}
+
+// ?name= reaches storage as written; absent or empty, it does not narrow.
+func TestListByName(t *testing.T) {
+	repo := &fakeRepo{}
+	require.Equal(t, 200, serve(repo, http.MethodGet, "/threads?name=rt-1%20a", "").Code)
+	require.NotNil(t, repo.filter.Name)
+	require.Equal(t, "rt-1 a", *repo.filter.Name)
+	require.Equal(t, 200, serve(repo, http.MethodGet, "/threads?name=", "").Code)
+	require.Nil(t, repo.filter.Name)
 }
