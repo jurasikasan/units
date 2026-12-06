@@ -7,11 +7,15 @@ language is one the model card declares. The voice decides the language, as in
 silero: there is no detection and no language field in the request.
 
 ZONOS3 is a cloning model: any preset can read any declared language. Upstream
-ships presets for ten languages only, so a language without one is read by a
-stand-in pair, the American English presets savannah (f) and wyatt (m), with
-an accent nobody has measured yet. Proper reference voices for those languages
-are a separate question (UNIT-190): when one lands under voices/, it is a
-native preset of its language like any other.
+ships presets for ten languages; ours (voices/ in this unit, UNIT-192) add
+ru, uk and bg. A language with no preset is read by a stand-in pair, the
+American English presets savannah (f) and wyatt (m), with an accent: in ru,
+uk and bg route_tester heard short phrases come out as babble with English
+fragments, which is why those three have native presets now.
+
+Where each preset comes from and under what licence is in voices/SOURCES,
+one `<path>|<source>|<licence>` line per clip of ours; upstream's own presets
+have no line and take UPSTREAM_SOURCE.
 """
 
 import hashlib
@@ -33,7 +37,17 @@ _DIR_LANG = {
     "English": "en", "French": "fr", "German": "de", "Hindi": "hi", "Italian": "it",
     "Korean": "ko", "Mandarin Chinese": "zh", "Portuguese": "pt", "Spanish": "es",
     "Telugu": "te",
+    # Ours (voices/ in this unit), not upstream's.
+    "Russian": "ru", "Ukrainian": "uk", "Bulgarian": "bg",
 }
+
+# Upstream's 27 presets: what gguf/voices/README.md says of them, and the
+# repository's licence, since neither says more (README "Pins and licence").
+UPSTREAM_SOURCE = ("Zyphra/ZONOS3-Mini gguf/voices/", "Apache-2.0")
+SOURCES_FILE = "SOURCES"
+
+# Languages whose presets are ours, not upstream's: each needs a SOURCES line.
+OURS = ("ru", "uk", "bg")
 
 STAND_INS = ("savannah", "wyatt")
 
@@ -54,8 +68,26 @@ def upstream_id(rel_path: str) -> str:
     return "default_" + hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:16]
 
 
+def read_sources(path: str) -> dict:
+    """{clip path relative to voices/: (source, licence)} from a SOURCES file;
+    {} when there is none."""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [x.strip() for x in line.split("|")]
+            if len(parts) != 3 or not all(parts):
+                raise ValueError(f"{path}:{n}: not <path>|<source>|<licence>")
+            out[parts[0]] = (parts[1], parts[2])
+    return out
+
+
 class Preset:
-    def __init__(self, rel_path: str):
+    def __init__(self, rel_path: str, source=UPSTREAM_SOURCE):
         stem = os.path.splitext(os.path.basename(rel_path))[0]
         m = _STEM.match(stem)
         if not m:
@@ -68,20 +100,29 @@ class Preset:
         self.lang = _DIR_LANG[d]
         self.rel_path = rel_path
         self.upstream_id = upstream_id(rel_path)
+        self.source, self.licence = source
 
 
 def scan(voices_dir: str) -> dict:
-    """{preset name: Preset} for every audio clip under voices_dir."""
+    """{preset name: Preset} for every audio clip under voices_dir. A clip
+    named in SOURCES must exist, and SOURCES must name each clip of a language
+    upstream does not ship: a voice of ours with no stated origin is a bug."""
+    sources = read_sources(os.path.join(voices_dir, SOURCES_FILE))
     presets = {}
     for root, _, files in os.walk(voices_dir):
         for f in sorted(files):
             if not f.endswith(AUDIO_EXT):
                 continue
             rel = os.path.relpath(os.path.join(root, f), voices_dir)
-            p = Preset(rel)
+            p = Preset(rel, sources.get(rel, UPSTREAM_SOURCE))
+            if p.lang in OURS and rel not in sources:
+                raise ValueError(f"voice file {rel!r} has no line in {SOURCES_FILE}")
             if p.name in presets:
                 raise ValueError(f"two presets named {p.name!r}: {presets[p.name].rel_path}, {rel}")
             presets[p.name] = p
+    missing = sorted(set(sources) - {p.rel_path for p in presets.values()})
+    if missing:
+        raise ValueError(f"{SOURCES_FILE} names clips that are not there: {missing}")
     return presets
 
 
@@ -94,6 +135,8 @@ class Voice:
         self.preset = preset
         self.native = preset.lang == lang
         self.gender = preset.gender
+        self.source = preset.source
+        self.licence = preset.licence
 
 
 def build(presets: dict) -> dict:

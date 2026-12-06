@@ -1,0 +1,8 @@
+# The presets of this unit, not upstream's: <path under voices/>|<source>|<licence>.
+# voices.py reads it, GET /v1/audio/voices says it per voice, README "Voices"
+# and voices/NOTICE.md say the same at length. Each clip's .codes.npy and
+# .embedding.npy beside it are made from it by encode_voices.sh.
+Russian/Pavel_ru_M_1.wav|VoxCPM2 voice design, from a description only (no speaker behind it)|Apache-2.0 model output
+Russian/Vera_ru_F_1.wav|VoxCPM2 voice design, from a description only (no speaker behind it)|Apache-2.0 model output
+Ukrainian/Oksana_uk_F_1.wav|LibriVox, archive.org folk_tales_2412_librivox, yakivanzrobyvchudesne_02_hnatiuk_64kb.mp3, 60-74 s|Public Domain Mark 1.0
+Bulgarian/Boyan_bg_M_1.wav|LibriVox, archive.org staroplaninski_legendi_eu_0812_librivox-1, staroplaninskilegendi_01_yovkov_64kb.mp3, 60-74 s|Public Domain

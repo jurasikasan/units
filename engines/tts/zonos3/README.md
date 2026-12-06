@@ -10,7 +10,7 @@ commercially clean engine that runs on CPU.
 docker build -t zonos3 .                       # CPU=avx for a host without AVX2
 docker run -p 8000:8000 zonos3
 curl -o hi.wav http://localhost:8000/v1/audio/speech -H 'Content-Type: application/json' \
-  -d '{"model":"zonos3","input":"Здравствуйте, это короткий тестовый звонок.","voice":"ru_wyatt"}'
+  -d '{"model":"zonos3","input":"Здравствуйте, это короткий тестовый звонок.","voice":"ru_vera"}'
 ```
 
 Inside the container Zyphra's own C++/ggml server, `zonos3-server`, does the
@@ -25,7 +25,7 @@ model is theirs, untouched. If `zonos3-server` exits, the container exits.
 
 ```
 POST /v1/audio/speech {"model","input","voice","response_format"?} → audio/wav
-GET  /v1/audio/voices → {"voices":[{"id","gender","langs":[],"native"}]}
+GET  /v1/audio/voices → {"voices":[{"id","gender","langs":[],"native","source","licence"}]}
 GET  /health → {"status","engine","voices","upstream"}
 ```
 
@@ -39,8 +39,8 @@ GET  /health → {"status","engine","voices","upstream"}
 
 ## Voices and languages
 
-A voice id is `<lang>_<preset>`: one of upstream's 27 default voices reading
-one declared language. **The voice decides the language**, as in silero: no
+A voice id is `<lang>_<preset>`: one of 31 presets (upstream's 27 default
+voices and our four) reading one declared language. **The voice decides the language**, as in silero: no
 detection, no language field. The language picks upstream's text normalizer
 (`language`: `en_us`, `fr_fr`, `pt_br`, `cmn` for en, fr, pt, zh, else the
 tag itself); the model reads the rest from the text.
@@ -52,7 +52,8 @@ mr gu kn ml pa or ur. **Any other language is refused**: `lv_wyatt` is a 400
 The model card's NeMo normalization covers nine of them; the rest pass
 through as written, so write numbers out in words there.
 
-**Presets in their own language** (27, upstream's `gguf/voices/`):
+**Presets in their own language** (31: upstream's `gguf/voices/` and ours in
+[`voices/`](voices/)):
 
 | lang | voices |
 |---|---|
@@ -66,15 +67,37 @@ through as written, so write numbers out in words there.
 | te | `te_chaitanya` (m), `te_sravya` (f) |
 | ko | `ko_minjun` (m), `ko_seoyeon` (f) |
 | zh | `zh_haoran` (m), `zh_meilin` (f) |
+| ru | `ru_pavel` (m), `ru_vera` (f): ours |
+| uk | `uk_oksana` (f): ours |
+| bg | `bg_boyan` (m): ours |
 
-**Every other declared language** (33, ru, bg, ur… among them) has two
+**Every other declared language** (30, pl, ur, tl… among them) has two
 stand-ins: `<lang>_savannah` (f) and `<lang>_wyatt` (m), the American English
 presets reading it. ZONOS3 is a cloning model and reads any declared language
-in any voice, but these voices were recorded in English: expect an accent.
-Reference voices native to those languages are a separate question, to be
-found or recorded once; a clip placed under `voices/<Language>/` becomes a
-native preset of its language (a new language directory is one line in
-`voices.py`).
+in any voice, but these voices were recorded in English: expect an accent, and
+on short phrases worse — route_tester heard ru, uk and bg come out as babble
+with English fragments through G.711 (SNOW-71). A language with a native
+preset has no stand-ins: since v0.2.0 `ru_wyatt`, `ru_savannah`, `uk_wyatt`,
+`uk_savannah`, `bg_wyatt` and `bg_savannah` are gone, a 400 "unknown voice".
+
+**Our voices** sit in [`voices/`](voices/), one directory per language as
+upstream's. Where each clip comes from and its licence is in
+[`voices/NOTICE.md`](voices/NOTICE.md) and, one line each, `voices/SOURCES`,
+which `GET /v1/audio/voices` reads into every voice's `source` and `licence`
+(upstream's presets say `Zyphra/ZONOS3-Mini gguf/voices/`, Apache-2.0). In
+short: `ru_pavel` and `ru_vera` were designed by VoxCPM2 from a description,
+no person behind them; `uk_oksana` and `bg_boyan` are 14 s of public-domain
+LibriVox recordings. A clip without a SOURCES line fails the server's start.
+
+The serving image has neither speaker encoder nor ffmpeg, so a clip serves only
+with its `.codes.npy` and `.embedding.npy` beside it, committed here.
+[`encode_voices.sh`](encode_voices.sh) makes them with upstream's own encoders
+(`zac-encoder-cli` + `zac-encoder.gguf` + `ssl-teacher.gguf` for the codes,
+`spk-encoder-cli` + `spk-encoder.gguf` for the embedding) at the same code and
+weights pins, in the Dockerfile's `encode` stage, which `docker build .` does
+not reach: ~5.5 GB of encoders and ffmpeg stay out of the image. A new voice
+is a clip under `voices/<Language>/` named `<Name>_<lang>_<M|F>_1`, its SOURCES
+line, a run of the script, and for a new language one line in `voices.py`.
 
 `native` in the list says which kind a voice is. The two kinds are prompted
 differently (`server.py`, both overridable by env):
@@ -84,10 +107,11 @@ differently (`server.py`, both overridable by env):
 - a stand-in in **`embedding`**: one 192-d speaker row instead. Measured
   2026-12-06: with the English clip's codes in front, `ru_wyatt` stops after
   0.6 s of an eight-word phrase; with the embedding it speaks it whole.
+  Our native presets are in `reference`, the same as upstream's; route_tester
+  heard them intelligible in both modes.
 
 Every voice's clip ships with its precomputed codes and embedding, so neither
-speaker encoder is in the image, and cloning from an uploaded clip is not
-offered here.
+encoder is in the image, and cloning from an uploaded clip is not offered here.
 
 ## Measured on CPU
 
@@ -97,14 +121,20 @@ audio time (`showcase/run.sh` prints both).
 
 | host | voice | TTFA | RTF |
 |---|---|---|---|
-| workstation, Core Ultra 7 155H (22 threads, AVX2) | `en_savannah` | 0.40 s | 0.45 |
-| | `ru_wyatt` | 0.16 s | 0.30 |
-| | `bg_savannah` | 0.17 s | 0.32 |
-| | `ur_wyatt` | 0.19 s | 0.32 |
-| lab host, i7-2860QM (8 threads, AVX only: `CPU=avx`), lab stack running beside it | `en_savannah` | 3.97 s | 3.53 |
+| workstation, Core Ultra 7 155H (22 threads, AVX2), v0.2.0 | `en_savannah` | 0.43 s | 0.45 |
+| | `ru_pavel` | 0.40 s | 0.41 |
+| | `ru_vera` | 0.42 s | 0.41 |
+| | `uk_oksana` | 0.58 s | 0.40 |
+| | `bg_boyan` | 0.60 s | 0.46 |
+| | `ur_wyatt` | 0.20 s | 0.36 |
+| lab host, i7-2860QM (8 threads, AVX only: `CPU=avx`), lab stack running beside it, v0.1.0 (stand-ins) | `en_savannah` | 3.97 s | 3.53 |
 | | `ru_wyatt` | 2.01 s | 2.37 |
 | | `bg_savannah` | 1.52 s | 2.47 |
 | | `ur_wyatt` | 1.66 s | 2.50 |
+
+Our native voices start later than the stand-ins (0.4–0.6 s against 0.2 s):
+in `reference` their clip's codes, 8–14 s of them, are read before the first
+frame, where a stand-in in `embedding` gives one row. The RTF is the same.
 
 **The lab host does not keep up with speech**: RTF ≈ 2.5 means a 5-second
 phrase takes 12–15 s to make, and its warm-up takes 13 s against 0.7 s here.
@@ -116,18 +146,27 @@ warmed graph caches. Through our `/v1/audio/speech` (whole WAV) the same phrases
 
 ## What whisper hears
 
-`showcase/run.sh` speaks five phrases and has whisper (`small`) transcribe
-them; a person judges, nothing asserts it. Sampling is not seeded, so the
-words whisper slips on change from run to run. 2026-12-06, stand-ins in
+`showcase/run.sh` speaks seven phrases and has whisper (`small`) transcribe
+them. For our native voices it asserts that whisper heard the text (a
+character ratio ≥ 0.8 after dropping case and punctuation); the rest a person
+judges. Sampling is not seeded, so the words whisper slips on change from run
+to run. 2026-12-06, v0.2.0, native voices in `reference`, stand-ins in
 `embedding`:
 
 | voice | said | heard |
 |---|---|---|
-| `en_savannah` | Hello, this is a short test call from our network. | Hello, this is a short test call from our network |
-| `ru_wyatt` | Здравствуйте, это короткий тестовый звонок из нашей сети. | Завдавствуйте, это короткий тестовый звонок из нашей сети. |
-| `bg_savannah` | Здравейте, това е кратко тестово обаждане от мрежата. | Здравейте, това е Крадко Тестиво, обаждане от Мережеда. |
-| `ur_wyatt` | ہیلو، یہ ہمارے نیٹ ورک سے ایک مختصر ٹیسٹ کال ہے۔ | ہیلو یہ ہمارے نیٹ ورک سے ایک مختصر تست کال ہے |
-| `tl_savannah` | Kumusta, ito ay isang maikling pagsubok na tawag mula sa network. | Kumusta ito ay isa Michaeleng Pagsubok Natawagmola sa network. |
+| `en_savannah` | Hello, this is a short test call from our network. | Hello, this is a short test call from our network. |
+| `ru_pavel` | Здравствуйте, это короткий тестовый звонок из нашей сети. | Здравствуйте! Это короткий тестовый звонок из нашей сети. |
+| `ru_vera` | Здравствуйте, это короткий тестовый звонок из нашей сети. | Здравствуйте, это короткий тестовый звонок из нашей сети. |
+| `uk_oksana` | Добрий день, це короткий тестовий дзвінок з нашої мережі. | Добрий день! Це короткий тестовий дзвінок з нашої мережі. |
+| `bg_boyan` | Здравейте, това е кратко тестово обаждане от мрежата. | Здравейте това е крадко тестово обаждане от мережата. |
+| `ur_wyatt` | ہیلو، یہ ہمارے نیٹ ورک سے ایک مختصر ٹیسٹ کال ہے۔ | ہیلو یہ ہمارے نیٹورک سے ایک مختصر تیسٹ کال ہے |
+| `tl_savannah` | Kumusta, ito ay isang maikling pagsubok na tawag mula sa network. | Kumusta? Ito ay isang maikling pagsubok na tawag mula sa network. |
+
+In v0.1.0 the stand-ins read the same ru and bg phrases as "Завдавствуйте, …"
+and "… Крадко Тестиво, обаждане от Мережеда". `uk_oksana` reads slowly: 7.4 s
+for that phrase, where the others take 3.4–4.5 s; it is the pace of its
+LibriVox reader.
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
@@ -146,7 +185,9 @@ G.711 pass on its own phrases.
   decoder) and the 27 voices of `gguf/voices/` (`voices.txt`). Apache-2.0;
   the model card ships as `/models/MODEL_CARD.md`, the voices' own README as
   `/models/voices/README.md`. Neither says who the voice clips are or under
-  what terms they were recorded beyond the repository's Apache-2.0.
+  what terms they were recorded beyond the repository's Apache-2.0. Our own
+  four voices are in `/models/voices/` beside them, with `SOURCES` and
+  `NOTICE.md`.
 - A bump of either pin is a deliberate edit: the server refuses GGUFs of
   another format generation, and both pins move together.
 
@@ -156,7 +197,7 @@ G.711 pass on its own phrases.
 |---|---|---|
 | `CPU` | `avx2` | `avx` for hosts without AVX2 (the lab's i7-2860QM): ggml without AVX2, FMA, F16C, BMI2. The binary links ggml statically and picks no variant at run time |
 | `JOBS` | `8` | compile parallelism |
-| `ZONOS3_REV`, `HF_REV` | see above | the pins |
+| `ZONOS3_REV`, `HF_REV` | see above | the pins (`HF_REV` also pins the encoders of `encode_voices.sh`) |
 
 ## Not here
 

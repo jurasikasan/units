@@ -1,6 +1,10 @@
 # ZONOS3-Mini on CPU: Zyphra's own C++/ggml server (zonos3-server) on
 # localhost, our adapter (server.py) in front of it on :8000.
 
+# Zyphra/ZONOS3-Mini on Hugging Face on 2026-12-06: the weights below and the
+# encoders of the encode stage come from the same revision.
+ARG HF_REV=2921b8821772b0bd10a04456863d21abf9d2f283
+
 # --- build: zonos3-server from the pinned upstream commit -------------------
 # Rust for zyphra-textnorm (a static library cargo builds inside cmake; edition
 # 2024, rust-version 1.88), git because cmake applies upstream's ggml patches
@@ -49,7 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certifi
 # Only what CPU speech with the default voices needs: the PTQ backbone
 # (0.66 GB), the small decoder (0.45 GB) and the 27 default voices with their
 # precomputed codes and embeddings — so neither speaker encoder is loaded.
-ARG HF_REV=2921b8821772b0bd10a04456863d21abf9d2f283
+ARG HF_REV
 ARG HF_BASE=https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/${HF_REV}
 COPY voices.txt /tmp/voices.txt
 RUN mkdir -p /models/voices \
@@ -66,6 +70,34 @@ RUN mkdir -p /models/voices \
          done; \
        done < /tmp/voices.txt
 
+# --- encode: codes and embeddings of our voices, outside the serving image ---
+# Not built by `docker build .` (the runtime stage does not reach it):
+# encode_voices.sh runs it and writes the .npy files into voices/, where they
+# are committed. Upstream's own encoder CLIs at the same pinned commit, the
+# encoder weights at the same HF revision (~5.5 GB), ffmpeg because the CLIs
+# decode every clip through it. The serving image keeps none of it.
+FROM build AS encode
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+ARG JOBS=8
+RUN cd servers/ggml && cmake --build build -j"$JOBS" --target zac-encoder-cli spk-encoder-cli \
+    && cp "$(find build -name zac-encoder-cli -type f | head -1)" \
+          "$(find build -name spk-encoder-cli -type f | head -1)" /usr/local/bin/
+ARG HF_REV
+ARG HF_BASE=https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/${HF_REV}
+RUN mkdir -p /enc && for m in spk-encoder zac-encoder ssl-teacher; do \
+      wget -q "$HF_BASE/gguf/$m.gguf" -O "/enc/$m.gguf" || exit 1; \
+    done
+COPY voices /voices
+RUN cd /voices && find . -name "*.wav" | sort | while read -r clip; do \
+      stem="${clip%.wav}"; echo "encoding $stem"; \
+      zac-encoder-cli /enc/zac-encoder.gguf /enc/ssl-teacher.gguf --audio "$clip" "$stem.codes.npy" --cpu \
+      && spk-encoder-cli /enc/spk-encoder.gguf --audio "$clip" "$stem.embedding.npy" --cpu || exit 1; \
+    done
+
+FROM scratch AS encoded
+COPY --from=encode /voices /
+
 # --- runtime ----------------------------------------------------------------
 FROM python:3.11-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
@@ -75,6 +107,9 @@ RUN pip install --no-cache-dir fastapi==0.162.0 uvicorn==0.54.0
 COPY --from=build /zonos3-server /usr/local/bin/zonos3-server
 COPY --from=build /licence /licence
 COPY --from=weights /models /models
+# Our presets (ru, uk, bg) with their committed codes and embeddings, beside
+# upstream's; SOURCES and NOTICE.md say where each clip comes from.
+COPY voices/ /models/voices/
 ENV ZONOS3_MODELS_DIR=/models PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY server.py voices.py ./

@@ -1,7 +1,7 @@
 """ZONOS3-Mini behind OpenAI's audio API, the same contract as piper and silero.
 
     POST /v1/audio/speech {"model","input","voice","response_format"?} → audio/wav
-    GET  /v1/audio/voices → {"voices":[{"id","gender","langs":[],"native"}]}
+    GET  /v1/audio/voices → {"voices":[{"id","gender","langs":[],"native","source","licence"}]}
     GET  /health → {"status","engine","voices","upstream"}
 
 Zyphra's own C++/ggml server (zonos3-server) does the speaking, on
@@ -149,7 +149,8 @@ def speech(body: dict):
 @app.get("/v1/audio/voices")
 def list_voices():
     return {"voices": [
-        {"id": v.id, "gender": v.gender, "langs": [v.lang], "native": v.native}
+        {"id": v.id, "gender": v.gender, "langs": [v.lang], "native": v.native,
+         "source": v.source, "licence": v.licence}
         for v in sorted(VOICES.values(), key=lambda v: v.id)
     ]}
 

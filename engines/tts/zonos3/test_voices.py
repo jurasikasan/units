@@ -1,4 +1,7 @@
+import ast
 import os
+import shutil
+import struct
 import tempfile
 import unittest
 
@@ -14,6 +17,31 @@ README_IDS = {
 }
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+OURS = os.path.join(HERE, "voices")
+
+
+def ours():
+    """Clip paths under voices/ in this unit, relative to it."""
+    out = []
+    for root, _, files in os.walk(OURS):
+        out += [os.path.relpath(os.path.join(root, f), OURS) for f in files
+                if f.endswith(voices.AUDIO_EXT)]
+    return sorted(out)
+
+
+def npy_header(path):
+    """(dtype descr, shape) of a .npy file, read without numpy."""
+    with open(path, "rb") as f:
+        magic = f.read(6)
+        if magic != b"\x93NUMPY":
+            raise ValueError(f"{path}: not a .npy file")
+        major = f.read(2)[0]
+        n = struct.unpack("<H" if major == 1 else "<I", f.read(2 if major == 1 else 4))[0]
+        h = ast.literal_eval(f.read(n).decode("latin1"))
+    return h["descr"], tuple(h["shape"]), h["fortran_order"]
+
+
 def listed():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "voices.txt"), encoding="utf-8") as f:
@@ -21,8 +49,10 @@ def listed():
     return [stem + "." + ext for stem, ext in (r.split("|") for r in rows)]
 
 
-def tree(paths):
+def tree(paths, sources=None):
     d = tempfile.mkdtemp()
+    if sources is not None:
+        shutil.copy(sources, os.path.join(d, voices.SOURCES_FILE))
     for p in paths:
         full = os.path.join(d, p)
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -38,12 +68,14 @@ class UpstreamIds(unittest.TestCase):
 
 
 class Build(unittest.TestCase):
+    """The tree the image holds: upstream's presets and ours side by side."""
+
     def setUp(self):
-        self.presets = voices.scan(tree(listed()))
+        self.presets = voices.scan(tree(listed() + ours(), os.path.join(OURS, "SOURCES")))
         self.voices = voices.build(self.presets)
 
-    def test_all_27_presets_parse(self):
-        self.assertEqual(len(self.presets), 27)
+    def test_all_31_presets_parse(self):
+        self.assertEqual(len(self.presets), 31)
         self.assertEqual(self.presets["imogen"].gender, "female")
         self.assertEqual(self.presets["haoran"].lang, "zh")
 
@@ -52,8 +84,27 @@ class Build(unittest.TestCase):
         self.assertTrue(v.native)
         self.assertEqual(v.preset.upstream_id, README_IDS["English/Cillian_en-Irish_M_1.wav"])
 
+    def test_native_ru_uk_bg(self):
+        want = {"ru_pavel": "male", "ru_vera": "female", "uk_oksana": "female", "bg_boyan": "male"}
+        for vid, gender in want.items():
+            v = self.voices[vid]
+            self.assertTrue(v.native, vid)
+            self.assertEqual(v.gender, gender, vid)
+            self.assertNotEqual(v.source, voices.UPSTREAM_SOURCE[0], vid)
+        self.assertIn("LibriVox", self.voices["uk_oksana"].source)
+        self.assertIn("VoxCPM2", self.voices["ru_vera"].source)
+
+    def test_native_language_loses_its_stand_ins(self):
+        for lang in ("ru", "uk", "bg"):
+            self.assertNotIn(f"{lang}_wyatt", self.voices)
+            self.assertNotIn(f"{lang}_savannah", self.voices)
+
+    def test_upstream_presets_name_upstream(self):
+        v = self.voices["en_cillian"]
+        self.assertEqual((v.source, v.licence), voices.UPSTREAM_SOURCE)
+
     def test_language_without_preset_gets_the_stand_ins(self):
-        for lang in ("ru", "bg", "ur", "tl"):
+        for lang in ("pl", "ur", "tl"):
             ids = sorted(i for i in self.voices if i.startswith(lang + "_"))
             self.assertEqual(ids, [f"{lang}_savannah", f"{lang}_wyatt"])
             self.assertFalse(self.voices[f"{lang}_wyatt"].native)
@@ -91,10 +142,39 @@ class Codes(unittest.TestCase):
         self.assertEqual(len(set(voices.DECLARED)), 43)
 
 
+class OurVoices(unittest.TestCase):
+    """What ships from voices/ in this unit: every clip with its origin, and
+    the codes and embedding upstream's encoders made of it (encode_voices.sh)."""
+
+    def test_four_clips(self):
+        self.assertEqual(len(ours()), 4)
+
+    def test_every_clip_has_a_source_line(self):
+        sources = voices.read_sources(os.path.join(OURS, "SOURCES"))
+        self.assertEqual(sorted(sources), ours())
+
+    def test_codes_and_embedding_beside_each_clip(self):
+        for rel in ours():
+            stem = os.path.join(OURS, os.path.splitext(rel)[0])
+            descr, shape, fortran = npy_header(stem + ".codes.npy")
+            self.assertEqual((descr, len(shape), shape[1], fortran), ("<i4", 2, 10, False), rel)
+            self.assertGreater(shape[0], 100, rel)
+            descr, shape, _ = npy_header(stem + ".embedding.npy")
+            self.assertEqual((descr, shape), ("<f4", (192,)), rel)
+
+
 class Scan(unittest.TestCase):
     def test_bad_stem_is_loud(self):
         with self.assertRaises(ValueError):
             voices.scan(tree(["English/whatever.wav"]))
+
+    def test_our_clip_without_source_is_loud(self):
+        with self.assertRaises(ValueError):
+            voices.scan(tree(["Russian/Pavel_ru_M_1.wav"]))
+
+    def test_source_for_a_missing_clip_is_loud(self):
+        with self.assertRaises(ValueError):
+            voices.scan(tree(["English/Wyatt_en-American_M_1.ogg"], os.path.join(OURS, "SOURCES")))
 
     def test_unknown_directory_is_loud(self):
         with self.assertRaises(ValueError):
