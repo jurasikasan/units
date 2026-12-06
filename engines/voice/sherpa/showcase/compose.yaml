@@ -11,7 +11,7 @@ services:
   piper:
     build: ../../../tts/piper
 
-  # Four of piper's voices each say two different sentences; each clip is
+  # Piper's three voices each say two different sentences; each clip is
   # embedded, wideband and cut to the phone's 8 kHz, and the cosines printed:
   # one voice's two sentences against each other, and every two voices.
   demo:
@@ -29,7 +29,9 @@ services:
         import io, itertools, json, struct, wave, urllib.request as u
         A = "Здравствуйте, вас беспокоят из банка по поводу вашей карты."
         B = "Абонент временно недоступен, перезвоните позже пожалуйста."
-        V = ["denis", "dmitri", "ruslan", "irina"]
+        T = {"ru": (A, B), "en": ("Hello, this is your bank calling about your card.",
+                                  "The subscriber is unavailable, please call back later.")}
+        V = {"denis": "ru", "dmitri": "ru", "ljspeech": "en"}  # piper's baked voices, each in its language
         def say(voice, text):
             r = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
                           data=json.dumps({"model": "piper", "input": text, "voice": voice}).encode())
@@ -47,13 +49,13 @@ services:
                           headers={"Content-Type": "multipart/form-data; boundary=x"})
             a = json.load(u.urlopen(r)); return a["model"], a["data"][0]["embedding"]
         cos = lambda a, b: sum(x * y for x, y in zip(a, b))
-        clips = {(v, s): say(v, t) for v in V for s, t in (("A", A), ("B", B))}
+        clips = {(v, s): say(v, t) for v, lang in V.items() for s, t in zip("AB", T[lang])}
         for band, f in (("wideband", lambda w: w), ("8 kHz", phone)):
             e = {}
             for k, w in clips.items():
                 model, e[k] = embed(f(w))
             print(f"--- {band}, {model}, {len(e[k])} dimensions")
             for v in V:
-                print(f"same voice  {v:6s}          {cos(e[(v, 'A')], e[(v, 'B')]):.3f}")
+                print(f"same voice  {v:8s}            {cos(e[(v, 'A')], e[(v, 'B')]):.3f}")
             for a, b in itertools.combinations(V, 2):
-                print(f"two voices  {a:6s} ~ {b:6s} {cos(e[(a, 'A')], e[(b, 'B')]):.3f}")
+                print(f"two voices  {a:8s} ~ {b:8s} {cos(e[(a, 'A')], e[(b, 'B')]):.3f}")

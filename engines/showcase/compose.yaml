@@ -29,7 +29,7 @@ services:
         import json, urllib.request as u
         said = "Hello from the engines showcase."
         req = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
-                        data=json.dumps({"model": "piper", "input": said, "voice": "lessac"}).encode())
+                        data=json.dumps({"model": "piper", "input": said, "voice": "ljspeech"}).encode())
         wav = u.urlopen(req).read()
         b = "showcase"
         body = (f'--{b}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n'

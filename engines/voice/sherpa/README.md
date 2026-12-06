@@ -42,8 +42,9 @@ speaker-embedding ONNX sherpa-onnx runs (WeSpeaker, NeMo's TitaNet — mind
 their licences: WeSpeaker's VoxCeleb models are CC BY 4.0) can be mounted at
 `VOICE_ONNX`, with its name in `VOICE_MODEL_NAME`.
 
-What it gave on piper's four Russian voices, each saying two different
-sentences (the showcase, two runs; piper says a sentence a little
+What it gave on piper's four Russian voices of the time (denis, dmitri,
+irina, ruslan; the last two have since left piper's image), each saying two
+different sentences (the showcase, two runs; piper says a sentence a little
 differently each time):
 
 | | wideband | 8 kHz |
@@ -71,9 +72,9 @@ calls.
 cd showcase && docker compose up --build demo
 ```
 
-Builds the engine and piper (`engines/tts/piper`); four voices each say two
-sentences, every clip is embedded wideband and cut to 8 kHz, and the cosines
-are printed.
+Builds the engine and piper (`engines/tts/piper`); its three voices each say two
+sentences (denis and dmitri in Russian, ljspeech in English), every clip is
+embedded wideband and cut to 8 kHz, and the cosines are printed.
 
 ## Check
 

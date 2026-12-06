@@ -38,7 +38,7 @@ services:
                               for f in (261.6, 329.6, 392.0, 523.3)) * math.exp(-3 * (t % 0.5))
         r = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
                       data=json.dumps({"model": "piper", "input": "Hello, is anybody there? Please call me back.",
-                                       "voice": "lessac"}).encode())
+                                       "voice": "ljspeech"}).encode())
         w = wave.open(io.BytesIO(u.urlopen(r).read())); n = w.getnframes(); rate = w.getframerate()
         said = [v / 32768 for v in struct.unpack(f"<{n}h", w.readframes(n))]
         speech = [said[int(i * rate / R)] for i in range(min(2 * R, int(n * R / rate)))]
