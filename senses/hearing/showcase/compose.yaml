@@ -85,7 +85,7 @@ services:
         import audioop, io, json, math, random, socket, struct, time, wave, urllib.request as u
         said = "Hello, can you hear me?"
         req = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
-                        data=json.dumps({"model": "piper", "input": said, "voice": "lessac"}).encode())
+                        data=json.dumps({"model": "piper", "input": said, "voice": "ljspeech"}).encode())
         w = wave.open(io.BytesIO(u.urlopen(req).read()))
         pcm, _ = audioop.ratecv(w.readframes(w.getnframes()), 2, 1, w.getframerate(), 8000, None)
         keys = "1234#"
