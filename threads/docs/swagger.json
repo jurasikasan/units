@@ -68,7 +68,7 @@
         },
         "/threads": {
             "get": {
-                "description": "Newest first, each with its name. member: threads where the subject's last join/leave\nis a join. parent: a thread's children. Both narrow together; neither lists every thread.",
+                "description": "Newest first, each with its name. member: threads where the subject's last join/leave\nis a join. parent: a thread's children. name: threads whose current name (from their last\nupdate) is exactly it; every match, unique or not. All narrow together.",
                 "produces": [
                     "application/json"
                 ],
@@ -87,6 +87,12 @@
                         "type": "string",
                         "description": "thread id",
                         "name": "parent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "current name, exact",
+                        "name": "name",
                         "in": "query"
                     }
                 ],

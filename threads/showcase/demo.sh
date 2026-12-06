@@ -34,10 +34,11 @@ curl -s -w '\n' $T/threads/$TH
 step "the last three entries, oldest first"
 curl -s -w '\n' "$T/threads/$TH/entries?tail=true&limit=3"
 
-step "bob's work under it: a child thread; then alice's threads"
+step "bob's work under it: a child thread; then alice's threads; then the ones named Kitchen"
 post $T/threads "{\"parent\":\"$TH\",\"opened_by\":\"$BOB\"}"
 curl -s -w '\n' "$T/threads?parent=$TH"
 curl -s -w '\n' "$T/threads?member=$ALICE"
+curl -s -w '\n' "$T/threads?name=Kitchen"
 
 step "delete the thread: its child goes too"
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE $T/threads/$TH

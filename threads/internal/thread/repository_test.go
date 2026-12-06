@@ -240,3 +240,46 @@ func TestLiveBlocksRoundTrip(t *testing.T) {
 	require.Equal(t, digest, es[1].Content[1].SHA256)
 	require.False(t, es[1].At.IsZero())
 }
+
+// A thread is found by its current name: every match, newest first, narrowed
+// by member and parent too; a rename moves it to the new name.
+func TestLiveFindByName(t *testing.T) {
+	svc, _ := liveService(t)
+	ctx := context.Background()
+	key := "rt-" + uuid.NewString()
+	other := key + "-other"
+	alice := uuid.New()
+
+	parent, err := svc.Open(ctx, NewThread{})
+	require.NoError(t, err)
+	older, err := svc.Open(ctx, NewThread{})
+	require.NoError(t, err)
+	newer, err := svc.Open(ctx, NewThread{Parent: &parent.ID})
+	require.NoError(t, err)
+	for _, th := range []*Thread{older, newer} {
+		_, err = svc.Append(ctx, th.ID, NewEntry{Sender: alice, Kind: KindUpdate, Name: key})
+		require.NoError(t, err)
+	}
+	_, err = svc.Append(ctx, older.ID, NewEntry{Sender: alice, Kind: KindJoin})
+	require.NoError(t, err)
+
+	ids := func(f Filter) []uuid.UUID {
+		ts, err := svc.List(ctx, f)
+		require.NoError(t, err)
+		out := []uuid.UUID{}
+		for _, th := range ts {
+			out = append(out, th.ID)
+		}
+		return out
+	}
+	require.Equal(t, []uuid.UUID{newer.ID, older.ID}, ids(Filter{Name: &key}))
+	require.Equal(t, []uuid.UUID{older.ID}, ids(Filter{Name: &key, Member: &alice}))
+	require.Equal(t, []uuid.UUID{newer.ID}, ids(Filter{Name: &key, Parent: &parent.ID}))
+	prefix := key[:5]
+	require.Empty(t, ids(Filter{Name: &prefix}))
+
+	_, err = svc.Append(ctx, older.ID, NewEntry{Sender: alice, Kind: KindUpdate, Name: other})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{newer.ID}, ids(Filter{Name: &key}))
+	require.Equal(t, []uuid.UUID{older.ID}, ids(Filter{Name: &other}))
+}
