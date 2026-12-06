@@ -17,6 +17,8 @@ others or about a router.
 | [`sound/sherpa`](sound/sherpa/) | `POST /v1/audio/classifications` | the sound classes in a clip (AudioSet's 527): CED-tiny on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as Hugging Face's audio-classification `{label, score}` items |
 | [`voice/sherpa`](voice/sherpa/) | `POST /v1/audio/embeddings` | a speaker embedding of a clip: 3D-Speaker's CAM++ on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as its embeddings, since OpenAI has no audio embeddings |
 
+What TTS exists beyond these — open models and cloud voices by language, licence and whether they plug in as config — is mapped in [`tts/SURVEY.md`](tts/SURVEY.md) (2026-12-06); it also flags which of our own voices are not commercially usable.
+
 What the speech engines (`tts`, `stt`) share beyond OpenAI's shape:
 
 - `GET /v1/audio/voices` → `{"voices":[{"id","gender","langs":[]}]}` — OpenAI has
