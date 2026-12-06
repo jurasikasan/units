@@ -4,40 +4,51 @@
     GET  /v1/audio/voices → {"voices":[{"id","gender","langs":[]}]}  (ours: OpenAI lists none)
     GET  /health
 
-The voice chosen by the caller decides everything: which Silero model to load
-and therefore which language the text is cleaned for. There is no language
-auto-detection any more — guessing produced a different voice than the caller
+One model, `v5_cis_base_nostress` (MIT, LICENSE_CIS in silero-models); the
+voice chosen by the caller decides the language, and with it which letters
+the text is cleaned to and whether stress marks are placed. There is no
+language auto-detection — guessing produced a different voice than the caller
 asked for, which on a live call is worse than an accent.
+
+Stress: the model expects a "+" before the stressed vowel of every word in
+Russian, Belarusian and Ukrainian, and none elsewhere. Text for those
+languages that carries no "+" is stressed by silero-stress (MIT, weights in
+its wheel, no network); text that carries one is the caller's and is spoken
+as sent.
 """
 
 import io
 import os
-import re
 import time
 
 import soundfile as sf
 import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
+from silero_stress import load_accentor
 
-from text import chunk
-from voices import build_voices
+from text import chunk, clean, has_letters, needs_accentor
+from voices import MODEL, STRESSED, build_voices, retired_env
 from wavutil import concat_wavs
 
 app = FastAPI(title="Silero TTS")
 
 SAMPLE_RATE = 48000
 
-# The voices we expose. Silero's v3_en ships ~118 anonymous English speakers;
-# listing them all would bury the useful ones, so English is represented by the
-# single speaker chosen at deploy time. The table itself lives in voices.py so
-# the gate can test it without torch; genders stay hand-annotated next to the
-# engine, which reports none.
-EN_SPEAKER = os.getenv("SILERO_SPEAKER_EN", "en_0")
-# Built at import time on purpose: a SILERO_SPEAKER_EN that collides with a
-# Russian voice id must fail the start (see voices.build_voices), not silently
-# turn that voice into an English one.
-VOICES = build_voices(EN_SPEAKER)
+# A deployment that still names the English speaker expects an English voice
+# this engine no longer has; starting anyway would turn that into a 400 on
+# every call, far from the cause.
+_retired = retired_env(os.environ)
+if _retired:
+    raise SystemExit(
+        f"{', '.join(_retired)} set, but English left this engine with v4/v3 "
+        f"(non-commercial models); unset it and pick a voice from /v1/audio/voices "
+        f"(README, Voices)."
+    )
+
+# The table lives in voices.py so the gate can test it without torch; genders
+# stay hand-annotated next to the engine, which reports none.
+VOICES = build_voices()
 
 # Pick best available device. torch.xpu only exists in Intel-flavoured builds, so
 # probe it via getattr — the same server.py has to run on the CUDA image too.
@@ -50,12 +61,12 @@ else:
     DEVICE = "cpu"
 
 
-def _load(language: str, speaker: str):
+def _load():
     m, _ = torch.hub.load(
         repo_or_dir="snakers4/silero-models",
         model="silero_tts",
-        language=language,
-        speaker=speaker,
+        language="ru",  # the package's place in models.yml, not a voice language
+        speaker=MODEL,
         verbose=False,
     )
     if DEVICE != "cpu":
@@ -65,27 +76,30 @@ def _load(language: str, speaker: str):
     return m
 
 
-print(f"Loading Silero models on {DEVICE} …")
-MODELS = {"ru": _load("ru", "v4_ru"), "en": _load("en", "v3_en")}
-print(f"Silero ready — device: {DEVICE}, voices: {', '.join(VOICES)}")
+print(f"Loading Silero {MODEL} on {DEVICE} …")
+MODEL_OBJ = _load()
 
-# Regex to strip characters foreign to the chosen language
-_strip_latin    = re.compile(r"[a-zA-Z]+")
-_strip_cyrillic = re.compile(r"[а-яёА-ЯЁ]+")
-_multi_space    = re.compile(r" {2,}")
+# The table is hand-written from the README; the model is the authority. A
+# listed voice the model lacks would start healthy and answer 500.
+_missing = sorted(set(VOICES) - set(getattr(MODEL_OBJ, "speakers", VOICES)))
+if _missing:
+    raise SystemExit(f"Silero {MODEL} has no speaker(s) {', '.join(_missing)} (voices.py)")
+
+# The accentors are left where load_accentor puts them, not moved to DEVICE:
+# ~0.5 ms a word on one CPU thread (silero-stress README) is not worth a GPU.
+ACCENTORS = {}
+for _lang, _name in STRESSED.items():
+    _acc = load_accentor(lang=_name)
+    if _acc is None:  # load_accentor answers an unknown lang with None, not a raise
+        raise SystemExit(f"silero-stress has no accentor {_name!r}")
+    ACCENTORS[_lang] = _acc
+print(f"Silero ready — device: {DEVICE}, {len(VOICES)} voices, "
+      f"accentors: {', '.join(ACCENTORS)}")
 
 
-def _clean(text: str, lang: str) -> str:
-    if lang == "ru":
-        text = _strip_latin.sub("", text)
-    else:
-        text = _strip_cyrillic.sub("", text)
-    return _multi_space.sub(" ", text).strip()
-
-
-def _synth_chunk(text: str, m, speaker: str) -> bytes:
+def _synth_chunk(text: str, speaker: str) -> bytes:
     with torch.inference_mode():
-        audio = m.apply_tts(text=text, speaker=speaker, sample_rate=SAMPLE_RATE)
+        audio = MODEL_OBJ.apply_tts(text=text, speaker=speaker, sample_rate=SAMPLE_RATE)
     buf = io.BytesIO()
     sf.write(buf, audio.cpu().numpy(), SAMPLE_RATE, format="WAV", subtype="PCM_16")
     buf.seek(0)
@@ -94,17 +108,24 @@ def _synth_chunk(text: str, m, speaker: str) -> bytes:
 
 def synthesize(text: str, voice_id: str) -> bytes:
     lang = VOICES[voice_id]["lang"]
-    text = _clean(text, lang)
-    if not text:
-        raise ValueError("empty text after cleaning")
-    chunks = chunk(text)
-    return concat_wavs([_synth_chunk(c, MODELS[lang], voice_id) for c in chunks])
+    text = clean(text, lang)
+    if not has_letters(text):
+        raise ValueError(f"no {lang} letters in the text for voice {voice_id!r}")
+    # Whole text, before chunking: the accentor resolves homographs from context.
+    if needs_accentor(text, lang, STRESSED):
+        text = ACCENTORS[lang](text)
+    return concat_wavs([_synth_chunk(c, voice_id) for c in chunk(text)])
 
 
-# Every voice speaks once before the service is up. A speaker the model
-# does not have (a typo in SILERO_SPEAKER_EN) otherwise starts healthy and
-# answers 500 on every request.
-_PROBE = {"ru": "тест", "en": "test"}  # english-check: data
+# Every voice speaks once before the service is up: a speaker the model
+# cannot voice otherwise starts healthy and answers 500 on every request. The
+# words are from Silero's own CIS samples, one per language.
+_PROBE = {
+    "az": "Mən", "hy": "Ես", "ba": "Күп", "be": "Вечарам", "ka": "მე",
+    "kbd": "Сэ", "kk": "Мен", "xal": "Би", "ky": "Мен", "mdf": "Монь",
+    "ru": "тест", "tg": "Ман", "tt": "Мин", "udm": "Мон", "uz": "Men",
+    "uk": "Я", "kjh": "Мин", "cv": "Эпĕ", "myv": "Монь", "sah": "Мин",
+}  # english-check: data
 for _vid, _v in VOICES.items():
     try:
         synthesize(_PROBE[_v["lang"]], _vid)
@@ -165,5 +186,5 @@ def voices():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "engine": "silero", "device": DEVICE,
+    return {"status": "ok", "engine": "silero", "model": MODEL, "device": DEVICE,
             "voices": list(VOICES), "sample_rate": SAMPLE_RATE}

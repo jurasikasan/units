@@ -8,7 +8,7 @@ others or about a router.
 | engine | door | what it is |
 |---|---|---|
 | [`tts/piper`](tts/piper/) | `POST /v1/audio/speech` | Piper VITS on CPU, fast; Russian and English voices baked in |
-| [`tts/silero`](tts/silero/) | `POST /v1/audio/speech` | Silero v4 on CPU (or Intel XPU / CUDA), 48 kHz |
+| [`tts/silero`](tts/silero/) | `POST /v1/audio/speech` | Silero v5 CIS base (MIT) on CPU (or Intel XPU / CUDA), 48 kHz; Russian and 19 more CIS languages, no English |
 | [`tts/voxcpm`](tts/voxcpm/) | `POST /v1/audio/speech` | VoxCPM2 on a CUDA GPU, voices cloned from mounted samples |
 | [`stt/whisper`](stt/whisper/) | `POST /v1/audio/transcriptions` | faster-whisper, CPU or CUDA |
 | [`images/cloudflare`](images/cloudflare/) | `POST /v1/images/generations`, `/edits` | Cloudflare Workers AI's image models (FLUX, Leonardo, SDXL), each request built from the model's schema |
