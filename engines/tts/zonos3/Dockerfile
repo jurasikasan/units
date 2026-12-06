@@ -1,0 +1,84 @@
+# ZONOS3-Mini on CPU: Zyphra's own C++/ggml server (zonos3-server) on
+# localhost, our adapter (server.py) in front of it on :8000.
+
+# --- build: zonos3-server from the pinned upstream commit -------------------
+# Rust for zyphra-textnorm (a static library cargo builds inside cmake; edition
+# 2024, rust-version 1.88), git because cmake applies upstream's ggml patches
+# with `git apply`.
+FROM rust:1.100.1-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends cmake \
+    && rm -rf /var/lib/apt/lists/*
+# Pinned 2026-12-06: main of github.com/Zyphra/ZONOS3-Mini on that day (there
+# are no release tags). A bump is a deliberate edit: the server and the GGUFs
+# below refuse each other across format changes (its README, "Prepare models").
+ARG ZONOS3_REV=aaa1a9887046592759f950d60931141ff759a5ed
+WORKDIR /src
+RUN git init -q . && git remote add origin https://github.com/Zyphra/ZONOS3-Mini.git \
+    && git fetch -q --depth 1 origin "$ZONOS3_REV" && git checkout -q FETCH_HEAD \
+    && git submodule update -q --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+# GGML_NATIVE=OFF: portable x86-64, as upstream's own Linux release — an image
+# built here runs on a host whose CPU differs from the builder's. CPU picks the
+# instruction set: avx2 (with FMA, F16C, BMI2; any x86 since 2013) or avx, for
+# older hosts such as the lab's Sandy Bridge, which dies of SIGILL on avx2.
+# zonos3-server links ggml statically and loads no CPU variants at run time,
+# so one image cannot carry both.
+ARG CPU=avx2
+ARG JOBS=8
+RUN case "$CPU" in \
+      avx2) ISA="" ;; \
+      avx)  ISA="-DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF" ;; \
+      *) echo "CPU must be avx2 or avx, not $CPU" >&2; exit 1 ;; \
+    esac \
+    && cd servers/ggml \
+    && cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF $ISA \
+    && cmake --build build -j"$JOBS" --target zonos3-server \
+    && cp "$(find build -name zonos3-server -type f | head -1)" /zonos3-server
+# Upstream's licences, its NOTICE and the third-party texts it names, and the
+# same for zyphra-textnorm, which is linked into the binary.
+RUN mkdir -p /licence/zyphra-textnorm \
+    && cp -r LICENSE NOTICE third_party/licenses /licence/ \
+    && cp -r third_party/zyphra-textnorm/LICENSE third_party/zyphra-textnorm/NOTICE \
+             third_party/zyphra-textnorm/licenses /licence/zyphra-textnorm/
+
+# --- weights: pinned Hugging Face revision ----------------------------------
+FROM python:3.11-slim AS weights
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# Zyphra/ZONOS3-Mini on 2026-12-06. README.md there is the model card (licence:
+# apache-2.0, the 43 languages); it ships beside the weights as MODEL_CARD.md.
+# Only what CPU speech with the default voices needs: the PTQ backbone
+# (0.66 GB), the small decoder (0.45 GB) and the 27 default voices with their
+# precomputed codes and embeddings — so neither speaker encoder is loaded.
+ARG HF_REV=2921b8821772b0bd10a04456863d21abf9d2f283
+ARG HF_BASE=https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/${HF_REV}
+COPY voices.txt /tmp/voices.txt
+RUN mkdir -p /models/voices \
+    && wget -q "$HF_BASE/gguf/backbone-ptq.gguf" -O /models/backbone-ptq.gguf \
+    && wget -q "$HF_BASE/gguf/zac-keep2.gguf"    -O /models/zac-keep2.gguf \
+    && wget -q "$HF_BASE/README.md"              -O /models/MODEL_CARD.md \
+    && wget -q "$HF_BASE/gguf/voices/README.md"  -O /models/voices/README.md \
+    && while IFS="|" read -r stem ext; do \
+         case "$stem" in ""|\#*) continue;; esac; \
+         dir=$(dirname "$stem"); mkdir -p "/models/voices/$dir"; \
+         url=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$stem"); \
+         for f in ".$ext" .codes.npy .embedding.npy; do \
+           wget -q "$HF_BASE/gguf/voices/$url$f" -O "/models/voices/$stem$f" || exit 1; \
+         done; \
+       done < /tmp/voices.txt
+
+# --- runtime ----------------------------------------------------------------
+FROM python:3.11-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+# Versions as piper's image (pinned 2026-10-30).
+RUN pip install --no-cache-dir fastapi==0.162.0 uvicorn==0.54.0
+COPY --from=build /zonos3-server /usr/local/bin/zonos3-server
+COPY --from=build /licence /licence
+COPY --from=weights /models /models
+ENV ZONOS3_MODELS_DIR=/models PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY server.py voices.py ./
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health').read()"
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]

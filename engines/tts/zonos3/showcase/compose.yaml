@@ -1,0 +1,33 @@
+name: zonos3-showcase
+
+# zonos3 alone, heard by whisper: each phrase is spoken and transcribed back,
+# so "it speaks Bulgarian" is something a reader can check in the output.
+services:
+  zonos3:
+    build: ..
+    image: zonos3:local
+    environment:
+      # How a stand-in reads a language that has no preset (server.py).
+      ZONOS3_STAND_IN_MODE: ${ZONOS3_STAND_IN_MODE:-embedding}
+
+  whisper:
+    build: ../../../stt/whisper
+    environment:
+      # small: multilingual and still CPU-sized; medium hears ur and tl better.
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      start_period: 300s
+
+  demo:
+    image: python:3.12-alpine
+    profiles: [demo]
+    depends_on:
+      zonos3:
+        condition: service_healthy
+      whisper:
+        condition: service_healthy
+    volumes:
+      - ./demo.py:/demo.py:ro
+    command: ["python3", "-u", "/demo.py"]

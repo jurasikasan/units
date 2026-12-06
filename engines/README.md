@@ -9,6 +9,7 @@ others or about a router.
 |---|---|---|
 | [`tts/piper`](tts/piper/) | `POST /v1/audio/speech` | Piper VITS on CPU, fast; Russian and English voices baked in |
 | [`tts/silero`](tts/silero/) | `POST /v1/audio/speech` | Silero v5 CIS base (MIT) on CPU (or Intel XPU / CUDA), 48 kHz; Russian and 19 more CIS languages, no English |
+| [`tts/zonos3`](tts/zonos3/) | `POST /v1/audio/speech` | ZONOS3-Mini (Apache-2.0) on CPU through Zyphra's ggml server, 44.1 kHz; 43 languages, preset voices in ten, stand-ins in the rest |
 | [`tts/voxcpm`](tts/voxcpm/) | `POST /v1/audio/speech` | VoxCPM2 on a CUDA GPU, voices cloned from mounted samples |
 | [`stt/whisper`](stt/whisper/) | `POST /v1/audio/transcriptions` | faster-whisper, CPU or CUDA |
 | [`images/cloudflare`](images/cloudflare/) | `POST /v1/images/generations`, `/edits` | Cloudflare Workers AI's image models (FLUX, Leonardo, SDXL), each request built from the model's schema |
@@ -25,7 +26,7 @@ What the speech engines (`tts`, `stt`) share beyond OpenAI's shape:
   no voice list; this is ours. `voice` in a speech request is one of these ids.
 - `model` is not read: an engine is one model. A router picks the engine by it.
 - Speech answers `wav` only, at the engine's own rate (piper per voice, silero
-  and voxcpm 48 kHz); the caller reads the rate from the header and resamples.
+  and voxcpm 48 kHz, zonos3 44.1 kHz); the caller reads the rate from the header and resamples.
 - `GET /health` for healthchecks.
 
 ## Showcase

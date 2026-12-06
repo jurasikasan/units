@@ -1,0 +1,28 @@
+# <dir>/<stem>|<audio extension> of gguf/voices/ at the pinned HF revision; codes and embedding sit beside each
+English/Cillian_en-Irish_M_1|wav
+English/Imogen_en-British_F_1|wav
+English/Jett_en-energetic_M_1|wav
+English/Morgana_en-witch_F_1|mp3
+English/Rupert_en-British_M_1|wav
+English/Sakura_en-anime_F_1|wav
+English/Savannah_en-American_F_1|mp3
+English/Thaddeus_en-announcervoice_M_1|mp3
+English/Willow_en-asrm_F_1|wav
+English/Wyatt_en-American_M_1|ogg
+French/Gaspard_fr_M_1|mp3
+German/Liesel_de_F_1|mp3
+German/Wolfgang_de_M_1|mp3
+Hindi/Ananya_hi_F_1|wav
+Hindi/Arjun_hi_M_1|wav
+Italian/Ginevra_it_F_1|mp3
+Italian/Lorenzo_it_M_1|mp3
+Korean/Minjun_ko_M_1|wav
+Korean/Seoyeon_ko_F_1|wav
+Mandarin Chinese/Haoran_zh-energetic_M_1|mp3
+Mandarin Chinese/Meilin_zh-energetic_F_1|wav
+Portuguese/Leonor_pt_F_1|wav
+Portuguese/Thiago_pt_M_1|wav
+Spanish/Rodrigo_es_M_1|wav
+Spanish/Ximena_es_F_1|wav
+Telugu/Chaitanya_te_M_1|wav
+Telugu/Sravya_te_F_1|wav
