@@ -47,6 +47,25 @@ type PressIn struct {
 	DurationMs int    `json:"duration_ms,omitempty" jsonschema:"how long each digit is held, ms, 40 to 1000; 100 if left out"`
 }
 
+type SetRouteIn struct {
+	Name   string `json:"name" jsonschema:"the route's name, what dial's route names: 1 to 32 of A-Z a-z 0-9 _ -"`
+	Digits string `json:"digits" jsonschema:"what goes in front of the number when dial names this route: 0-9 * #"`
+}
+
+type SetRouteOut struct {
+	OK       bool `json:"ok"`
+	Replaced bool `json:"replaced"`
+}
+
+type RemoveRouteIn struct {
+	Name string `json:"name" jsonschema:"the name a set_route gave"`
+}
+
+type RemoveRouteOut struct {
+	OK      bool `json:"ok"`
+	Removed bool `json:"removed"`
+}
+
 func New(d *device.Device, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "phone", Version: version}, nil)
 
@@ -55,7 +74,7 @@ func New(d *device.Device, version string) *mcp.Server {
 		Description: "Start a phone call and return its call_id before anyone answers. " +
 			"What happens next comes as events on phone_events: ringing (and progress, when early media " +
 			"comes up later), answered (with the audio_in socket to feed its audio), ended with a reason. " +
-			"route names one of the phone's routes (SIP_ROUTES): its digits go in front of the number instead of the default " +
+			"route names one of the phone's routes (SIP_ROUTES, or one set with set_route): its digits go in front of the number instead of the default " +
 			"prefix, and every event of the call carries the route's name. Refusals include unknown_route: nothing is dialled.",
 	}, func(_ context.Context, req *mcp.CallToolRequest, in DialIn) (*mcp.CallToolResult, DialOut, error) {
 		id, err := d.Dial(call.DialRequest{
@@ -116,6 +135,34 @@ func New(d *device.Device, version string) *mcp.Server {
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in CallIn) (*mcp.CallToolResult, HangupOut, error) {
 		d.Hangup(in.CallID)
 		return nil, HangupOut{OK: true}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "set_route",
+		Description: "Set a route dial can name: name (1 to 32 of A-Z a-z 0-9 _ -) and digits (0-9 * #) that go in front of " +
+			"the number instead of the default prefix; every route goes to the phone's one trunk. Setting a name again replaces " +
+			"its digits (replaced: true); calls already dialled keep theirs. The digits are never echoed: not in this answer, " +
+			"not on any event or log, which carry the name only. The phone forgets these routes when it restarts: set the route " +
+			"again before dialling it. Refusals: bad_route (name or digits outside the rules), fixed_route (a route of the " +
+			"phone's own configuration, SIP_ROUTES, which cannot be replaced).",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in SetRouteIn) (*mcp.CallToolResult, SetRouteOut, error) {
+		replaced, err := d.SetRoute(in.Name, in.Digits)
+		if r := refusal(err); r != nil {
+			return r, SetRouteOut{}, nil
+		}
+		return nil, SetRouteOut{OK: true, Replaced: replaced}, err
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "remove_route",
+		Description: "Remove a route set_route set: dial naming it fails unknown_route from now on, and nothing is dialled. " +
+			"A call already dialled through it goes on. Removing a name that is not set is not an error (removed: false). " +
+			"Refusals: fixed_route (a route of the phone's own configuration, SIP_ROUTES, which cannot be removed).",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in RemoveRouteIn) (*mcp.CallToolResult, RemoveRouteOut, error) {
+		removed, err := d.RemoveRoute(in.Name)
+		if r := refusal(err); r != nil {
+			return r, RemoveRouteOut{}, nil
+		}
+		return nil, RemoveRouteOut{OK: true, Removed: removed}, err
 	})
 	return s
 }

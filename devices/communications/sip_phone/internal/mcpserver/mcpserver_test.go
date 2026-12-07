@@ -54,6 +54,7 @@ func connect(t *testing.T) (*mcp.ClientSession, pub) {
 		Trunk: fe.Addr, AdvertiseHost: "127.0.0.1", SIPPort: port,
 		MaxCalls: 2, RingDefault: 3 * time.Second, StripPlus: true,
 		AudioInHost: "127.0.0.1", AudioInPortMin: 43000, AudioInPortMax: 43199,
+		Routes: map[string]string{"tested": "7001#"},
 	}, cli, p)
 	srv.OnBye(m.OnBye)
 	_, err = call.Serve(srv, conn)
