@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 12. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 13. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -21,7 +21,9 @@ closed it up. A driver sees no difference; a listener that places sound by times
 hears the gaps. 12 lets a driver set routes while phone runs (`set_route`, `remove_route`,
 §2.8, §4.1), by name and digits under the rules of `SIP_ROUTES`, which it cannot touch; a
 route name is at most 32 characters, in `SIP_ROUTES` too. A driver of revision 11 sees no
-difference.
+difference. 13 names the G.711 agreed with the far end, `codec`, on `ringing`/`progress`,
+`answered` and `ended` (§3.4), so a quality verdict says what it was measured on. A new
+field: a driver of revision 12 sees no difference.
 
 ## 1. What it is
 
@@ -299,11 +301,11 @@ route's name (never its digits).
 | `ce_type` | When | `data` beyond `call_id` |
 |---|---|---|
 | `phone.call.incoming` | an INVITE arrived and is ringing (`100`, `180` sent) | `from`, `to`, `offered_at` |
-| `phone.call.ringing` | the far end's first 180/183. Not guaranteed — some trunks send nothing until the answer | `kind`, `early_media`, `ringing_at` (§3.1) |
-| `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at` |
-| `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in` |
+| `phone.call.ringing` | the far end's first 180/183. Not guaranteed — some trunks send nothing until the answer | `kind`, `early_media`, `ringing_at` (§3.1); `codec` when early media is up (§3.4) |
+| `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at`, `codec` (§3.4) |
+| `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in`, `codec` (§3.4) |
 | `phone.call.pressed` | a key of a `press` went down the line and is over (§2.7) | `digit`, `method` (`rfc4733` or `inband`), `pressed_at` (when it began), `duration_ms` |
-| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2); `far_media` on an outbound call (§3.3) |
+| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2); `far_media` on an outbound call (§3.3); `codec` when one was agreed (§3.4) |
 
 Guarantees a consumer may build on:
 
@@ -328,7 +330,7 @@ In `incoming`:
 ```
 
 ```json
-{"call_id": "call-0b8e41f2", "answered_at": "2026-10-29T10:15:03.104Z", "audio_in": "phone:43012"}
+{"call_id": "call-0b8e41f2", "answered_at": "2026-10-29T10:15:03.104Z", "audio_in": "phone:43012", "codec": "PCMA"}
 ```
 
 ### 3.1 `ringing` and `progress`
@@ -349,7 +351,7 @@ after a `ringing` whose `early_media` was `false`. Its `kind` is that response's
 nothing.
 
 ```json
-{"call_id": "call-0b8e41f2", "kind": "183", "early_media": true, "ringing_at": "2026-10-29T10:15:01.230Z"}
+{"call_id": "call-0b8e41f2", "kind": "183", "early_media": true, "ringing_at": "2026-10-29T10:15:01.230Z", "codec": "PCMA"}
 ```
 
 What the callee heard is not phone's to report in this revision: speech reports what it
@@ -425,6 +427,22 @@ have none.
 {"call_id": "call-0b8e41f2", "reason": "remote-hangup", "sip_status": 0, "duration_ms": 4002,
  "far_media": {"first_rtp_at": "2026-10-29T10:15:01.251Z", "early_packets": 340}}
 ```
+
+### 3.4 `codec`
+
+Which G.711 phone and the far end agreed in SDP: `"PCMA"` or `"PCMU"`. It is what the
+audio of the call was carried in, both ways — what a measurement of the call was taken on.
+
+- On `ringing` or `progress` when early media is up (`early_media: true`): what that
+  provisional's SDP agreed. A `ringing` without early media has none.
+- On `answered`: what the answer agreed — the far end's 200 OK on an outbound call,
+  phone's own 200 OK on an inbound one. It may differ from the early media's (PCMA early,
+  PCMU answered is possible, §2.3.1).
+- On `ended`: the last one agreed, early or at the answer; absent when none was — a call
+  refused before any SDP (busy, 488), an inbound call declined or never answered.
+- A later SDP that changes the codec (a further 18x, a re-INVITE) is reported by nothing
+  until `ended`. `far_media` (§3.3) is what the far end really sent; `codec` is what was
+  agreed.
 
 ## 4. Numbers and caller ID
 

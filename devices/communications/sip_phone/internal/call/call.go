@@ -161,6 +161,10 @@ type Call struct {
 	// the call: its BYE, CANCEL or final response. First one wins.
 	farReason atomic.Pointer[FarReason]
 	sipCallID string // the dialog's Call-ID, for a BYE to find its call
+	// agreed is the G.711 last agreed with the far end (§3, codec): set when
+	// early media comes up and at the answer, read by ended; "" while none
+	// was. Under mu.
+	agreed string
 
 	// Inbound (taken) calls. The dialog context is the source of truth:
 	// CANCEL cancels it with sip.ErrTransactionCanceled (sipgo has sent 487),
@@ -808,10 +812,15 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 			early = true
 		}
 	}
+	codec := ""
+	if early {
+		codec = c.media.PayloadType().Name()
+	}
 	c.mu.Lock()
 	newlyEarly := early && !c.early
 	if early {
 		c.early = true
+		c.agreed = codec
 	}
 	c.mu.Unlock()
 	if newlyEarly {
@@ -820,9 +829,13 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 	switch {
 	case !*rang:
 		*rang = true
-		m.publish(c, events.CallRinging, map[string]any{"kind": kind, "early_media": early, "ringing_at": at})
+		data := map[string]any{"kind": kind, "early_media": early, "ringing_at": at}
+		if early {
+			data["codec"] = codec
+		}
+		m.publish(c, events.CallRinging, data)
 	case newlyEarly:
-		m.publish(c, events.CallProgress, map[string]any{"kind": kind, "early_media": true, "progress_at": at})
+		m.publish(c, events.CallProgress, map[string]any{"kind": kind, "early_media": true, "progress_at": at, "codec": codec})
 	}
 }
 
@@ -892,10 +905,12 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 		lastIn.Store(time.Now().UnixNano())
 	})
 
+	codec := c.media.PayloadType().Name()
 	c.mu.Lock()
 	c.answered = true
 	c.answeredAt = time.Now()
 	c.presses = presses
+	c.agreed = codec
 	c.mu.Unlock()
 	if m.OnAnswered != nil {
 		m.OnAnswered(c)
@@ -903,6 +918,7 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 	m.publish(c, events.CallAnswered, map[string]any{
 		"answered_at": c.answeredAt.UTC().Format(time.RFC3339Nano),
 		"audio_in":    fmt.Sprintf("%s:%d", m.cfg.AudioInHost, ln.Port()),
+		"codec":       codec,
 	})
 	return ln, nil
 }
@@ -1053,6 +1069,7 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 	if c.answered {
 		dur = time.Since(c.answeredAt).Milliseconds()
 	}
+	codec := c.agreed
 	c.answered = false
 	c.early = false
 	c.mu.Unlock()
@@ -1077,6 +1094,9 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 	}
 	if !c.inbound && c.media != nil {
 		data["far_media"] = farMedia(c.media)
+	}
+	if codec != "" {
+		data["codec"] = codec
 	}
 	m.publish(c, events.CallEnded, data)
 }

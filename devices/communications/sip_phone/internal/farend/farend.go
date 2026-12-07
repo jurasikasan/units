@@ -53,6 +53,8 @@ const (
 	// promise of early media never kept (UNIT-184) — then answers, sends
 	// AnswerTone for RefreshedToneFrames and holds until phone hangs up.
 	EarlySDPNoMedia = "+380000000014"
+	// NotAcceptable rings, then refuses the offer with 488: no codec agreed.
+	NotAcceptable = "+380000000015"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -61,7 +63,7 @@ const (
 // scripts are the numbers whose script the far end plays.
 var scripts = []string{AnswerThenBye, Busy, RingForever, Decline, Auth, AnswerAndHold, NotFound,
 	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed,
-	EarlySDPNoMedia}
+	EarlySDPNoMedia, NotAcceptable}
 
 // scriptUser is the script number (without +) that user ends with, or user
 // itself when none.
@@ -239,6 +241,8 @@ func Start(t *testing.T) *FarEnd {
 			_ = dlg.Respond(sip.StatusGlobalDecline, "Decline", nil)
 		case NotFound:
 			_ = dlg.Respond(sip.StatusNotFound, "Not Found", nil)
+		case NotAcceptable:
+			_ = dlg.Respond(sip.StatusNotAcceptableHere, "Not Acceptable Here", nil)
 		case RingForever:
 			<-tx.Done()
 		case AnswerThenBye, Auth:
