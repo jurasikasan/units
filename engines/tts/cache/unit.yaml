@@ -1,19 +1,17 @@
 # Manifest: what a reader outside the unit reads instead of its code.
-# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+# Meaning lives in README.md; this is what a validator and an assembler read.
 
 unit: engines/tts/cache
 kind: service
-summary: A lazy cache in front of an OpenAI-shaped TTS door. POST /v1/audio/speech answered from what was made before, otherwise asked of the upstream, kept and returned; a warm-up list made in the background; every other path the upstream's. Callers do not know it is there.
-contract: CONTRACT.md
-maturity: probe         # probe | stable | legacy — whole answers only; streams pass uncached
+summary: A lazy cache in front of an OpenAI-shaped TTS door, nginx's own proxy_cache. POST /v1/audio/speech answered from what was made before, otherwise asked of the upstream, kept and returned; a warm-up file made at start; every other path the upstream's. Callers do not know it is there.
+contract: README.md
+maturity: probe         # probe | stable | legacy — whole answers cached; streams pass uncached, buffered
 
 provides:
   http:
     port: 8080
     calls:
-      - POST /v1/audio/speech         # OpenAI's, cached; X-Cache says hit, miss, shared or bypass
-      - POST /v1/audio/speech/warm    # a JSON array of speech requests, made in the background
-      - GET /v1/audio/speech/warm     # how far the warm-up has got
+      - POST /v1/audio/speech         # OpenAI's, cached; X-Cache says HIT, MISS or BYPASS
       - GET /v1/audio/voices          # passed to the upstream, as every path not named here
   health: GET :8080/health
 
@@ -28,15 +26,17 @@ consumes:
 
 wire: []
 
+state:
+  /data: nginx's cache, a volume; disposable, made again on demand
+
 config:
   required:
-    CACHE_UPSTREAM: the TTS door behind, its origin, e.g. http://zonos3:8000 (a trailing /v1 is dropped)
+    CACHE_UPSTREAM: the TTS door behind, its origin with no path, e.g. http://zonos3:8000
   optional:
-    CACHE_UPSTREAM_REVISION: "what is behind, e.g. zonos3:v0.2.0; part of every key, so a new one misses and old entries are removed at start; empty"
-    CACHE_DIR: "where entries are kept, a volume; empty keeps them in memory, gone with the process"
-    CACHE_MAX_BYTES: "the store's size, least recently used out first; 1048576, 512M, 1G; 1G"
-    CACHE_WARM_FILE: "a warm-up list made at start, the same JSON array POST /v1/audio/speech/warm takes"
-    CACHE_WARM_CONCURRENCY: "warm-up requests made at once upstream; 1"
-    CACHE_UPSTREAM_TIMEOUT: "one synthesis upstream; a Go duration, 60s"
+    CACHE_UPSTREAM_REVISION: "what is behind, e.g. zonos3:v0.2.0; part of every key, so a new one misses; old entries age out; empty"
+    CACHE_MAX_BYTES: "the cache's size, nginx's units (512m, 1g), least recently used out first; 1g"
+    CACHE_INACTIVE: "an entry not used for this long is removed, nginx's time (365d); 365d"
+    CACHE_WARM_FILE: "speech requests made at start, one JSON object per line"
+    CACHE_UPSTREAM_TIMEOUT: "one synthesis upstream, and how long identical requests wait for it; nginx's time, 60s"
     PORT: "8080"
   secrets: {}

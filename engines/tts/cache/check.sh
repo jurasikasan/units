@@ -1,5 +1,10 @@
 #!/bin/bash
+# No code of ours beyond nginx's configuration, its njs key and a warm-up
+# script: the checks are that nginx accepts what the image renders, that the
+# script parses, that the manifest holds, and that the showcase's demo passes
+# (it is small: a python fake and nginx, no engine).
 set -euo pipefail
+cd "$(dirname "$0")"
 
 PASS=0
 FAIL=0
@@ -17,29 +22,15 @@ run() {
   fi
 }
 
-# gofmt -l exits 0 whatever it finds; it has to be turned into a failure.
-gofmt_check() {
-  local bad
-  bad=$(gofmt -l .)
-  [ -z "$bad" ] && return 0
-  echo "not gofmt'd:"
-  echo "$bad"
-  return 1
-}
+export COMPOSE_PROJECT_NAME="tts-cache-check-$$" UNITS_TAG="check-$$"
+compose() { docker compose -f showcase/compose.yaml "$@"; }
+trap 'compose down -v --remove-orphans >/dev/null 2>&1 || true; docker image rm "units-engines-tts-cache:$UNITS_TAG" >/dev/null 2>&1 || true' EXIT
 
-run "build" go build ./...
-run "vet"   go vet ./...
-run "fmt"   gofmt_check
+run "warm.sh parses" sh -n warm.sh
 run "unit"  python3 ../../../scripts/check_unit.py .
-
-if command -v golangci-lint &>/dev/null; then
-  run "lint" golangci-lint run ./...
-fi
-
-# No -maxdepth: a test nested deeper than a limit would be skipped silently.
-if find . -name "*_test.go" | grep -q .; then
-  run "test" go test ./...
-fi
+run "build" compose build -q cache
+run "config" compose run --rm --no-deps -e CACHE_UPSTREAM=http://127.0.0.1:9 --entrypoint sh cache -c '/docker-entrypoint.sh nginx -t'
+run "demo"  compose up --exit-code-from demo
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

@@ -1,20 +1,22 @@
-FROM golang:1.27 AS build
+FROM nginx:1.31-alpine
 
-WORKDIR /src
+# nginx's own; the image ships the njs module, loaded here.
+RUN sed -i '1i load_module modules/ngx_http_js_module.so;' /etc/nginx/nginx.conf \
+ && rm /etc/nginx/conf.d/default.conf \
+ && mkdir -p /data && chown nginx:nginx /data
 
-COPY go.mod ./
-COPY . .
-ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/cache ./cmd/cache
+COPY key.js /etc/nginx/njs/key.js
+COPY templates/ /etc/nginx/templates/
+COPY warm.sh /docker-entrypoint.d/90-warm.sh
 
-FROM gcr.io/distroless/static-debian12:nonroot
+# Defaults; envsubst leaves an unset ${X} empty, which nginx would refuse.
+ENV CACHE_MAX_BYTES=1g \
+    CACHE_INACTIVE=365d \
+    CACHE_UPSTREAM_TIMEOUT=60s \
+    CACHE_UPSTREAM_REVISION="" \
+    CACHE_WARM_FILE="" \
+    PORT=8080 \
+    NGINX_ENVSUBST_FILTER="CACHE_|PORT"
 
-COPY --from=build /out/cache /cache
-
-# Entries on a volume here when CACHE_DIR=/data; owned by nonroot.
-COPY --from=build --chown=65532:65532 /tmp /data
-
-# OpenAI's speech door and health, 8080/tcp.
 EXPOSE 8080/tcp
-
-ENTRYPOINT ["/cache"]
+VOLUME /data
