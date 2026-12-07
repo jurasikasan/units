@@ -91,6 +91,16 @@ arrival and counts packets until `Answered`, before the payload-type filter;
 `EarlySDPNoMedia` (183 with SDP, silence, then the answer and a tone) and
 `RingThenAnswer` (nothing at all) are the three cases the tests tell apart.
 
+## codec (contract revision 13, §3.4)
+
+The call keeps the G.711 last agreed (`Call.agreed`): `provisional` sets it
+when early media comes up, `up` at the answer (either direction), and the
+events name it — `ringing`/`progress` with early media, `answered`, and
+`ended`, where it is absent while nothing was agreed (busy, 488 — the
+`NotAcceptable` far end — or an inbound call declined). The session's own
+payload type is not enough on its own: an outbound call's starts at the
+offer's default before anything is agreed.
+
 ## listen (contract revision 3, §2.3; its timestamp revision 11)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to
