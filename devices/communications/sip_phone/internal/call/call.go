@@ -21,6 +21,7 @@ import (
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
+	pionrtp "github.com/pion/rtp"
 
 	"github.com/jurasikasan/units/devices/communications/sip_phone/internal/audioin"
 	"github.com/jurasikasan/units/devices/communications/sip_phone/internal/events"
@@ -817,8 +818,8 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 // inbound call's from the answer.
 func (m *Manager) startReading(ctx context.Context, c *Call) {
 	c.readOnce.Do(func() {
-		go c.media.ReadLoop(ctx, func(payload []byte) {
-			c.listener.Send(c.media.PayloadType(), payload)
+		go c.media.ReadLoop(ctx, func(pkt *pionrtp.Packet, at time.Time) {
+			c.listener.Send(c.media.PayloadType(), pkt, at)
 		})
 	})
 }

@@ -3,8 +3,8 @@ package call
 // listen tests (contract revision 3, §2.3; expected values from the task, not
 // from this code): after answer the far end's G.711 arrives at the listener
 // byte-for-byte and in order, with the call's payload type, phone's own
-// sequence (+1 per packet) and timestamp (+160 per 20 ms packet), one SSRC
-// per call; a second listen moves the stream to the new destination and the
+// sequence (+1 per packet) and timestamp (the far end's step, +160 per 20 ms
+// packet here; revision 11 keeps its silent gaps), one SSRC per call; a second listen moves the stream to the new destination and the
 // old one gets nothing; to:"" stops it; hangup stops it. Before answered the
 // call refuses with not_answered, an unknown id with unknown_call, and a
 // target that is not a resolvable host:port with bad_target.
@@ -120,6 +120,33 @@ func TestListenStreamsFarEndAudio(t *testing.T) {
 	rec.until(t, id)
 	fe.SendRTP(t, 5, payload)
 	noMoreRTP(t, b, 300*time.Millisecond)
+}
+
+// A far end that sends nothing through a silence, its timestamp jumping by
+// it, is heard through listen with the same jump (revision 11, UNIT-195).
+func TestListenKeepsFarEndSilence(t *testing.T) {
+	fe := farend.Start(t)
+	m, rec := newPhone(t, fe, nil)
+
+	id, err := m.Dial(DialRequest{To: farend.AnswerAndHold})
+	require.NoError(t, err)
+	waitAnswered(t, rec, id)
+	ln, port := farend.ListenUDP(t)
+	require.NoError(t, m.Listen(id, fmt.Sprintf("127.0.0.1:%d", port)))
+
+	payload := make([]byte, 160)
+	fe.SendRTPFrom(t, 0, 0, 10, payload)
+	before := readRTP(t, ln, 10, time.Second)
+	time.Sleep(400 * time.Millisecond)
+	// 400 ms of silence: seq +1, timestamp +3200 past the next 20 ms frame.
+	fe.SendRTPFrom(t, 10, 10*160+3200, 10, payload)
+	after := readRTP(t, ln, 10, time.Second)
+
+	assert.Equal(t, before[9].SequenceNumber+1, after[0].SequenceNumber, "seq stays contiguous")
+	assert.Equal(t, before[0].SSRC, after[0].SSRC, "one SSRC per call")
+	assert.Equal(t, uint32(160+3200), after[0].Timestamp-before[9].Timestamp, "the silence keeps its length")
+	m.Hangup(id)
+	rec.until(t, id)
 }
 
 func TestListenRefusals(t *testing.T) {

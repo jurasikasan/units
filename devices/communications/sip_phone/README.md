@@ -17,7 +17,8 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
   call's audio_in closes before its `ended` goes out.
 - `internal/rtp` — the per-call
   `Session` owns the socket, symmetric RTP and the inbound loop; `Out` is the
-  `listen` egress — one destination, its own sequence/timestamp, its SSRC;
+  `listen` egress — one destination, its own sequence, its SSRC, the timestamp
+  on the far end's media time;
   `dtmf.go` holds a key on the line, RFC 4733 events or in-band tones.
 - `internal/farend` — the far end of the tests: an in-process sipgo UA whose
   script is picked by the number dialled, and `Caller`, which calls phone as a
@@ -90,13 +91,17 @@ arrival and counts packets until `Answered`, before the payload-type filter;
 `EarlySDPNoMedia` (183 with SDP, silence, then the answer and a tone) and
 `RingThenAnswer` (nothing at all) are the three cases the tests tell apart.
 
-## listen (contract revision 3, §2.3)
+## listen (contract revision 3, §2.3; its timestamp revision 11)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to
 `to` (`host:port`, UDP) as RTP: the G.711 the call carries (PCMU 0 or PCMA 8),
-**as it arrives from the trunk, no transcoding**, in 20 ms packets with
-phone's own sequence (+1) and timestamp (+160 samples per packet), and one
-SSRC per call. One destination per call: a second `listen` moves the stream
+**as it arrives from the trunk, no transcoding**, packet for packet with
+phone's own sequence (+1) and one SSRC per call. The timestamp keeps the far
+end's media time: it moves by the far end's own step, so a far end that
+suppresses silence (no RTP while a ringback is off, its timestamp jumping)
+is heard with the gap, not as a continuous tone. Where the step means
+nothing — a new SSRC, a step backwards, more than a second ahead of the
+arrivals — it moves by the arrival time instead (`Out.step`). One destination per call: a second `listen` moves the stream
 to the new address and the old one gets nothing more; `to: ""` stops it.
 Sending stops with the call. Refusals: `unknown_call`, `not_answered`
 (before answered, unless early media is up — revision 6), `bad_target` (`to` not a resolvable `host:port`). On

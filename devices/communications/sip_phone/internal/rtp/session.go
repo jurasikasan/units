@@ -233,9 +233,10 @@ func (s *Session) writeLocked(pt PayloadType, marker bool, ts uint32, payload []
 	return nil
 }
 
-// ReadLoop reads RTP packets and forwards each G.711 payload to onPayload until
-// ctx is cancelled or the socket errors (which Close triggers).
-func (s *Session) ReadLoop(ctx context.Context, onPayload func(payload []byte)) {
+// ReadLoop reads RTP packets and forwards each G.711 one, with the moment it
+// arrived, to onPacket until ctx is cancelled or the socket errors (which
+// Close triggers). The packet is only valid during the call.
+func (s *Session) ReadLoop(ctx context.Context, onPacket func(pkt *pionrtp.Packet, at time.Time)) {
 	buf := make([]byte, 1500)
 	for {
 		if ctx.Err() != nil {
@@ -249,7 +250,8 @@ func (s *Session) ReadLoop(ctx context.Context, onPayload func(payload []byte)) 
 			log.Printf("[rtp] read error: %v", err)
 			return
 		}
-		now := time.Now().UnixNano()
+		at := time.Now()
+		now := at.UnixNano()
 		s.lastInbound.Store(now)
 		s.firstRTP.CompareAndSwap(0, now)
 		if !s.answered.Load() {
@@ -277,7 +279,7 @@ func (s *Session) ReadLoop(ctx context.Context, onPayload func(payload []byte)) 
 			}
 			continue
 		}
-		onPayload(pkt.Payload)
+		onPacket(&pkt, at)
 	}
 }
 
