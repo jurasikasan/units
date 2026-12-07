@@ -1,0 +1,2 @@
+{"model": "zonos3", "voice": "ru_vera", "input": "Алло? Вы меня слышите?"}
+{"input": "Хорошо, до свидания.", "voice": "ru_vera", "model": "zonos3", "response_format": "wav"}

@@ -1,0 +1,53 @@
+# A lazy cache in front of an OpenAI-shaped TTS door, nginx's own proxy_cache.
+# Rendered by the image's entrypoint (envsubst); defaults in the Dockerfile.
+
+js_import tts from /etc/nginx/njs/key.js;
+js_set $tts_key  tts.key;
+js_set $tts_skip tts.skip;
+
+proxy_cache_path /data levels=1:2 keys_zone=tts:16m
+                 max_size=${CACHE_MAX_BYTES} inactive=${CACHE_INACTIVE}
+                 use_temp_path=off;
+
+server {
+    listen ${PORT};
+
+    # The body must stay in memory to be a key: one that went to a temp file
+    # would leave the key empty. Larger bodies are refused (413), never mixed.
+    client_max_body_size       1m;
+    client_body_buffer_size    1m;
+    client_body_in_single_buffer on;
+
+    proxy_http_version 1.1;
+    proxy_read_timeout ${CACHE_UPSTREAM_TIMEOUT};
+
+    location = /health {
+        default_type application/json;
+        return 200 '{"status":"ok","impl":"nginx","upstream":"${CACHE_UPSTREAM}","revision":"${CACHE_UPSTREAM_REVISION}"}';
+    }
+
+    location = /v1/audio/speech {
+        proxy_pass ${CACHE_UPSTREAM};
+
+        proxy_cache         tts;
+        proxy_cache_methods POST;
+        proxy_cache_key     "${CACHE_UPSTREAM_REVISION}|$tts_key";
+        proxy_cache_valid   200 ${CACHE_INACTIVE};
+        proxy_cache_bypass  $tts_skip;
+        proxy_no_cache      $tts_skip;
+        # The engine says nothing about caching; what it might say is not ours.
+        proxy_ignore_headers Cache-Control Expires Set-Cookie Vary X-Accel-Expires;
+
+        # Identical requests at once: one goes upstream, the rest wait for it,
+        # as long as a synthesis may take.
+        proxy_cache_lock         on;
+        proxy_cache_lock_timeout ${CACHE_UPSTREAM_TIMEOUT};
+        proxy_cache_lock_age     ${CACHE_UPSTREAM_TIMEOUT};
+
+        add_header X-Cache $upstream_cache_status always;
+    }
+
+    location / {
+        proxy_pass ${CACHE_UPSTREAM};
+    }
+}

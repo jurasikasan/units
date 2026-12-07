@@ -11,6 +11,7 @@ others or about a router.
 | [`tts/silero`](tts/silero/) | `POST /v1/audio/speech` | Silero v5 CIS base (MIT) on CPU (or Intel XPU / CUDA), 48 kHz; Russian and 19 more CIS languages, no English |
 | [`tts/zonos3`](tts/zonos3/) | `POST /v1/audio/speech` | ZONOS3-Mini (Apache-2.0) on CPU through Zyphra's ggml server, 44.1 kHz; 43 languages, preset voices in ten, stand-ins in the rest |
 | [`tts/cache`](tts/cache/) | `POST /v1/audio/speech` | not an engine: a lazy cache in front of one (or a router), the same API both sides; a phrase asked again is answered from what was kept, a warm-up list made ahead; Go |
+| [`tts/cache_nginx`](tts/cache_nginx/) | `POST /v1/audio/speech` | the same cache as nginx's own `proxy_cache`, a key from the sorted request (njs), a warm-up file; the alternative to `tts/cache` |
 | [`tts/voxcpm`](tts/voxcpm/) | `POST /v1/audio/speech` | VoxCPM2 on a CUDA GPU, voices cloned from mounted samples |
 | [`stt/whisper`](stt/whisper/) | `POST /v1/audio/transcriptions` | faster-whisper, CPU or CUDA |
 | [`images/cloudflare`](images/cloudflare/) | `POST /v1/images/generations`, `/edits` | Cloudflare Workers AI's image models (FLUX, Leonardo, SDXL), each request built from the model's schema |
