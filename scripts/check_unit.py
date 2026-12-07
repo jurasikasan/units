@@ -6,7 +6,7 @@ reader outside the unit may trust. Per unit:
 
 - unit: the field equals the unit's path in this repository;
 - env: the variables the code reads (Go, Python, a Go-templated .yml
-  configuration) equal config's required +
+  configuration, ${NAME} in an nginx .template or the image's shell scripts) equal config's required +
   optional + secrets (REDIS_* come with `infra: [redis]`, through
   units/shared/redis);
 - events: the type strings in the code under the unit's prefixes equal
@@ -46,7 +46,7 @@ def all_units():
 
 
 def sources(unit):
-    go, py = [], []
+    go, py, sh = [], [], []
     for path in glob.glob(os.path.join(ROOT, unit, "**", "*"), recursive=True):
         # A showcase drives the unit from outside; what it reads is not the unit's config.
         if SKIP_DIRS & set(os.path.relpath(path, os.path.join(ROOT, unit)).split(os.sep)[:-1]):
@@ -58,8 +58,10 @@ def sources(unit):
             py.append(path)
         elif name.endswith(".yml"):
             go.append(path)  # a configuration rendered from the environment by a Go template
+        elif name.endswith(".template") or (name.endswith(".sh") and name != "check.sh"):
+            sh.append(path)  # nginx's envsubst templates, the image's own scripts: ${NAME}
     text = []
-    for path in go + py:
+    for path in go + py + sh:
         with open(path, encoding="utf-8") as f:
             text.append(f.read())
     return "\n".join(text)
@@ -79,6 +81,9 @@ def code_env(src):
     # Python: os.environ["X"], os.environ.get("X"), os.getenv("X"), env.get("X")
     names |= set(re.findall(r'\b\w*[eE]nv\w*(?:\.get)?\(\s*["\']([A-Z0-9_]+)["\']', src))
     names |= set(re.findall(r'environ\[\s*["\']([A-Z0-9_]+)["\']', src))
+    # Shell and nginx templates (envsubst): ${X}, ${X:-default}; braced only,
+    # so a script's own $vars are not taken for configuration
+    names |= set(re.findall(r'\$\{([A-Z][A-Z0-9_]*)(?:\}|:-)', src))
     # Python: a name kept in a constant, ENV_TTL = "X", read as env.get(ENV_TTL)
     names |= set(re.findall(r'^\s*\w*ENV\w*\s*=\s*["\']([A-Z0-9_]+)["\']', src, re.M))
     return names
