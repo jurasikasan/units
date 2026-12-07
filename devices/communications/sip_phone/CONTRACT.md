@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 10. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 11. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -14,7 +14,11 @@ quiet (§2.2); 6 hears the far end before the answer — early media from a 180/
 route's name is on the call's events (§3). A driver of revision 7 sees no difference. 9
 puts `far_media` on an outbound call's `ended` (§3.3): what the far end really sent, not
 what its SDP promised. A new field: a driver of revision 8 sees no difference. 10 puts
-`sip_call_id` on every event (§3), how a call's capture is found. A new field again.
+`sip_call_id` on every event (§3), how a call's capture is found. A new field again. 11
+says what `listen`'s timestamp means (§2.3): the far end's media time, so a far end's
+silence — no RTP, its timestamp jumping — stays a gap in what `listen` sends, where 10
+closed it up. A driver sees no difference; a listener that places sound by timestamp
+hears the gaps.
 
 ## 1. What it is
 
@@ -108,8 +112,17 @@ hearing session's `audio_in`. The call must have media: answered, or early media
 (§2.3.1).
 
 - **What it sends:** the G.711 the call carries (PCMU payload type 0 or PCMA 8), as it
-  arrives from the trunk, in 20 ms packets with phone's own sequence, timestamp and one
-  SSRC per call. No transcoding, no widening of the band.
+  arrives from the trunk, packet for packet, with phone's own sequence, timestamp and one
+  SSRC per call; the far end's marker bit goes on as it came. No transcoding, no
+  widening of the band.
+- **The timestamp is the far end's media time** (8 kHz). Between two packets it advances
+  by the far end's own timestamp step: a far end that sends nothing through a silence,
+  its timestamp jumping by it, is sent on with the same jump — the sequence stays
+  contiguous. Where that step means nothing — a new far-end stream or SSRC (early media,
+  then the answer; a re-INVITE), a step backwards, or one more than a second ahead of
+  the time that passed — it advances by the time that passed between the packets'
+  arrivals, in whole 20 ms frames, never backwards. It runs while nothing is listening,
+  so a `listen` that starts or moves later carries on in the far end's time.
 - **One destination per call:** a second `listen` moves the stream to the new `to`;
   `to: ""` stops it.
 - Sending stops with the call.

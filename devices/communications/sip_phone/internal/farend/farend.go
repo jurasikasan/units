@@ -397,6 +397,14 @@ func sendTone(conn net.PacketConn, dst *net.UDPAddr, pt rtp.PayloadType, freq fl
 // trunk would send it, in the payload type the far end answers with.
 func (fe *FarEnd) SendRTP(t *testing.T, n int, payload []byte) {
 	t.Helper()
+	fe.SendRTPFrom(t, 0, 0, n, payload)
+}
+
+// SendRTPFrom is SendRTP with the first packet's sequence number and
+// timestamp given, each next one +1 and +160: a stream that goes on after a
+// silence the far end sent nothing in.
+func (fe *FarEnd) SendRTPFrom(t *testing.T, seq uint16, ts uint32, n int, payload []byte) {
+	t.Helper()
 	dst := fe.Media.Load()
 	require.NotNil(t, dst, "the far end must have seen an offer before it can send media")
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
@@ -406,7 +414,7 @@ func (fe *FarEnd) SendRTP(t *testing.T, n int, payload []byte) {
 		pkt := pionrtp.Packet{
 			Header: pionrtp.Header{
 				Version: 2, PayloadType: AnswerPayloadType,
-				SequenceNumber: uint16(i), Timestamp: uint32(i) * 160, SSRC: 0xF00D5EED,
+				SequenceNumber: seq + uint16(i), Timestamp: ts + uint32(i)*160, SSRC: 0xF00D5EED,
 			},
 			Payload: payload,
 		}
