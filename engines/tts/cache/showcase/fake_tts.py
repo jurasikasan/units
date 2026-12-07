@@ -29,8 +29,12 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         global calls
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         calls += 1
+        try:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        except ValueError:
+            self._send(400, "application/json", b'{"error":{"message":"the body is not JSON"}}')
+            return
         if body.get("voice") == "nobody":
             self._send(400, "application/json", b'{"error":{"message":"voice nobody: no such voice"}}')
             return
