@@ -128,6 +128,25 @@ answered back. `farend.AnswerWithDTMF` (telephone-event as 96) and
 line, the in-band ones by a Goertzel per 20 ms frame: the tests hold the
 digits, their order, their method and that no audio comes while a key is down.
 
+## Routes (contract revision 8, §4; set at runtime revision 12, §2.8, §4.1)
+
+`internal/call/routes.go` holds both kinds. `Config.Routes` is `SIP_ROUTES`,
+read once at start and never written; `Manager.runtime` is what `set_route`
+put, behind its own lock, in memory only, so a restart forgets it. `dial`
+looks a name up in the env's first, then the driver's, and copies the digits
+into the call: a `set_route` or `remove_route` after the dial does not touch a
+call already placed. A name of the env's is `fixed_route` for both tools;
+`remove_route` of a name not set is `removed: false`, not an error. One rule
+for names (1 to 32 of `A-Z a-z 0-9 _ -`) and digits (`0-9 * #`) in env and
+tools alike.
+
+The digits never leave: no tool answer or error text quotes them, events
+carry `route` (the name), and every `[call …]` log line goes through
+`Call.logf`, which puts `[name]` where a routed call's digits appear — an
+error from sipgo may quote the Request-URI. `routes_test.go` holds the call
+side (Request-URI, replace, remove, env fixed, events and the log captured);
+`mcpserver/routes_test.go` the tools' shapes.
+
 ## Environment
 
 | Variable | Default | Meaning |
@@ -139,7 +158,7 @@ digits, their order, their method and that no audio comes while a key is down.
 | `SIP_DEFAULT_FROM` | empty | caller ID when `dial` gives none; empty leaves it to the trunk |
 | `SIP_FROM_ALLOW` | empty | comma-separated caller IDs `dial` accepts; empty accepts any |
 | `SIP_STRIP_PLUS`, `SIP_NUMBER_PREFIX` | `false`, empty | E.164 → what the trunk dials |
-| `SIP_ROUTES` | empty | `name:digits,...`: `dial`'s `route` puts that route's digits in front instead of `SIP_NUMBER_PREFIX` (CONTRACT §4); unreadable stops phone at start |
+| `SIP_ROUTES` | empty | `name:digits,...`: `dial`'s `route` puts that route's digits in front instead of `SIP_NUMBER_PREFIX` (CONTRACT §4); fixed, beside the routes `set_route` adds; unreadable stops phone at start |
 | `RTP_PORT_MIN`, `RTP_PORT_MAX` | `42000`, `42199` | one UDP port per call |
 | `AUDIO_IN_HOST` | `phone` | host part of the audio_in address the answered event reports |
 | `AUDIO_IN_PORT_MIN`, `AUDIO_IN_PORT_MAX` | `43000`, `43199` | one UDP port per call, freed when the call ends |
@@ -161,7 +180,8 @@ docker compose -f docker-compose.sms-voice.yml up -d --build
 It runs in the SMS → voice app (`docker-compose.sms-voice.yml`), dials `sipp`
 (a callee that answers everything) unless `SIP_TRUNK` points elsewhere, and
 publishes only MCP on `127.0.0.1:8098`. That app's own mcp-hub lists its tools
-as `phone.dial`, `phone.answer`, `phone.listen`, `phone.press` and `phone.hangup`; it starts after phone is
+as `phone.dial`, `phone.answer`, `phone.listen`, `phone.press`, `phone.hangup`,
+`phone.set_route` and `phone.remove_route`; it starts after phone is
 healthy, because the hub reads tool lists once at startup. A `traceparent` in
 the call's
 `_meta` goes through the hub and onto every event of the call.

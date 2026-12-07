@@ -1,5 +1,6 @@
 // Package device is phone as its contract describes it: dial, answer, listen,
-// press and hangup over calls (phone/CONTRACT.md §2). Audio rides the answered
+// press and hangup over calls, set_route and remove_route over the routes
+// dial names (phone/CONTRACT.md §2). Audio rides the answered
 // call's audio_in socket, opened by the call layer; the device only places,
 // takes, listens and ends calls.
 package device
@@ -34,3 +35,11 @@ func (d *Device) Hangup(callID string) { d.Calls.Hangup(callID) }
 func (d *Device) Press(callID, digits string, dur time.Duration) error {
 	return d.Calls.Press(callID, digits, dur)
 }
+
+// SetRoute sets or replaces a driver's route by name (revision 12, §2.8);
+// replaced says it was there before.
+func (d *Device) SetRoute(name, digits string) (bool, error) { return d.Calls.SetRoute(name, digits) }
+
+// RemoveRoute forgets a driver's route (revision 12, §2.8); removed is false
+// when there was none.
+func (d *Device) RemoveRoute(name string) (bool, error) { return d.Calls.RemoveRoute(name) }

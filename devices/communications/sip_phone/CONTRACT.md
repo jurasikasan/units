@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 11. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 12. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -18,7 +18,10 @@ what its SDP promised. A new field: a driver of revision 8 sees no difference. 1
 says what `listen`'s timestamp means (§2.3): the far end's media time, so a far end's
 silence — no RTP, its timestamp jumping — stays a gap in what `listen` sends, where 10
 closed it up. A driver sees no difference; a listener that places sound by timestamp
-hears the gaps.
+hears the gaps. 12 lets a driver set routes while phone runs (`set_route`, `remove_route`,
+§2.8, §4.1), by name and digits under the rules of `SIP_ROUTES`, which it cannot touch; a
+route name is at most 32 characters, in `SIP_ROUTES` too. A driver of revision 11 sees no
+difference.
 
 ## 1. What it is
 
@@ -28,7 +31,8 @@ It executes and reports; it never decides. Whoever drives it — a script, a
 dialogue engine, an LLM — calls its tools and reads its events.
 
 - **Tools** over MCP, through mcp-hub under the server name `phone`: `dial`, `answer`,
-  `listen`, `press`, `hangup`. Each returns at once; what follows comes as events.
+  `listen`, `press`, `hangup` for calls, `set_route` and `remove_route` for the routes
+  `dial` names. Each returns at once; what follows comes as events.
 - **Audio into a call** is RTP sent to the call's `audio_in` address, which comes with
   `answered` (§2.2). Who sends it — the speech apparatus, a recorder, another line — is
   not phone's business.
@@ -72,7 +76,7 @@ Starts a call and returns before anyone answers.
 | `to` | yes | E.164: `+` and digits (§4) |
 | `from` | no | caller ID as the caller wants it, passed on as given (§4); empty = the trunk's own |
 | `ring_timeout_s` | no | how long to let it ring; default and ceiling from env |
-| `route` | no | a route phone knows by name (§4): its digits go in front of the number instead of the default prefix |
+| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix |
 
 ```json
 {"to": "+380441234567", "from": "+380501112233", "ring_timeout_s": 30, "route": "alt1"}
@@ -189,7 +193,9 @@ follows.
 | `unknown_call` | no such call (`hangup`, `listen`, `press` of an id phone never gave) |
 | `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
-| `unknown_route` | `dial` with a `route` not in `SIP_ROUTES` (§4) |
+| `unknown_route` | `dial` with a `route` phone does not know: not in `SIP_ROUTES`, never set, or removed (§4, §4.1) |
+| `bad_route` | `set_route` with a name or digits outside the rules of §4 |
+| `fixed_route` | `set_route` or `remove_route` of a route from `SIP_ROUTES` |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
 | `bad_digits` | `press` with no digits, more than 32, or a key outside `0-9 * # A-D` |
 | `bad_duration` | `press` with `duration_ms` outside 40–1000 |
@@ -243,6 +249,43 @@ press sits on the call's timeline beside what was heard.
 
 Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
 
+### 2.8 `set_route(name, digits)` and `remove_route(name)`
+
+Routes a driver sets while phone runs, for a `dial` to name (§4.1) — a supplier's
+dialling learned per test, not per deployment.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `name` | yes | what `dial`'s `route` names: 1 to 32 of `A-Z a-z 0-9 _ -` |
+| `digits` | `set_route` | what goes in front of the number: one or more of `0-9 * #` |
+
+```json
+{"name": "mc-1024", "digits": "00000#57"}
+```
+```json
+{"ok": true, "replaced": false}
+```
+
+`set_route` of a name the driver set before replaces its digits: `replaced: true`. A call
+already dialled keeps the digits it was dialled with.
+
+```json
+{"name": "mc-1024"}
+```
+```json
+{"ok": true, "removed": true}
+```
+
+`remove_route` forgets the route: from then on a `dial` naming it fails `unknown_route` and
+nothing is dialled. A call already dialled through it goes on. A name that is not set is
+not an error: `removed: false`.
+
+The digits go one way: in. No answer, error, event or log line carries them; a driver and a
+reader of events know the route by its name.
+
+Errors: `bad_route` (`set_route`: name or digits outside the rules); `fixed_route` (a name
+from `SIP_ROUTES`: neither replaced nor removed).
+
 ## 3. Events
 
 Stream `phone_events`. `data` is JSON; every event carries `call_id`, and `sip_call_id`,
@@ -250,7 +293,8 @@ the SIP Call-ID of the call's dialog, from the first event that has a dialog: an
 outbound call's from the INVITE on (`ringing` onwards; an `ended` of a dial whose INVITE
 never went out has none), an inbound call's from `incoming`. It is what ties a call to
 anything kept by Call-ID outside phone, such as its capture (UNIT-183). Every event of a
-call dialled with a `route` also carries `route`, the route's name (never its digits).
+call dialled with a `route` — from `SIP_ROUTES` or set at runtime — also carries `route`, the
+route's name (never its digits).
 
 | `ce_type` | When | `data` beyond `call_id` |
 |---|---|---|
@@ -387,14 +431,27 @@ have none.
 - `to` is E.164. Turning it into what the trunk wants (no `+`, a prefix) is phone's job,
   from env: `SIP_STRIP_PLUS` drops the `+`, then a prefix goes in front.
 - The prefix is `SIP_NUMBER_PREFIX`, or, when `dial` names a `route`, that route's digits
-  from `SIP_ROUTES` instead: comma-separated `name:digits`, a name of `A-Z a-z 0-9 _ -`,
-  digits of `0-9 * #`, e.g. `tested:7001#,alt1:7002`. The digits are the deployment's
-  and stay in its env; drivers know routes by name only. `#` and `*` go into the
-  Request-URI as they are. A `SIP_ROUTES` phone cannot read stops it at start.
+  instead. Routes come from `SIP_ROUTES` — comma-separated `name:digits`, a name of 1 to 32
+  of `A-Z a-z 0-9 _ -`, digits of `0-9 * #`, e.g. `tested:7001#,alt1:7002` — and from
+  `set_route` (§4.1), under the same rules. The digits of `SIP_ROUTES` are the
+  deployment's and stay in its env; drivers dial routes by name only. `#` and `*` go into
+  the Request-URI as they are. A `SIP_ROUTES` phone cannot read stops it at start.
+- Every route goes to the one trunk, `SIP_TRUNK`; a route is digits, not a destination.
 - `from` is passed on as given — it may come from an incoming SMS, so it can be anything
   the sender used. phone does not judge it; if the trunk refuses it, the call ends
   `failed` with the trunk's code. An optional allowlist in env limits it; with no
   allowlist, phone tries whatever it is given. Access to `dial` is the control.
+
+### 4.1 Routes set at runtime
+
+- `set_route` and `remove_route` (§2.8) change only the routes a driver set. A name from
+  `SIP_ROUTES` is fixed for phone's life: `fixed_route`, its digits untouched. A driver
+  cannot set a name `SIP_ROUTES` has.
+- They live in phone's memory only. **A restart forgets them**: a driver sets a route again
+  before it dials it — after phone was restarted, a `dial` naming it is `unknown_route`
+  and nothing is dialled.
+- One namespace: a driver's route is dialled like an env route, its name on the call's
+  events (§3).
 
 ## 5. Limits
 

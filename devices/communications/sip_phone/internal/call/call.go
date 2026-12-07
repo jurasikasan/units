@@ -37,6 +37,8 @@ const (
 	CodeBadDuration  = "bad_duration"
 	CodeBusy         = "busy"
 	CodeUnknownRoute = "unknown_route"
+	CodeBadRoute     = "bad_route"
+	CodeFixedRoute   = "fixed_route"
 )
 
 // Press limits (CONTRACT §2.7).
@@ -100,7 +102,8 @@ type Config struct {
 	StripPlus bool
 	Prefix    string
 	// Routes are named prefixes (SIP_ROUTES, CONTRACT §4): a dial naming one
-	// has its digits put in front of the number instead of Prefix.
+	// has its digits put in front of the number instead of Prefix. They are
+	// fixed: set_route neither replaces nor removes them.
 	Routes map[string]string
 	// AudioInHost is the host part of the audio_in address the answered
 	// event reports; AudioInPortMin/Max bound the per-call audio_in port.
@@ -122,7 +125,7 @@ type Config struct {
 
 type DialRequest struct {
 	To          string
-	Route       string // a name in Config.Routes; empty: Prefix
+	Route       string // a name in Config.Routes or set by SetRoute; empty: Prefix
 	From        string
 	RingTimeout time.Duration
 	Traceparent string
@@ -140,6 +143,7 @@ type Call struct {
 	ID          string
 	traceparent string
 	route       string // the route dialled, "" for none and for inbound calls
+	routeDigits string // its digits as dialled: kept off every log line (scrub)
 	media       *rtp.Session
 	listener    *rtp.Out                // §2.3 egress; set once in Dial, moved by Listen
 	hangup      context.CancelCauseFunc // cancels the ringing phase (outbound)
@@ -197,6 +201,11 @@ type Manager struct {
 	contact sip.ContactHeader
 	pub     events.Publisher
 
+	// runtime are the routes set_route made (CONTRACT §4.1); cfg.Routes,
+	// the env's, are never changed.
+	routesMu sync.RWMutex
+	runtime  map[string]string
+
 	mu         sync.Mutex
 	calls      map[string]*Call
 	seenIDs    sync.Map // every call_id we ever gave out: answer of an ended call is not_ringing, not unknown_call
@@ -220,6 +229,7 @@ func NewManager(cfg Config, client *sipgo.Client, pub events.Publisher) *Manager
 		contact: contact,
 		pub:     pub,
 		calls:   map[string]*Call{},
+		runtime: map[string]string{},
 	}
 }
 
@@ -462,7 +472,7 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	}
 	prefix := m.cfg.Prefix
 	if req.Route != "" {
-		p, ok := m.cfg.Routes[req.Route]
+		p, ok := m.lookupRoute(req.Route)
 		if !ok {
 			return "", &Error{CodeUnknownRoute, fmt.Sprintf("no route %q", req.Route)}
 		}
@@ -482,6 +492,9 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 		return "", &Error{CodeCapacity, fmt.Sprintf("%d calls already up", len(m.calls))}
 	}
 	c := &Call{ID: newCallID("call-"), traceparent: req.Traceparent, route: req.Route, hangupCh: make(chan struct{})}
+	if req.Route != "" {
+		c.routeDigits = prefix
+	}
 	for m.calls[c.ID] != nil {
 		c.ID = newCallID("call-")
 	}
@@ -578,7 +591,7 @@ func (m *Manager) pressWorker(ctx context.Context, c *Call, presses <-chan press
 			done, err := c.media.PressDigit(ctx, p.digits[i], p.dur)
 			if err != nil {
 				if ctx.Err() == nil {
-					log.Printf("[call %s] press %q: %v", c.ID, p.digits[i], err)
+					c.logf("press %q: %v", p.digits[i], err)
 				}
 				return
 			}
@@ -720,7 +733,7 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	}
 
 	if err := sess.Ack(context.Background()); err != nil {
-		log.Printf("[call %s] ACK: %v", c.ID, err)
+		c.logf("ACK: %v", err)
 	}
 	ans, err := sdp.ParseAnswer(string(sess.InviteResponse.Body()))
 	if err != nil {
@@ -749,7 +762,7 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	case <-c.hangupCh:
 		byeCtx, cancelBye := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := sess.Bye(byeCtx); err != nil {
-			log.Printf("[call %s] BYE: %v", c.ID, err)
+			c.logf("BYE: %v", err)
 		}
 		cancelBye()
 		m.end(c, LocalHangup, 0, nil)
@@ -788,7 +801,7 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 	if len(r.Body()) > 0 {
 		ans, err := sdp.ParseAnswer(string(r.Body()))
 		if err != nil {
-			log.Printf("[call %s] %d with SDP phone cannot use, no early media: %v", c.ID, r.StatusCode, err)
+			c.logf("%d with SDP phone cannot use, no early media: %v", r.StatusCode, err)
 		} else {
 			c.media.EarlyMedia(ans.Addr, ans.Codec)
 			c.media.SetDTMF(ans.DTMF)
@@ -874,7 +887,7 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 		// 48 kHz L16 to 8 kHz by averaging each run of 6, then the call's
 		// G.711, out on the leg with its own sequence/timestamp/SSRC.
 		if err := c.media.WritePayload(c.media.PayloadType().EncodePCM(rtp.DownsampleAvg6x(samples))); err != nil {
-			log.Printf("[call %s] forward audio_in: %v", c.ID, err)
+			c.logf("forward audio_in: %v", err)
 		}
 		lastIn.Store(time.Now().UnixNano())
 	})
@@ -1005,7 +1018,7 @@ func (m *Manager) byeInbound(c *Call, dlg *sipgo.DialogServerSession) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := dlg.Bye(ctx); err != nil {
-		log.Printf("[call %s] BYE: %v", c.ID, err)
+		c.logf("BYE: %v", err)
 	}
 }
 
@@ -1033,7 +1046,7 @@ func notAnswered(err, cause error) (string, int) {
 
 func (m *Manager) end(c *Call, reason string, status int, err error) {
 	if err != nil {
-		log.Printf("[call %s] ended %s (%d): %v", c.ID, reason, status, err)
+		c.logf("ended %s (%d): %v", reason, status, err)
 	}
 	var dur int64
 	c.mu.Lock()
@@ -1100,37 +1113,8 @@ func (m *Manager) publish(c *Call, typ string, data map[string]any) {
 	}
 	e := events.Event{Type: typ, Subject: c.ID, Data: data, Traceparent: c.traceparent, Time: time.Now()}
 	if err := m.pub.Publish(context.Background(), e); err != nil {
-		log.Printf("[call %s] publish %s: %v", c.ID, typ, err)
+		c.logf("publish %s: %v", typ, err)
 	}
-}
-
-var (
-	routeName   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	routeDigits = regexp.MustCompile(`^[0-9*#]+$`)
-)
-
-// ParseRoutes reads SIP_ROUTES: comma-separated name:digits, a name of
-// letters, digits, _ and -, digits of 0-9 * #, each name once. Empty is no
-// routes. Anything else is an error: a phone that would dial a route without
-// its digits must not start.
-func ParseRoutes(v string) (map[string]string, error) {
-	routes := map[string]string{}
-	for _, item := range strings.Split(v, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		name, digits, ok := strings.Cut(item, ":")
-		name, digits = strings.TrimSpace(name), strings.TrimSpace(digits)
-		if !ok || !routeName.MatchString(name) || !routeDigits.MatchString(digits) {
-			return nil, fmt.Errorf("SIP_ROUTES: %q is not name:digits (name of A-Z a-z 0-9 _ -, digits of 0-9 * #)", name)
-		}
-		if _, dup := routes[name]; dup {
-			return nil, fmt.Errorf("SIP_ROUTES: route %q twice", name)
-		}
-		routes[name] = digits
-	}
-	return routes, nil
 }
 
 // newCallID is an id phone makes up: outbound "call-" plus 8 hex, inbound

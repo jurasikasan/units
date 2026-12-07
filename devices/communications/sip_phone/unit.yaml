@@ -3,15 +3,15 @@
 
 unit: devices/communications/sip_phone
 kind: device            # device | agent | gateway | service
-summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), reports what happened. Decides nothing.
+summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), dials through routes set in env or by its driver, reports what happened. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy — happy path only
 
 provides:
   mcp:
-    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.press, phone.hangup
+    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.press, phone.hangup, phone.set_route, phone.remove_route
     port: 8080
-    tools: [dial, answer, hangup, listen, press]
+    tools: [dial, answer, hangup, listen, press, set_route, remove_route]
   events:
     stream: phone_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -50,7 +50,7 @@ config:
     SIP_FROM_ALLOW: comma list; empty = any
     SIP_STRIP_PLUS: true drops the + of E.164
     SIP_NUMBER_PREFIX: prepended to the number
-    SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002); dial's route picks one instead of SIP_NUMBER_PREFIX; empty = none"
+    SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002), a name of 1-32 of A-Z a-z 0-9 _ -; dial's route picks one instead of SIP_NUMBER_PREFIX; fixed: set_route neither replaces nor removes them; empty = none"
     RTP_PORT_MIN: "42000"
     RTP_PORT_MAX: "42199"
     AUDIO_IN_HOST: phone
