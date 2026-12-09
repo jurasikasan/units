@@ -50,6 +50,7 @@ type PressIn struct {
 type SetRouteIn struct {
 	Name   string `json:"name" jsonschema:"the route's name, what dial's route names: 1 to 32 of A-Z a-z 0-9 _ -"`
 	Digits string `json:"digits" jsonschema:"what goes in front of the number when dial names this route: 0-9 * #"`
+	Host   string `json:"host,omitempty" jsonschema:"the IP address (IPv4 or IPv6, no name) this route's calls go to, on the trunk's port, instead of the trunk; must be in the phone's pool (SIP_ROUTE_HOSTS); left out: the trunk"`
 }
 
 type SetRouteOut struct {
@@ -139,13 +140,15 @@ func New(d *device.Device, version string) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "set_route",
 		Description: "Set a route dial can name: name (1 to 32 of A-Z a-z 0-9 _ -) and digits (0-9 * #) that go in front of " +
-			"the number instead of the default prefix; every route goes to the phone's one trunk. Setting a name again replaces " +
-			"its digits (replaced: true); calls already dialled keep theirs. The digits are never echoed: not in this answer, " +
+			"the number instead of the default prefix. host, when given, is the IP its calls go to instead of the phone's trunk, " +
+			"on the trunk's port; it must be in the pool the phone's configuration allows (SIP_ROUTE_HOSTS), else nothing is set. " +
+			"Left out, calls go to the trunk. Setting a name again replaces its digits and its host (replaced: true); calls already dialled keep theirs. The digits are never echoed: not in this answer, " +
 			"not on any event or log, which carry the name only. The phone forgets these routes when it restarts: set the route " +
-			"again before dialling it. Refusals: bad_route (name or digits outside the rules), fixed_route (a route of the " +
+			"again before dialling it. Refusals: bad_route (name or digits outside the rules, or host not an IP address), " +
+			"host_not_allowed (host outside the pool; with no pool, any host), fixed_route (a route of the " +
 			"phone's own configuration, SIP_ROUTES, which cannot be replaced).",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in SetRouteIn) (*mcp.CallToolResult, SetRouteOut, error) {
-		replaced, err := d.SetRoute(in.Name, in.Digits)
+		replaced, err := d.SetRoute(in.Name, in.Digits, in.Host)
 		if r := refusal(err); r != nil {
 			return r, SetRouteOut{}, nil
 		}

@@ -30,7 +30,7 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
 An INVITE gets `100`, `180` and `phone.call.incoming`, then rings until
 `answer` (`200` with one G.711, the first of PCMA/PCMU in the offer's order),
 `hangup` (`603`), the caller's CANCEL (`487`) or `INBOUND_ANSWER_TIMEOUT`
-(`480`). Before ringing: `403` from a source not on `SIP_INBOUND_ALLOW`, `503`
+(`480`). Before ringing: `403` from a source outside `SIP_INBOUND_ALLOW` (IPs and CIDRs), `503`
 at `PHONE_MAX_CALLS` (outbound and inbound together), `488` for an offer with
 no G.711 — none of them with events. From `answered` on it is the same call as
 an outbound one; no inbound RTP for `RTP_IDLE_TIMEOUT` ends it `failed`.
@@ -138,7 +138,7 @@ answered back. `farend.AnswerWithDTMF` (telephone-event as 96) and
 line, the in-band ones by a Goertzel per 20 ms frame: the tests hold the
 digits, their order, their method and that no audio comes while a key is down.
 
-## Routes (contract revision 8, §4; set at runtime revision 12, §2.8, §4.1)
+## Routes (contract revision 8, §4; set at runtime revision 12, §2.8, §4.1; a host revision 14, §4.2)
 
 `internal/call/routes.go` holds both kinds. `Config.Routes` is `SIP_ROUTES`,
 read once at start and never written; `Manager.runtime` is what `set_route`
@@ -157,11 +157,20 @@ error from sipgo may quote the Request-URI. `routes_test.go` holds the call
 side (Request-URI, replace, remove, env fixed, events and the log captured);
 `mcpserver/routes_test.go` the tools' shapes.
 
+A driver's route may carry a host (`route.host`, a `netip.Addr`): `dial`
+sends the INVITE to it on `SIP_TRUNK`'s port (`Manager.destination`) instead
+of `SIP_TRUNK`. `set_route` checks it against `Config.RouteHosts`
+(`SIP_ROUTE_HOSTS`, read by `ParsePrefixes`, the same reader as
+`SIP_INBOUND_ALLOW`): outside it, or with it empty, `host_not_allowed`, and
+the route is left as it was. `route_hosts_test.go` dials with two far ends on
+one port, the trunk at `127.0.0.2` and the switch at `127.0.0.1`
+(`farend.StartAt`), and holds which one each route's INVITE reaches.
+
 ## Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SIP_TRUNK` | empty | `host:port` every call goes to; empty = the line only takes calls, `dial` ends `failed` |
+| `SIP_TRUNK` | empty | `host:port` calls go to, unless a `set_route` names a host (CONTRACT §4.2); empty = the line only takes calls, `dial` ends `failed` |
 | `SIP_LISTEN` | `0.0.0.0:5070` | the one SIP socket: calls are received on it and sent from it; its port goes into Via and Contact |
 | `SIP_ADVERTISE_ADDR` | the local address toward the trunk | IP in Contact and SDP; set it by hand behind NAT |
 | `SIP_USERNAME`, `SIP_PASSWORD` | empty | answer a 401/407 digest challenge |
@@ -169,13 +178,14 @@ side (Request-URI, replace, remove, env fixed, events and the log captured);
 | `SIP_FROM_ALLOW` | empty | comma-separated caller IDs `dial` accepts; empty accepts any |
 | `SIP_STRIP_PLUS`, `SIP_NUMBER_PREFIX` | `false`, empty | E.164 → what the trunk dials |
 | `SIP_ROUTES` | empty | `name:digits,...`: `dial`'s `route` puts that route's digits in front instead of `SIP_NUMBER_PREFIX` (CONTRACT §4); fixed, beside the routes `set_route` adds; unreadable stops phone at start |
+| `SIP_ROUTE_HOSTS` | empty | comma-separated CIDRs (a bare IP is a /32) a `set_route` `host` may be in (CONTRACT §4.2); empty = no route names a host; unreadable stops phone at start |
 | `RTP_PORT_MIN`, `RTP_PORT_MAX` | `42000`, `42199` | one UDP port per call |
 | `AUDIO_IN_HOST` | `phone` | host part of the audio_in address the answered event reports |
 | `AUDIO_IN_PORT_MIN`, `AUDIO_IN_PORT_MAX` | `43000`, `43199` | one UDP port per call, freed when the call ends |
 | `PHONE_MAX_CALLS` | `4` | calls at once, both ways; `dial` past it is `capacity`, an INVITE `503` |
 | `INBOUND_ANSWER_TIMEOUT` | `30s` | a ringing inbound call with no `answer`/`hangup` gets `480` |
 | `RTP_IDLE_TIMEOUT` | `60s` | an answered inbound call with no inbound RTP this long ends `failed` |
-| `SIP_INBOUND_ALLOW` | empty | comma-separated source IPs allowed to INVITE; empty accepts any |
+| `SIP_INBOUND_ALLOW` | empty | comma-separated source IPs and CIDRs allowed to INVITE; empty accepts any; unreadable stops phone at start |
 | `RING_TIMEOUT_DEFAULT_S`, `RING_TIMEOUT_MAX_S` | `30`, `60` | `ring_timeout_s` when left out, and its ceiling |
 | `REDIS_ADDR` | `localhost:6379` | where `phone_events` goes |
 | `PORT` | `8080` | MCP (streamable HTTP) and `GET /health` |

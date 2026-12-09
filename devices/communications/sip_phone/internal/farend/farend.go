@@ -113,6 +113,7 @@ const AnswerPayloadType = uint8(8) // PCMA
 type InviteSeen struct {
 	Source      string
 	User        string // the Request-URI's user part, as the trunk would route it
+	Host        string // the Request-URI's host: where phone meant the call to go
 	CallID      string // the INVITE's Call-ID
 	ViaPort     int
 	ContactPort int
@@ -155,16 +156,26 @@ func ListenUDP(t *testing.T) (net.PacketConn, int) {
 // Start runs a far end; the number dialled picks its script.
 func Start(t *testing.T) *FarEnd {
 	t.Helper()
-	conn, port := ListenUDP(t)
+	return StartAt(t, "127.0.0.1:0")
+}
+
+// StartAt runs a far end on a loopback address of its own, e.g.
+// 127.0.0.2 on another far end's port: a second switch on the same port.
+func StartAt(t *testing.T, addr string) *FarEnd {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", addr)
+	require.NoError(t, err)
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	host := conn.LocalAddr().(*net.UDPAddr).IP.String()
 	fe := &FarEnd{Addr: conn.LocalAddr().String(), GotBye: make(chan struct{}, 1), DTMF: &DTMFLog{}}
 
 	ua, err := sipgo.NewUA(sipgo.WithUserAgent("far-end"))
 	require.NoError(t, err)
 	srv, err := sipgo.NewServer(ua)
 	require.NoError(t, err)
-	cli, err := sipgo.NewClient(ua, sipgo.WithClientHostname("127.0.0.1"), sipgo.WithClientPort(port))
+	cli, err := sipgo.NewClient(ua, sipgo.WithClientHostname(host), sipgo.WithClientPort(port))
 	require.NoError(t, err)
-	dsc := sipgo.NewDialogServerCache(cli, sip.ContactHeader{Address: sip.Uri{Scheme: "sip", Host: "127.0.0.1", Port: port}})
+	dsc := sipgo.NewDialogServerCache(cli, sip.ContactHeader{Address: sip.Uri{Scheme: "sip", Host: host, Port: port}})
 	chal := &digest.Challenge{Realm: "trunk", Nonce: "4b1d", Algorithm: "MD5"}
 
 	srv.OnAck(func(req *sip.Request, tx sip.ServerTransaction) { _ = dsc.ReadAck(req, tx) })
@@ -174,7 +185,7 @@ func Start(t *testing.T) *FarEnd {
 	})
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) {
 		fe.Invites.Add(1)
-		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User}
+		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User, Host: req.Recipient.Host}
 		if cid := req.CallID(); cid != nil {
 			seen.CallID = cid.Value()
 		}

@@ -138,12 +138,13 @@ func configFromEnv() (call.Config, string, error) {
 	if v := os.Getenv("SIP_FROM_ALLOW"); v != "" {
 		cfg.FromAllow = strings.Split(v, ",")
 	}
-	if v := os.Getenv("SIP_INBOUND_ALLOW"); v != "" {
-		for _, ip := range strings.Split(v, ",") {
-			if ip = strings.TrimSpace(ip); ip != "" {
-				cfg.InboundAllow = append(cfg.InboundAllow, ip)
-			}
-		}
+	// The pool a route's host may come from, and who may call in: IPs and
+	// CIDRs. One phone cannot read stops it at start: a pool must not widen.
+	if cfg.RouteHosts, err = call.ParsePrefixes("SIP_ROUTE_HOSTS", os.Getenv("SIP_ROUTE_HOSTS")); err != nil {
+		log.Fatalf("phone: %v", err)
+	}
+	if cfg.InboundAllow, err = call.ParsePrefixes("SIP_INBOUND_ALLOW", os.Getenv("SIP_INBOUND_ALLOW")); err != nil {
+		log.Fatalf("phone: %v", err)
 	}
 	if cfg.AdvertiseHost == "" {
 		// The address this box uses toward the trunk: right on a flat network

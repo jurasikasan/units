@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -39,6 +40,8 @@ const (
 	CodeUnknownRoute = "unknown_route"
 	CodeBadRoute     = "bad_route"
 	CodeFixedRoute   = "fixed_route"
+	// CodeHostNotAllowed: set_route with a host outside SIP_ROUTE_HOSTS.
+	CodeHostNotAllowed = "host_not_allowed"
 )
 
 // Press limits (CONTRACT §2.7).
@@ -105,6 +108,9 @@ type Config struct {
 	// has its digits put in front of the number instead of Prefix. They are
 	// fixed: set_route neither replaces nor removes them.
 	Routes map[string]string
+	// RouteHosts is the pool a driver's route may name a host from
+	// (SIP_ROUTE_HOSTS, CONTRACT §4.2); empty: no route names a host.
+	RouteHosts []netip.Prefix
 	// AudioInHost is the host part of the audio_in address the answered
 	// event reports; AudioInPortMin/Max bound the per-call audio_in port.
 	AudioInHost    string
@@ -118,9 +124,10 @@ type Config struct {
 	// RTP for this long (RTP_IDLE_TIMEOUT, CONTRACT §6.1); zero means the
 	// 60s contract default.
 	RTPIdleTimeout time.Duration
-	// InboundAllow, when not empty, is the only source IPs an inbound INVITE
-	// is accepted from; anything else gets 403 (SIP_INBOUND_ALLOW).
-	InboundAllow []string
+	// InboundAllow, when not empty, is the only source addresses an inbound
+	// INVITE is accepted from, IPs and CIDRs; anything else gets 403
+	// (SIP_INBOUND_ALLOW).
+	InboundAllow []netip.Prefix
 }
 
 type DialRequest struct {
@@ -208,7 +215,7 @@ type Manager struct {
 	// runtime are the routes set_route made (CONTRACT §4.1); cfg.Routes,
 	// the env's, are never changed.
 	routesMu sync.RWMutex
-	runtime  map[string]string
+	runtime  map[string]route
 
 	mu         sync.Mutex
 	calls      map[string]*Call
@@ -233,7 +240,7 @@ func NewManager(cfg Config, client *sipgo.Client, pub events.Publisher) *Manager
 		contact: contact,
 		pub:     pub,
 		calls:   map[string]*Call{},
-		runtime: map[string]string{},
+		runtime: map[string]route{},
 	}
 }
 
@@ -283,6 +290,13 @@ func sourceIP(req *sip.Request) string {
 	return host
 }
 
+// inboundAllowed says whether src, a request's source IP, is in
+// SIP_INBOUND_ALLOW. A source that is no IP is not.
+func inboundAllowed(allow []netip.Prefix, src string) bool {
+	a, err := netip.ParseAddr(src)
+	return err == nil && inPrefixes(allow, a)
+}
+
 // viaSourceIP is where a request came from: the Via received= an SBC stamped,
 // else the Via host. nil when neither is an IP.
 func viaSourceIP(req *sip.Request) net.IP {
@@ -306,7 +320,7 @@ func (m *Manager) OnInvite(req *sip.Request, tx sip.ServerTransaction) {
 	if m.handleReInvite(req, tx) {
 		return
 	}
-	if allow := m.cfg.InboundAllow; len(allow) > 0 && !slices.Contains(allow, sourceIP(req)) {
+	if allow := m.cfg.InboundAllow; len(allow) > 0 && !inboundAllowed(allow, sourceIP(req)) {
 		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusForbidden, "Forbidden", nil))
 		return
 	}
@@ -475,12 +489,13 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 		return "", &Error{CodeFromNotAllowed, fmt.Sprintf("from %q is not on the allowlist", from)}
 	}
 	prefix := m.cfg.Prefix
+	var host netip.Addr
 	if req.Route != "" {
-		p, ok := m.lookupRoute(req.Route)
+		r, ok := m.lookupRoute(req.Route)
 		if !ok {
 			return "", &Error{CodeUnknownRoute, fmt.Sprintf("no route %q", req.Route)}
 		}
-		prefix = p
+		prefix, host = r.digits, r.host
 	}
 	ring := req.RingTimeout
 	if ring <= 0 {
@@ -517,7 +532,7 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	ringCtx, hangup := context.WithCancelCause(context.Background())
 	c.hangup = hangup
 	m.wg.Add(1)
-	go m.run(c, ringCtx, ring, m.uri(req.To, prefix), from)
+	go m.run(c, ringCtx, ring, m.uri(req.To, prefix, m.destination(host)), from)
 	return c.ID, nil
 }
 
@@ -667,14 +682,14 @@ func (m *Manager) Answer(id string) error {
 	return nil
 }
 
-func (m *Manager) uri(e164, prefix string) sip.Uri {
+func (m *Manager) uri(e164, prefix, dest string) sip.Uri {
 	user := e164
 	if m.cfg.StripPlus {
 		user = strings.TrimPrefix(user, "+")
 	}
 	user = prefix + user
 	var u sip.Uri
-	_ = sip.ParseUri("sip:"+user+"@"+m.cfg.Trunk, &u)
+	_ = sip.ParseUri("sip:"+user+"@"+dest, &u)
 	return u
 }
 

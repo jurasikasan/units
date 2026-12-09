@@ -38,7 +38,9 @@ func (d *Device) Press(callID, digits string, dur time.Duration) error {
 
 // SetRoute sets or replaces a driver's route by name (revision 12, §2.8);
 // replaced says it was there before.
-func (d *Device) SetRoute(name, digits string) (bool, error) { return d.Calls.SetRoute(name, digits) }
+func (d *Device) SetRoute(name, digits, host string) (bool, error) {
+	return d.Calls.SetRoute(name, digits, host)
+}
 
 // RemoveRoute forgets a driver's route (revision 12, §2.8); removed is false
 // when there was none.
