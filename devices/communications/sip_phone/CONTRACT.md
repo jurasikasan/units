@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 13. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 14. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -23,7 +23,10 @@ hears the gaps. 12 lets a driver set routes while phone runs (`set_route`, `remo
 route name is at most 32 characters, in `SIP_ROUTES` too. A driver of revision 11 sees no
 difference. 13 names the G.711 agreed with the far end, `codec`, on `ringing`/`progress`,
 `answered` and `ended` (§3.4), so a quality verdict says what it was measured on. A new
-field: a driver of revision 12 sees no difference.
+field: a driver of revision 12 sees no difference. 14 lets a driver's route name the host its
+calls go to (`set_route`'s `host`, §2.8, §4.2), within a pool the deployment sets
+(`SIP_ROUTE_HOSTS`), and has `SIP_INBOUND_ALLOW` take CIDRs (§6.1). A new optional argument
+and a new error: a driver of revision 13 sees no difference.
 
 ## 1. What it is
 
@@ -78,7 +81,7 @@ Starts a call and returns before anyone answers.
 | `to` | yes | E.164: `+` and digits (§4) |
 | `from` | no | caller ID as the caller wants it, passed on as given (§4); empty = the trunk's own |
 | `ring_timeout_s` | no | how long to let it ring; default and ceiling from env |
-| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix |
+| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix, and the call goes to its host if it names one (§4.2) |
 
 ```json
 {"to": "+380441234567", "from": "+380501112233", "ring_timeout_s": 30, "route": "alt1"}
@@ -196,8 +199,9 @@ follows.
 | `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
 | `unknown_route` | `dial` with a `route` phone does not know: not in `SIP_ROUTES`, never set, or removed (§4, §4.1) |
-| `bad_route` | `set_route` with a name or digits outside the rules of §4 |
+| `bad_route` | `set_route` with a name or digits outside the rules of §4, or a `host` that is not an IP address |
 | `fixed_route` | `set_route` or `remove_route` of a route from `SIP_ROUTES` |
+| `host_not_allowed` | `set_route` with a `host` outside `SIP_ROUTE_HOSTS`; with that pool empty, any `host` (§4.2) |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
 | `bad_digits` | `press` with no digits, more than 32, or a key outside `0-9 * # A-D` |
 | `bad_duration` | `press` with `duration_ms` outside 40–1000 |
@@ -251,7 +255,7 @@ press sits on the call's timeline beside what was heard.
 
 Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
 
-### 2.8 `set_route(name, digits)` and `remove_route(name)`
+### 2.8 `set_route(name, digits, host?)` and `remove_route(name)`
 
 Routes a driver sets while phone runs, for a `dial` to name (§4.1) — a supplier's
 dialling learned per test, not per deployment.
@@ -260,16 +264,19 @@ dialling learned per test, not per deployment.
 |---|---|---|
 | `name` | yes | what `dial`'s `route` names: 1 to 32 of `A-Z a-z 0-9 _ -` |
 | `digits` | `set_route` | what goes in front of the number: one or more of `0-9 * #` |
+| `host` | no | `set_route`: the IP address (IPv4 or IPv6, no name to resolve) the route's calls go to, on `SIP_TRUNK`'s port, instead of `SIP_TRUNK`'s address; within `SIP_ROUTE_HOSTS` (§4.2). Left out: `SIP_TRUNK` |
 
 ```json
-{"name": "mc-1024", "digits": "00000#57"}
+{"name": "mc-1024", "digits": "00000#57", "host": "198.51.100.17"}
 ```
 ```json
 {"ok": true, "replaced": false}
 ```
 
-`set_route` of a name the driver set before replaces its digits: `replaced: true`. A call
-already dialled keeps the digits it was dialled with.
+`set_route` of a name the driver set before replaces its digits and its host — set without
+`host`, the route goes to `SIP_TRUNK` again: `replaced: true`. A call already dialled keeps
+the digits and the host it was dialled with. A refused `set_route` sets nothing: a route it
+would have replaced stays as it was.
 
 ```json
 {"name": "mc-1024"}
@@ -285,8 +292,9 @@ not an error: `removed: false`.
 The digits go one way: in. No answer, error, event or log line carries them; a driver and a
 reader of events know the route by its name.
 
-Errors: `bad_route` (`set_route`: name or digits outside the rules); `fixed_route` (a name
-from `SIP_ROUTES`: neither replaced nor removed).
+Errors: `bad_route` (`set_route`: name or digits outside the rules, `host` not an IP
+address); `host_not_allowed` (`host` outside the pool, §4.2); `fixed_route` (a name from
+`SIP_ROUTES`: neither replaced nor removed).
 
 ## 3. Events
 
@@ -454,7 +462,8 @@ audio of the call was carried in, both ways — what a measurement of the call w
   `set_route` (§4.1), under the same rules. The digits of `SIP_ROUTES` are the
   deployment's and stay in its env; drivers dial routes by name only. `#` and `*` go into
   the Request-URI as they are. A `SIP_ROUTES` phone cannot read stops it at start.
-- Every route goes to the one trunk, `SIP_TRUNK`; a route is digits, not a destination.
+- A route goes to `SIP_TRUNK`, unless a driver's route names a `host` (§4.2). `SIP_ROUTES`
+  are digits only.
 - `from` is passed on as given — it may come from an incoming SMS, so it can be anything
   the sender used. phone does not judge it; if the trunk refuses it, the call ends
   `failed` with the trunk's code. An optional allowlist in env limits it; with no
@@ -470,6 +479,22 @@ audio of the call was carried in, both ways — what a measurement of the call w
   and nothing is dialled.
 - One namespace: a driver's route is dialled like an env route, its name on the call's
   events (§3).
+
+### 4.2 A route's host
+
+- A driver's route may name the `host` its calls go to (§2.8): the INVITE goes to that IP on
+  `SIP_TRUNK`'s port (no port of its own), everything else — digits, caller ID, digest
+  credentials — as for `SIP_TRUNK`. With `SIP_TRUNK` empty there is no port and no line out:
+  `dial` ends `failed`, host or not.
+- The pool is the deployment's: `SIP_ROUTE_HOSTS`, a comma list of CIDRs, a bare IP being a
+  `/32` (`/128`), e.g. `198.51.100.0/24`. A `host` outside it is `host_not_allowed` and
+  nothing is set. With the pool empty no route may name a host, `SIP_TRUNK`'s own included;
+  a pool that is not empty takes `SIP_TRUNK`'s own host without listing it. An IPv4 address
+  written as IPv6 (`::ffff:a.b.c.d`) is the IPv4 one. The pool, not the driver, is the
+  control: a leaked driver access cannot make phone dial anywhere else. A pool phone cannot
+  read stops it at start.
+- The host is on no event, as `SIP_TRUNK`'s address is on none; the route's name stays the
+  handle. Where a log line quotes the Request-URI, it shows the host as it would the trunk's.
 
 ## 5. Limits
 
@@ -511,11 +536,12 @@ On the same SIP port and RTP range as outbound, as a carrier SBC expects.
   payload types (RFC 4733 DTMF the far end sends, comfort noise) are dropped, not passed
   to `listen`. No
   inbound RTP for `RTP_IDLE_TIMEOUT` on an answered call → BYE, `ended{failed}`.
-- Who may call in: `SIP_INBOUND_ALLOW` — a comma list of source IPs (the trunk's SBCs);
-  empty = anyone. INVITEs from elsewhere get `403` and no events.
+- Who may call in: `SIP_INBOUND_ALLOW` — a comma list of source IPs and CIDRs (the trunk's
+  SBCs, a switch pool's `/24` in one entry); empty = anyone. INVITEs from elsewhere get
+  `403` and no events. An entry phone cannot read stops it at start.
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `INBOUND_ANSWER_TIMEOUT` | ringing with no `answer`/`hangup` → `480`, `ended{unattended}` | `30s` |
 | `RTP_IDLE_TIMEOUT` | no inbound RTP this long on an answered call → `ended{failed}` | `60s` |
-| `SIP_INBOUND_ALLOW` | source IPs allowed to INVITE; empty = any | empty |
+| `SIP_INBOUND_ALLOW` | source IPs and CIDRs allowed to INVITE; empty = any | empty |

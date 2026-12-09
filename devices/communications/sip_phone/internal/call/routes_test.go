@@ -113,7 +113,7 @@ func TestRuntimeRoute(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	replaced, err := m.SetRoute("mc-42", mcDigits)
+	replaced, err := m.SetRoute("mc-42", mcDigits, "")
 	require.NoError(t, err)
 	assert.False(t, replaced)
 
@@ -129,7 +129,7 @@ func TestRuntimeRoute(t *testing.T) {
 	require.NoError(t, err)
 	noDigits(t, rec.until(t, id), "mc-42")
 
-	replaced, err = m.SetRoute("mc-42", "00000#4712")
+	replaced, err = m.SetRoute("mc-42", "00000#4712", "")
 	require.NoError(t, err)
 	assert.True(t, replaced, "setting a name again replaces it")
 	id, err = m.Dial(DialRequest{To: farend.AnswerAndHold, Route: "mc-42"})
@@ -170,7 +170,7 @@ func noDigits(t *testing.T, evs []events.Event, route string) {
 
 func TestEnvRoutesAreFixed(t *testing.T) {
 	m, rec, fe := routedPhone(t)
-	_, err := m.SetRoute("tested", "1")
+	_, err := m.SetRoute("tested", "1", "")
 	assert.Equal(t, CodeFixedRoute, pressCode(t, err))
 	_, err = m.RemoveRoute("tested")
 	assert.Equal(t, CodeFixedRoute, pressCode(t, err))
@@ -186,13 +186,13 @@ func TestEnvRoutesAreFixed(t *testing.T) {
 func TestSetRouteRules(t *testing.T) {
 	m, _, _ := routedPhone(t)
 	for _, name := range []string{"", "a b", "mc.1", "mc/1", strings.Repeat("a", RouteNameMax+1)} {
-		_, err := m.SetRoute(name, "1")
+		_, err := m.SetRoute(name, "1", "")
 		assert.Equal(t, CodeBadRoute, pressCode(t, err), "name %q", name)
 	}
-	_, err := m.SetRoute(strings.Repeat("a", RouteNameMax), "1")
+	_, err := m.SetRoute(strings.Repeat("a", RouteNameMax), "1", "")
 	assert.NoError(t, err, "a name of %d is allowed", RouteNameMax)
 	for _, digits := range []string{"", "12a", "+1", "1 2", "00000#47x1"} {
-		_, err := m.SetRoute("mc-1", digits)
+		_, err := m.SetRoute("mc-1", digits, "")
 		assert.Equal(t, CodeBadRoute, pressCode(t, err), "digits %q", digits)
 		if digits != "" {
 			assert.NotContains(t, err.Error(), digits, "the digits stay out of the error")

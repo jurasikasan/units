@@ -56,4 +56,13 @@ func TestRouteTools(t *testing.T) {
 	_, errText = callTool(t, cs, "set_route", map[string]any{"name": "mc-43", "digits": "00000#47x"}, nil)
 	assert.True(t, strings.HasPrefix(errText, "bad_route:"), errText)
 	assert.NotContains(t, errText, "00000#47x", "the digits stay out of the error")
+
+	// host (revision 14, §4.2): this phone has no pool, so no route names one.
+	_, errText = callTool(t, cs, "set_route", map[string]any{"name": "mc-44", "digits": digits, "host": "198.51.100.5"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "host_not_allowed:"), errText)
+	assert.NotContains(t, errText, digits, "the digits stay out of the error")
+	_, errText = callTool(t, cs, "set_route", map[string]any{"name": "mc-44", "digits": digits, "host": "switch.example"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "bad_route:"), errText)
+	_, errText = callTool(t, cs, "dial", map[string]any{"to": farend.AnswerAndHold, "route": "mc-44"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "unknown_route:"), "a refused set_route sets nothing: %s", errText)
 }

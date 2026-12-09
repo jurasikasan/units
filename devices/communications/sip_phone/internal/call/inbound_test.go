@@ -233,14 +233,14 @@ func TestInboundOverTheLimitIs503(t *testing.T) {
 // Behaviour 7: SIP_INBOUND_ALLOW set and the source not on it → 403, no
 // events; on it → the call rings.
 func TestInboundAllowlist(t *testing.T) {
-	m, rec := newPhone(t, farend.Start(t), func(c *Config) { c.InboundAllow = []string{"192.0.2.10"} })
+	m, rec := newPhone(t, farend.Start(t), func(c *Config) { c.InboundAllow = prefixes(t, "SIP_INBOUND_ALLOW", "192.0.2.10") })
 	caller := farend.NewCaller(t, phoneAddr(m))
 	call := caller.Invite("100", "200", farend.OfferSDP(caller.MediaPort, "8"))
 	call.Wait(t)
 	assert.Equal(t, []int{403}, call.Codes())
 	noEvents(t, rec, 200*time.Millisecond)
 
-	m2, rec2 := newPhone(t, farend.Start(t), func(c *Config) { c.InboundAllow = []string{"192.0.2.10", "127.0.0.1"} })
+	m2, rec2 := newPhone(t, farend.Start(t), func(c *Config) { c.InboundAllow = prefixes(t, "SIP_INBOUND_ALLOW", "192.0.2.10,127.0.0.1") })
 	caller2 := farend.NewCaller(t, phoneAddr(m2))
 	call2 := caller2.Invite("100", "200", farend.OfferSDP(caller2.MediaPort, "8"))
 	id := incoming(t, rec2).Subject

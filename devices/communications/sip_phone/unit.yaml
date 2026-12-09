@@ -31,7 +31,7 @@ provides:
 
 consumes:
   infra: [redis]        # REDIS_ADDR, through units/shared/redis
-  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK for dial, SIP_INBOUND_ALLOW for who rings
+  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK (or a route host in SIP_ROUTE_HOSTS) for dial, SIP_INBOUND_ALLOW for who rings
 
 wire:                   # what the box must open to the world
   - 5070/udp            # SIP, both ways: calls are sent from this port too
@@ -43,7 +43,7 @@ wire:                   # what the box must open to the world
 
 config:
   optional:
-    SIP_TRUNK: host:port every call goes to; empty = the line only takes calls, dial ends failed
+    SIP_TRUNK: host:port calls go to, unless a set_route names a host; empty = the line only takes calls, dial ends failed
     SIP_LISTEN: 0.0.0.0:5070
     SIP_ADVERTISE_ADDR: the IP the trunk reaches us on; guessed from the route when empty
     SIP_USERNAME: digest auth
@@ -52,6 +52,7 @@ config:
     SIP_STRIP_PLUS: true drops the + of E.164
     SIP_NUMBER_PREFIX: prepended to the number
     SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002), a name of 1-32 of A-Z a-z 0-9 _ -; dial's route picks one instead of SIP_NUMBER_PREFIX; fixed: set_route neither replaces nor removes them; empty = none"
+    SIP_ROUTE_HOSTS: comma list of CIDRs (a bare IP is a /32) a set_route host may be in; empty = no route names a host
     RTP_PORT_MIN: "42000"
     RTP_PORT_MAX: "42199"
     AUDIO_IN_HOST: phone
@@ -60,7 +61,7 @@ config:
     PHONE_MAX_CALLS: "4"
     INBOUND_ANSWER_TIMEOUT: 30s
     RTP_IDLE_TIMEOUT: 60s
-    SIP_INBOUND_ALLOW: comma list of source IPs allowed to INVITE; empty = any
+    SIP_INBOUND_ALLOW: comma list of source IPs and CIDRs allowed to INVITE; empty = any
     RING_TIMEOUT_DEFAULT_S: "30"
     RING_TIMEOUT_MAX_S: "60"
     PORT: "8080"
