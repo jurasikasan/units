@@ -1,23 +1,51 @@
+# The notifier on its own: two of them, each on its own Redis. `both` sends to
+# a fake Telegram and to mailpit, `mail_only` to mailpit alone. demo.sh
+# publishes a failure three times and its recovery, and checks what arrived.
+#   docker compose up --build --exit-code-from demo
 name: notifier-showcase
+
+x-notifier: &notifier
+  build: ..
+  depends_on:
+    fake_telegram:
+      condition: service_healthy
+    mailpit:
+      condition: service_started
 
 services:
   redis:
     image: redis:7-alpine
 
-  notifier:
-    build: ..
-    depends_on:
-      redis:
-        condition: service_started
-      fake_telegram:
-        condition: service_healthy
+  redis_mail:
+    image: redis:7-alpine
+
+  both:
+    <<: *notifier
     environment:
       REDIS_ADDR: redis:6379
       NOTIFIER_NAME: showcase
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-fake}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-0}
       TELEGRAM_API_BASE: ${TELEGRAM_API_BASE-http://fake_telegram:8080}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: notifier@showcase.test
+      SMTP_TO: ops@showcase.test
 
+  mail_only:
+    <<: *notifier
+    environment:
+      REDIS_ADDR: redis_mail:6379
+      NOTIFIER_NAME: showcase-mail
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: notifier@showcase.test
+      SMTP_TO: ops@showcase.test
+
+  mailpit:
+    image: axllent/mailpit:v1.29
+
+  # Prints each message it gets and serves them back on GET, one per block.
   fake_telegram:
     image: python:3.12-alpine
     command:
@@ -26,11 +54,16 @@ services:
       - -c
       - |
         import http.server, urllib.parse
+        got = []
         class H(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                got.append(form["text"][0])
                 print("telegram got:", form["text"][0], flush=True)
                 self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok":true}')
+            def do_GET(self):
+                self.send_response(200); self.end_headers()
+                self.wfile.write("\n---\n".join(got).encode())
             def log_message(self, *a): pass
         http.server.HTTPServer(("", 8080), H).serve_forever()
     healthcheck:
@@ -38,15 +71,8 @@ services:
       interval: 1s
       retries: 30
 
-  failure:
+  demo:
     image: redis:7-alpine
-    depends_on: [redis]
-    restart: "no"
-    command:
-      - sh
-      - -c
-      - |
-        for i in 1 2 3; do
-          redis-cli -h redis XADD ops_events '*' service ingest stage parse severity error \
-            entity document entity_id "doc-$$i" reason "parser returned no text"
-        done
+    depends_on: [both, mail_only]
+    volumes: [./demo.sh:/demo.sh:ro]
+    entrypoint: ["sh", "/demo.sh"]

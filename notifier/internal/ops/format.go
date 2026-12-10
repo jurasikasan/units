@@ -10,8 +10,11 @@ import (
 
 func Format(name string, e sharedOps.Event, suppressed int, cooldown time.Duration) string {
 	marker := "🔴"
-	if e.Severity == sharedOps.SeverityWarn {
+	switch e.Severity {
+	case sharedOps.SeverityWarn:
 		marker = "🟡"
+	case sharedOps.SeverityResolved:
+		marker = "✅"
 	}
 
 	var b strings.Builder
@@ -23,7 +26,9 @@ func Format(name string, e sharedOps.Event, suppressed int, cooldown time.Durati
 	b.WriteString("\n")
 	b.WriteString(e.Reason)
 
-	if suppressed > 0 {
+	if suppressed > 0 && e.Severity == sharedOps.SeverityResolved {
+		fmt.Fprintf(&b, "\n(%d more of the failure were folded and not sent)", suppressed)
+	} else if suppressed > 0 {
 		fmt.Fprintf(&b, "\n(+%d more in the last %s)", suppressed, humanDuration(cooldown))
 	}
 	return b.String()

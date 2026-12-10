@@ -1,0 +1,37 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+
+unit: notifier
+kind: service
+summary: The alert path. ops.Event entries off the ops_events Redis stream (shared/ops) become plain-text messages to Telegram, to mail, or to both; repeats of one failure folded, a recovery (severity resolved) always told and ending its fold. No database, nothing it watches.
+maturity: probe
+
+provides:
+  # No API: what it gives is messages on a phone and in a mailbox.
+  messages: [telegram, mail]
+
+consumes:
+  infra: [redis]
+  stream:
+    name: ops_events          # shared/ops, not CloudEvents: service, stage, severity, entity, entity_id, reason
+    group: notifier_group     # created from the start of the stream
+    severities: [error, warn, resolved]
+
+wire: []
+
+config:
+  required:
+    NOTIFIER_NAME: the label every message starts with, e.g. agent@home
+  optional:
+    NOTIFIER_COOLDOWN: "how long repeats of one failure are folded; a Go duration, 15m"
+    NOTIFIER_MIN_SEVERITY: "error, or warn to get warnings too; resolved is sent either way"
+    TELEGRAM_CHAT_ID: "where Telegram messages go; with TELEGRAM_TOKEN"
+    TELEGRAM_API_BASE: "another Bot API root, for tests and the showcase; https://api.telegram.org"
+    SMTP_HOST: "the mail server; with SMTP_FROM and SMTP_TO turns mail on"
+    SMTP_PORT: "587 (STARTTLS when offered); 465 is TLS from the start"
+    SMTP_USER: "AUTH PLAIN as this user, only over TLS; empty, no AUTH"
+    SMTP_FROM: the sender address
+    SMTP_TO: the recipients, comma-separated
+  secrets:
+    TELEGRAM_TOKEN: the bot token; with TELEGRAM_CHAT_ID turns Telegram on
+    SMTP_PASSWORD: SMTP_USER's password
+  # At least one channel, Telegram or mail; with both every message goes to both.

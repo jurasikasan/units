@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -47,6 +48,23 @@ func (l *Limiter) Allow(key string) (send bool, suppressed int) {
 	n := e.suppressed
 	e.lastSent, e.suppressed = now, 0
 	return true, n
+}
+
+// Resolve ends every fold of service/stage, whatever its reason, so the next
+// failure there is sent at once. It returns how many repeats were folded and
+// not yet told.
+func (l *Limiter) Resolve(service, stage string) (suppressed int) {
+	prefix := service + "|" + stage + "|"
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, e := range l.seen {
+		if strings.HasPrefix(k, prefix) {
+			suppressed += e.suppressed
+			delete(l.seen, k)
+		}
+	}
+	return suppressed
 }
 
 func (l *Limiter) evictLocked(now time.Time) {
