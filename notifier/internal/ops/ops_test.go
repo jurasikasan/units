@@ -97,3 +97,34 @@ func TestFormatWithoutEntity(t *testing.T) {
 	assert.Contains(t, got, "notifier / boot")
 	assert.Contains(t, got, "no chat id")
 }
+
+func TestResolveEndsTheFoldOfThatServiceAndStageOnly(t *testing.T) {
+	l := NewLimiter(15 * time.Minute)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+
+	down := sharedOps.Event{Service: "router", Stage: "health", Reason: "answers 503"}
+	other := sharedOps.Event{Service: "router", Stage: "health", Reason: "refused"}
+	elsewhere := sharedOps.Event{Service: "router", Stage: "chat", Reason: "answers 503"}
+	for _, e := range []sharedOps.Event{down, other, elsewhere} {
+		send, _ := l.Allow(e.DedupeKey())
+		require.True(t, send)
+	}
+	l.Allow(down.DedupeKey())
+	l.Allow(down.DedupeKey())
+	l.Allow(other.DedupeKey())
+
+	assert.Equal(t, 3, l.Resolve("router", "health"), "every reason of router/health folded so far")
+
+	send, sup := l.Allow(down.DedupeKey())
+	assert.True(t, send, "after the recovery the next failure goes out at once")
+	assert.Zero(t, sup)
+	send, _ = l.Allow(elsewhere.DedupeKey())
+	assert.False(t, send, "another stage's fold is untouched")
+}
+
+func TestFormatResolved(t *testing.T) {
+	e := sharedOps.Event{Service: "router", Stage: "health", Severity: sharedOps.SeverityResolved, Reason: "answers again"}
+	assert.Equal(t, "home ✅ router / health\nanswers again", Format("home", e, 0, 15*time.Minute))
+	assert.Contains(t, Format("home", e, 4, 15*time.Minute), "(4 more of the failure were folded and not sent)")
+}
