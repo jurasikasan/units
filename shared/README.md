@@ -55,7 +55,8 @@ policy living in a library, and are due to move out.
 `Event` and `Publish`: a structured operational alert on the `ops_events`
 stream, read by a notifier. Identifiers and one-sentence reasons only, never
 the data being processed; `Normalise` enforces it (no line breaks, at most
-200 characters).
+200 characters). Severity `error` (the default) or `warn` for a failure,
+`resolved` when a failure of that service and stage is over.
 
 ### `events`
 

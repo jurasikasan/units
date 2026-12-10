@@ -19,6 +19,10 @@ const (
 	SeverityError Severity = "error"
 
 	SeverityWarn Severity = "warn"
+
+	// SeverityResolved says a failure of Service/Stage is over: "X back"
+	// after "X down". Its Reason says what is fine again.
+	SeverityResolved Severity = "resolved"
 )
 
 type Event struct {
@@ -65,7 +69,7 @@ func (e *Event) Normalise() error {
 		return fmt.Errorf("ops event from %s/%s reason is %d chars, more than the %d cap (payloads do not belong in this stream)",
 			e.Service, e.Stage, utf8.RuneCountInString(e.Reason), MaxReasonLen)
 	}
-	if e.Severity != SeverityError && e.Severity != SeverityWarn {
+	if e.Severity != SeverityError && e.Severity != SeverityWarn && e.Severity != SeverityResolved {
 		return fmt.Errorf("ops event from %s/%s has unknown severity %q", e.Service, e.Stage, e.Severity)
 	}
 	return nil

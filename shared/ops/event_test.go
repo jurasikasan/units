@@ -36,6 +36,12 @@ func TestNormalise(t *testing.T) {
 			wantSvc:  "api",
 			reasonIs: "boom",
 		},
+		{
+			name:    "resolved is preserved",
+			in:      Event{Service: "router", Stage: "health", Severity: SeverityResolved, Reason: "answers again"},
+			wantSev: SeverityResolved,
+			wantSvc: "router",
+		},
 		{name: "no service is rejected", in: Event{Stage: "s", Reason: "r"}, wantErr: true},
 		{name: "no stage is rejected", in: Event{Service: "s", Reason: "r"}, wantErr: true},
 		{name: "no reason is rejected", in: Event{Service: "s", Stage: "t"}, wantErr: true},
