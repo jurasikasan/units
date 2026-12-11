@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 14. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 15. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -26,7 +26,10 @@ difference. 13 names the G.711 agreed with the far end, `codec`, on `ringing`/`p
 field: a driver of revision 12 sees no difference. 14 lets a driver's route name the host its
 calls go to (`set_route`'s `host`, §2.8, §4.2), within a pool the deployment sets
 (`SIP_ROUTE_HOSTS`), and has `SIP_INBOUND_ALLOW` take CIDRs (§6.1). A new optional argument
-and a new error: a driver of revision 13 sees no difference.
+and a new error: a driver of revision 13 sees no difference. 15 lets a new sender take a
+call's `audio_in` once the one before it has gone quiet (§2.2, "One sender"), where 14 kept
+the first SSRC for the life of the call. Still one sender at a time; a driver of revision 14
+that speaks through one stream sees no difference.
 
 ## 1. What it is
 
@@ -102,8 +105,14 @@ in `phone.call.answered` (§3) — and forwards it into the call.
 - **What it accepts:** L16, 48 kHz, mono, payload type 96, 20 ms packets — what
   [`speech`](../speech/CONTRACT.md) §4 sends. phone resamples to 8 kHz and encodes the
   call's G.711. Opus (payload type 111) when speech sends it.
-- **One sender:** the first SSRC that arrives owns the call's `audio_in`; packets with
-  another SSRC are dropped.
+- **One sender:** one SSRC at a time owns the call's `audio_in`, the first to arrive to
+  begin with. While the owner is live, packets with another SSRC are dropped; once it has
+  been quiet for 60 ms — the moment phone starts holding the line, below — the next SSRC
+  to arrive takes over, and phone logs the change (old SSRC → new). Two live streams are
+  never mixed. A sender may so close its stream and open another, or hand the call to
+  someone else, between utterances. The far end sees no change: what goes down the leg
+  keeps the call's own SSRC, sequence and timestamp, and the silence bridges the gap
+  (RFC 3550 §8; RFC 7667's source change).
 - **Pace is the sender's:** phone forwards packets as they come, with no queue beyond a
   small jitter buffer.
 - **phone holds the line:** while nothing arrives at `audio_in` for 60 ms (three
@@ -501,7 +510,7 @@ audio of the call was carried in, both ways — what a measurement of the call w
 - At most `N` calls at once (env). Over it, `dial` fails with `capacity` straight away;
   whether to wait and try again is the caller's call.
 - `ring_timeout_s`: a default and a ceiling, both from env.
-- One sender per call's `audio_in` (§2.2).
+- One sender at a time per call's `audio_in` (§2.2).
 - Inbound counts against the same limit as outbound. An INVITE over it gets `503` at
   once and no events: a call never offered to a driver is not a call.
 

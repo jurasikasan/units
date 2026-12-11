@@ -893,9 +893,10 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 	}
 	m.startReading(ctx, c)
 
-	// One sender owns the call: the first SSRC seen on audio_in becomes its
-	// source; everything else (other senders, non-L16) is dropped.
-	var owner atomic.Uint32
+	// One sender at a time owns the call's audio_in; the next takes over once
+	// it has gone quiet (see sender). Non-L16 is dropped. Only this reader
+	// touches owner; keepAlive reads lastIn, the clock both go by.
+	var owner sender
 	var lastIn atomic.Int64 // UnixNano of the last frame forwarded from audio_in
 	lastIn.Store(time.Now().UnixNano())
 	go keepAlive(ctx, c.media, &lastIn)
@@ -905,8 +906,13 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 		if pt != audioin.L16PayloadType {
 			return
 		}
-		if !owner.CompareAndSwap(0, ssrc) && owner.Load() != ssrc {
+		quiet := time.Since(time.Unix(0, lastIn.Load()))
+		ok, took, from := owner.admit(ssrc, quiet)
+		if !ok {
 			return
+		}
+		if took {
+			c.logf("audio_in: sender %08x took over from %08x after %v quiet", ssrc, from, quiet.Round(time.Millisecond))
 		}
 		samples := audioin.L16ToSamples(payload)
 		if len(samples) < 6 {
@@ -943,6 +949,34 @@ func (m *Manager) up(ctx context.Context, c *Call) (*audioin.Listener, error) {
 // frames of speech, and far inside the seconds after which a trunk drops a call
 // whose RTP stopped.
 const silenceAfter = 60 * time.Millisecond
+
+// sender is the one source a call's audio_in forwards from (CONTRACT §2.2,
+// "One sender"). The first SSRC to arrive owns it; another SSRC takes over
+// once the owner has been quiet for silenceAfter, the moment keepAlive starts
+// filling the leg, and is dropped while the owner is live. Two live streams
+// are never mixed. What goes down the leg carries the call's own SSRC,
+// sequence and timestamp, so the far end sees no change of sender.
+type sender struct {
+	has  bool
+	ssrc uint32
+}
+
+// admit reports whether a frame from ssrc is forwarded, given how long
+// audio_in has been quiet; took is set, with the SSRC it replaces, when the
+// frame takes the call over from another sender.
+func (s *sender) admit(ssrc uint32, quiet time.Duration) (ok, took bool, from uint32) {
+	switch {
+	case !s.has:
+		s.has, s.ssrc = true, ssrc
+		return true, false, 0
+	case s.ssrc == ssrc:
+		return true, false, 0
+	case quiet >= silenceAfter:
+		from, s.ssrc = s.ssrc, ssrc
+		return true, true, from
+	}
+	return false, false, 0
+}
 
 // keepAlive holds the line (§2.2): while nothing arrives at audio_in, the call
 // carries G.711 silence at one packet per 20 ms, on the leg's own stream.
