@@ -1,6 +1,7 @@
 # The notifier on its own: two of them, each on its own Redis. `both` sends to
-# a fake Telegram and to mailpit, `mail_only` to mailpit alone. demo.sh
-# publishes a failure three times and its recovery, and checks what arrived.
+# a fake Telegram and to mailpit, and runs as two copies on one stream;
+# `mail_only` sends to mailpit alone. demo.sh publishes a failure three times
+# and its recovery, and checks what arrived: once, whatever the copies.
 #   docker compose up --build --exit-code-from demo
 name: notifier-showcase
 
@@ -21,7 +22,8 @@ services:
 
   both:
     <<: *notifier
-    environment:
+    environment: &both
+      NOTIFIER_CONSUMER: both_1
       REDIS_ADDR: redis:6379
       NOTIFIER_NAME: showcase
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-fake}
@@ -31,6 +33,13 @@ services:
       SMTP_PORT: "1025"
       SMTP_FROM: notifier@showcase.test
       SMTP_TO: ops@showcase.test
+
+  # A second copy of `both` on the same stream: each event still arrives once.
+  both_copy:
+    <<: *notifier
+    environment:
+      <<: *both
+      NOTIFIER_CONSUMER: both_2
 
   mail_only:
     <<: *notifier
@@ -73,6 +82,6 @@ services:
 
   demo:
     image: redis:7-alpine
-    depends_on: [both, mail_only]
+    depends_on: [both, both_copy, mail_only]
     volumes: [./demo.sh:/demo.sh:ro]
     entrypoint: ["sh", "/demo.sh"]
