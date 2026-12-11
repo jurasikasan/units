@@ -38,5 +38,7 @@ config:
     CACHE_INACTIVE: "an entry not used for this long is removed, nginx's time (365d); 365d"
     CACHE_WARM_FILE: "speech requests made at start, one JSON object per line"
     CACHE_UPSTREAM_TIMEOUT: "one synthesis upstream, and how long identical requests wait for it; nginx's time, 60s"
+    CACHE_RESOLVER: "the DNS nginx asks for CACHE_UPSTREAM's address, per request; the container's own (/etc/resolv.conf), else Docker's"
+    CACHE_RESOLVER_VALID: "how long an answer is kept: a restarted engine with a new address is found within it; nginx's time, 10s"
     PORT: "8080"
   secrets: {}

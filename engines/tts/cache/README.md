@@ -44,6 +44,12 @@ later, post the same requests to `/v1/audio/speech`; nothing else is needed.
 Every other path (`GET /v1/audio/voices`, …) is the upstream's. `GET /health`
 is the cache's own and does not ask the upstream.
 
+**The upstream's address** is looked up per request, not once at start:
+nginx asks `CACHE_RESOLVER` (by default the container's own DNS from
+`/etc/resolv.conf`, Docker's embedded one in compose) and keeps the answer
+for `CACHE_RESOLVER_VALID` (10 s). An engine restarted with a new address is
+found within that, the cache not restarted.
+
 ## Limits, as nginx has them
 
 - Identical requests at once: the waiters look again every 0.5 s, so they
@@ -52,6 +58,8 @@ is the cache's own and does not ask the upstream.
   nginx caches only buffered answers. The engines here stream nothing.
 - A new `CACHE_UPSTREAM_REVISION` makes every old entry miss; the old
   files are not removed at once but age out by `CACHE_INACTIVE` and size.
+- The upstream's name goes to DNS, not `/etc/hosts`: a name only in the
+  hosts file is not found; give an address or a name DNS knows.
 - Warm-up has no progress of its own; the log says when it is done.
 - The key is the request's JSON, not what it means: a field left out and
   the same field at its default are two entries. At worst a second

@@ -5,12 +5,20 @@ js_import tts from /etc/nginx/njs/key.js;
 js_set $tts_key  tts.key;
 js_set $tts_skip tts.skip;
 
+# The upstream is named through a variable, so nginx resolves it per request
+# (cached for CACHE_RESOLVER_VALID) instead of once at start: an engine that
+# comes back with a new address is found without restarting the cache.
+resolver ${CACHE_RESOLVER} valid=${CACHE_RESOLVER_VALID};
+resolver_timeout 5s;
+
 proxy_cache_path /data levels=1:2 keys_zone=tts:16m
                  max_size=${CACHE_MAX_BYTES} inactive=${CACHE_INACTIVE}
                  use_temp_path=off;
 
 server {
     listen ${PORT};
+
+    set $tts_upstream "${CACHE_UPSTREAM}";
 
     # The body must stay in memory to be a key: one that went to a temp file
     # would leave the key empty. Larger bodies are refused (413), never mixed.
@@ -27,7 +35,7 @@ server {
     }
 
     location = /v1/audio/speech {
-        proxy_pass ${CACHE_UPSTREAM};
+        proxy_pass $tts_upstream;
 
         proxy_cache         tts;
         proxy_cache_methods POST;
@@ -48,6 +56,6 @@ server {
     }
 
     location / {
-        proxy_pass ${CACHE_UPSTREAM};
+        proxy_pass $tts_upstream;
     }
 }
