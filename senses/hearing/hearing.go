@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -615,6 +616,12 @@ type speechRecog struct {
 	// voice, when the session asked for it, measures each utterance this
 	// recognizer reports (C5 §3, Voice); nil otherwise.
 	voice *voiceRecog
+
+	// vadFailed counts the windows in a row the detector could not judge:
+	// each counts as silence, so a failing detector would otherwise look
+	// exactly like nobody speaking (UNIT-194). The first and the recovery
+	// are logged, not every window.
+	vadFailed int
 }
 
 type utterance struct {
@@ -727,6 +734,9 @@ func (src *speechRecog) quiet(ctx context.Context, silent time.Duration) {
 
 // end: a started utterance is reported with what there is.
 func (src *speechRecog) end(ctx context.Context) {
+	if src.vadFailed > 0 {
+		src.logDetectorBack("the source ended")
+	}
 	if src.cand != nil && src.cand.started {
 		src.emitHeard(ctx, src.cand, false)
 	}
@@ -738,6 +748,30 @@ func (src *speechRecog) end(ctx context.Context) {
 }
 
 func (src *speechRecog) release() { src.det.Forget(context.Background()) }
+
+// noteDetector logs when the detector starts failing and when it is back:
+// windows it cannot judge are heard as silence, and without this a session
+// whose VAD engine failed throughout reads as one where nobody spoke.
+func (src *speechRecog) noteDetector(err error) {
+	if err == nil {
+		if src.vadFailed > 0 {
+			src.logDetectorBack("it answers again")
+		}
+		return
+	}
+	if src.vadFailed == 0 && !errors.Is(err, context.Canceled) {
+		log.Printf("hearing: session %s source %s: voice activity detector failing, its windows are heard as silence until it answers: %v",
+			src.se.id, src.name, err)
+	}
+	src.vadFailed++
+}
+
+func (src *speechRecog) logDetectorBack(why string) {
+	heard := time.Duration(src.vadFailed*windowSamples) * (time.Second / 16000)
+	log.Printf("hearing: session %s source %s: voice activity detector failed %d windows in a row (%s heard as silence); %s",
+		src.se.id, src.name, src.vadFailed, heard, why)
+	src.vadFailed = 0
+}
 
 // dropSource lets a sender that has been silent for long leave the session
 // (rtpin already forgot it): its place is free for another.
@@ -845,6 +879,7 @@ func (se *session) worker(ctx context.Context) {
 func (src *speechRecog) processWindow(ctx context.Context, win []int16, winStart, winEnd time.Time) {
 	se := src.se
 	speech, err := src.det.Speech(ctx, win)
+	src.noteDetector(err)
 	if err != nil {
 		speech = false
 	}

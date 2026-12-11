@@ -60,7 +60,10 @@ words is someone else's job.
   as exactly 1024 bytes of little-endian int16 to `POST /vad/{id}` on
   `VAD_URL` and deletes the state on `DELETE /vad/{id}`; `prob >= 0.5` is
   speech. `HEARING_VAD=energy` uses RMS > `HEARING_ENERGY_THRESHOLD`
-  (default 500) locally instead.
+  (default 500) locally instead. A window the engine cannot judge (an error,
+  a timeout) is heard as silence; the first such window of a source and its
+  recovery are logged, with how much was heard as silence, so a failing
+  engine does not pass for nobody speaking.
 - A speech window is a **candidate** until it has lasted `HEARING_ONSET`
   (default 200 ms) of wall-clock audio — a shorter burst raises no early
   `start-of-input` (see below). Once started, silence of `HEARING_MERGE_WINDOW` (default 400 ms) — or no packet
