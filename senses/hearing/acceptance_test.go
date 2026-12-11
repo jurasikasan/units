@@ -31,6 +31,7 @@ type sttFake struct {
 	byLen   bool // answer "len=<WAV bytes>" instead of text
 	text    string
 	lang    string
+	deploy  string // x-litellm-model-id on the answer; "" = none
 	wavLens []int
 	wavs    [][]byte
 	asked   []string // the language field of each request
@@ -64,7 +65,7 @@ func newSTTFake() *sttFake {
 		f.prompts = append(f.prompts, r.FormValue("prompt"))
 		failed := f.fail
 		text, lang := f.text, f.lang
-		delay, byLen := f.delay, f.byLen
+		delay, byLen, deploy := f.delay, f.byLen, f.deploy
 		f.mu.Unlock()
 		if byLen {
 			text = fmt.Sprintf("len=%d", len(raw))
@@ -79,6 +80,9 @@ func newSTTFake() *sttFake {
 			return
 		}
 		_ = hdr
+		if deploy != "" {
+			w.Header().Set("x-litellm-model-id", deploy)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"text":%q,"language":%q,"language_probability":0.9,"backend":"fake"}`, text, lang)
 	}))
@@ -650,6 +654,31 @@ func TestEmptyTranscriptIsNoMatch(t *testing.T) {
 	}
 }
 
+// A recognition names who transcribed it: the router's deployment when the
+// answer names one, else the model asked for (UNIT-198).
+func TestRecognitionNamesModel(t *testing.T) {
+	h := newHarness(t, nil)
+	for i, tc := range []struct{ deploy, want string }{
+		{"fallback-stt", "fallback-stt"},
+		{"", DefaultSTTModel},
+	} {
+		h.stt.mu.Lock()
+		h.stt.deploy = tc.deploy
+		h.stt.mu.Unlock()
+		id, addr := h.open(t)
+		s := newSender(t, addr, 0xA11CE)
+		s.tone(0, 8000, 0, 1.0)
+		s.silence(0, 1.0, 1.0)
+		heard := h.waitType(t, "speechrecog.recognition-complete", i+1, 5*time.Second)
+		if got := heard[i].Data["model"]; got != tc.want {
+			t.Fatalf("deployment %q: model = %v, want %s", tc.deploy, got, tc.want)
+		}
+		if err := h.svc.Close(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The session's speech_language reaches STT with every utterance;
 // a session opened without one leaves STT to guess.
 func TestSessionLanguageReachesSTT(t *testing.T) {
@@ -684,7 +713,7 @@ func TestSessionLanguageReachesSTT(t *testing.T) {
 // --- (e) a failing STT: heard with recognizer-error and empty text ---
 
 func TestSTTFailure(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, func(c *Config) { c.STTKey = "sk-stt-secret" })
 	h.stt.mu.Lock()
 	h.stt.fail = true
 	h.stt.mu.Unlock()
@@ -698,6 +727,47 @@ func TestSTTFailure(t *testing.T) {
 	}
 	if got := heard[0].Data["text"]; got != "" {
 		t.Fatalf("text = %q, want empty", got)
+	}
+	// what failed and which model was asked (UNIT-199)
+	e, _ := heard[0].Data["error"].(string)
+	if !strings.Contains(e, "status 500") || !strings.Contains(e, "boom") {
+		t.Fatalf("error = %q, want the status and the start of the body", e)
+	}
+	if strings.Contains(e, "sk-stt-secret") || strings.ContainsAny(e, "\r\n") || len([]rune(e)) > 200 {
+		t.Fatalf("error = %q: a key, a newline or too long", e)
+	}
+	if got := heard[0].Data["model"]; got != DefaultSTTModel {
+		t.Fatalf("model = %v, want %s", got, DefaultSTTModel)
+	}
+	if err := h.svc.Close(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An STT nobody answers at: recognizer-error with the transport error and
+// the model asked for (UNIT-199).
+func TestSTTUnreachable(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	h := newHarness(t, func(c *Config) {
+		c.STTURL = gone.URL
+		c.STTKey = "sk-stt-secret"
+		c.STTModel = "stt-group"
+	})
+	id, addr := h.open(t)
+	s := newSender(t, addr, 0xA11CE)
+	s.tone(0, 8000, 0, 1.0)
+	s.silence(0, 1.0, 1.0)
+	heard := h.waitType(t, "speechrecog.recognition-complete", 1, 5*time.Second)
+	if got := heard[0].Data["completion_cause"]; got != "recognizer-error" {
+		t.Fatalf("completion_cause = %v, want recognizer-error", got)
+	}
+	e, _ := heard[0].Data["error"].(string)
+	if !strings.Contains(e, "connect") || strings.Contains(e, "sk-stt-secret") {
+		t.Fatalf("error = %q, want the transport error and no key", e)
+	}
+	if got := heard[0].Data["model"]; got != "stt-group" {
+		t.Fatalf("model = %v, want stt-group", got)
 	}
 	if err := h.svc.Close(id); err != nil {
 		t.Fatal(err)

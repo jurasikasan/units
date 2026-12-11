@@ -87,6 +87,8 @@ func (r *voiceRecog) measure(ctx context.Context, u *utterance, reported func() 
 		case done == nil: // too short to measure: no-match, no engine asked
 		case err != nil:
 			data["completion_cause"] = CauseRecognizerError
+			data["error"] = errorLine(err, se.cfg.VoiceKey)
+			data["model"] = se.cfg.VoiceModel
 		default:
 			data["completion_cause"] = CauseSuccess
 			data["model"] = emb.Model

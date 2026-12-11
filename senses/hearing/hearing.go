@@ -1037,7 +1037,8 @@ func (src *speechRecog) cutAt(ctx context.Context, cut time.Time, win []int16, w
 // there is none. The completion cause is MRCP's (RFC 6787 §9.4.11): success,
 // success-maxtime for an utterance cut at HEARING_MAX_UTTERANCE, no-match when
 // the words came back empty, recognizer-error (with an empty text) when
-// transcription failed.
+// transcription failed, with error (what failed, one line) and model (the
+// model asked for). model names who transcribed (stt.Result.Model).
 func (src *speechRecog) emitHeard(ctx context.Context, u *utterance, maxtime bool) {
 	se := src.se
 	tr := u.guess
@@ -1060,10 +1061,13 @@ func (src *speechRecog) emitHeard(ctx context.Context, u *utterance, maxtime boo
 	src.queue(ctx, TypeRecognitionComplete, data, func() {
 		<-tr.done
 		if tr.err != nil {
+			data["error"] = errorLine(tr.err, se.cfg.STTKey)
+			data["model"] = se.cfg.STTModel
 			return
 		}
 		data["text"] = tr.res.Text
 		data["language"] = tr.res.Language
+		data["model"] = tr.res.Model
 		switch {
 		case strings.TrimSpace(tr.res.Text) == "":
 			data["completion_cause"] = CauseNoMatch
