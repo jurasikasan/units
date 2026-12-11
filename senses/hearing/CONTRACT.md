@@ -100,6 +100,16 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 - does not hear itself: no echo cancellation in this step. On a phone line the two
   directions are separate, so speech's audio does not come back except as the far
   end's acoustic echo. Suppressing our own voice needs a reference from speech — §6;
+- does not lift quiet speech before voice activity: speech hears what the VAD engine
+  hears. Silero is recurrent and keeps one state per source for the session, so a low,
+  quiet voice in the telephone band (below about −30 dBFS) after a long stretch of
+  louder sound can go unheard — no `start-of-input` where sound still labels Speech.
+  A level normaliser in front of the VAD would catch it, but it would also lift the far
+  end's echo of our own voice into barge-ins while there is no echo cancellation, so it
+  is not done (UNIT-194; `showcase/probe/quiet_voice.py` reproduces it);
+- does not hide a failing VAD: a window the engine cannot judge counts as silence, and
+  the first such window and the recovery are logged with the engine's error and how
+  much was heard as silence;
 - does not keep audio: nothing is recorded or stored.
 
 ## 2. Tools
