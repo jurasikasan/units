@@ -60,9 +60,7 @@ type SpeakOptions struct {
 
 // SynthClient is the TTS side the mouth needs. *tts.Client satisfies it; tests
 // may stand in with a fake.
-type SynthClient interface {
-	Synth(ctx context.Context, text, voice string) ([]int16, error)
-}
+type SynthClient = mouth.TTS
 
 // Speech is the session manager behind the three tools.
 type Speech struct {
@@ -376,12 +374,17 @@ func (s *session) end(reason string) {
 // onMarker publishes a sentence's start in the stream (C4 §3): its first
 // frame's RTP timestamp, so a listener knows where in the sound it began.
 func (s *session) onMarker(m mouth.Marker) {
-	s.publish(events.Event{Type: events.SpeechMarker, Subject: s.id, Data: map[string]any{
+	data := map[string]any{
 		"session_id":    s.id,
 		"request_id":    m.RequestID,
 		"text":          m.Text,
 		"rtp_timestamp": m.Timestamp,
-	}})
+		"model":         m.Model,
+	}
+	if m.Cached {
+		data["cached"] = true
+	}
+	s.publish(events.Event{Type: events.SpeechMarker, Subject: s.id, Data: data})
 }
 
 // onPlayed publishes one speak-complete (C4 §3). The session goes on whether
@@ -392,11 +395,20 @@ func (s *session) onPlayed(p mouth.Played) {
 		"request_id":       p.RequestID,
 		"completion_cause": p.Cause,
 		"spoken":           p.Spoken,
+		"models":           models(p.Models),
 	}
 	if p.KeptOnBargeIn {
 		data["kept_on_barge_in"] = true
 	}
 	s.publish(events.Event{Type: events.SpeakComplete, Subject: s.id, Data: data})
+}
+
+// models is never null on the wire: a request that said nothing has [].
+func models(m []string) []string {
+	if m == nil {
+		return []string{}
+	}
+	return m
 }
 
 func (s *session) publish(e events.Event) {

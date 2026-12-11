@@ -50,9 +50,11 @@ func TestSynth_AsksOpenAISpeechAndDecodes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pcm, err := New(srv.URL+"/v1/", "sk-x").Synth(context.Background(), "Привет.", "voxcpm_design_Elena")
+	got1, err := New(srv.URL+"/v1/", "sk-x").Synth(context.Background(), "Привет.", "voxcpm_design_Elena")
 	require.NoError(t, err)
-	assert.Equal(t, []int16{1, -2, 300}, pcm, "48 kHz passes through untouched")
+	assert.Equal(t, []int16{1, -2, 300}, got1.PCM, "48 kHz passes through untouched")
+	assert.Equal(t, "voxcpm", got1.Model, "no router header: the model asked for")
+	assert.False(t, got1.Cached, "no cache header: not cached")
 	assert.Equal(t, map[string]any{"model": "voxcpm", "voice": "design_Elena", "input": "Привет.", "response_format": "wav"}, got,
 		"the engine prefix is the model, the rest — underscores and all — the voice")
 	assert.Equal(t, "Bearer sk-x", auth)
@@ -65,9 +67,29 @@ func TestSynth_ResamplesTo48k(t *testing.T) {
 		_, _ = w.Write(wav(24000, 1, []int16{0, 100, 200}))
 	}))
 	defer srv.Close()
-	pcm, err := New(srv.URL, "").Synth(context.Background(), "x", "piper_irina")
+	got, err := New(srv.URL, "").Synth(context.Background(), "x", "piper_irina")
 	require.NoError(t, err)
-	assert.Equal(t, []int16{0, 50, 100, 150, 200, 200}, pcm)
+	assert.Equal(t, []int16{0, 50, 100, 150, 200, 200}, got.PCM)
+}
+
+// A LiteLLM door names the deployment that answered; a cache in front says
+// whether the audio was made before. Both come back with the audio.
+func TestSynth_NamesTheDeploymentAndTheCache(t *testing.T) {
+	for _, tc := range []struct {
+		cache  string
+		cached bool
+	}{{"HIT", true}, {"MISS", false}, {"BYPASS", false}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(ModelIDHeader, "other-zonos3")
+			w.Header().Set(CacheHeader, tc.cache)
+			_, _ = w.Write(wav(48000, 1, []int16{1}))
+		}))
+		got, err := New(srv.URL, "").Synth(context.Background(), "x", "zonos3_anna")
+		srv.Close()
+		require.NoError(t, err)
+		assert.Equal(t, "other-zonos3", got.Model, "the router's deployment, not the model asked for")
+		assert.Equal(t, tc.cached, got.Cached, "X-Cache %s", tc.cache)
+	}
 }
 
 func TestSynth_VoiceWithoutEngineIsAnError(t *testing.T) {

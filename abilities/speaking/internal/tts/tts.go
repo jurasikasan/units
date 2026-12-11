@@ -22,6 +22,25 @@ import (
 
 const sampleRate = 48000
 
+// ModelIDHeader is the header a LiteLLM router answers every routed request
+// with: the id of the deployment that served it (model_info.id).
+const ModelIDHeader = "x-litellm-model-id"
+
+// CacheHeader is the header engines/tts/cache answers with: nginx's
+// $upstream_cache_status, HIT when the audio came out of the cache.
+const CacheHeader = "X-Cache"
+
+// Synthesis is one sentence spoken: its audio and who said it.
+type Synthesis struct {
+	PCM []int16 // 48 kHz mono PCM16
+	// Model is the router's deployment that answered (ModelIDHeader), else
+	// the model asked for.
+	Model string
+	// Cached is true when a cache in front answered from what it had made
+	// before (CacheHeader HIT).
+	Cached bool
+}
+
 type Client struct {
 	URL  string // OpenAI-shaped base, e.g. http://litellm:4000/v1
 	Key  string // bearer for a router; empty for an engine
@@ -38,16 +57,17 @@ func ModelVoice(name string) (model, voice string, ok bool) {
 	return model, voice, ok && model != "" && voice != ""
 }
 
-// Synth speaks one sentence and returns it as 48 kHz mono PCM16.
-func (c *Client) Synth(ctx context.Context, text, voiceName string) ([]int16, error) {
+// Synth speaks one sentence and returns it as 48 kHz mono PCM16, with the
+// model that said it.
+func (c *Client) Synth(ctx context.Context, text, voiceName string) (Synthesis, error) {
 	model, voice, ok := ModelVoice(voiceName)
 	if !ok {
-		return nil, fmt.Errorf("tts: voice %q is not <engine>_<voice>", voiceName)
+		return Synthesis{}, fmt.Errorf("tts: voice %q is not <engine>_<voice>", voiceName)
 	}
 	body, _ := json.Marshal(map[string]any{"model": model, "voice": voice, "input": text, "response_format": "wav"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/audio/speech", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return Synthesis{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.Key != "" {
@@ -55,21 +75,29 @@ func (c *Client) Synth(ctx context.Context, text, voiceName string) ([]int16, er
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return Synthesis{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(res.Body)
 	if err != nil {
-		return nil, err
+		return Synthesis{}, err
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tts %s/%s %d: %s", model, voice, res.StatusCode, bytes.TrimSpace(data))
+		return Synthesis{}, fmt.Errorf("tts %s/%s %d: %s", model, voice, res.StatusCode, bytes.TrimSpace(data))
 	}
 	pcm, rate, err := decodeWAV(data)
 	if err != nil {
-		return nil, err
+		return Synthesis{}, err
 	}
-	return resample(pcm, rate, sampleRate), nil
+	said := strings.TrimSpace(res.Header.Get(ModelIDHeader))
+	if said == "" {
+		said = model
+	}
+	return Synthesis{
+		PCM:    resample(pcm, rate, sampleRate),
+		Model:  said,
+		Cached: strings.EqualFold(strings.TrimSpace(res.Header.Get(CacheHeader)), "HIT"),
+	}, nil
 }
 
 // resample linearly interpolates mono PCM16 from src to dst Hz. Linear is adequate for speech that

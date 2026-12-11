@@ -1,6 +1,8 @@
 # abilities/speaking — contract (C4)
 
-Revision 8. Revision 8 lets a `speak` name its own voice: `voice_name` (§2.2), MRCPv2's
+Revision 9. Revision 9 names who said each sentence: `model` (and `cached`) on
+`speech-marker`, `models` on `speak-complete` (§3), so behind a router with providers in
+order the evidence shows which one spoke a line. Revision 8 lets a `speak` name its own voice: `voice_name` (§2.2), MRCPv2's
 Voice-Name per SPEAK, for that phrase only, the session's stream going on. Revision 7 marks where each sentence starts in the stream:
 `speechsynth.speech-marker` (§3), MRCPv2's SPEECH-MARKER by the RTP clock. Revision 6 lets the one who speaks decide, per phrase, whether a barge-in
 cuts it: `kill_on_barge_in` (§2.2, §2.4), MRCPv2's Kill-On-Barge-In. Revision 5 gives `speak` a deadline: `synthesis_timeout_ms` (§2.2), how long
@@ -169,8 +171,8 @@ Stream `speech_events`. `data` is JSON; every event carries `session_id`.
 
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
-| `speechsynth.speech-marker` | a sentence of a request starts to go out | `request_id`, `text`, `rtp_timestamp` |
-| `speechsynth.speak-complete` | a request finished, was cut, or was dropped | `request_id`, `completion_cause`, `spoken`; `kept_on_barge_in` |
+| `speechsynth.speech-marker` | a sentence of a request starts to go out | `request_id`, `text`, `rtp_timestamp`, `model`; `cached` |
+| `speechsynth.speak-complete` | a request finished, was cut, or was dropped | `request_id`, `completion_cause`, `spoken`, `models`; `kept_on_barge_in` |
 | `speechsynth.session-closed` | the session is over | `reason`: `closed` / `idle` / `failed` |
 
 Guarantees:
@@ -193,6 +195,13 @@ the event and the sound travel apart. Between two markers lies one sentence; "he
 to here" becomes "heard up to this sentence", exactly, and the place within it a guess
 of the listener's. No marker for a sentence that never started.
 
+- `model` — who said the sentence: the `x-litellm-model-id` header of the TTS answer
+  (a LiteLLM router's deployment id, e.g. `line-zonos3`), else the model speech asked
+  for (the voice's engine, `zonos3` of `zonos3_anna`). Sentences of one request can come
+  from different deployments, so it is per sentence.
+- `cached` — `true`, and present only then, when a cache in front of the engine answered
+  from audio it had made before (`X-Cache: HIT`, as `engines/tts/cache` says it).
+
 ### `speak-complete`
 
 What went out, not what was sent to TTS:
@@ -203,6 +212,8 @@ What went out, not what was sent to TTS:
   `barge-in` (001) cut by `barge_in_occurred`; `error` (004) a piece failed to synthesise,
   was not synthesised within `synthesis_timeout_ms` (§2.2), or could not be sent; `cancelled` (007) cut by `stop` or by the session closing.
 
+- `models` — the `model` of each sentence that started to go out, in sentence order:
+  the markers' `model`s, one per marker. `[]` when nothing went out.
 - `kept_on_barge_in` — `true`, and present only then, when `barge_in_occurred` came while
   the request was playing or queued and left it because its `speak` set
   `kill_on_barge_in` false (§2.4). The cause is whatever ended it after: `normal` when it

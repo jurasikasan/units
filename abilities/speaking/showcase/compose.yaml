@@ -7,16 +7,39 @@ services:
   piper:
     build: ../../../engines/tts/piper
 
+  # A door in front of piper that answers as a LiteLLM router does, naming the
+  # deployment that served each request in x-litellm-model-id (UNIT-205).
+  door:
+    image: nginx:1.31-alpine
+    command:
+      - sh
+      - -c
+      - |
+        cat > /etc/nginx/conf.d/default.conf <<'CONF'
+        server {
+            listen 8000;
+            location / {
+                proxy_pass http://piper:8000;
+                proxy_read_timeout 60s;
+                add_header x-litellm-model-id line-piper always;
+            }
+        }
+        CONF
+        exec nginx -g 'daemon off;'
+    depends_on:
+      piper:
+        condition: service_healthy
+
   speaking:
     build: ..
     environment:
       REDIS_ADDR: redis:6379
-      TTS_URL: http://piper:8000/v1
+      TTS_URL: http://door:8000/v1
     depends_on:
       redis:
         condition: service_started
-      piper:
-        condition: service_healthy
+      door:
+        condition: service_started
 
   # One session whose audio goes to the demo. First act: a long phrase is cut
   # by barge_in_occurred a second in, then a short one plays whole. Second act:
@@ -26,7 +49,9 @@ services:
   # act: "?" and "..." are refused, nothing_to_say (UNIT-164). Fourth act
   # (UNIT-193): a phrase in another voice named by its speak, then one in the
   # session's voice again, both on the same stream; a malformed voice_name is
-  # refused, unknown_voice.
+  # refused, unknown_voice. Last, every speech-marker names the model that
+  # said its sentence, the door's line-piper, and every speak-complete the
+  # models of its sentences in order (UNIT-205).
   demo:
     image: python:3.12-alpine
     depends_on: [speaking]
@@ -119,6 +144,18 @@ services:
             if k == b"$": return r.read(int(rest) + 2)[:-2].decode()
             return rest.decode()
         print(f"the demo got {packets} RTP packets ({packets * 0.02:.1f} s of audio)")
+        marked = {}
         for _, f in read():
             e = dict(zip(f[::2], f[1::2]))
             print(f"{e['ce_type']:28} {e['data']}")
+            d = json.loads(e["data"])
+            if e["ce_type"] == "speechsynth.speech-marker":
+                if d.get("model") != "line-piper":
+                    raise SystemExit(f"FAIL: marker without the door's model: {d}")
+                marked.setdefault(d["request_id"], []).append(d["model"])
+            elif e["ce_type"] == "speechsynth.speak-complete":
+                if d.get("models") != marked.get(d["request_id"], []):
+                    raise SystemExit(f"FAIL: models {d.get('models')} are not its markers' {marked.get(d['request_id'], [])}")
+        if not marked:
+            raise SystemExit("FAIL: no speech-marker")
+        print(f"ok: {sum(map(len, marked.values()))} sentences, each named line-piper, the door's deployment")

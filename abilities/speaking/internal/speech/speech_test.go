@@ -116,7 +116,12 @@ type fakeGateway struct {
 	slowContains string // a sentence containing this takes slowDur
 	slowDur      time.Duration
 	cancelled    []string
-	asked        []string // "<model>_<voice>: <input>" of every synthesis asked, in order
+	// deployment names the router's deployment for a sentence, sent as
+	// x-litellm-model-id; nil or "" sends none, as an engine would.
+	deployment func(text string) string
+	// cachedContains: a sentence containing this is answered X-Cache: HIT.
+	cachedContains string
+	asked          []string // "<model>_<voice>: <input>" of every synthesis asked, in order
 }
 
 func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
@@ -134,6 +139,11 @@ func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
 		g.asked = append(g.asked, body.Model+"_"+body.Voice+": "+body.Text)
 		fail := g.failContains != "" && strings.Contains(body.Text, g.failContains)
 		slow := g.slowContains != "" && strings.Contains(body.Text, g.slowContains)
+		cached := g.cachedContains != "" && strings.Contains(body.Text, g.cachedContains)
+		deployment := ""
+		if g.deployment != nil {
+			deployment = g.deployment(body.Text)
+		}
 		g.mu.Unlock()
 		if slow {
 			select {
@@ -149,6 +159,14 @@ func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
 		if fail {
 			http.Error(w, "synth exploded", http.StatusInternalServerError)
 			return
+		}
+		if deployment != "" {
+			w.Header().Set(tts.ModelIDHeader, deployment)
+		}
+		if cached {
+			w.Header().Set(tts.CacheHeader, "HIT")
+		} else {
+			w.Header().Set(tts.CacheHeader, "MISS")
 		}
 		w.Header().Set("Content-Type", "audio/wav")
 		_, _ = w.Write(wav(recognizable()))
@@ -335,6 +353,7 @@ func TestOpenSayClose_RTPAndEvents(t *testing.T) {
 	assert.Equal(t, uid, l[0].Data["request_id"])
 	assert.Equal(t, "Привет!", l[0].Data["spoken"], "the whole text was sent")
 	assert.Equal(t, "normal", l[0].Data["completion_cause"])
+	assert.Equal(t, []string{"piper"}, l[0].Data["models"], "no router header: the model asked for")
 
 	// One sentence, one marker, before its speak-complete, at the timestamp
 	// of the first packet that carried it.
@@ -345,6 +364,8 @@ func TestOpenSayClose_RTPAndEvents(t *testing.T) {
 	assert.Equal(t, uid, all[0].Data["request_id"])
 	assert.Equal(t, "Привет!", all[0].Data["text"])
 	assert.Equal(t, pkts[0].header.Timestamp, all[0].Data["rtp_timestamp"])
+	assert.Equal(t, "piper", all[0].Data["model"])
+	assert.NotContains(t, all[0].Data, "cached", "a cache MISS says nothing")
 	assert.Equal(t, events.SpeakComplete, all[1].Type)
 
 	require.NoError(t, sp.Close(id))
@@ -365,6 +386,48 @@ func TestOpenSayClose_RTPAndEvents(t *testing.T) {
 	// The session is gone: say on it is unknown_session.
 	_, err = sp.Speak(id, "ещё")
 	assert.ErrorContains(t, err, "unknown_session")
+}
+
+// UNIT-205: behind a router with providers in order, sentences of one speak
+// can come from different deployments. Each marker names the one that said
+// its sentence (x-litellm-model-id) and whether a cache had it; the
+// speak-complete names them all, in sentence order.
+func TestEachSentenceNamesTheModelThatSaidIt(t *testing.T) {
+	g := newFakeGateway(t, "zonos3_anna")
+	g.deployment = func(text string) string {
+		if strings.HasPrefix(text, "Раз") {
+			return "line-zonos3"
+		}
+		return "other-zonos3"
+	}
+	g.cachedContains = "Два"
+	pub := &fakePub{}
+	sp := newSpeech(t, speech.Config{}, g, pub)
+	tap := startTap(t)
+
+	id, err := sp.Open(context.Background(), tap.addr(), "zonos3_anna", "", "")
+	require.NoError(t, err)
+	defer func() { _ = sp.Close(id) }()
+	uid, err := sp.Speak(id, "Раз. Два.")
+	require.NoError(t, err)
+
+	waitFor(t, 10*time.Second, "the speak-complete", func() bool {
+		l := pub.list()
+		return len(l) >= 1 && l[0].Type == events.SpeakComplete
+	})
+	all := pub.all()
+	require.GreaterOrEqual(t, len(all), 3)
+	assert.Equal(t, events.SpeechMarker, all[0].Type)
+	assert.Equal(t, "Раз.", all[0].Data["text"])
+	assert.Equal(t, "line-zonos3", all[0].Data["model"])
+	assert.NotContains(t, all[0].Data, "cached")
+	assert.Equal(t, events.SpeechMarker, all[1].Type)
+	assert.Equal(t, "Два.", all[1].Data["text"])
+	assert.Equal(t, "other-zonos3", all[1].Data["model"])
+	assert.Equal(t, true, all[1].Data["cached"])
+	assert.Equal(t, events.SpeakComplete, all[2].Type)
+	assert.Equal(t, uid, all[2].Data["request_id"])
+	assert.Equal(t, []string{"line-zonos3", "other-zonos3"}, all[2].Data["models"])
 }
 
 func TestTwoSays_SpokenInSayOrder(t *testing.T) {
@@ -705,8 +768,8 @@ type slowTTS struct {
 	voices map[string]bool
 }
 
-func (t *slowTTS) Synth(context.Context, string, string) ([]int16, error) {
-	return nil, errors.New("slowTTS: no synthesis in this test")
+func (t *slowTTS) Synth(context.Context, string, string) (tts.Synthesis, error) {
+	return tts.Synthesis{}, errors.New("slowTTS: no synthesis in this test")
 }
 
 // 50 open/close cycles at a limit of 4: every open fits, and afterwards the
