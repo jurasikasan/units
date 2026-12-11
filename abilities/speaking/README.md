@@ -13,14 +13,16 @@ synthesizer verbs (RFC 6787 §8; CONTRACT.md §7):
 | tool                | args                          | returns            | error codes                                                    |
 |---------------------|-------------------------------|--------------------|----------------------------------------------------------------|
 | `open`              | `to`, `voice_name`, `codec?`  | `{"session_id"}`   | `unsupported_codec`, `unknown_voice`, `capacity`, `bad_target` |
-| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?` | `{"request_id"}` | `unknown_session`, `bad_argument`, `nothing_to_say` (no letter or digit in `text`: "?", "...", "") |
+| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?`, `voice_name?` | `{"request_id"}` | `unknown_session`, `bad_argument`, `nothing_to_say` (no letter or digit in `text`: "?", "...", ""), `unknown_voice` |
 | `stop`              | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `barge_in_occurred` | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `close`             | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 
 Errors come back as `isError: true` MCP results whose text starts with the
 code. `open` fails at once (no queue); there is no default or substitute
-voice; the only codec this step sends is `L16`.
+voice; the only codec this step sends is `L16`. A `speak` may name its own
+`voice_name` (MRCP Voice-Name per SPEAK), another engine's too: that phrase only is
+in it, the session's voice stays for the next, and the RTP stream goes on unbroken.
 
 A session id is `spk-` + 8 hex, a request id is `utt-` + 8 hex.
 
@@ -104,7 +106,9 @@ a short phrase, and prints the two `speak-complete` events: the first `barge-in`
 with the words that went out, the second `normal` and whole. Then a phrase spoken
 with `kill_on_barge_in: false`, a cuttable one queued behind it, and a barge-in a
 second in: the first comes back `normal`, whole, `kept_on_barge_in: true`; the
-second `barge-in` with nothing spoken.
+second `barge-in` with nothing spoken. Last, a phrase in `piper_denis` named by its
+`speak`, then one in the session's `piper_ljspeech` again, both `normal` on the same
+stream, and a `voice_name` of `denis` refused, `unknown_voice`.
 
 ## Check
 

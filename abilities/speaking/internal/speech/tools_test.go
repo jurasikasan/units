@@ -315,3 +315,64 @@ func TestSpeak_KillOnBargeInFalse_KeptPhraseFinishes(t *testing.T) {
 	_, has := l[1].Data["kept_on_barge_in"]
 	assert.False(t, has)
 }
+
+// UNIT-193: a speak's voice_name is that phrase's voice only (MRCP Voice-Name
+// per SPEAK) — here another engine's — and the session's voice speaks the
+// next phrase without one. The line does not notice: one SSRC, the sequence
+// +1 and the timestamp going forward packet by packet across all three.
+func TestSpeak_VoiceNameForThisPhraseOnly(t *testing.T) {
+	g := newFakeGateway(t, "piper_denis", "zonos3_en")
+	pub := &fakePub{}
+	sp := newSpeech(t, speech.Config{}, g, pub)
+	tap := startTap(t)
+	cs := connectTools(t, sp)
+
+	out, errText := callTool(t, cs, "open", map[string]any{"to": tap.addr(), "voice_name": "piper_denis"}, nil)
+	require.Empty(t, errText)
+	id := out["session_id"].(string)
+
+	for _, a := range []map[string]any{
+		{"session_id": id, "text": "Один."},
+		{"session_id": id, "text": "Two.", "voice_name": "zonos3_en"},
+		{"session_id": id, "text": "Три."},
+	} {
+		_, errText = callTool(t, cs, "speak", a, nil)
+		require.Empty(t, errText, "%v", a)
+	}
+	waitFor(t, 15*time.Second, "three speak-completes", func() bool { return len(pub.list()) >= 3 })
+	for _, e := range pub.list() {
+		assert.Equal(t, "normal", e.Data["completion_cause"], "%v", e.Data)
+	}
+	assert.Equal(t, []string{"piper_denis: Один.", "zonos3_en: Two.", "piper_denis: Три."}, g.askedFor())
+
+	pkts := tap.quiesce(t, 200*time.Millisecond)
+	require.Len(t, pkts, 3*20, "each phrase is 20 frames of audio")
+	for i, p := range pkts[1:] {
+		prev := pkts[i].header
+		assert.Equal(t, prev.SSRC, p.header.SSRC, "packet %d: one SSRC whatever the voice", i+1)
+		assert.Equal(t, uint16(prev.SequenceNumber+1), p.header.SequenceNumber, "packet %d: sequence does not skip", i+1)
+		assert.Greater(t, int32(p.header.Timestamp-prev.Timestamp), int32(0), "packet %d: timestamp goes forward", i+1)
+	}
+	require.NoError(t, sp.Close(id))
+}
+
+// UNIT-193: a voice_name that is not <engine>_<voice> is unknown_voice at
+// speak, as at open — no request, no speak-complete, nothing synthesised.
+func TestSpeak_MalformedVoiceName_UnknownVoice(t *testing.T) {
+	g := newFakeGateway(t, "piper_denis")
+	pub := &fakePub{}
+	sp := newSpeech(t, speech.Config{}, g, pub)
+	tap := startTap(t)
+	cs := connectTools(t, sp)
+
+	out, errText := callTool(t, cs, "open", map[string]any{"to": tap.addr(), "voice_name": "piper_denis"}, nil)
+	require.Empty(t, errText)
+	for _, v := range []string{"", "denis", "piper_", "_denis"} {
+		res, errText := callTool(t, cs, "speak", map[string]any{"session_id": out["session_id"], "text": "Привет.", "voice_name": v}, nil)
+		assert.True(t, strings.HasPrefix(errText, "unknown_voice:"), "%q: %q", v, errText)
+		assert.Empty(t, res["request_id"], "%q", v)
+	}
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, pub.list())
+	assert.Empty(t, g.askedFor())
+}

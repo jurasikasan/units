@@ -23,7 +23,10 @@ services:
   # a phrase spoken with kill_on_barge_in false plays on through a barge-in and
   # finishes whole, while the phrase queued behind it is cut. The demo counts
   # the audio it got and prints each speak-complete: what was spoken. Third
-  # act: "?" and "..." are refused, nothing_to_say (UNIT-164).
+  # act: "?" and "..." are refused, nothing_to_say (UNIT-164). Fourth act
+  # (UNIT-193): a phrase in another voice named by its speak, then one in the
+  # session's voice again, both on the same stream; a malformed voice_name is
+  # refused, unknown_voice.
   demo:
     image: python:3.12-alpine
     depends_on: [speaking]
@@ -61,7 +64,7 @@ services:
 
         ear = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); ear.bind(("0.0.0.0", 47000)); ear.settimeout(0.05)
         me = socket.gethostbyname(socket.gethostname())
-        s = tool("open", {"to": f"{me}:47000", "voice_name": "piper_lessac"})["session_id"]
+        s = tool("open", {"to": f"{me}:47000", "voice_name": "piper_ljspeech"})["session_id"]
         long = "This is a long sentence about the history of the paperclip, and it will not get to the end, because somebody talks over it."
         tool("speak", {"session_id": s, "text": long})
         packets = 0
@@ -93,6 +96,17 @@ services:
             except RuntimeError as e:
                 assert str(e).startswith("nothing_to_say"), e
                 print(f"ok: {silent!r} refused: {e}")
+
+        # Fourth act (UNIT-193): voice_name is that phrase's voice only.
+        tool("speak", {"session_id": s, "text": "Добрый день, это другой голос.", "voice_name": "piper_denis"})
+        tool("speak", {"session_id": s, "text": "And back to the session's own voice."})
+        act(8, lambda: None)
+        try:
+            tool("speak", {"session_id": s, "text": "Hello.", "voice_name": "denis"})
+            raise SystemExit("FAIL: voice_name 'denis' was taken")
+        except RuntimeError as e:
+            assert str(e).startswith("unknown_voice"), e
+            print(f"ok: voice_name 'denis' refused: {e}")
         tool("close", {"session_id": s})
         time.sleep(0.5)
 

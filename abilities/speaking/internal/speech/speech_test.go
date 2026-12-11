@@ -116,6 +116,7 @@ type fakeGateway struct {
 	slowContains string // a sentence containing this takes slowDur
 	slowDur      time.Duration
 	cancelled    []string
+	asked        []string // "<model>_<voice>: <input>" of every synthesis asked, in order
 }
 
 func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
@@ -124,10 +125,13 @@ func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /audio/speech", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Text string `json:"input"`
+			Text  string `json:"input"`
+			Model string `json:"model"`
+			Voice string `json:"voice"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
+		g.asked = append(g.asked, body.Model+"_"+body.Voice+": "+body.Text)
 		fail := g.failContains != "" && strings.Contains(body.Text, g.failContains)
 		slow := g.slowContains != "" && strings.Contains(body.Text, g.slowContains)
 		g.mu.Unlock()
@@ -153,6 +157,12 @@ func newFakeGateway(t *testing.T, voices ...string) *fakeGateway {
 	t.Cleanup(g.srv.Close)
 	g.client = tts.New(g.srv.URL, "")
 	return g
+}
+
+func (g *fakeGateway) askedFor() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.asked...)
 }
 
 func (g *fakeGateway) wasCancelled() bool {

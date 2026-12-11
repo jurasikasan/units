@@ -52,6 +52,10 @@ type SpeakOptions struct {
 	// KeepOnBargeIn lets the phrase play on through barge_in_occurred (speak's
 	// kill_on_barge_in false). stop and close still cut it.
 	KeepOnBargeIn bool
+	// Voice is this phrase's voice, <engine>_<voice> (speak's voice_name, MRCP
+	// Voice-Name per request, RFC 6787 §8.4.6); empty keeps the session's. It
+	// is this phrase's only: the next speak without one is in the session's.
+	Voice string
 }
 
 // SynthClient is the TTS side the mouth needs. *tts.Client satisfies it; tests
@@ -169,6 +173,13 @@ func (sp *Speech) SpeakWith(sessionID, text string, opt SpeakOptions) (string, e
 	if !sayable(text) {
 		return "", fmt.Errorf("nothing_to_say: nothing to say aloud")
 	}
+	// As at open, only the name's shape is checked here; a voice the engine
+	// does not have fails this phrase, cause error.
+	if opt.Voice != "" {
+		if _, _, ok := tts.ModelVoice(opt.Voice); !ok {
+			return "", fmt.Errorf("unknown_voice: %q is not <engine>_<voice>", opt.Voice)
+		}
+	}
 	if opt.SynthesisTimeout == 0 {
 		opt.SynthesisTimeout = sp.cfg.SynthesisTimeout
 	}
@@ -180,9 +191,16 @@ func (sp *Speech) SpeakWith(sessionID, text string, opt SpeakOptions) (string, e
 		return "", fmt.Errorf("unknown_session: %s has closed", sessionID)
 	}
 	sess.touch()
+	// The phrase's voice may be another engine's: each piece comes back at 48
+	// kHz whatever the engine's rate, so the stream (SSRC, sequence, timestamp)
+	// goes on as it would with the session's voice.
+	voice := sess.voice
+	if opt.Voice != "" {
+		voice = opt.Voice
+	}
 	uid, err := sess.mouth.SpeakWith(mouth.Request{
 		Text:             text,
-		Voice:            sess.voice,
+		Voice:            voice,
 		SynthesisTimeout: opt.SynthesisTimeout,
 		KeepOnBargeIn:    opt.KeepOnBargeIn,
 	})

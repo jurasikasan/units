@@ -1,6 +1,7 @@
 # abilities/speaking — contract (C4)
 
-Revision 7. Revision 7 marks where each sentence starts in the stream:
+Revision 8. Revision 8 lets a `speak` name its own voice: `voice_name` (§2.2), MRCPv2's
+Voice-Name per SPEAK, for that phrase only, the session's stream going on. Revision 7 marks where each sentence starts in the stream:
 `speechsynth.speech-marker` (§3), MRCPv2's SPEECH-MARKER by the RTP clock. Revision 6 lets the one who speaks decide, per phrase, whether a barge-in
 cuts it: `kill_on_barge_in` (§2.2, §2.4), MRCPv2's Kill-On-Barge-In. Revision 5 gives `speak` a deadline: `synthesis_timeout_ms` (§2.2), how long
 the line may wait for a piece of a phrase's audio before the phrase fails. Revision 3 took MRCPv2's vocabulary (§7): `say` → `speak`, `hush` → `stop`,
@@ -35,8 +36,8 @@ synthesised, plays them out at the pace of speech and reports what went out.
   its own medium (phone into G.711 at 8 kHz, a browser line into Opus over DTLS);
 - does not keep or consult a voice catalogue: each engine lists its voices at
   `GET /v1/audio/voices`, and a voice is checked where it is stored (a subject). `open`
-  checks only the name's shape; a voice the engine does not have fails the first `speak`
-  (cause `error`);
+  and `speak` check only the name's shape; a voice the engine does not have fails the
+  phrase it was to speak (cause `error`);
 - does not choose what to say, in which voice, or when to stop — its driver does;
 - does not listen: hearing is a sense of its own (`senses/hearing`);
 - does not stop on its own: whether someone interrupted is the driver's call, and
@@ -63,7 +64,7 @@ Errors are MCP tool errors (`isError: true`) whose text starts with a code from 
 
 Over the session limit `open` fails at once with `capacity`; it does not queue.
 
-### 2.2 `speak(session_id, text, synthesis_timeout_ms?, kill_on_barge_in?)` → `request_id`
+### 2.2 `speak(session_id, text, synthesis_timeout_ms?, kill_on_barge_in?, voice_name?)` → `request_id`
 
 SPEAK. Adds one whole utterance to the session. Utterances play one after another, in the
 order of `speak` (FIFO); within one, the text is cut into pieces at sentence ends and each
@@ -102,6 +103,16 @@ Kill-On-Barge-In, RFC 6787 §8.4.2): `false` keeps the phrase playing through
 `barge_in_occurred` (§2.4) — "this one is important, let me finish". `stop` and `close`
 cut it all the same. Whether a call lets itself be talked over is the driver's default;
 this is how it overrides it per phrase.
+
+**Another voice for this phrase.** `voice_name` (optional, `<engine>_<voice>`; MRCP's
+Voice-Name on SPEAK, RFC 6787 §8.4.6) is this phrase's voice only: the next `speak`
+without one is in the session's voice from `open` again. A name not of that shape is
+`unknown_voice` at `speak`, no `request_id`; a voice the engine does not have fails the
+phrase, cause `error`, as with the session's voice. The engine may be another one than
+the session's: every piece is brought to 48 kHz whatever the engine's rate, so the line
+does not notice — the same SSRC, the sequence and the timestamp going on (§4). This is
+how one call changes language without a second session, which a device taking its
+`audio_in` from the first SSRC only could not hear.
 
 **Text that arrives in pieces** — tokens from a model, half a letter at a time — is the
 same utterance fed by deltas over a stream instead of one `speak`. Its transport (a
@@ -145,7 +156,7 @@ from the first SSRC only.
 | Code | When |
 |---|---|
 | `capacity` | the session limit is reached |
-| `unknown_voice` | `voice_name` is not `<engine>_<voice>` |
+| `unknown_voice` | `voice_name` (of `open`, or of `speak`) is not `<engine>_<voice>` |
 | `bad_target` | `to` is not `host:port`, or the host does not resolve |
 | `unknown_session` | no such session, or it has closed |
 | `unsupported_codec` | `codec` is not one this speech sends |

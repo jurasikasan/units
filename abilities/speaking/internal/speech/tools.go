@@ -27,6 +27,9 @@ type speakArgs struct {
 	// KillOnBargeIn false keeps the phrase playing through barge_in_occurred
 	// (MRCP's Kill-On-Barge-In, C4 §2.2); absent, true.
 	KillOnBargeIn *bool `json:"kill_on_barge_in,omitempty"`
+	// VoiceName is this phrase's voice, overriding the session's for this
+	// request only (MRCP Voice-Name per SPEAK, RFC 6787 §8.4.6; C4 §2.2).
+	VoiceName *string `json:"voice_name,omitempty"`
 }
 
 type speakResult struct {
@@ -73,7 +76,8 @@ func Server(sp *Speech) *mcp.Server {
 		Description: "SPEAK: speak text on an open session. Requests play in the order they were made; every request gets exactly one speak-complete event. " +
 			"Text with no letter or digit (\"?\", \"...\", \"\") is refused, nothing_to_say: there is nothing to say aloud. " +
 			"synthesis_timeout_ms (optional) is how long the line may wait for a piece of this phrase's audio: past it the phrase ends, cause error, and the next one plays. " +
-			"kill_on_barge_in (optional, default true): false keeps this phrase playing through barge_in_occurred.",
+			"kill_on_barge_in (optional, default true): false keeps this phrase playing through barge_in_occurred. " +
+			"voice_name (optional, <engine>_<voice>, MRCP Voice-Name) is this phrase's voice only: the session's voice stays for the next speak without one, and the audio goes on in the same RTP stream; not that shape is unknown_voice.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in speakArgs) (*mcp.CallToolResult, speakResult, error) {
 		var opt SpeakOptions
 		if in.SynthesisTimeoutMS != nil {
@@ -83,6 +87,12 @@ func Server(sp *Speech) *mcp.Server {
 			opt.SynthesisTimeout = time.Duration(*in.SynthesisTimeoutMS) * time.Millisecond
 		}
 		opt.KeepOnBargeIn = in.KillOnBargeIn != nil && !*in.KillOnBargeIn
+		if in.VoiceName != nil {
+			if *in.VoiceName == "" {
+				return nil, speakResult{}, fmt.Errorf("unknown_voice: \"\" is not <engine>_<voice>")
+			}
+			opt.Voice = *in.VoiceName
+		}
 		rid, err := sp.SpeakWith(in.SessionID, in.Text, opt)
 		if err != nil {
 			return nil, speakResult{}, err
