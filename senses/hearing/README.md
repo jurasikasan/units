@@ -160,7 +160,7 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | type | data |
 |---|---|
 | `speechrecog.start-of-input` | `request_id`, `source`, `input_type` (`speech`), `started_at` |
-| `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `started_at`, `ended_at` |
+| `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `model` (who transcribed: the router's `x-litellm-model-id`, else the answer's `model`, else `STT_MODEL`), `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | `request_id`, `source`, `input_type` (`dtmf`), `completion_cause` (`success`), `digits` (`"1234#"`), `started_at`, `ended_at` |
 | `tonerecog.start-of-input` | `request_id`, `source`, `input_type` (`tones`), `tone` (`"busy"`), `started_at` |

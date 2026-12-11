@@ -105,3 +105,32 @@ func TestTranscribeContract(t *testing.T) {
 		t.Fatalf("500 from STT must be an error, got %+v", res)
 	}
 }
+
+// The model that transcribed: the router's deployment header first, then
+// the answer's model field, then the model asked for.
+func TestTranscribeModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, body, want string
+	}{
+		{"router header", "fallback-stt", `{"text":"hi","model":"whisper-1"}`, "fallback-stt"},
+		{"body model", "", `{"text":"hi","model":"whisper-1"}`, "whisper-1"},
+		{"neither", "", `{"text":"hi"}`, "stt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set(ModelIDHeader, tc.header)
+				}
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+			res, err := Transcribe(context.Background(), Door{URL: srv.URL, Model: "stt"}, srv.Client(), make([]int16, 160), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Model != tc.want {
+				t.Fatalf("model = %q, want %q", res.Model, tc.want)
+			}
+		})
+	}
+}

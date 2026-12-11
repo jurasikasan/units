@@ -31,6 +31,7 @@ type sttFake struct {
 	byLen   bool // answer "len=<WAV bytes>" instead of text
 	text    string
 	lang    string
+	deploy  string // x-litellm-model-id on the answer; "" = none
 	wavLens []int
 	wavs    [][]byte
 	asked   []string // the language field of each request
@@ -64,7 +65,7 @@ func newSTTFake() *sttFake {
 		f.prompts = append(f.prompts, r.FormValue("prompt"))
 		failed := f.fail
 		text, lang := f.text, f.lang
-		delay, byLen := f.delay, f.byLen
+		delay, byLen, deploy := f.delay, f.byLen, f.deploy
 		f.mu.Unlock()
 		if byLen {
 			text = fmt.Sprintf("len=%d", len(raw))
@@ -79,6 +80,9 @@ func newSTTFake() *sttFake {
 			return
 		}
 		_ = hdr
+		if deploy != "" {
+			w.Header().Set("x-litellm-model-id", deploy)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"text":%q,"language":%q,"language_probability":0.9,"backend":"fake"}`, text, lang)
 	}))
@@ -647,6 +651,31 @@ func TestEmptyTranscriptIsNoMatch(t *testing.T) {
 	}
 	if err := h.svc.Close(id); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A recognition names who transcribed it: the router's deployment when the
+// answer names one, else the model asked for (UNIT-198).
+func TestRecognitionNamesModel(t *testing.T) {
+	h := newHarness(t, nil)
+	for i, tc := range []struct{ deploy, want string }{
+		{"fallback-stt", "fallback-stt"},
+		{"", DefaultSTTModel},
+	} {
+		h.stt.mu.Lock()
+		h.stt.deploy = tc.deploy
+		h.stt.mu.Unlock()
+		id, addr := h.open(t)
+		s := newSender(t, addr, 0xA11CE)
+		s.tone(0, 8000, 0, 1.0)
+		s.silence(0, 1.0, 1.0)
+		heard := h.waitType(t, "speechrecog.recognition-complete", i+1, 5*time.Second)
+		if got := heard[i].Data["model"]; got != tc.want {
+			t.Fatalf("deployment %q: model = %v, want %s", tc.deploy, got, tc.want)
+		}
+		if err := h.svc.Close(id); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

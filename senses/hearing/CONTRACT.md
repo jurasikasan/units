@@ -180,7 +180,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
 | `speechrecog.start-of-input` | speech has gone on for `HEARING_ONSET`; or a shorter burst was transcribed to words (then late, with its `recognition-complete`, see Short); or words came on `hearing_in` (with their `recognition-complete`, §4.2) | `request_id`, `source`, `input_type` (`speech`), `started_at` |
-| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `started_at`, `ended_at` |
+| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `model` (transcribed), `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | with `dtmf`: the first key of a run has sounded for the minimum tone length | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | the run is complete: no next key began `HEARING_DTMF_INTERDIGIT` after the last one ended, or the session's `dtmf_term_char` ended, or the session ended, or its source left it | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`dtmf`), `digits`, `started_at`, `ended_at` |
 | `tonerecog.start-of-input` | with `tones`: a tone of the plan has been recognised — its cadence heard (§3, Tones) | `request_id`, `source`, `input_type` (`tones`), `tone`, `started_at` |
@@ -497,6 +497,12 @@ engine classifies them: the engine's classes, AudioSet's 527 from
 - `text` — the transcription as STT returned it; may be empty (it was speech
   to the detector but words to nobody).
 - `language` — what STT reports (the hint, or its guess).
+- `model` — who transcribed it: the router's deployment when the answer names one
+  (LiteLLM's `x-litellm-model-id` header, the deployment's `model_info.id`), else the
+  answer's own `model` field, else the model asked for (`STT_MODEL`, a session's
+  `stt_model`). A router that fell back to another provider shows that provider, so a
+  transcript from a fallback is visible as such. Words that came on `hearing_in` (§4.2)
+  were not transcribed and carry none.
 - `completion_cause` — RFC 6787 §9.4.11: `success` (000); `no-match` (001) when the text
   came back empty; `success-maxtime` (008) when the utterance was cut at
   `HEARING_MAX_UTTERANCE`; `recognizer-error` (006) when transcription failed

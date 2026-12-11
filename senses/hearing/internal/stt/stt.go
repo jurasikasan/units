@@ -18,7 +18,15 @@ import (
 type Result struct {
 	Text     string
 	Language string
+	// Model is who transcribed: the router's deployment when the answer
+	// names one (LiteLLM's x-litellm-model-id header), else the answer's
+	// own model field, else the Door's model.
+	Model string
 }
+
+// ModelIDHeader is the header a LiteLLM router answers every routed request
+// with: the id of the deployment that served it (model_info.id).
+const ModelIDHeader = "x-litellm-model-id"
 
 // Door is where transcriptions go: an OpenAI-shaped base (…/v1), its bearer
 // (a router's key; empty for an engine) and the model to ask for.
@@ -84,11 +92,19 @@ func Transcribe(ctx context.Context, d Door, httpClient *http.Client, pcm16k []i
 	var out struct {
 		Text     string `json:"text"`
 		Language string `json:"language"`
+		Model    string `json:"model"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return Result{}, fmt.Errorf("stt %s: bad body: %w", d.Model, err)
 	}
-	return Result{Text: out.Text, Language: out.Language}, nil
+	model := strings.TrimSpace(resp.Header.Get(ModelIDHeader))
+	if model == "" {
+		model = out.Model
+	}
+	if model == "" {
+		model = d.Model
+	}
+	return Result{Text: out.Text, Language: out.Language, Model: model}, nil
 }
 
 // EncodeWAV encodes 16 kHz mono 16-bit little-endian PCM in a 44-byte
