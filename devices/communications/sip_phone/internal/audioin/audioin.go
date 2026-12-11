@@ -52,7 +52,7 @@ func (l *Listener) Port() int { return l.conn.LocalAddr().(*net.UDPAddr).Port }
 
 // Read delivers each incoming RTP payload (payload type, SSRC, payload) to
 // onPkt, as it comes, until ctx is cancelled or the socket closes.
-// Deciding what to forward is the handler's: one sender owns the call and
+// Deciding what to forward is the handler's: one sender at a time owns the call and
 // only payload type 96 is audio, so both are dropped here.
 func (l *Listener) Read(ctx context.Context, onPkt func(pt uint8, ssrc uint32, payload []byte)) {
 	// An audio_in frame is a 12-byte RTP header plus 960 int16 samples

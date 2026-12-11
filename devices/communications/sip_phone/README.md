@@ -8,7 +8,8 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
   answer; `reason.go` reads the far end's Reason header for `ended`. sipgo's dialog client
   and server; the end reasons are mapped in one place. On answer it opens the call's audio_in and forwards
   what arrives — 48 kHz L16 downsampled to 8 kHz — onto the call's RTP leg,
-  filling the leg with silence while audio_in is quiet (CONTRACT §2.2), and mirrors the far end's audio out to the `listen` destination.
+  filling the leg with silence while audio_in is quiet (CONTRACT §2.2); one sender (SSRC) at
+  a time, the next taking over once the current one has been quiet for the same 60 ms, and mirrors the far end's audio out to the `listen` destination.
 - `internal/audioin` — the per-call UDP receiver on a port from
   `AUDIO_IN_PORT_MIN`..`AUDIO_IN_PORT_MAX`: one listener, big-endian L16, and
   a socket buffer wide enough for a full 1932-byte frame (a 12-byte RTP header
