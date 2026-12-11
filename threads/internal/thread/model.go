@@ -14,6 +14,9 @@ type Thread struct {
 	Parent    *uuid.UUID `json:"parent,omitempty"`
 	OpenedBy  *uuid.UUID `json:"opened_by,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
+	// LastAt is when it was last written to: its last entry's at,
+	// created_at while it has none.
+	LastAt time.Time `json:"last_at"`
 	// Name is the name its last update entry gave it, empty if none did.
 	Name string `json:"name"`
 	// Members is filled on a single thread's read only.

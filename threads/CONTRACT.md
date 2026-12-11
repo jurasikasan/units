@@ -1,7 +1,11 @@
 # threads — contract
 
-Status: v0.5.0 — v0.4.0 plus `GET /threads?name=`, threads found by their
-current name; nothing else changes. v0.4.0 added a `data` block, a JSON
+Status: v0.6.0 — a thread carries `last_at`, when it was last written to;
+`GET /threads?idle_before=` lists the threads idle since a time, and the
+listing comes in pages (`limit`, `after`, a `Link` header to the next); a
+caller that passes none of them gets what it got before, up to 1000 threads.
+v0.5.0 added `GET /threads?name=`, threads found by their current name.
+v0.4.0 added a `data` block, a JSON
 object for machines beside the words for people, under a schema its writer
 names. v0.3.0 added an entry's optional
 `occurred`, when what it tells of happened (perception time beside `at`'s
@@ -24,6 +28,7 @@ roles (user, assistant, system, tool); whoever builds a prompt computes them.
 | `parent` | optional: the thread this one belongs to (a subject's own work under the conversation it serves) |
 | `opened_by` | optional: the subject that opened it |
 | `created_at` | RFC 3339, UTC |
+| `last_at` | RFC 3339, UTC: when it was last written to — its last entry's `at`, `created_at` while it has none |
 
 Name and members are not stored on the thread; they are read off its entries
 (section 2).
@@ -110,12 +115,20 @@ referenced; keeping those bytes is the writer's business.
 
 - `POST /threads` — `{parent?, opened_by?}`; 201 with the thread; 404 when
   the parent does not exist.
-- `GET /threads` — newest first, each with its `name`. `?member={subject}`:
-  threads where the subject's last `join`/`leave` is a `join`;
-  `?parent={id}`: a thread's children; `?name={name}`: threads whose current
-  name (from their last `update`) is exactly it — a rename moves a thread to
-  its new name, and every match comes back, since whether a name is unique is
-  its writer's business. All narrow together.
+- `GET /threads` — newest first, each with its `name` and `last_at`.
+  `?member={subject}`: threads where the subject's last `join`/`leave` is a
+  `join`; `?parent={id}`: a thread's children; `?name={name}`: threads whose
+  current name (from their last `update`) is exactly it — a rename moves a
+  thread to its new name, and every match comes back, since whether a name is
+  unique is its writer's business; `?idle_before={RFC 3339}`: threads whose
+  `last_at` is before it, children and top-level alike (a parent's
+  `last_at` is its own entries', not its children's). All narrow together.
+  Paged: `limit` 1…1000 (1000 by default) threads a page; when more follow,
+  the response has a `Link` header (RFC 8288) with `rel="next"` naming the
+  next page — the same query with `after={cursor}`. The cursor is opaque, a
+  thread's place in the listing rather than the thread itself, so deleting
+  threads already read (a retention sweep) does not break the walk; a cursor
+  threads did not hand out is 400. No `Link`: this page is the last.
 - `GET /threads/{id}` — the thread with `name` (from its last `update`, empty
   if none) and `members` (subjects whose last `join`/`leave` is a `join`, in
   the order they joined).
@@ -168,3 +181,6 @@ it has seen, so a missed or duplicated event costs nothing.
 - It does not check that a sender is a member, or that a `tool_result` answers
   a `tool_call`; both are the writer's.
 - It has no MCP. It consumes no events; what it publishes is section 3.
+- It keeps every thread until someone deletes it. Retention is the
+  consumer's: `GET /threads?idle_before=` finds what has gone quiet, and
+  `DELETE /threads/{id}` removes it.

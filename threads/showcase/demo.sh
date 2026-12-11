@@ -35,10 +35,18 @@ step "the last three entries, oldest first"
 curl -s -w '\n' "$T/threads/$TH/entries?tail=true&limit=3"
 
 step "bob's work under it: a child thread; then alice's threads; then the ones named Kitchen"
-post $T/threads "{\"parent\":\"$TH\",\"opened_by\":\"$BOB\"}"
+CH=$(curl -s -X POST $T/threads -d "{\"parent\":\"$TH\",\"opened_by\":\"$BOB\"}" | idof)
 curl -s -w '\n' "$T/threads?parent=$TH"
 curl -s -w '\n' "$T/threads?member=$ALICE"
 curl -s -w '\n' "$T/threads?name=Kitchen"
+
+step "bob writes in his child thread; then the threads idle since before he did, and the listing a page at a time"
+sleep 1
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sleep 1
+post $T/threads/$CH/entries "{\"sender\":\"$BOB\",\"kind\":\"create\",\"content\":[{\"type\":\"text\",\"text\":\"noted\"}]}"
+curl -s -w '\n' "$T/threads?idle_before=$NOW"
+curl -s -D - -w '\n' "$T/threads?limit=1" | grep -i '^link:\|^\['
 
 step "delete the thread: its child goes too"
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE $T/threads/$TH

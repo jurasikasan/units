@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -86,21 +87,30 @@ func (h *Handler) Open(w http.ResponseWriter, r *http.Request) {
 
 // List godoc
 // @Summary      List threads
-// @Description  Newest first, each with its name. member: threads where the subject's last join/leave
-// @Description  is a join. parent: a thread's children. name: threads whose current name (from their last
-// @Description  update) is exactly it; every match, unique or not. All narrow together.
+// @Description  Newest first, each with its name and last_at (its last entry's at, created_at while it has
+// @Description  none). member: threads where the subject's last join/leave is a join. parent: a thread's
+// @Description  children. name: threads whose current name (from their last update) is exactly it; every
+// @Description  match, unique or not. idle_before: threads whose last_at is before it, children and
+// @Description  top-level alike. All narrow together. Paged: limit threads (1000 by default and at most);
+// @Description  when more follow, a Link header with rel="next" names the next page, whose after is an
+// @Description  opaque cursor — keep the other parameters as they were.
 // @Tags         threads
 // @Produce      json
-// @Param        member query string false "subject id"
-// @Param        parent query string false "thread id"
-// @Param        name   query string false "current name, exact"
+// @Param        member       query string  false "subject id"
+// @Param        parent       query string  false "thread id"
+// @Param        name         query string  false "current name, exact"
+// @Param        idle_before  query string  false "RFC 3339 time"
+// @Param        limit        query integer false "1..1000, 1000 by default"
+// @Param        after        query string  false "cursor from the previous page's Link header"
 // @Success      200  {array}   thread.Thread
-// @Failure      400  {string}  string "member or parent is not a uuid"
+// @Header       200  {string}  Link "the next page (rel=next), when more threads follow"
+// @Failure      400  {string}  string "member or parent is not a uuid, idle_before not RFC 3339, limit out of range or a cursor not handed out here"
 // @Router       /threads [get]
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	var f Filter
+	vals := r.URL.Query()
 	for name, dst := range map[string]**uuid.UUID{"member": &f.Member, "parent": &f.Parent} {
-		v := r.URL.Query().Get(name)
+		v := vals.Get(name)
 		if v == "" {
 			continue
 		}
@@ -111,13 +121,37 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		*dst = &id
 	}
-	if name := r.URL.Query().Get("name"); name != "" {
+	if name := vals.Get("name"); name != "" {
 		f.Name = &name
 	}
-	ts, err := h.service.List(r.Context(), f)
+	if v := vals.Get("idle_before"); v != "" {
+		at, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			http.Error(w, "idle_before is not an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+		f.IdleBefore = &at
+	}
+	var q ListQuery
+	if v := vals.Get("limit"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			http.Error(w, "limit is not a number", http.StatusBadRequest)
+			return
+		}
+		q.Limit = &n
+	}
+	if v := vals.Get("after"); v != "" {
+		q.After = &v
+	}
+	ts, next, err := h.service.List(r.Context(), f, q)
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if next != "" {
+		vals.Set("after", next)
+		w.Header().Set("Link", "<"+r.URL.Path+"?"+vals.Encode()+`>; rel="next"`)
 	}
 	httpHelper.RespondWithJSON(w, http.StatusOK, ts)
 }

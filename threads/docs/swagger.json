@@ -68,7 +68,7 @@
         },
         "/threads": {
             "get": {
-                "description": "Newest first, each with its name. member: threads where the subject's last join/leave\nis a join. parent: a thread's children. name: threads whose current name (from their last\nupdate) is exactly it; every match, unique or not. All narrow together.",
+                "description": "Newest first, each with its name and last_at (its last entry's at, created_at while it has\nnone). member: threads where the subject's last join/leave is a join. parent: a thread's\nchildren. name: threads whose current name (from their last update) is exactly it; every\nmatch, unique or not. idle_before: threads whose last_at is before it, children and\ntop-level alike. All narrow together. Paged: limit threads (1000 by default and at most);\nwhen more follow, a Link header with rel=\"next\" names the next page, whose after is an\nopaque cursor — keep the other parameters as they were.",
                 "produces": [
                     "application/json"
                 ],
@@ -94,6 +94,24 @@
                         "description": "current name, exact",
                         "name": "name",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "RFC 3339 time",
+                        "name": "idle_before",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "1..1000, 1000 by default",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "cursor from the previous page's Link header",
+                        "name": "after",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -104,10 +122,16 @@
                             "items": {
                                 "$ref": "#/definitions/thread.Thread"
                             }
+                        },
+                        "headers": {
+                            "Link": {
+                                "type": "string",
+                                "description": "the next page (rel=next), when more threads follow"
+                            }
                         }
                     },
                     "400": {
-                        "description": "member or parent is not a uuid",
+                        "description": "member or parent is not a uuid, idle_before not RFC 3339, limit out of range or a cursor not handed out here",
                         "schema": {
                             "type": "string"
                         }
@@ -503,6 +527,10 @@
                     "type": "string"
                 },
                 "id": {
+                    "type": "string"
+                },
+                "last_at": {
+                    "description": "LastAt is when it was last written to: its last entry's at,\ncreated_at while it has none.",
                     "type": "string"
                 },
                 "members": {
