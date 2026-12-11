@@ -180,7 +180,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `ce_type` | When | `data` beyond `session_id` |
 |---|---|---|
 | `speechrecog.start-of-input` | speech has gone on for `HEARING_ONSET`; or a shorter burst was transcribed to words (then late, with its `recognition-complete`, see Short); or words came on `hearing_in` (with their `recognition-complete`, §4.2) | `request_id`, `source`, `input_type` (`speech`), `started_at` |
-| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `model` (transcribed), `started_at`, `ended_at` |
+| `speechrecog.recognition-complete` | the speaker stopped for `HEARING_MERGE_WINDOW`, or the session ended, or the utterance reached `HEARING_MAX_UTTERANCE`, or its source left the session; or words came on `hearing_in` | `request_id`, `source`, `completion_cause`, `input_type` (`speech`), `text`, `language`, `model` (transcribed; asked for, on `recognizer-error`), `error` (on `recognizer-error`), `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | with `dtmf`: the first key of a run has sounded for the minimum tone length | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | the run is complete: no next key began `HEARING_DTMF_INTERDIGIT` after the last one ended, or the session's `dtmf_term_char` ended, or the session ended, or its source left it | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`dtmf`), `digits`, `started_at`, `ended_at` |
 | `tonerecog.start-of-input` | with `tones`: a tone of the plan has been recognised — its cadence heard (§3, Tones) | `request_id`, `source`, `input_type` (`tones`), `tone`, `started_at` |
@@ -188,7 +188,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `levelrecog.start-of-input` | with `level`: a silence has lasted `HEARING_LEVEL_SILENCE` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
-| `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice). No `start-of-input` | `request_id` (the utterance's), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `started_at`, `ended_at` (the utterance's) |
+| `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice). No `start-of-input` | `request_id` (the utterance's), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `error` (on `recognizer-error`), `started_at`, `ended_at` (the utterance's) |
 | `soundrecog.start-of-input` | with `sound`: a window classified with a class at or over the threshold that the window before did not have (§3, Sound) | `request_id`, `source`, `input_type` (`sound`), `sound`, `score`, `started_at` |
 | `soundrecog.recognition-complete` | the class's span is over: a window came without it, or after a gap, or the sender went quiet for a window, or its source left, or the session ended | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`sound`), `sound`, `score`, `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
@@ -451,7 +451,8 @@ recogniser reports, and nothing else: it hears no samples of its own, and speech
 - **A short word** (§3, Short) is measured when speech reports it — words came back — and
   not otherwise; under `HEARING_VOICE_MIN` it is a `no-match` like any short utterance.
 - **The engine failed** (unreachable, 5xx, no vector): `completion_cause: recognizer-error`,
-  no `embedding`. The utterance happened either way, and its words are reported as usual.
+  no `embedding`; `error` says what failed (one line, at most 200 characters, as speech's
+  `error` in §3, `recognition-complete`) and `model` is the model asked for (`VOICE_MODEL`). The utterance happened either way, and its words are reported as usual.
 - **Words that came on `hearing_in`** (§4.2) have no audio, so no voice.
 - **Facts only.** What distance means "the same person", what a voice is remembered as,
   across calls or not, is the consumer's: hearing keeps no voice from one utterance to the
@@ -508,6 +509,10 @@ engine classifies them: the engine's classes, AudioSet's 527 from
   `HEARING_MAX_UTTERANCE`; `recognizer-error` (006) when transcription failed
   (STT unreachable or 5xx after the router's fallbacks) — `text` is then empty. The
   utterance happened either way.
+- `error` — only on `recognizer-error`: what failed, one line of at most 200
+  characters — the transport error (the door unreachable, a timeout), or the HTTP status
+  and the start of the answer's body (a router's names the providers it tried). The
+  engine's key and any bearer value are blanked. `model` is then the model asked for.
 
 Times are hearing's clock (RFC 3339, UTC, ms), placed by the RTP timestamps of the
 packets, so jitter on the way does not move them. The timestamps are read past their

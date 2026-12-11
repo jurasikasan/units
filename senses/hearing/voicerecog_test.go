@@ -217,7 +217,7 @@ func TestSpeechOnlyRunsNoEmbedding(t *testing.T) {
 
 // A failing engine is recognizer-error on the voice; speech goes on.
 func TestVoiceEngineFailure(t *testing.T) {
-	h, vf := voiceHarness(t, nil)
+	h, vf := voiceHarness(t, func(c *Config) { c.VoiceKey = "sk-voice-secret" })
 	vf.fail = true
 	id, addr := h.openWith(t, Options{Recognize: []string{"speech", "voice"}})
 	s := newSender(t, addr, 0x7A1CE)
@@ -234,6 +234,14 @@ func TestVoiceEngineFailure(t *testing.T) {
 	}
 	if _, ok := v.Data["embedding"]; ok {
 		t.Fatal("a failed measurement came with an embedding")
+	}
+	// what failed and which model was asked (UNIT-199)
+	e, _ := v.Data["error"].(string)
+	if !strings.Contains(e, "status 500") || !strings.Contains(e, "boom") || strings.Contains(e, "sk-voice-secret") {
+		t.Fatalf("error = %q", e)
+	}
+	if v.Data["model"] != DefaultVoiceModel {
+		t.Fatalf("model = %v, want %s", v.Data["model"], DefaultVoiceModel)
 	}
 }
 

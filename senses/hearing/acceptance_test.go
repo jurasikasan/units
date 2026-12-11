@@ -713,7 +713,7 @@ func TestSessionLanguageReachesSTT(t *testing.T) {
 // --- (e) a failing STT: heard with recognizer-error and empty text ---
 
 func TestSTTFailure(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, func(c *Config) { c.STTKey = "sk-stt-secret" })
 	h.stt.mu.Lock()
 	h.stt.fail = true
 	h.stt.mu.Unlock()
@@ -727,6 +727,47 @@ func TestSTTFailure(t *testing.T) {
 	}
 	if got := heard[0].Data["text"]; got != "" {
 		t.Fatalf("text = %q, want empty", got)
+	}
+	// what failed and which model was asked (UNIT-199)
+	e, _ := heard[0].Data["error"].(string)
+	if !strings.Contains(e, "status 500") || !strings.Contains(e, "boom") {
+		t.Fatalf("error = %q, want the status and the start of the body", e)
+	}
+	if strings.Contains(e, "sk-stt-secret") || strings.ContainsAny(e, "\r\n") || len([]rune(e)) > 200 {
+		t.Fatalf("error = %q: a key, a newline or too long", e)
+	}
+	if got := heard[0].Data["model"]; got != DefaultSTTModel {
+		t.Fatalf("model = %v, want %s", got, DefaultSTTModel)
+	}
+	if err := h.svc.Close(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An STT nobody answers at: recognizer-error with the transport error and
+// the model asked for (UNIT-199).
+func TestSTTUnreachable(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	h := newHarness(t, func(c *Config) {
+		c.STTURL = gone.URL
+		c.STTKey = "sk-stt-secret"
+		c.STTModel = "stt-group"
+	})
+	id, addr := h.open(t)
+	s := newSender(t, addr, 0xA11CE)
+	s.tone(0, 8000, 0, 1.0)
+	s.silence(0, 1.0, 1.0)
+	heard := h.waitType(t, "speechrecog.recognition-complete", 1, 5*time.Second)
+	if got := heard[0].Data["completion_cause"]; got != "recognizer-error" {
+		t.Fatalf("completion_cause = %v, want recognizer-error", got)
+	}
+	e, _ := heard[0].Data["error"].(string)
+	if !strings.Contains(e, "connect") || strings.Contains(e, "sk-stt-secret") {
+		t.Fatalf("error = %q, want the transport error and no key", e)
+	}
+	if got := heard[0].Data["model"]; got != "stt-group" {
+		t.Fatalf("model = %v, want stt-group", got)
 	}
 	if err := h.svc.Close(id); err != nil {
 		t.Fatal(err)

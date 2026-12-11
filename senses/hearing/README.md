@@ -69,7 +69,9 @@ words is someone else's job.
   transcribed by `POST /v1/audio/transcriptions` (multipart `file`, WAV, 16 kHz
   PCM, `language` = the session's `speech_language`) on `STT_URL` (LiteLLM).
   STT failure yields `speechrecog.recognition-complete` with
-  `"completion_cause": "recognizer-error", "text": ""`.
+  `"completion_cause": "recognizer-error", "text": ""`, an `error` saying what
+  failed (one line, ≤200 characters: the transport error, or the HTTP status and the
+  start of the body; no key) and the `model` asked for.
 - A burst shorter than `HEARING_ONSET` is still sent to STT once the merge
   window closes it (`HEARING_SHORT=transcribe`, default); if words come back,
   its `start-of-input` and `recognition-complete` go out together, after the
@@ -127,7 +129,7 @@ words is someone else's job.
   `voicerecog.recognition-complete` under the utterance's `request_id` and
   times: `embedding`, its `dim` and the `model` that made it. An utterance under
   `HEARING_VOICE_MIN` (default 1 s) is `no-match`, unmeasured; a failed engine
-  is `recognizer-error`. Comparing voices, and remembering them, is the
+  is `recognizer-error` with an `error` and the `model` asked for. Comparing voices, and remembering them, is the
   consumer's.
 - With `sound`, each source's sound is cut into windows of
   `HEARING_SOUND_WINDOW` (default 2 s, `sound_window_ms`) on its timeline,
@@ -160,7 +162,7 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | type | data |
 |---|---|
 | `speechrecog.start-of-input` | `request_id`, `source`, `input_type` (`speech`), `started_at` |
-| `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `model` (who transcribed: the router's `x-litellm-model-id`, else the answer's `model`, else `STT_MODEL`), `started_at`, `ended_at` |
+| `speechrecog.recognition-complete` | `request_id`, `source`, `input_type` (`speech`), `completion_cause` (`success` \| `no-match` \| `success-maxtime` \| `recognizer-error`), `text`, `language`, `model` (who transcribed: the router's `x-litellm-model-id`, else the answer's `model`, else `STT_MODEL`; on `recognizer-error` the model asked for), `error` (on `recognizer-error`: what failed, one line), `started_at`, `ended_at` |
 | `dtmfrecog.start-of-input` | `request_id`, `source`, `input_type` (`dtmf`), `started_at` |
 | `dtmfrecog.recognition-complete` | `request_id`, `source`, `input_type` (`dtmf`), `completion_cause` (`success`), `digits` (`"1234#"`), `started_at`, `ended_at` |
 | `tonerecog.start-of-input` | `request_id`, `source`, `input_type` (`tones`), `tone` (`"busy"`), `started_at` |
@@ -168,7 +170,7 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `levelrecog.start-of-input` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | `request_id`, `source`, `input_type` (`level`), `completion_cause` (`success`), `finding` (`silence` — its start's `request_id` — or `level`, a window, no start), `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | `request_id`, `source`, `input_type` (`quality`), `completion_cause` (`success`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at` and `ended_at` (first and latest arrival) — no start-of-input |
-| `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats) — no start-of-input |
+| `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats), `error` (on `recognizer-error`: what failed, one line; `model` then the one asked for) — no start-of-input |
 | `soundrecog.start-of-input` | `request_id`, `source`, `input_type` (`sound`), `sound` (`"Music"`), `score`, `started_at` |
 | `soundrecog.recognition-complete` | `request_id`, `source`, `input_type` (`sound`), `completion_cause` (`success`), `sound`, `score` (mean), `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
