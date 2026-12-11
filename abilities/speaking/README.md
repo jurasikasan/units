@@ -38,11 +38,15 @@ and keeping advancing through silence. Each payload is 960 int16 samples of
 On the Redis stream `speech_events`, CloudEvents envelope (C0 §5),
 `ce_source=/abilities/speaking`, `ce_subject` = the session id:
 
-- `speechsynth.speech-marker` — `{"session_id", "request_id", "text", "rtp_timestamp"}`:
+- `speechsynth.speech-marker` — `{"session_id", "request_id", "text", "rtp_timestamp", "model"}`:
   a sentence of a request starts to go out, `rtp_timestamp` its first frame's
   (MRCP's SPEECH-MARKER by the stream's own clock), so a listener finds where in
-  the sound each sentence began; before the request's `speak-complete`.
-- `speechsynth.speak-complete` — `{"session_id", "request_id", "completion_cause", "spoken"}`,
+  the sound each sentence began; before the request's `speak-complete`. `model`
+  is who said it: the TTS answer's `x-litellm-model-id` (a router's deployment),
+  else the model asked for; `"cached": true` when a cache in front answered
+  `X-Cache: HIT`.
+- `speechsynth.speak-complete` — `{"session_id", "request_id", "completion_cause", "spoken", "models"}`
+  (`models`: the markers' `model`s, in sentence order),
   plus `"kept_on_barge_in": true` for a request whose `speak` set
   `kill_on_barge_in` false and that a `barge_in_occurred` left playing.
   One per `speak`, in the order they came, always before `session-closed`.
@@ -88,7 +92,9 @@ mid-utterance close (cut + drop + cancellation), a mid-utterance stop (the
 same cut, the session and its RTP stream going on), a TTS failure ending one
 utterance while the session goes on, a stalled engine failing the phrase
 within its `synthesis_timeout_ms`, a `kill_on_barge_in: false` phrase finishing
-after `barge_in_occurred` while the one behind it is cut, every error code, and the idle timeout.
+after `barge_in_occurred` while the one behind it is cut, each sentence naming the
+model that said it (the door answering `x-litellm-model-id` and `X-Cache`), every
+error code, and the idle timeout.
 
 ## Not this step
 
@@ -100,7 +106,8 @@ Streaming text input, Opus.
 cd showcase && docker compose up --build --abort-on-container-exit demo
 ```
 
-Builds speaking with `engines/tts/piper`. The demo opens a session whose audio
+Builds speaking with `engines/tts/piper` behind a small nginx door that answers
+`x-litellm-model-id: line-piper`, as a LiteLLM router names its deployment. The demo opens a session whose audio
 comes to it, starts a long phrase, sends `barge_in_occurred` a second in, then
 a short phrase, and prints the two `speak-complete` events: the first `barge-in`
 with the words that went out, the second `normal` and whole. Then a phrase spoken
@@ -108,7 +115,9 @@ with `kill_on_barge_in: false`, a cuttable one queued behind it, and a barge-in 
 second in: the first comes back `normal`, whole, `kept_on_barge_in: true`; the
 second `barge-in` with nothing spoken. Last, a phrase in `piper_denis` named by its
 `speak`, then one in the session's `piper_ljspeech` again, both `normal` on the same
-stream, and a `voice_name` of `denis` refused, `unknown_voice`.
+stream, and a `voice_name` of `denis` refused, `unknown_voice`. Every
+`speech-marker` carries `model: line-piper` and every `speak-complete` the
+`models` of its sentences, in order; the demo fails otherwise.
 
 ## Check
 

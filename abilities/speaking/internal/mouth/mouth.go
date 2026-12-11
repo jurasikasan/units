@@ -12,6 +12,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/jurasikasan/units/abilities/speaking/internal/tts"
 )
 
 // FrameSamples is one 20 ms frame at 48 kHz.
@@ -20,9 +22,9 @@ const FrameSamples = 960
 // FrameInterval is the playout pace; a variable only so tests can run faster.
 var FrameInterval = 20 * time.Millisecond
 
-// TTS turns one sentence into 48 kHz mono PCM.
+// TTS turns one sentence into 48 kHz mono PCM and says which model spoke it.
 type TTS interface {
-	Synth(ctx context.Context, text, voice string) ([]int16, error)
+	Synth(ctx context.Context, text, voice string) (tts.Synthesis, error)
 }
 
 // Sink takes one 20 ms frame of PCM; the session's RTP sender behind it.
@@ -36,12 +38,15 @@ type Stamped interface {
 	LastTimestamp() uint32
 }
 
-// Marker is a sentence starting to go out: its request, its text and its
-// first frame's place in the stream (MRCP's SPEECH-MARKER, by the RTP clock).
+// Marker is a sentence starting to go out: its request, its text, its
+// first frame's place in the stream (MRCP's SPEECH-MARKER, by the RTP clock),
+// the model that said it and whether a cache had it ready.
 type Marker struct {
 	RequestID string
 	Text      string
 	Timestamp uint32
+	Model     string
+	Cached    bool
 }
 
 // Completion causes of SPEAK-COMPLETE (RFC 6787 §8.4.4) this mouth reports.
@@ -57,6 +62,9 @@ type Played struct {
 	RequestID string
 	Spoken    string
 	Cause     string
+	// Models are the models that said the sentences that went out, in
+	// sentence order: one per sentence started, a cut one included.
+	Models []string
 	// KeptOnBargeIn is true when a barge-in came while the request was playing
 	// or queued and left it, because it asked to be kept.
 	KeptOnBargeIn bool
@@ -285,8 +293,9 @@ func (m *Mouth) loop() {
 		m.mu.Unlock()
 
 		spoken, full := "", false
+		var models []string
 		if !cutAlready {
-			spoken, full = m.play(s)
+			spoken, models, full = m.play(s)
 		}
 
 		m.mu.Lock()
@@ -300,14 +309,14 @@ func (m *Mouth) loop() {
 		}
 		kept := s.kept
 		m.mu.Unlock()
-		m.onPlayed(Played{RequestID: s.id, Spoken: spoken, Cause: cause, KeptOnBargeIn: kept})
+		m.onPlayed(Played{RequestID: s.id, Spoken: spoken, Cause: cause, Models: models, KeptOnBargeIn: kept})
 		s.cancel()
 		close(s.done)
 	}
 }
 
 type synthesized struct {
-	pcm []int16
+	tts.Synthesis
 	err error
 }
 
@@ -328,9 +337,9 @@ func (m *Mouth) synthesize(s *utterance) {
 	go func() {
 		defer close(ready)
 		for _, sn := range sentences {
-			pcm, err := m.tts.Synth(ctx, sn.text, s.voice)
+			got, err := m.tts.Synth(ctx, sn.text, s.voice)
 			select {
-			case ready <- synthesized{pcm, err}:
+			case ready <- synthesized{got, err}:
 			case <-ctx.Done():
 				return
 			}
@@ -341,12 +350,14 @@ func (m *Mouth) synthesize(s *utterance) {
 	}()
 }
 
-// play speaks one utterance and returns what of it was spoken.
-func (m *Mouth) play(s *utterance) (string, bool) {
+// play speaks one utterance and returns what of it was spoken and the models
+// that said the sentences that started.
+func (m *Mouth) play(s *utterance) (string, []string, bool) {
 	sentences, ready := s.sentences, s.ready
 	if len(sentences) == 0 {
-		return "", true
+		return "", nil, true
 	}
+	var models []string
 	ctx := s.ctx
 
 	credit := credited{text: s.text}
@@ -362,43 +373,44 @@ func (m *Mouth) play(s *utterance) (string, bool) {
 			case ctx.Err() == nil:
 				log.Printf("[mouth %s] tts: no audio for sentence %d within %s", s.id, i+1, s.synthTimeout)
 			}
-			return credit.spoken(), false
+			return credit.spoken(), models, false
 		}
-		total := (len(got.pcm) + FrameSamples - 1) / FrameSamples
+		total := (len(got.PCM) + FrameSamples - 1) / FrameSamples
 		for f := 0; f < total; f++ {
 			// Both cases of a select can be ready at once and Go picks one at
 			// random: without this check a frame leaks after a cancel.
 			if ctx.Err() != nil {
 				credit.partial(sn, f, total)
-				return credit.spoken(), false
+				return credit.spoken(), models, false
 			}
 			select {
 			case <-ctx.Done():
 				credit.partial(sn, f, total)
-				return credit.spoken(), false
+				return credit.spoken(), models, false
 			case <-ticker.C:
 			}
 			if ctx.Err() != nil {
 				credit.partial(sn, f, total)
-				return credit.spoken(), false
+				return credit.spoken(), models, false
 			}
-			if err := m.sink.WriteFrame(frame(got.pcm, f)); err != nil {
+			if err := m.sink.WriteFrame(frame(got.PCM, f)); err != nil {
 				log.Printf("[mouth %s] write: %v", s.id, err)
 				credit.partial(sn, f, total)
-				return credit.spoken(), false
+				return credit.spoken(), models, false
 			}
-			if f == 0 && m.onMarker != nil {
-				if st, ok := m.sink.(Stamped); ok {
-					m.onMarker(Marker{RequestID: s.id, Text: sn.text, Timestamp: st.LastTimestamp()})
+			if f == 0 {
+				models = append(models, got.Model)
+				if st, ok := m.sink.(Stamped); ok && m.onMarker != nil {
+					m.onMarker(Marker{RequestID: s.id, Text: sn.text, Timestamp: st.LastTimestamp(), Model: got.Model, Cached: got.Cached})
 				}
 			}
 		}
 		credit.upTo = sn.end
 		if i == len(sentences)-1 {
-			return s.text, true
+			return s.text, models, true
 		}
 	}
-	return s.text, true
+	return s.text, models, true
 }
 
 // await is the next synthesised sentence; ok is false when ctx ends first, the

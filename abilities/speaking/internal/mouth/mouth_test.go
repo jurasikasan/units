@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jurasikasan/units/abilities/speaking/internal/tts"
 )
 
 // The fake TTS makes one frame per rune of the sentence, so how much of the
@@ -25,11 +27,11 @@ type fakeTTS struct {
 	ctxs []context.Context
 }
 
-func (f *fakeTTS) Synth(ctx context.Context, s, _ string) ([]int16, error) {
+func (f *fakeTTS) Synth(ctx context.Context, s, _ string) (tts.Synthesis, error) {
 	f.mu.Lock()
 	f.ctxs = append(f.ctxs, ctx)
 	f.mu.Unlock()
-	return make([]int16, len([]rune(s))*FrameSamples), nil
+	return tts.Synthesis{PCM: make([]int16, len([]rune(s))*FrameSamples), Model: "fake"}, nil
 }
 
 func (f *fakeTTS) lastCtx() context.Context {
@@ -114,7 +116,7 @@ func TestPlayedInFull(t *testing.T) {
 	require.NoError(t, err)
 	p := log.next(t)
 
-	assert.Equal(t, Played{RequestID: id, Spoken: text, Cause: CauseNormal}, p)
+	assert.Equal(t, Played{RequestID: id, Spoken: text, Cause: CauseNormal, Models: []string{"fake", "fake"}}, p)
 	assert.Equal(t, 12+25, sk.count())
 }
 
@@ -145,7 +147,7 @@ func TestCallEndsMidSay_SpokenToWordBoundary(t *testing.T) {
 	close(sk.release)
 
 	assert.Equal(t, []string{id}, <-done)
-	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled}, log.next(t))
+	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled, Models: []string{"fake", "fake"}}, log.next(t))
 	_, err := m.Speak("ещё", "v")
 	assert.ErrorIs(t, err, ErrClosed)
 }
@@ -181,7 +183,7 @@ func TestCloseCutsCurrentDropsQueued(t *testing.T) {
 	close(sk.release)
 
 	assert.Equal(t, []string{first, second}, <-done)
-	assert.Equal(t, Played{RequestID: first, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled}, log.next(t))
+	assert.Equal(t, Played{RequestID: first, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled, Models: []string{"fake", "fake"}}, log.next(t))
 	assert.Equal(t, Played{RequestID: second, Cause: CauseCancelled}, log.next(t))
 }
 
@@ -235,12 +237,12 @@ func TestStopCutsCurrentDropsQueuedAndGoesOn(t *testing.T) {
 	close(sk.release)
 
 	assert.Equal(t, []string{first, second}, <-done)
-	assert.Equal(t, Played{RequestID: first, Spoken: "Добрый день. Ваш заказ", Cause: CauseBargeIn}, log.next(t))
+	assert.Equal(t, Played{RequestID: first, Spoken: "Добрый день. Ваш заказ", Cause: CauseBargeIn, Models: []string{"fake", "fake"}}, log.next(t))
 	assert.Equal(t, Played{RequestID: second, Cause: CauseBargeIn}, log.next(t))
 
 	third, err := m.Speak("Раз.", "v")
 	require.NoError(t, err)
-	assert.Equal(t, Played{RequestID: third, Spoken: "Раз.", Cause: CauseNormal}, log.next(t))
+	assert.Equal(t, Played{RequestID: third, Spoken: "Раз.", Cause: CauseNormal, Models: []string{"fake"}}, log.next(t))
 }
 
 // Stop on a quiet mouth cuts nothing.
@@ -253,9 +255,9 @@ func TestStopWhenIdle(t *testing.T) {
 // failingTTS synthesises the first sentence and fails on the next.
 type failingTTS struct{ n atomic.Int32 }
 
-func (f *failingTTS) Synth(ctx context.Context, text, _ string) ([]int16, error) {
+func (f *failingTTS) Synth(ctx context.Context, text, _ string) (tts.Synthesis, error) {
 	if f.n.Add(1) > 1 {
-		return nil, errors.New("tts down")
+		return tts.Synthesis{}, errors.New("tts down")
 	}
 	return (&fakeTTS{}).Synth(ctx, text, "")
 }
@@ -269,19 +271,19 @@ func TestSynthesisFailureIsError(t *testing.T) {
 	defer m.Close()
 
 	id, _ := m.Speak(text, "v")
-	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день.", Cause: CauseError}, log.next(t))
+	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день.", Cause: CauseError, Models: []string{"fake"}}, log.next(t))
 }
 
 // slowTTS takes d per sentence, like a real engine.
 type slowTTS struct{ d time.Duration }
 
-func (s slowTTS) Synth(ctx context.Context, text, _ string) ([]int16, error) {
+func (s slowTTS) Synth(ctx context.Context, text, _ string) (tts.Synthesis, error) {
 	select {
 	case <-time.After(s.d):
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return tts.Synthesis{}, ctx.Err()
 	}
-	return make([]int16, len([]rune(text))*FrameSamples), nil
+	return tts.Synthesis{PCM: make([]int16, len([]rune(text))*FrameSamples), Model: "slow"}, nil
 }
 
 // timedSink records when each frame went out.
@@ -332,11 +334,11 @@ type stallTTS struct {
 	abandoned chan struct{}
 }
 
-func (f *stallTTS) Synth(ctx context.Context, s, v string) ([]int16, error) {
+func (f *stallTTS) Synth(ctx context.Context, s, v string) (tts.Synthesis, error) {
 	if s == f.stall {
 		<-ctx.Done()
 		close(f.abandoned)
-		return nil, ctx.Err()
+		return tts.Synthesis{}, ctx.Err()
 	}
 	return f.fakeTTS.Synth(ctx, s, v)
 }
@@ -360,7 +362,7 @@ func TestSynthesisTimeout_FailsThePhraseAndTheNextPlays(t *testing.T) {
 
 	p := log.next(t)
 	failedAfter := time.Since(start)
-	assert.Equal(t, Played{RequestID: first, Spoken: "Раз.", Cause: CauseError}, p)
+	assert.Equal(t, Played{RequestID: first, Spoken: "Раз.", Cause: CauseError, Models: []string{"fake"}}, p)
 	// "Раз." is 4 frames of 1 ms, then the wait: well under a second, not "never".
 	assert.GreaterOrEqual(t, failedAfter, timeout)
 	assert.Less(t, failedAfter, timeout+time.Second)
@@ -371,7 +373,7 @@ func TestSynthesisTimeout_FailsThePhraseAndTheNextPlays(t *testing.T) {
 		t.Fatal("the stalled synthesis was not cancelled")
 	}
 
-	assert.Equal(t, Played{RequestID: second, Spoken: "Два.", Cause: CauseNormal}, log.next(t))
+	assert.Equal(t, Played{RequestID: second, Spoken: "Два.", Cause: CauseNormal, Models: []string{"fake"}}, log.next(t))
 }
 
 // Without a timeout the mouth waits for synthesis as long as it takes: the
@@ -411,14 +413,14 @@ func TestBargeIn_KeptPhraseFinishes(t *testing.T) {
 	assert.Empty(t, m.StopBargeIn(), "nothing ahead of the kept one is cut, so no Played is out yet")
 	close(sk.release)
 
-	assert.Equal(t, Played{RequestID: kept, Spoken: text, Cause: CauseNormal, KeptOnBargeIn: true}, log.next(t))
+	assert.Equal(t, Played{RequestID: kept, Spoken: text, Cause: CauseNormal, KeptOnBargeIn: true, Models: []string{"fake", "fake"}}, log.next(t))
 	assert.Equal(t, Played{RequestID: behind, Cause: CauseBargeIn}, log.next(t))
 	// 12 + 25 frames of the kept one; not one of the cut one's
 	assert.Equal(t, 37, sk.count())
 
 	next, err := m.Speak("Раз.", "v")
 	require.NoError(t, err)
-	assert.Equal(t, Played{RequestID: next, Spoken: "Раз.", Cause: CauseNormal}, log.next(t))
+	assert.Equal(t, Played{RequestID: next, Spoken: "Раз.", Cause: CauseNormal, Models: []string{"fake"}}, log.next(t))
 }
 
 // A barge-in cuts the phrase playing and the queued ones ahead of a kept one
@@ -441,9 +443,9 @@ func TestBargeIn_CutsAroundTheKeptOne(t *testing.T) {
 	close(sk.release)
 
 	assert.Equal(t, []string{a, b}, <-done)
-	assert.Equal(t, Played{RequestID: a, Spoken: "Добрый день. Ваш заказ", Cause: CauseBargeIn}, log.next(t))
+	assert.Equal(t, Played{RequestID: a, Spoken: "Добрый день. Ваш заказ", Cause: CauseBargeIn, Models: []string{"fake", "fake"}}, log.next(t))
 	assert.Equal(t, Played{RequestID: b, Cause: CauseBargeIn}, log.next(t))
-	assert.Equal(t, Played{RequestID: c, Spoken: "Важно.", Cause: CauseNormal, KeptOnBargeIn: true}, log.next(t))
+	assert.Equal(t, Played{RequestID: c, Spoken: "Важно.", Cause: CauseNormal, KeptOnBargeIn: true, Models: []string{"fake"}}, log.next(t))
 	assert.Equal(t, Played{RequestID: d, Cause: CauseBargeIn}, log.next(t))
 }
 
@@ -462,7 +464,7 @@ func TestStop_CutsAKeptPhrase(t *testing.T) {
 	close(sk.release)
 
 	assert.Equal(t, []string{id}, <-done)
-	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled}, log.next(t))
+	assert.Equal(t, Played{RequestID: id, Spoken: "Добрый день. Ваш заказ", Cause: CauseCancelled, Models: []string{"fake", "fake"}}, log.next(t))
 }
 
 // stampedSink stamps each frame like an RTP clock: 960 a frame from 1000.
@@ -484,15 +486,30 @@ func (s *stampedSink) LastTimestamp() uint32 {
 	return 1000 + uint32(s.n-1)*FrameSamples
 }
 
-// Each sentence's start is marked with its first frame's timestamp, before
-// the request's Played: "Добрый день." takes frames 0–11, the second starts
-// at frame 12.
+// routedTTS answers like a router with providers in order: the first
+// sentence from one deployment, the second from another and out of a cache.
+type routedTTS struct{ fakeTTS }
+
+func (r *routedTTS) Synth(ctx context.Context, s, v string) (tts.Synthesis, error) {
+	got, err := r.fakeTTS.Synth(ctx, s, v)
+	if s == "Добрый день." {
+		got.Model = "line-zonos3"
+	} else {
+		got.Model, got.Cached = "other-zonos3", true
+	}
+	return got, err
+}
+
+// Each sentence's start is marked with its first frame's timestamp, the
+// model that said it and whether a cache had it, before the request's
+// Played, which names the models in sentence order: "Добрый день." takes
+// frames 0–11, the second starts at frame 12.
 func TestMarksEachSentenceWhereItStarts(t *testing.T) {
 	fast(t)
 	log := newLog()
 	var mu sync.Mutex
 	var marks []Marker
-	m := New(&fakeTTS{}, &stampedSink{}, log.add)
+	m := New(&routedTTS{}, &stampedSink{}, log.add)
 	m.OnMarker(func(mk Marker) {
 		mu.Lock()
 		marks = append(marks, mk)
@@ -502,13 +519,13 @@ func TestMarksEachSentenceWhereItStarts(t *testing.T) {
 
 	id, err := m.Speak(text, "v")
 	require.NoError(t, err)
-	log.next(t)
+	assert.Equal(t, []string{"line-zonos3", "other-zonos3"}, log.next(t).Models)
 
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []Marker{
-		{RequestID: id, Text: "Добрый день.", Timestamp: 1000},
-		{RequestID: id, Text: "Ваш заказ готов к выдаче.", Timestamp: 1000 + 12*FrameSamples},
+		{RequestID: id, Text: "Добрый день.", Timestamp: 1000, Model: "line-zonos3"},
+		{RequestID: id, Text: "Ваш заказ готов к выдаче.", Timestamp: 1000 + 12*FrameSamples, Model: "other-zonos3", Cached: true},
 	}, marks)
 }
 
