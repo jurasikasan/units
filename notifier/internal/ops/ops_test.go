@@ -1,69 +1,137 @@
 package ops
 
 import (
-	sharedOps "github.com/jurasikasan/units/shared/ops"
-
+	"context"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	sharedOps "github.com/jurasikasan/units/shared/ops"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/go-redis/redis/v8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestLimiter(t *testing.T) {
-	l := NewLimiter(15 * time.Minute)
-	base := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
-	now := base
-	l.now = func() time.Time { return now }
+func newFolds(t *testing.T, cooldown time.Duration) (*Folds, *time.Time) {
+	t.Helper()
+	m := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	f := NewFolds(rdb, cooldown, "notifier:fold:")
+	f.now = func() time.Time { return now }
+	return f, &now
+}
 
-	send, sup := l.Allow("k")
+func ev(reason string) sharedOps.Event {
+	return sharedOps.Event{Service: "router", Stage: "health", Reason: reason}
+}
+
+func allow(t *testing.T, f *Folds, e sharedOps.Event) (bool, int) {
+	t.Helper()
+	send, sup, err := f.Allow(context.Background(), e)
+	require.NoError(t, err)
+	return send, sup
+}
+
+func TestFolds(t *testing.T) {
+	f, now := newFolds(t, 15*time.Minute)
+	base := *now
+
+	send, sup := allow(t, f, ev("k"))
 	assert.True(t, send, "first occurrence always goes out")
 	assert.Zero(t, sup)
 
 	for i := 0; i < 5; i++ {
-		now = now.Add(time.Minute)
-		send, _ = l.Allow("k")
+		*now = now.Add(time.Minute)
+		send, _ = allow(t, f, ev("k"))
 		assert.False(t, send, "occurrence inside the cooldown is swallowed")
 	}
 
-	send, _ = l.Allow("other")
+	send, _ = allow(t, f, ev("other"))
 	assert.True(t, send)
 
-	now = base.Add(16 * time.Minute)
-	send, sup = l.Allow("k")
+	*now = base.Add(16 * time.Minute)
+	send, sup = allow(t, f, ev("k"))
 	assert.True(t, send, "cooldown expired, silence breaks")
 	assert.Equal(t, 5, sup, "and carries how many were swallowed")
 
-	now = now.Add(20 * time.Minute)
-	send, sup = l.Allow("k")
+	*now = now.Add(20 * time.Minute)
+	send, sup = allow(t, f, ev("k"))
 	assert.True(t, send)
 	assert.Zero(t, sup)
 }
 
-func TestLimiterZeroCooldownDisablesSuppression(t *testing.T) {
-	l := NewLimiter(0)
+func TestFoldsZeroCooldownDisablesSuppression(t *testing.T) {
+	f, _ := newFolds(t, 0)
 	for i := 0; i < 3; i++ {
-		send, sup := l.Allow("k")
+		send, sup := allow(t, f, ev("k"))
 		assert.True(t, send)
 		assert.Zero(t, sup)
 	}
 }
 
-func TestLimiterEvictsStaleKeys(t *testing.T) {
+func TestFoldsForgetEntriesPastTheHorizon(t *testing.T) {
+	f, now := newFolds(t, time.Minute)
+	allow(t, f, ev("k"))
+	*now = now.Add(30 * time.Second)
+	allow(t, f, ev("k"))
 
-	l := NewLimiter(time.Minute)
-	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
-	l.now = func() time.Time { return now }
+	*now = now.Add(time.Hour)
+	send, sup := allow(t, f, ev("k"))
+	assert.True(t, send)
+	assert.Zero(t, sup, "a fold older than ten cooldowns is gone, its count with it")
+}
 
-	for i := 0; i < 50; i++ {
-		l.Allow(string(rune('a' + i%26)))
+func TestFoldsAreSharedByTwoCopies(t *testing.T) {
+	a, now := newFolds(t, time.Hour)
+	b := NewFolds(a.rdb, time.Hour, "notifier:fold:")
+	b.now = func() time.Time { return *now }
+
+	send, _ := allow(t, a, ev("down"))
+	assert.True(t, send, "copy a sends the failure")
+	send, _ = allow(t, b, ev("down"))
+	assert.False(t, send, "copy b folds the repeat into a's fold")
+	send, _ = allow(t, a, ev("down"))
+	assert.False(t, send)
+
+	n, err := b.Resolve(context.Background(), "router", "health")
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "copy b's recovery counts what both folded")
+
+	send, sup := allow(t, a, ev("down"))
+	assert.True(t, send, "after the recovery in b, a sends the next failure at once")
+	assert.Zero(t, sup)
+}
+
+func TestFoldsRacingCopiesSendOnce(t *testing.T) {
+	a, _ := newFolds(t, time.Hour)
+	var wg sync.WaitGroup
+	var sent atomic.Int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := NewFolds(a.rdb, time.Hour, "notifier:fold:")
+			if send, _, err := c.Allow(context.Background(), ev("down")); err == nil && send {
+				sent.Add(1)
+			}
+		}()
 	}
-	require.NotEmpty(t, l.seen)
+	wg.Wait()
+	assert.EqualValues(t, 1, sent.Load(), "one failure read by many copies at once goes out once")
+}
 
-	now = now.Add(time.Hour)
-	l.Allow("trigger")
-	assert.Len(t, l.seen, 1, "everything older than the horizon is gone")
+func TestFoldsSendWhenRedisIsGone(t *testing.T) {
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond})
+	send, _, err := NewFolds(rdb, time.Hour, "x:").Allow(context.Background(), ev("down"))
+	assert.Error(t, err)
+	assert.True(t, send, "without Redis the alert still goes out")
 }
 
 func TestFormat(t *testing.T) {
@@ -99,27 +167,27 @@ func TestFormatWithoutEntity(t *testing.T) {
 }
 
 func TestResolveEndsTheFoldOfThatServiceAndStageOnly(t *testing.T) {
-	l := NewLimiter(15 * time.Minute)
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	l.now = func() time.Time { return now }
+	f, _ := newFolds(t, 15*time.Minute)
 
 	down := sharedOps.Event{Service: "router", Stage: "health", Reason: "answers 503"}
 	other := sharedOps.Event{Service: "router", Stage: "health", Reason: "refused"}
 	elsewhere := sharedOps.Event{Service: "router", Stage: "chat", Reason: "answers 503"}
 	for _, e := range []sharedOps.Event{down, other, elsewhere} {
-		send, _ := l.Allow(e.DedupeKey())
+		send, _ := allow(t, f, e)
 		require.True(t, send)
 	}
-	l.Allow(down.DedupeKey())
-	l.Allow(down.DedupeKey())
-	l.Allow(other.DedupeKey())
+	allow(t, f, down)
+	allow(t, f, down)
+	allow(t, f, other)
 
-	assert.Equal(t, 3, l.Resolve("router", "health"), "every reason of router/health folded so far")
+	n, err := f.Resolve(context.Background(), "router", "health")
+	require.NoError(t, err)
+	assert.Equal(t, 3, n, "every reason of router/health folded so far")
 
-	send, sup := l.Allow(down.DedupeKey())
+	send, sup := allow(t, f, down)
 	assert.True(t, send, "after the recovery the next failure goes out at once")
 	assert.Zero(t, sup)
-	send, _ = l.Allow(elsewhere.DedupeKey())
+	send, _ = allow(t, f, elsewhere)
 	assert.False(t, send, "another stage's fold is untouched")
 }
 

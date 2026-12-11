@@ -21,11 +21,12 @@ cd showcase && docker compose up --build --exit-code-from demo
 ```
 
 Two notifiers, each on its own Redis: `both` sends to a fake Telegram (it
-prints what it receives) and to mailpit, `mail_only` to mailpit alone.
+prints what it receives) and to mailpit, and runs as two copies on one stream;
+`mail_only` sends to mailpit alone.
 `demo.sh` publishes the same failure for three documents and then its
 recovery to the first, one failure to the second, and checks what arrived:
 
-- Telegram: `showcase 🟢 started`, one `🔴 ingest / parse` for all three
+- Telegram: one `showcase 🟢 started` for the two copies, one `🔴 ingest / parse` for all three
   (repeats are folded), then `✅ ingest / parse` with `(2 more of the failure
   were folded and not sent)`; nothing from `showcase-mail`.
 - Mailbox: the same three from `showcase`, the first line of each as the
@@ -38,20 +39,35 @@ with an empty `TELEGRAM_API_BASE=`.
 ## Behaviour
 
 - One message at start (`<name> 🟢 started (<version>)`), so a crash loop is
-  loud and a dead notifier goes quiet.
+  loud and a dead notifier goes quiet. However many copies start, one tells
+  it: the first to set `notifier:started:<name>:<version>` in Redis, which
+  lives for `NOTIFIER_START_WINDOW` (1m). A restart of the same version
+  within that minute is not told again; `NOTIFIER_START_WINDOW=0` tells every
+  start, as before.
 - Events are read through the consumer group `notifier_group`, created from the
   start of the stream: what was published while the notifier was down still
   arrives.
-- Every message is acknowledged, sent or not. A malformed event or a refused
-  send is logged and dropped rather than redelivered forever.
+- Several copies may read one stream, each event sent once. Each reads under
+  its own consumer name (`NOTIFIER_CONSUMER`, the host name by default). At
+  start and every half `NOTIFIER_CLAIM_IDLE` (1m) a copy claims (XAUTOCLAIM)
+  every message pending longer than that with any consumer, and sends it: what
+  a stopped copy read and did not send is sent by another. Keep the idle time
+  above the slowest send, or a slow send can be claimed and sent twice. `0`
+  turns claiming off.
+- Every message is acknowledged after its send, sent or refused. A malformed
+  event or a refused send is logged and dropped rather than redelivered
+  forever.
 - Repeats are folded: one message per service, stage and reason within the
-  cooldown, and the next one says how many were suppressed.
+  cooldown, and the next one says how many were suppressed. The folds are kept
+  in Redis (`notifier:fold:<service>|<stage>`, gone ten cooldowns after the
+  last send), changed by Lua scripts, so copies fold into one count and a
+  restart keeps them. When Redis cannot be asked, the event is sent.
 - Only `error` events by default; `warn` with `NOTIFIER_MIN_SEVERITY=warn`.
 - A `resolved` event is always sent, whatever the minimum severity, with ✅
   and how many repeats of the failure were folded and not told. It ends the
   fold of its service and stage (every reason), so the next failure there is
-  sent at once. The notifier keeps no state across restarts, so a recovery is
-  sent even when it never saw the failure.
+  sent at once, by whichever copy reads it. A recovery is sent even when no
+  failure was seen.
 - Every message goes to every channel turned on. One channel refusing does not
   keep it from the other; the refusal is logged with the channel's name and the
   message dropped, like any refused send.
@@ -81,6 +97,9 @@ with an empty `TELEGRAM_API_BASE=`.
 | `REDIS_ADDR` | `localhost:6379` | |
 | `NOTIFIER_COOLDOWN` | `15m` | how long repeats of one failure are folded |
 | `NOTIFIER_MIN_SEVERITY` | `error` | `warn` to get warnings too |
+| `NOTIFIER_CONSUMER` | the host name | this copy's consumer name in `notifier_group`; unique per copy |
+| `NOTIFIER_CLAIM_IDLE` | `1m` | a message pending this long with another copy is taken over; `0`, never |
+| `NOTIFIER_START_WINDOW` | `1m` | one start message per name and version within it; `0`, every copy tells its own |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | another API root, for tests and the showcase |
 
 At least one channel is required. A half-configured one (a token without a

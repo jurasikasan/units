@@ -2,7 +2,7 @@
 
 unit: notifier
 kind: service
-summary: The alert path. ops.Event entries off the ops_events Redis stream (shared/ops) become plain-text messages to Telegram, to mail, or to both; repeats of one failure folded, a recovery (severity resolved) always told and ending its fold. No database, nothing it watches.
+summary: The alert path. ops.Event entries off the ops_events Redis stream (shared/ops) become plain-text messages to Telegram, to mail, or to both; repeats of one failure folded, a recovery (severity resolved) always told and ending its fold. Runs as several copies on one stream, each event sent once; folds kept in Redis. No database, nothing it watches.
 maturity: probe
 
 provides:
@@ -13,7 +13,7 @@ consumes:
   infra: [redis]
   stream:
     name: ops_events          # shared/ops, not CloudEvents: service, stage, severity, entity, entity_id, reason
-    group: notifier_group     # created from the start of the stream
+    group: notifier_group     # created from the start of the stream; one consumer per copy, idle pending claimed
     severities: [error, warn, resolved]
 
 wire: []
@@ -24,6 +24,9 @@ config:
   optional:
     NOTIFIER_COOLDOWN: "how long repeats of one failure are folded; a Go duration, 15m"
     NOTIFIER_MIN_SEVERITY: "error, or warn to get warnings too; resolved is sent either way"
+    NOTIFIER_CONSUMER: "this copy's consumer name in notifier_group, unique per copy; the host name"
+    NOTIFIER_CLAIM_IDLE: "a message pending this long with another copy is taken over; a Go duration, 1m; 0, never"
+    NOTIFIER_START_WINDOW: "one start message per name and version within it; a Go duration, 1m; 0, every copy tells its own"
     TELEGRAM_CHAT_ID: "where Telegram messages go; with TELEGRAM_TOKEN"
     TELEGRAM_API_BASE: "another Bot API root, for tests and the showcase; https://api.telegram.org"
     SMTP_HOST: "the mail server; with SMTP_FROM and SMTP_TO turns mail on"

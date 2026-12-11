@@ -6,16 +6,21 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jurasikasan/units/notifier/internal/ops"
 	sharedOps "github.com/jurasikasan/units/shared/ops"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeSender struct {
+	mu   sync.Mutex
 	sent []string
 	err  error
 }
@@ -24,12 +29,87 @@ func (f *fakeSender) Send(_ context.Context, text string) error {
 	if f.err != nil {
 		return f.err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.sent = append(f.sent, text)
 	return nil
 }
 
+func (f *fakeSender) got() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sent...)
+}
+
+func (f *fakeSender) count(sub string) int {
+	n := 0
+	for _, s := range f.got() {
+		if strings.Contains(s, sub) {
+			n++
+		}
+	}
+	return n
+}
+
 func unreachableRedis() *redis.Client {
 	return redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: time.Second})
+}
+
+func newRedis(t *testing.T) *redis.Client {
+	t.Helper()
+	m := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	return rdb
+}
+
+// newCopy is one notifier copy, as main would build it.
+func newCopy(rdb *redis.Client, consumer string, out sender) *notifier {
+	return &notifier{
+		rdb:         rdb,
+		out:         out,
+		folds:       ops.NewFolds(rdb, time.Hour, foldPrefix),
+		cooldown:    time.Hour,
+		minSeverity: sharedOps.SeverityError,
+		name:        "home",
+		version:     "v1.2.3",
+		consumer:    consumer,
+		claimIdle:   200 * time.Millisecond,
+		startWindow: time.Minute,
+	}
+}
+
+// start runs a copy until the test ends or stop is called.
+func start(t *testing.T, n *notifier) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); n.run(ctx) }()
+	stop = func() { cancel(); <-done }
+	t.Cleanup(stop)
+	return sync.OnceFunc(stop)
+}
+
+func publish(t *testing.T, rdb *redis.Client, values map[string]any) string {
+	t.Helper()
+	id, err := rdb.XAdd(context.Background(), &redis.XAddArgs{Stream: sharedOps.Stream, Values: values}).Result()
+	require.NoError(t, err)
+	return id
+}
+
+func failure(service string) map[string]any {
+	return map[string]any{"service": service, "stage": "health", "severity": "error", "reason": "answers 503"}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestRunSendsExactlyOneStartupMessageBeforeReadingTheStream(t *testing.T) {
@@ -37,14 +117,14 @@ func TestRunSendsExactlyOneStartupMessageBeforeReadingTheStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	run(ctx, unreachableRedis(), sent, ops.NewLimiter(time.Minute), time.Minute,
-		sharedOps.SeverityError, "agent", "v1.2.3")
+	newCopy(unreachableRedis(), "a", sent).run(ctx)
 
-	if len(sent.sent) != 1 {
-		t.Fatalf("start sent %d message(s), want exactly one: %q", len(sent.sent), sent.sent)
+	got := sent.got()
+	if len(got) != 1 {
+		t.Fatalf("start sent %d message(s), want exactly one: %q", len(got), got)
 	}
-	msg := sent.sent[0]
-	if !strings.Contains(msg, "agent") {
+	msg := got[0]
+	if !strings.Contains(msg, "home") {
 		t.Errorf("startup message %q does not name the instance", msg)
 	}
 	if !strings.Contains(msg, "v1.2.3") {
@@ -62,11 +142,10 @@ func TestRunStartupSendErrorIsLoggedAndDoesNotStopTheService(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	run(ctx, unreachableRedis(), sent, ops.NewLimiter(time.Minute), time.Minute,
-		sharedOps.SeverityError, "agent", "v1.2.3")
+	newCopy(unreachableRedis(), "a", sent).run(ctx)
 
-	if len(sent.sent) != 0 {
-		t.Fatalf("the refused message must not be retried or queued, got %q", sent.sent)
+	if len(sent.got()) != 0 {
+		t.Fatalf("the refused message must not be retried or queued, got %q", sent.got())
 	}
 	out := logBuf.String()
 	if !strings.Contains(out, "telegram down") {
@@ -76,6 +155,127 @@ func TestRunStartupSendErrorIsLoggedAndDoesNotStopTheService(t *testing.T) {
 	if !strings.Contains(out, "waiting for stream") {
 		t.Errorf("the service stopped before reaching the stream loop; log output: %q", out)
 	}
+}
+
+func TestOneStartMessagePerVersionWhateverTheCopies(t *testing.T) {
+	rdb := newRedis(t)
+	out := &fakeSender{}
+	ctx := context.Background()
+
+	newCopy(rdb, "a", out).announce(ctx)
+	newCopy(rdb, "b", out).announce(ctx)
+	if got := out.count("🟢 started (v1.2.3)"); got != 1 {
+		t.Fatalf("two copies of one version told %d start(s): %q", got, out.got())
+	}
+
+	next := newCopy(rdb, "a", out)
+	next.version = "v1.2.4"
+	next.announce(ctx)
+	if got := out.count("🟢 started (v1.2.4)"); got != 1 {
+		t.Fatalf("a new version is told: %q", out.got())
+	}
+
+	alone := newCopy(rdb, "c", out)
+	alone.startWindow = 0
+	alone.announce(ctx)
+	if got := out.count("🟢 started (v1.2.3)"); got != 2 {
+		t.Fatalf("with no start window every copy tells its own: %q", out.got())
+	}
+}
+
+func TestTwoCopiesSendEachEventOnce(t *testing.T) {
+	rdb := newRedis(t)
+	out := &fakeSender{}
+	start(t, newCopy(rdb, "a", out))
+	start(t, newCopy(rdb, "b", out))
+
+	services := []string{"router", "ingest", "mail", "speech", "space", "threads"}
+	for _, s := range services {
+		publish(t, rdb, failure(s))
+	}
+	waitFor(t, "every failure", func() bool { return len(out.got()) >= 1+len(services) })
+	time.Sleep(500 * time.Millisecond) // past a claim round: nothing goes out twice
+
+	if got := out.count("🟢 started"); got != 1 {
+		t.Errorf("two copies told %d starts: %q", got, out.got())
+	}
+	for _, s := range services {
+		if got := out.count("🔴 " + s + " / health"); got != 1 {
+			t.Errorf("%s sent %d times: %q", s, got, out.got())
+		}
+	}
+	pending, err := rdb.XPending(context.Background(), sharedOps.Stream, redisGroup).Result()
+	require.NoError(t, err)
+	assert.Zero(t, pending.Count, "every message acknowledged")
+}
+
+func TestAStoppedCopysUnsentEventsAreSentByTheOtherAfterClaimIdle(t *testing.T) {
+	rdb := newRedis(t)
+	ctx := context.Background()
+	require.NoError(t, rdb.XGroupCreateMkStream(ctx, sharedOps.Stream, redisGroup, "0").Err())
+	for _, s := range []string{"router", "ingest", "mail"} {
+		publish(t, rdb, failure(s))
+	}
+
+	// a copy reads them and stops before sending: they stay pending with it
+	read, err := rdb.XReadGroup(ctx, &redis.XReadGroupArgs{
+		Group: redisGroup, Consumer: "stopped", Streams: []string{sharedOps.Stream, ">"}, Count: 10,
+	}).Result()
+	require.NoError(t, err)
+	require.Len(t, read[0].Messages, 3)
+	readAt := time.Now()
+
+	out := &fakeSender{}
+	b := newCopy(rdb, "b", out)
+	start(t, b)
+	waitFor(t, "the stopped copy's events", func() bool { return out.count("🔴") == 3 })
+	assert.GreaterOrEqual(t, time.Since(readAt), b.claimIdle, "taken over only once idle for CLAIM_IDLE")
+
+	pending, err := rdb.XPending(ctx, sharedOps.Stream, redisGroup).Result()
+	require.NoError(t, err)
+	assert.Zero(t, pending.Count, "the claimed messages are acknowledged after sending")
+}
+
+func TestAFailureAndItsRecoveryFoldAcrossCopies(t *testing.T) {
+	rdb := newRedis(t)
+	out := &fakeSender{}
+	a, b := newCopy(rdb, "a", out), newCopy(rdb, "b", out)
+	ctx := context.Background()
+	down := sharedOps.Event{Service: "router", Stage: "health", Severity: sharedOps.SeverityError, Reason: "answers 503"}
+	back := sharedOps.Event{Service: "router", Stage: "health", Severity: sharedOps.SeverityResolved, Reason: "answers again"}
+
+	a.deliver(ctx, down) // sent by a
+	b.deliver(ctx, down) // folded, in b
+	a.deliver(ctx, down) // folded, in a
+	b.deliver(ctx, back) // the recovery, read by b, counts both
+	a.deliver(ctx, down) // the fold is over: sent at once
+
+	got := out.got()
+	require.Len(t, got, 3, "want down, back, down; got %q", got)
+	assert.Contains(t, got[1], "✅ router / health")
+	assert.Contains(t, got[1], "2 more of the failure were folded", "b's recovery counts what a and b folded")
+	assert.Contains(t, got[2], "🔴 router / health")
+}
+
+func TestParseAutoClaimReadsBothReplyShapes(t *testing.T) {
+	// Redis 6.2: a deleted entry comes as nil; Redis 7: a third element names it
+	reply62 := []interface{}{"0-0", []interface{}{
+		[]interface{}{"1-0", []interface{}{"service", "router"}},
+		[]interface{}{"2-0", nil},
+	}}
+	next, msgs, gone, err := parseAutoClaim(reply62)
+	require.NoError(t, err)
+	assert.Equal(t, "0-0", next)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "router", msgs[0].Values["service"])
+	assert.Equal(t, []string{"2-0"}, gone)
+
+	reply7 := []interface{}{"3-0", []interface{}{}, []interface{}{"2-0"}}
+	next, msgs, gone, err = parseAutoClaim(reply7)
+	require.NoError(t, err)
+	assert.Equal(t, "3-0", next)
+	assert.Empty(t, msgs)
+	assert.Empty(t, gone)
 }
 
 func TestFanoutSendsToEveryChannelEvenWhenOneRefuses(t *testing.T) {
@@ -94,27 +294,30 @@ func TestFanoutSendsToEveryChannelEvenWhenOneRefuses(t *testing.T) {
 
 func TestDeliverSendsARecoveryWhateverTheMinSeverityAndEndsTheFold(t *testing.T) {
 	out := &fakeSender{}
-	l := ops.NewLimiter(time.Hour)
+	n := newCopy(newRedis(t), "a", out)
+	n.minSeverity = sharedOps.SeverityWarn
 	down := sharedOps.Event{Service: "router", Stage: "health", Severity: sharedOps.SeverityWarn, Reason: "slow"}
 	back := sharedOps.Event{Service: "router", Stage: "health", Severity: sharedOps.SeverityResolved, Reason: "fast again"}
 
 	// with min severity warn: down, folded repeat, back, down again at once
 	for _, e := range []sharedOps.Event{down, down, back, down} {
-		deliver(context.Background(), out, l, time.Hour, sharedOps.SeverityWarn, "home", e)
+		n.deliver(context.Background(), e)
 	}
-	if len(out.sent) != 3 {
-		t.Fatalf("want down, back, down; got %q", out.sent)
+	got := out.got()
+	if len(got) != 3 {
+		t.Fatalf("want down, back, down; got %q", got)
 	}
-	if !strings.Contains(out.sent[1], "✅ router / health") || !strings.Contains(out.sent[1], "1 more") {
-		t.Errorf("the recovery does not say what is back and what was folded: %q", out.sent[1])
+	if !strings.Contains(got[1], "✅ router / health") || !strings.Contains(got[1], "1 more") {
+		t.Errorf("the recovery does not say what is back and what was folded: %q", got[1])
 	}
 
 	// with min severity error the warn is not sent, the recovery still is
-	out.sent = nil
-	deliver(context.Background(), out, ops.NewLimiter(time.Hour), time.Hour, sharedOps.SeverityError, "home", down)
-	deliver(context.Background(), out, ops.NewLimiter(time.Hour), time.Hour, sharedOps.SeverityError, "home", back)
-	if len(out.sent) != 1 || !strings.Contains(out.sent[0], "fast again") {
-		t.Fatalf("want only the recovery; got %q", out.sent)
+	out = &fakeSender{}
+	n = newCopy(newRedis(t), "a", out)
+	n.deliver(context.Background(), down)
+	n.deliver(context.Background(), back)
+	if got := out.got(); len(got) != 1 || !strings.Contains(got[0], "fast again") {
+		t.Fatalf("want only the recovery; got %q", got)
 	}
 }
 
