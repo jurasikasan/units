@@ -7,7 +7,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -131,9 +133,31 @@ func logBodies() bool {
 	return os.Getenv("HTTP_LOG_BODIES") != ""
 }
 
+// pathForLog is the request's path, and its query when there is one, as
+// given and in the order given, with the value of every parameter whose key is
+// sensitive (the rule body keys are redacted by) replaced by <redacted>.
+func pathForLog(u *url.URL) string {
+	if u.RawQuery == "" {
+		return u.Path
+	}
+	params := strings.Split(u.RawQuery, "&")
+	for i, p := range params {
+		rawKey, _, _ := strings.Cut(p, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			key = rawKey
+		}
+		if isSensitiveKey(key) {
+			params[i] = rawKey + "=" + redacted
+		}
+	}
+	return u.Path + "?" + strings.Join(params, "&")
+}
+
 func LoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		path := pathForLog(r.URL)
 
 		if (r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH") && logBodies() {
 			bodyBytes, err := io.ReadAll(r.Body)
@@ -144,15 +168,15 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 			}
 			_ = r.Body.Close()
 
-			log.Printf("--> %s %s %s Body: %s", r.RemoteAddr, r.Method, r.URL.Path, redactBodyForLog(bodyBytes))
+			log.Printf("--> %s %s %s Body: %s", r.RemoteAddr, r.Method, path, redactBodyForLog(bodyBytes))
 			r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 		} else {
-			log.Printf("--> %s %s %s", r.RemoteAddr, r.Method, r.URL.Path)
+			log.Printf("--> %s %s %s", r.RemoteAddr, r.Method, path)
 		}
 
 		wrapped, base := wrapResponseWriter(w)
 		next.ServeHTTP(wrapped, r)
 
-		log.Printf("<-- %s %s %s %d (%v)", r.RemoteAddr, r.Method, r.URL.Path, base.statusCode, time.Since(start))
+		log.Printf("<-- %s %s %s %d (%v)", r.RemoteAddr, r.Method, path, base.statusCode, time.Since(start))
 	})
 }
