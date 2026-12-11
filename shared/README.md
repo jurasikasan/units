@@ -26,7 +26,7 @@ dumb about everything that differs between them (`gateway/pool.go:1-8`).
 | `HandleResponse` / `HandleResponseWithDecode` | 2xx check, then optionally decode; non-2xx becomes `*HttpError` |
 | `HttpError{Code, Message}` | the error type callers unwrap with `errors.As` |
 | `RespondWithJSON(w, code, payload)` | the standard JSON response writer |
-| `LoggingMiddleware` | `-->` / `<--` request logging; bodies only with `HTTP_LOG_BODIES` set, and then redacted |
+| `LoggingMiddleware` | `-->` / `<--` request logging, path and query (sensitive parameters such as `token=` → `<redacted>`); bodies only with `HTTP_LOG_BODIES` set, and then redacted |
 
 `redactBodyForLog` (`http/redact.go`) redacts by *key shape*: any key
 containing `password`, `token`, `secret`, `api_key`, … case-insensitively,

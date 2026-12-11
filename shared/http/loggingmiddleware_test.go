@@ -234,3 +234,61 @@ func TestLoggingMiddlewareBodyLoggedWhenFlagSet(t *testing.T) {
 		t.Errorf("flag is set but the log does not contain the request body:\n%s", logged)
 	}
 }
+
+func doGet(target string) string {
+	return captureLog(func() {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+		LoggingMiddleware(next).ServeHTTP(newPlainResponseWriter(), req)
+	})
+}
+
+func logLines(t *testing.T, logged string) (in, out string) {
+	t.Helper()
+	for _, line := range strings.Split(logged, "\n") {
+		switch {
+		case strings.Contains(line, "--> "):
+			in = line
+		case strings.Contains(line, "<-- "):
+			out = line
+		}
+	}
+	if in == "" || out == "" {
+		t.Fatalf("want a --> and a <-- line, got:\n%s", logged)
+	}
+	return in, out
+}
+
+func TestLoggingMiddlewareQuerySensitiveRedacted(t *testing.T) {
+	logged := doGet("/path?ids=1006&token=x")
+	in, out := logLines(t, logged)
+	const want = " GET /path?ids=1006&token=<redacted>"
+	for _, line := range []string{in, out} {
+		if !strings.Contains(line, want) {
+			t.Errorf("line %q does not carry %q", line, want)
+		}
+	}
+	if strings.Contains(logged, "token=x") {
+		t.Errorf("log carries the token's value:\n%s", logged)
+	}
+}
+
+func TestLoggingMiddlewareQueryOrderAndEncodingKept(t *testing.T) {
+	in, out := logLines(t, doGet("/p?z=1&API_Key=k&a=%20b&a=2&flag&my%5Fpassword=s"))
+	const want = " GET /p?z=1&API_Key=<redacted>&a=%20b&a=2&flag&my%5Fpassword=<redacted>"
+	for _, line := range []string{in, out} {
+		if !strings.Contains(line, want) {
+			t.Errorf("line %q does not carry %q", line, want)
+		}
+	}
+}
+
+func TestLoggingMiddlewareNoQueryUnchanged(t *testing.T) {
+	in, out := logLines(t, doGet("/path"))
+	if !strings.HasSuffix(in, " GET /path") {
+		t.Errorf("--> line %q, want it to end in the bare path", in)
+	}
+	if !strings.Contains(out, " GET /path 200 (") {
+		t.Errorf("<-- line %q, want the bare path then the status", out)
+	}
+}
