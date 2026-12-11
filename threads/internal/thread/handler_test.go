@@ -19,6 +19,8 @@ type fakeRepo struct {
 	appended []*Entry
 	page     *Page
 	filter   *Filter
+	tpage    *ThreadPage
+	threads  []Thread
 	err      error
 }
 
@@ -26,9 +28,13 @@ func (f *fakeRepo) CreateThread(context.Context, *Thread) error { return f.err }
 func (f *fakeRepo) GetThread(context.Context, uuid.UUID) (*Thread, error) {
 	return nil, f.err
 }
-func (f *fakeRepo) ListThreads(_ context.Context, fl Filter) ([]Thread, error) {
+func (f *fakeRepo) ListThreads(_ context.Context, fl Filter, p ThreadPage) ([]Thread, error) {
 	f.filter = &fl
-	return []Thread{}, f.err
+	f.tpage = &p
+	if f.threads == nil {
+		return []Thread{}, f.err
+	}
+	return f.threads, f.err
 }
 func (f *fakeRepo) DeleteThread(context.Context, uuid.UUID) error { return f.err }
 func (f *fakeRepo) Append(_ context.Context, e *Entry) error {
@@ -162,4 +168,45 @@ func TestListByName(t *testing.T) {
 	require.Equal(t, "rt-1 a", *repo.filter.Name)
 	require.Equal(t, 200, serve(repo, http.MethodGet, "/threads?name=", "").Code)
 	require.Nil(t, repo.filter.Name)
+}
+
+// idle_before, limit and after reach storage as asked; what is malformed is
+// a 400 before storage is asked anything.
+func TestListIdleAndPage(t *testing.T) {
+	repo := &fakeRepo{}
+	require.Equal(t, 200, serve(repo, http.MethodGet, "/threads", "").Code)
+	require.Nil(t, repo.filter.IdleBefore)
+	require.Equal(t, ThreadPage{Limit: DefaultThreadLimit + 1}, *repo.tpage)
+
+	repo = &fakeRepo{}
+	rec := serve(repo, http.MethodGet, "/threads?idle_before=2026-09-12T10:00:00%2B02:00&limit=5", "")
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.True(t, repo.filter.IdleBefore.Equal(time.Date(2026, 9, 12, 8, 0, 0, 0, time.UTC)))
+	require.Equal(t, 6, repo.tpage.Limit)
+	require.Empty(t, rec.Header().Get("Link"))
+
+	for _, q := range []string{"idle_before=yesterday", "limit=0", "limit=1001", "limit=x", "after=nope", "after=bm9wZQ"} {
+		repo := &fakeRepo{}
+		require.Equal(t, 400, serve(repo, http.MethodGet, "/threads?"+q, "").Code, q)
+		require.Nil(t, repo.tpage, q)
+	}
+}
+
+// One thread more than the limit means a next page: a Link header that keeps
+// the filters and carries the last thread's cursor, which reaches storage.
+func TestListLinksTheNextPage(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 30, 0, 123456000, time.UTC)
+	a, b, c := uuid.New(), uuid.New(), uuid.New()
+	repo := &fakeRepo{threads: []Thread{{ID: a, CreatedAt: at}, {ID: b, CreatedAt: at}, {ID: c, CreatedAt: at}}}
+	rec := serve(repo, http.MethodGet, "/threads?name=x&limit=2", "")
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), c.String())
+	link := rec.Header().Get("Link")
+	require.Regexp(t, `^</threads\?after=[A-Za-z0-9_-]+&limit=2&name=x>; rel="next"$`, link)
+
+	next := strings.TrimPrefix(strings.SplitN(link, ">", 2)[0], "<")
+	repo = &fakeRepo{}
+	require.Equal(t, 200, serve(repo, http.MethodGet, next, "").Code)
+	require.Equal(t, &ThreadKey{CreatedAt: at, ID: b}, repo.tpage.After)
+	require.Equal(t, "x", *repo.filter.Name)
 }

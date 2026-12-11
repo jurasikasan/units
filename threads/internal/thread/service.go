@@ -2,8 +2,11 @@ package thread
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"log"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +20,13 @@ const (
 	MaxLimit     = 1000
 )
 
+// Limits on one page of threads. The default is the most a page holds, so a
+// caller that asks for no page reads what it read before paging, up to it.
+const (
+	DefaultThreadLimit = 1000
+	MaxThreadLimit     = 1000
+)
+
 // ErrBadPage: after and before together, or a limit out of range.
 var ErrBadPage = errors.New("bad page")
 
@@ -24,7 +34,7 @@ var ErrBadPage = errors.New("bad page")
 type Service interface {
 	Open(ctx context.Context, n NewThread) (*Thread, error)
 	Get(ctx context.Context, id uuid.UUID) (*Thread, error)
-	List(ctx context.Context, f Filter) ([]Thread, error)
+	List(ctx context.Context, f Filter, q ListQuery) ([]Thread, string, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	Append(ctx context.Context, thread uuid.UUID, n NewEntry) (*Entry, error)
 	Entries(ctx context.Context, thread uuid.UUID, q PageQuery) ([]Entry, error)
@@ -35,6 +45,13 @@ type Service interface {
 type PageQuery struct {
 	After, Before, Limit *int64
 	Tail                 bool
+}
+
+// ListQuery is a page of threads as the caller asked for it: After is the
+// cursor a previous page handed out, Limit how many; nil means not given.
+type ListQuery struct {
+	After *string
+	Limit *int64
 }
 
 // DefaultService is Service over a Repository.
@@ -73,9 +90,62 @@ func (s *DefaultService) Get(ctx context.Context, id uuid.UUID) (*Thread, error)
 	return s.repo.GetThread(ctx, id)
 }
 
-// List reads threads, newest first.
-func (s *DefaultService) List(ctx context.Context, f Filter) ([]Thread, error) {
-	return s.repo.ListThreads(ctx, f)
+// List reads one page of threads, newest first, and the cursor of the next
+// page, empty when this one is the last.
+func (s *DefaultService) List(ctx context.Context, f Filter, q ListQuery) ([]Thread, string, error) {
+	p := ThreadPage{Limit: DefaultThreadLimit}
+	if q.Limit != nil {
+		if *q.Limit < 1 || *q.Limit > MaxThreadLimit {
+			return nil, "", ErrBadPage
+		}
+		p.Limit = int(*q.Limit)
+	}
+	if q.After != nil {
+		k, err := parseCursor(*q.After)
+		if err != nil {
+			return nil, "", err
+		}
+		p.After = &k
+	}
+	want := p.Limit
+	p.Limit++ // one more tells whether a next page exists
+	ts, err := s.repo.ListThreads(ctx, f, p)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(ts) <= want {
+		return ts, "", nil
+	}
+	ts = ts[:want]
+	last := ts[want-1]
+	return ts, cursor(ThreadKey{CreatedAt: last.CreatedAt, ID: last.ID}), nil
+}
+
+// cursor is a thread's place in the listing, opaque to callers: its
+// created_at in microseconds (Postgres's precision) and its id.
+func cursor(k ThreadKey) string {
+	raw := strconv.FormatInt(k.CreatedAt.UnixMicro(), 10) + "_" + k.ID.String()
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func parseCursor(c string) (ThreadKey, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return ThreadKey{}, ErrBadPage
+	}
+	at, id, ok := strings.Cut(string(raw), "_")
+	if !ok {
+		return ThreadKey{}, ErrBadPage
+	}
+	micros, err := strconv.ParseInt(at, 10, 64)
+	if err != nil {
+		return ThreadKey{}, ErrBadPage
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return ThreadKey{}, ErrBadPage
+	}
+	return ThreadKey{CreatedAt: time.UnixMicro(micros).UTC(), ID: u}, nil
 }
 
 // Delete removes a thread, its entries and its children.

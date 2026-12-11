@@ -104,6 +104,11 @@ definitions:
         type: string
       id:
         type: string
+      last_at:
+        description: |-
+          LastAt is when it was last written to: its last entry's at,
+          created_at while it has none.
+        type: string
       members:
         description: Members is filled on a single thread's read only.
         items:
@@ -171,9 +176,13 @@ paths:
   /threads:
     get:
       description: |-
-        Newest first, each with its name. member: threads where the subject's last join/leave
-        is a join. parent: a thread's children. name: threads whose current name (from their last
-        update) is exactly it; every match, unique or not. All narrow together.
+        Newest first, each with its name and last_at (its last entry's at, created_at while it has
+        none). member: threads where the subject's last join/leave is a join. parent: a thread's
+        children. name: threads whose current name (from their last update) is exactly it; every
+        match, unique or not. idle_before: threads whose last_at is before it, children and
+        top-level alike. All narrow together. Paged: limit threads (1000 by default and at most);
+        when more follow, a Link header with rel="next" names the next page, whose after is an
+        opaque cursor — keep the other parameters as they were.
       parameters:
       - description: subject id
         in: query
@@ -187,17 +196,34 @@ paths:
         in: query
         name: name
         type: string
+      - description: RFC 3339 time
+        in: query
+        name: idle_before
+        type: string
+      - description: 1..1000, 1000 by default
+        in: query
+        name: limit
+        type: integer
+      - description: cursor from the previous page's Link header
+        in: query
+        name: after
+        type: string
       produces:
       - application/json
       responses:
         "200":
           description: OK
+          headers:
+            Link:
+              description: the next page (rel=next), when more threads follow
+              type: string
           schema:
             items:
               $ref: '#/definitions/thread.Thread'
             type: array
         "400":
-          description: member or parent is not a uuid
+          description: member or parent is not a uuid, idle_before not RFC 3339, limit
+            out of range or a cursor not handed out here
           schema:
             type: string
       summary: List threads

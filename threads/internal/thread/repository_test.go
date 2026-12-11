@@ -34,6 +34,14 @@ func liveService(t *testing.T) (*DefaultService, *PGXRepository) {
 	return NewService(repo), repo
 }
 
+// list reads a filter's first page, failing the test on an error.
+func list(t *testing.T, svc *DefaultService, f Filter) []Thread {
+	t.Helper()
+	ts, _, err := svc.List(context.Background(), f, ListQuery{})
+	require.NoError(t, err)
+	return ts
+}
+
 func say(text string) NewEntry {
 	return NewEntry{Sender: alice, Kind: KindCreate, Content: []Block{{Type: BlockText, Text: text}}}
 }
@@ -138,11 +146,9 @@ func TestLiveMembersAndName(t *testing.T) {
 	// carol's threads: this one; bob's after carol leaves: still this one.
 	_, err = svc.Append(ctx, th.ID, NewEntry{Sender: carol, Kind: KindLeave})
 	require.NoError(t, err)
-	carolsThreads, err := svc.List(ctx, Filter{Member: &carol})
-	require.NoError(t, err)
+	carolsThreads := list(t, svc, Filter{Member: &carol})
 	require.Empty(t, carolsThreads)
-	bobsThreads, err := svc.List(ctx, Filter{Member: &bob})
-	require.NoError(t, err)
+	bobsThreads := list(t, svc, Filter{Member: &bob})
 	require.Len(t, bobsThreads, 1)
 	require.Equal(t, "Garden", bobsThreads[0].Name)
 }
@@ -159,8 +165,7 @@ func TestLiveChildrenGoWithTheParent(t *testing.T) {
 	_, err = svc.Append(ctx, grandchild.ID, say("deep"))
 	require.NoError(t, err)
 
-	children, err := svc.List(ctx, Filter{Parent: &parent.ID})
-	require.NoError(t, err)
+	children := list(t, svc, Filter{Parent: &parent.ID})
 	require.Len(t, children, 1)
 	require.Equal(t, child.ID, children[0].ID)
 
@@ -264,8 +269,7 @@ func TestLiveFindByName(t *testing.T) {
 	require.NoError(t, err)
 
 	ids := func(f Filter) []uuid.UUID {
-		ts, err := svc.List(ctx, f)
-		require.NoError(t, err)
+		ts := list(t, svc, f)
 		out := []uuid.UUID{}
 		for _, th := range ts {
 			out = append(out, th.ID)
@@ -282,4 +286,94 @@ func TestLiveFindByName(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []uuid.UUID{newer.ID}, ids(Filter{Name: &key}))
 	require.Equal(t, []uuid.UUID{older.ID}, ids(Filter{Name: &other}))
+}
+
+// last_at is the last entry's at, created_at while there is none; Get and
+// List say the same, and idle_before narrows by it, children too.
+func TestLiveLastAtAndIdleBefore(t *testing.T) {
+	svc, _ := liveService(t)
+	ctx := context.Background()
+	parent, err := svc.Open(ctx, NewThread{})
+	require.NoError(t, err)
+	quiet, err := svc.Open(ctx, NewThread{Parent: &parent.ID})
+	require.NoError(t, err)
+	busy, err := svc.Open(ctx, NewThread{Parent: &parent.ID})
+	require.NoError(t, err)
+	require.Equal(t, quiet.CreatedAt, quiet.LastAt)
+
+	time.Sleep(20 * time.Millisecond)
+	e, err := svc.Append(ctx, busy.ID, say("still here"))
+	require.NoError(t, err)
+	got, err := svc.Get(ctx, busy.ID)
+	require.NoError(t, err)
+	require.True(t, e.At.Equal(got.LastAt), "last_at %s, entry at %s", got.LastAt, e.At)
+	require.True(t, got.LastAt.After(got.CreatedAt))
+
+	byID := map[uuid.UUID]Thread{}
+	for _, th := range list(t, svc, Filter{Parent: &parent.ID}) {
+		byID[th.ID] = th
+	}
+	require.True(t, quiet.CreatedAt.Equal(byID[quiet.ID].LastAt))
+	require.True(t, e.At.Equal(byID[busy.ID].LastAt))
+
+	ids := func(f Filter) []uuid.UUID {
+		out := []uuid.UUID{}
+		for _, th := range list(t, svc, f) {
+			out = append(out, th.ID)
+		}
+		return out
+	}
+	cut := e.At // busy's last_at is not before it; quiet's is
+	require.Equal(t, []uuid.UUID{quiet.ID}, ids(Filter{Parent: &parent.ID, IdleBefore: &cut}))
+	later := e.At.Add(time.Millisecond)
+	require.Equal(t, []uuid.UUID{busy.ID, quiet.ID}, ids(Filter{Parent: &parent.ID, IdleBefore: &later}))
+	early := quiet.CreatedAt
+	require.Empty(t, ids(Filter{Parent: &parent.ID, IdleBefore: &early}))
+	// Top-level and children alike: the parent itself has no entries.
+	topCut := parent.CreatedAt.Add(time.Microsecond)
+	require.Contains(t, ids(Filter{IdleBefore: &topCut}), parent.ID)
+}
+
+// Pages walk the listing in order, each once, and the last one hands out no
+// cursor; a thread deleted under a cursor does not break the walk.
+func TestLiveThreadPages(t *testing.T) {
+	svc, _ := liveService(t)
+	ctx := context.Background()
+	parent, err := svc.Open(ctx, NewThread{})
+	require.NoError(t, err)
+	var want []uuid.UUID
+	for i := 0; i < 5; i++ {
+		th, err := svc.Open(ctx, NewThread{Parent: &parent.ID})
+		require.NoError(t, err)
+		want = append([]uuid.UUID{th.ID}, want...) // newest first
+	}
+	f := Filter{Parent: &parent.ID}
+
+	two := int64(2)
+	var got []uuid.UUID
+	var after *string
+	pages := 0
+	for {
+		ts, next, err := svc.List(ctx, f, ListQuery{After: after, Limit: &two})
+		require.NoError(t, err)
+		pages++
+		for _, th := range ts {
+			got = append(got, th.ID)
+		}
+		if next == "" {
+			break
+		}
+		// The sweep deletes what it was handed before asking for more.
+		require.NoError(t, svc.Delete(ctx, ts[len(ts)-1].ID))
+		after = &next
+	}
+	require.Equal(t, want, got)
+	require.Equal(t, 3, pages)
+
+	// A page that ends exactly at the end hands out no cursor.
+	three := int64(3)
+	ts, next, err := svc.List(ctx, f, ListQuery{Limit: &three})
+	require.NoError(t, err)
+	require.Len(t, ts, 3)
+	require.Empty(t, next)
 }

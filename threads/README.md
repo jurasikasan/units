@@ -11,7 +11,13 @@ it promises is `CONTRACT.md`; this file is for working inside it.
   before and announces nothing.
 - `internal/db` — the migration runner and `migrations/`, applied on boot;
   `0002_occurred` adds an entry's perception time (`occurred_start`,
-  `occurred_end`), held to end ≥ start by the table too.
+  `occurred_end`), held to end ≥ start by the table too; `0003_last_at`
+  keeps a thread's `last_at` on its row (set by the append's own `UPDATE`,
+  backfilled from the entries), indexed for `?idle_before=`, and indexes the
+  listing's order for its keyset pages.
+- Listing pages are keyset on (`created_at` desc, `id`): the cursor in the
+  `Link` header is base64url of the last thread's `created_at` in
+  microseconds and its id (`service.go`), opaque to callers.
 - `internal/thread/repository_test.go` — the SQL against a real Postgres
   (`THREADS_TEST_DATABASE_URL`); `check.sh` starts one in docker.
 - `internal/thread/announce_test.go` — the event's shape, a Redis that is down
