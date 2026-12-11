@@ -343,7 +343,9 @@ func TestSpeak_VoiceNameForThisPhraseOnly(t *testing.T) {
 	for _, e := range pub.list() {
 		assert.Equal(t, "normal", e.Data["completion_cause"], "%v", e.Data)
 	}
-	assert.Equal(t, []string{"piper_denis: Один.", "zonos3_en: Two.", "piper_denis: Три."}, g.askedFor())
+	// Which voice said which phrase; the order the engines were asked in is
+	// not the line's, since the next phrase is synthesised while one plays.
+	assert.ElementsMatch(t, []string{"piper_denis: Один.", "zonos3_en: Two.", "piper_denis: Три."}, g.askedFor())
 
 	pkts := tap.quiesce(t, 200*time.Millisecond)
 	require.Len(t, pkts, 3*20, "each phrase is 20 frames of audio")
