@@ -28,7 +28,10 @@ services:
   # number, alice's events carry its name), bob answers when it rings, a 440 Hz tone goes into alice's
   # audio_in, bob's listen sends the call's audio out to the demo, which counts
   # it; alice presses 1# (RFC 4733, since bob answered telephone-event) and her
-  # pressed events must say so; then alice hangs up and both lines' events are
+  # pressed events must say so; then alice hangs up. Then alice dials bob
+  # straight by his IP and port, no route (dial's host, contract revision 16):
+  # bob is called as 3456#15550100, exactly as given, and alice's events carry
+  # label tested and direct, never bob's address. Both lines' events are
   # printed.
   demo:
     image: python:3.12-alpine
@@ -124,9 +127,37 @@ services:
         print(f"alice pressed {keys}: " + ", ".join(f"{p['digit']} {p['method']} {p['duration_ms']} ms" for p in pressed))
         call("alice", "hangup", {"call_id": dialled["call_id"]})
         wait("redis-bob", "phone.call.ended")
-        unrouted = [e["ce_type"] for _, e in events("redis-alice") if json.loads(e["data"]).get("route") != "lab"]
+        unrouted = [e["ce_type"] for _, e in events("redis-alice")
+                    if json.loads(e["data"])["call_id"] == dialled["call_id"] and json.loads(e["data"]).get("route") != "lab"]
         if unrouted:
             raise SystemExit(f"alice's events without route lab: {unrouted}")
+
+        # dial's own host: bob's IP and SIP port, to as the supplier wants it.
+        def wait_new(host, ce_type, seen, timeout=15):
+            end = time.time() + timeout
+            while time.time() < end:
+                for _, e in events(host):
+                    d = json.loads(e["data"])
+                    if e["ce_type"] == ce_type and d["call_id"] not in seen:
+                        return d
+                time.sleep(0.2)
+            raise SystemExit(f"{host}: no new {ce_type}")
+        bob_ip = socket.gethostbyname("bob")
+        direct = call("alice", "dial", {"to": "3456#15550100", "host": bob_ip, "port": 5070, "transport": "udp", "label": "tested"})
+        incoming2 = wait_new("redis-bob", "phone.call.incoming", {incoming["call_id"]})
+        if incoming2["to"] != "3456#15550100":
+            raise SystemExit(f"dial to host: bob was called as {incoming2['to']}, not 3456#15550100")
+        call("bob", "answer", {"call_id": incoming2["call_id"]})
+        wait_new("redis-alice", "phone.call.answered", {dialled["call_id"]})
+        call("alice", "hangup", {"call_id": direct["call_id"]})
+        wait_new("redis-bob", "phone.call.ended", {incoming["call_id"]})
+        alice_direct = [(e["ce_type"], json.loads(e["data"])) for _, e in events("redis-alice")
+                        if json.loads(e["data"])["call_id"] == direct["call_id"]]
+        for t, d in alice_direct:
+            if d.get("label") != "tested" or d.get("direct") is not True or bob_ip in json.dumps(d) or "3456#" in json.dumps(d):
+                raise SystemExit(f"alice's {t} of the direct call: {d}")
+        print(f"alice dialled bob's IP on 5070 directly, no route: bob was called as {incoming2['to']}; "
+              f"alice's {len(alice_direct)} events carry label tested and direct, not the address")
 
         print(f"bob's listen sent the demo {got} packets of the call's audio for 100 put into alice's audio_in")
         for host in ("redis-alice", "redis-bob"):

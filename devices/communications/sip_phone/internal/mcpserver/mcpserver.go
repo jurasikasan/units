@@ -14,10 +14,14 @@ import (
 )
 
 type DialIn struct {
-	To           string `json:"to" jsonschema:"the number to call, E.164: + and digits"`
+	To           string `json:"to" jsonschema:"the number to call: E.164 (+ and digits) through the trunk; with host, the Request-URI's user as given, 0-9 * # with an optional + in front"`
 	From         string `json:"from,omitempty" jsonschema:"caller ID, passed on as given; the trunk's own if left out"`
 	RingTimeoutS int    `json:"ring_timeout_s,omitempty" jsonschema:"how long to let it ring, seconds; the server's default if left out, capped by its maximum"`
-	Route        string `json:"route,omitempty" jsonschema:"a route the phone knows by name: its digits go in front of the number; the phone's default prefix if left out"`
+	Route        string `json:"route,omitempty" jsonschema:"a route the phone knows by name: its digits go in front of the number; the phone's default prefix if left out. Not with host"`
+	Host         string `json:"host,omitempty" jsonschema:"the IP address (IPv4 or IPv6, no name) the call goes to instead of the trunk: to as given, no prefix, no trunk credentials; left out: route, else the trunk"`
+	Port         int    `json:"port,omitempty" jsonschema:"host's SIP port; 5060 if left out. Only with host"`
+	Transport    string `json:"transport,omitempty" jsonschema:"udp, the only one in this revision; udp if left out. Only with host"`
+	Label        string `json:"label,omitempty" jsonschema:"a name for the call (a leg: tested, alt), on every event of the call: 1 to 32 of A-Z a-z 0-9 _ -"`
 }
 
 type DialOut struct {
@@ -76,10 +80,14 @@ func New(d *device.Device, version string) *mcp.Server {
 			"What happens next comes as events on phone_events: ringing (and progress, when early media " +
 			"comes up later), answered (with the audio_in socket to feed its audio), ended with a reason. " +
 			"route names one of the phone's routes (SIP_ROUTES, or one set with set_route): its digits go in front of the number instead of the default " +
-			"prefix, and every event of the call carries the route's name. Refusals include unknown_route: nothing is dialled.",
+			"prefix, and every event of the call carries the route's name. host (with port, transport) sends the call to that address instead: " +
+			"to goes into the Request-URI as given, the trunk's prefix and credentials do not; its events carry direct: true, never the address. " +
+			"label, any call: a name for it on every event. Refusals include unknown_route, bad_destination (host with route, " +
+			"a name for host, a transport other than udp…), bad_label, invalid_number: nothing is dialled.",
 	}, func(_ context.Context, req *mcp.CallToolRequest, in DialIn) (*mcp.CallToolResult, DialOut, error) {
 		id, err := d.Dial(call.DialRequest{
 			To: in.To, From: in.From, RingTimeout: time.Duration(in.RingTimeoutS) * time.Second, Route: in.Route,
+			Host: in.Host, Port: in.Port, Transport: in.Transport, Label: in.Label,
 			Traceparent: traceparent(req),
 		})
 		if r := refusal(err); r != nil {

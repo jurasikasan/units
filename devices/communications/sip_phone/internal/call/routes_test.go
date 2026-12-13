@@ -207,7 +207,7 @@ func TestLogLineScrubbed(t *testing.T) {
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	c := &Call{ID: "call-0b8e41f2", route: "mc-42", routeDigits: mcDigits}
+	c := &Call{ID: "call-0b8e41f2", route: "mc-42", scrub: [][2]string{{mcDigits, "[mc-42]"}}}
 	c.logf("invite: %v", errors.New("no answer from sip:"+mcDigits+"380441234567@trunk"))
 	assert.NotContains(t, logs.String(), mcDigits)
 	assert.Contains(t, logs.String(), "sip:[mc-42]380441234567@trunk")

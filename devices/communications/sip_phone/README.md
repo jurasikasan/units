@@ -167,11 +167,24 @@ the route is left as it was. `route_hosts_test.go` dials with two far ends on
 one port, the trunk at `127.0.0.2` and the switch at `127.0.0.1`
 (`farend.StartAt`), and holds which one each route's INVITE reaches.
 
+## A dial's own host (contract revision 16, §2.1, §4.3)
+
+`dial` may carry `host`, `port`, `transport`: `directOf` (`internal/call/direct.go`)
+checks them — an IP, a port in range (5060 when 0), `udp` only, not with `route`,
+`to` of `\+?[0-9*#]+` — and the INVITE goes to `sip:<to>@<host>:<port>` with `to`
+as given: no `SIP_NUMBER_PREFIX`, no `SIP_STRIP_PLUS`, no pool. `run` leaves the
+trunk's `Username`/`Password` out of `WaitAnswer` for such a call (`Call.direct`),
+so sipgo returns the host's 401/407 and the call ends `failed` with it. Events
+carry `direct: true` and, on any call, the driver's `label`; `Call.scrub` keeps
+`host:port`, the host and `to` off log lines as it keeps a route's digits.
+`direct_test.go` dials a trunk on `127.0.0.1` and a supplier on `127.0.0.2` at a
+port of its own; `mcpserver/routes_test.go` the tool's shape.
+
 ## Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SIP_TRUNK` | empty | `host:port` calls go to, unless a `set_route` names a host (CONTRACT §4.2); empty = the line only takes calls, `dial` ends `failed` |
+| `SIP_TRUNK` | empty | `host:port` calls go to, unless a `set_route` or the `dial` names a host (CONTRACT §4.2, §4.3); empty = the line only takes calls, `dial` ends `failed` |
 | `SIP_LISTEN` | `0.0.0.0:5070` | the one SIP socket: calls are received on it and sent from it; its port goes into Via and Contact |
 | `SIP_ADVERTISE_ADDR` | the local address toward the trunk | IP in Contact and SDP; set it by hand behind NAT |
 | `SIP_USERNAME`, `SIP_PASSWORD` | empty | answer a 401/407 digest challenge |

@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 15. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 16. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -29,7 +29,12 @@ calls go to (`set_route`'s `host`, §2.8, §4.2), within a pool the deployment s
 and a new error: a driver of revision 13 sees no difference. 15 lets a new sender take a
 call's `audio_in` once the one before it has gone quiet (§2.2, "One sender"), where 14 kept
 the first SSRC for the life of the call. Still one sender at a time; a driver of revision 14
-that speaks through one stream sees no difference.
+that speaks through one stream sees no difference. 16 lets `dial` name the call's destination
+itself — `host`, `port`, `transport` (§2.1, §4.3) — so a call needs no route set beforehand:
+`to` goes into the Request-URI as given, the trunk's prefix and credentials do not, and
+there is no pool. Any call may carry a `label`, on its events, and a call dialled to a host
+carries `direct: true` (§3). New optional arguments, new fields, two new errors: a driver
+of revision 15 sees no difference.
 
 ## 1. What it is
 
@@ -75,16 +80,20 @@ event nobody asked for, `phone.call.incoming`; phone rings it and waits for a dr
 Errors are MCP tool errors (`isError: true`) whose text starts with a code from §2.5.
 The examples show `arguments` and `structuredContent`.
 
-### 2.1 `dial(to, from?, ring_timeout_s?, route?)` → `call_id`
+### 2.1 `dial(to, from?, ring_timeout_s?, route?, host?, port?, transport?, label?)` → `call_id`
 
 Starts a call and returns before anyone answers.
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `to` | yes | E.164: `+` and digits (§4) |
+| `to` | yes | E.164: `+` and digits (§4). With `host`: the Request-URI's user as given, `0-9 * #` with an optional `+` in front, at most 64 (§4.3) |
 | `from` | no | caller ID as the caller wants it, passed on as given (§4); empty = the trunk's own |
 | `ring_timeout_s` | no | how long to let it ring; default and ceiling from env |
-| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix, and the call goes to its host if it names one (§4.2) |
+| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix, and the call goes to its host if it names one (§4.2). Not with `host` |
+| `host` | no | the IP address (IPv4 or IPv6, no name) the call goes to instead of the trunk or a route (§4.3) |
+| `port` | no | `host`'s SIP port, 1–65535; default 5060. Only with `host` |
+| `transport` | no | `udp`, the only one in this revision; default `udp`. Only with `host` |
+| `label` | no | a name the driver gives the call — a leg: `tested`, `alt` — on every event of the call (§3); 1 to 32 of `A-Z a-z 0-9 _ -`. Any call |
 
 ```json
 {"to": "+380441234567", "from": "+380501112233", "ring_timeout_s": 30, "route": "alt1"}
@@ -96,6 +105,16 @@ Starts a call and returns before anyone answers.
 Over the call limit `dial` fails at once with `capacity`; it does not queue (§5). A
 `route` phone does not know fails with `unknown_route` and nothing is dialled — never
 the number without the route's digits.
+
+```json
+{"to": "3456#64211234567", "from": "35988765432", "host": "203.0.113.10", "port": 5060,
+ "transport": "udp", "label": "tested"}
+```
+
+A dial with `host` goes there: INVITE to `sip:3456#64211234567@203.0.113.10:5060`. `host`
+together with `route`, a `host` that is not an IP address, a `port` out of range, a
+`transport` other than `udp`, and `port` or `transport` without `host` fail at once with
+`bad_destination`, its text naming what is wrong; nothing is dialled.
 
 ### 2.2 Audio into the call
 
@@ -202,7 +221,9 @@ follows.
 | Code | When |
 |---|---|
 | `capacity` | the call limit is reached (§5) |
-| `invalid_number` | `to` is not E.164 |
+| `invalid_number` | `to` is not E.164; with `host`, not `0-9 * #` with an optional `+` in front, or longer than 64 (the error does not quote it) |
+| `bad_destination` | `dial` with `host` and `route`, a `host` that is not an IP address, a `port` outside 1–65535, a `transport` other than `udp`, or `port`/`transport` without `host` (§4.3) |
+| `bad_label` | `dial` with a `label` outside 1 to 32 of `A-Z a-z 0-9 _ -` |
 | `from_not_allowed` | an allowlist is configured and `from` is not on it (§4) |
 | `unknown_call` | no such call (`hangup`, `listen`, `press` of an id phone never gave) |
 | `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
@@ -313,7 +334,9 @@ outbound call's from the INVITE on (`ringing` onwards; an `ended` of a dial whos
 never went out has none), an inbound call's from `incoming`. It is what ties a call to
 anything kept by Call-ID outside phone, such as its capture (UNIT-183). Every event of a
 call dialled with a `route` — from `SIP_ROUTES` or set at runtime — also carries `route`, the
-route's name (never its digits).
+route's name (never its digits). Every event of a call dialled with a `label` carries
+`label`, and of a call dialled to a `host` carries `direct: true` — never the host, the port
+or `to` (§4.3).
 
 | `ce_type` | When | `data` beyond `call_id` |
 |---|---|---|
@@ -504,6 +527,31 @@ audio of the call was carried in, both ways — what a measurement of the call w
   read stops it at start.
 - The host is on no event, as `SIP_TRUNK`'s address is on none; the route's name stays the
   handle. Where a log line quotes the Request-URI, it shows the host as it would the trunk's.
+
+### 4.3 A dial's own host
+
+- `dial` may name where its call goes (§2.1): `host`, `port` (5060 if left out), `transport`
+  (`udp`, the only one in this revision; TCP and TLS later). The INVITE goes to
+  `sip:<to>@<host>:<port>`, nowhere else. Without `host` a call goes as before: its `route`,
+  else `SIP_TRUNK`.
+- `to` goes into the Request-URI as given: the caller builds the supplier's tech prefix,
+  separator and number format, `+` included if the supplier wants it. `SIP_NUMBER_PREFIX`,
+  `SIP_STRIP_PLUS` and routes are the trunk's and do not touch it.
+- `host` is an IP address, no name: phone resolves nothing. An IPv4 address written as IPv6
+  (`::ffff:a.b.c.d`) is the IPv4 one.
+- **No pool.** phone is a device: it tries the call it is told to make. Who may tell it, and
+  where to, is decided before `dial` — by the driver's access to phone — not by phone.
+  Test accesses to a supplier are the owner's to keep short-lived and to close.
+  `SIP_ROUTE_HOSTS` is `set_route`'s (§4.2) and has no say here.
+- **No trunk credentials.** `SIP_USERNAME`/`SIP_PASSWORD` belong to `SIP_TRUNK` and go to no
+  other host: a 401/407 from `dial`'s host ends the call `failed` with that code. A
+  supplier's own digest is not in this revision. With `SIP_TRUNK` empty a call with `host`
+  still goes.
+- `from` as for any call (§4): passed on as given, the default and the allowlist apply.
+- In-dialog requests (ACK, BYE, re-INVITE) go where the dialog learnt, as for any call.
+- Neither the host nor `to` is on an event, an error or a log line: events carry
+  `direct: true` and the driver's `label`; a log line shows `[host]` and `[to]` in their
+  place.
 
 ## 5. Limits
 

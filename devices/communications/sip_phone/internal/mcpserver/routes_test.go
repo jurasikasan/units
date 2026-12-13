@@ -66,3 +66,36 @@ func TestRouteTools(t *testing.T) {
 	_, errText = callTool(t, cs, "dial", map[string]any{"to": farend.AnswerAndHold, "route": "mc-44"}, nil)
 	assert.True(t, strings.HasPrefix(errText, "unknown_route:"), "a refused set_route sets nothing: %s", errText)
 }
+
+// dial's own destination (revision 16, §4.3) as an MCP client sends it.
+func TestDialToAHostTool(t *testing.T) {
+	cs, p := connect(t)
+	supplier := farend.StartAt(t, "127.0.0.2:0")
+	_, port, _ := strings.Cut(supplier.Addr, ":")
+	const to = "3456#380000000006"
+
+	out, errText := callTool(t, cs, "dial", map[string]any{
+		"to": to, "from": "35988765432", "host": "127.0.0.2", "port": json.Number(port), "transport": "udp", "label": "tested",
+	}, nil)
+	require.Empty(t, errText)
+	id, _ := out["call_id"].(string)
+	answered := p.waitFor(t, events.CallAnswered)
+	assert.Equal(t, "tested", answered.Data["label"])
+	assert.Equal(t, true, answered.Data["direct"])
+	callTool(t, cs, "hangup", map[string]any{"call_id": id}, nil)
+	ended := p.waitFor(t, events.CallEnded)
+	for _, e := range []events.Event{answered, ended} {
+		b, err := json.Marshal(e.Data)
+		require.NoError(t, err)
+		assert.NotContains(t, string(b), "127.0.0.2", "%s: no host on an event", e.Type)
+		assert.NotContains(t, string(b), to, "%s: no number on an event", e.Type)
+	}
+	assert.Equal(t, to, supplier.LastInvite.Load().User)
+
+	_, errText = callTool(t, cs, "dial", map[string]any{"to": to, "host": "127.0.0.2", "route": "tested"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "bad_destination:"), errText)
+	_, errText = callTool(t, cs, "dial", map[string]any{"to": to, "host": "127.0.0.2", "transport": "tcp"}, nil)
+	assert.True(t, strings.HasPrefix(errText, "bad_destination:"), errText)
+	assert.Contains(t, errText, `"tcp"`)
+	assert.EqualValues(t, 1, supplier.Invites.Load(), "a refused dial dials nothing")
+}

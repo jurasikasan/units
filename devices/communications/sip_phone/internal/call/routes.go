@@ -191,13 +191,15 @@ func (m *Manager) destination(host netip.Addr) string {
 	return host.String()
 }
 
-// logf logs a line about the call. A routed call's digits stay off it:
-// where they appear (an error quoting the Request-URI), the route's name
-// stands in brackets.
+// logf logs a line about the call. A routed call's digits, and a direct
+// call's number and host, stay off it: where they appear (an error quoting
+// the Request-URI), the route's name, [to] or [host] stands in brackets.
 func (c *Call) logf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
-	if c.routeDigits != "" {
-		msg = strings.ReplaceAll(msg, c.routeDigits, "["+c.route+"]")
+	for _, s := range c.scrub {
+		if s[0] != "" {
+			msg = strings.ReplaceAll(msg, s[0], s[1])
+		}
 	}
 	log.Printf("[call %s] %s", c.ID, msg)
 }

@@ -114,6 +114,8 @@ type InviteSeen struct {
 	Source      string
 	User        string // the Request-URI's user part, as the trunk would route it
 	Host        string // the Request-URI's host: where phone meant the call to go
+	Port        int    // the Request-URI's port, 0 when it names none
+	From        string // the From header's user: the caller ID phone sent
 	CallID      string // the INVITE's Call-ID
 	ViaPort     int
 	ContactPort int
@@ -185,7 +187,10 @@ func StartAt(t *testing.T, addr string) *FarEnd {
 	})
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) {
 		fe.Invites.Add(1)
-		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User, Host: req.Recipient.Host}
+		seen := &InviteSeen{Source: req.Source(), User: req.Recipient.User, Host: req.Recipient.Host, Port: req.Recipient.Port}
+		if f := req.From(); f != nil {
+			seen.From = f.Address.User
+		}
 		if cid := req.CallID(); cid != nil {
 			seen.CallID = cid.Value()
 		}

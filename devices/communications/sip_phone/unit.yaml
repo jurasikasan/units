@@ -3,7 +3,7 @@
 
 unit: devices/communications/sip_phone
 kind: device            # device | agent | gateway | service
-summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), dials through routes set in env or by its driver, reports what happened. Decides nothing.
+summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), dials through routes set in env or by its driver, or straight to the host and port a dial names, reports what happened. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy — happy path only
 
@@ -23,6 +23,7 @@ provides:
       - phone.call.answered      # data carries the call's audio_in address
       # every event carries sip_call_id (the dialog's SIP Call-ID) once the call has one
       # every event of a call dialled with a route carries route (its name)
+      # every event of a call dialled with a label carries label; dialled to a host, direct: true (never the address)
       # ringing/progress with early media, answered, and ended carry codec (PCMA|PCMU), the G.711 agreed; ended: the last one, absent when none was
       - phone.call.pressed       # a key of a press is over; data: digit, method (rfc4733|inband), pressed_at, duration_ms
       # ended of an outbound call: far_media {first_rtp_at?, early_packets} — what the far end really sent
@@ -31,7 +32,7 @@ provides:
 
 consumes:
   infra: [redis]        # REDIS_ADDR, through units/shared/redis
-  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK (or a route host in SIP_ROUTE_HOSTS) for dial, SIP_INBOUND_ALLOW for who rings
+  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK (or a route host in SIP_ROUTE_HOSTS, or the host:port a dial names) for dial, SIP_INBOUND_ALLOW for who rings
 
 wire:                   # what the box must open to the world
   - 5070/udp            # SIP, both ways: calls are sent from this port too
@@ -43,7 +44,7 @@ wire:                   # what the box must open to the world
 
 config:
   optional:
-    SIP_TRUNK: host:port calls go to, unless a set_route names a host; empty = the line only takes calls, dial ends failed
+    SIP_TRUNK: host:port calls go to, unless a set_route or the dial names a host; empty = the line only takes calls, dial ends failed
     SIP_LISTEN: 0.0.0.0:5070
     SIP_ADVERTISE_ADDR: the IP the trunk reaches us on; guessed from the route when empty
     SIP_USERNAME: digest auth

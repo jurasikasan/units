@@ -131,8 +131,18 @@ type Config struct {
 }
 
 type DialRequest struct {
-	To          string
-	Route       string // a name in Config.Routes or set by SetRoute; empty: Prefix
+	To    string
+	Route string // a name in Config.Routes or set by SetRoute; empty: Prefix
+	// Host, Port and Transport name the call's destination itself (§4.3):
+	// the INVITE goes to Host:Port (DefaultSIPPort when 0) over udp, To as
+	// given, none of the trunk's prefix or credentials. Empty Host: Route,
+	// else SIP_TRUNK.
+	Host      string
+	Port      int
+	Transport string
+	// Label is a name the driver gives the call (a leg: tested, alt), on
+	// every event of the call; empty: none.
+	Label       string
 	From        string
 	RingTimeout time.Duration
 	Traceparent string
@@ -149,8 +159,10 @@ var (
 type Call struct {
 	ID          string
 	traceparent string
-	route       string // the route dialled, "" for none and for inbound calls
-	routeDigits string // its digits as dialled: kept off every log line (scrub)
+	route       string      // the route dialled, "" for none and for inbound calls
+	label       string      // the driver's name for the call, "" for none
+	direct      bool        // dialled to dial's own host (§4.3): no trunk credentials
+	scrub       [][2]string // what stays off every log line, and what stands for it
 	media       *rtp.Session
 	listener    *rtp.Out                // §2.3 egress; set once in Dial, moved by Listen
 	hangup      context.CancelCauseFunc // cancels the ringing phase (outbound)
@@ -478,8 +490,15 @@ func (m *Manager) Wait() { m.wg.Wait() }
 
 // Dial starts a call and returns before anyone answers.
 func (m *Manager) Dial(req DialRequest) (string, error) {
-	if !e164.MatchString(req.To) {
+	dir, isDirect, err := directOf(req)
+	if err != nil {
+		return "", err
+	}
+	if !isDirect && !e164.MatchString(req.To) {
 		return "", &Error{CodeInvalidNumber, fmt.Sprintf("to %q is not E.164", req.To)}
+	}
+	if req.Label != "" && !routeName.MatchString(req.Label) {
+		return "", &Error{CodeBadLabel, fmt.Sprintf("label %q: 1 to 32 of A-Z a-z 0-9 _ -", req.Label)}
 	}
 	from := req.From
 	if from == "" {
@@ -510,9 +529,13 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 		m.mu.Unlock()
 		return "", &Error{CodeCapacity, fmt.Sprintf("%d calls already up", len(m.calls))}
 	}
-	c := &Call{ID: newCallID("call-"), traceparent: req.Traceparent, route: req.Route, hangupCh: make(chan struct{})}
-	if req.Route != "" {
-		c.routeDigits = prefix
+	c := &Call{ID: newCallID("call-"), traceparent: req.Traceparent, route: req.Route, label: req.Label, direct: isDirect, hangupCh: make(chan struct{})}
+	switch {
+	case isDirect:
+		// Longest first: host:port before the host alone.
+		c.scrub = [][2]string{{dir.dest, "[host]"}, {dir.host, "[host]"}, {req.To, "[to]"}}
+	case req.Route != "":
+		c.scrub = [][2]string{{prefix, "[" + req.Route + "]"}}
 	}
 	for m.calls[c.ID] != nil {
 		c.ID = newCallID("call-")
@@ -532,7 +555,11 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	ringCtx, hangup := context.WithCancelCause(context.Background())
 	c.hangup = hangup
 	m.wg.Add(1)
-	go m.run(c, ringCtx, ring, m.uri(req.To, prefix, m.destination(host)), from)
+	to := m.uri(req.To, prefix, m.destination(host))
+	if isDirect {
+		_ = sip.ParseUri("sip:"+req.To+"@"+dir.dest, &to)
+	}
+	go m.run(c, ringCtx, ring, to, from)
 	return c.ID, nil
 }
 
@@ -728,12 +755,15 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	m.startReading(mediaCtx, c)
 	rang := false
 	opts := sipgo.AnswerOptions{
-		Username: m.cfg.Username,
-		Password: m.cfg.Password,
 		OnResponse: func(r *sip.Response) error {
 			m.provisional(mediaCtx, c, r, &rang)
 			return nil
 		},
+	}
+	// The trunk's credentials are the trunk's: a host dial named gets none,
+	// and its 401/407 ends the call failed with that code.
+	if !c.direct {
+		opts.Username, opts.Password = m.cfg.Username, m.cfg.Password
 	}
 	for {
 		err = sess.WaitAnswer(ctx, opts)
@@ -1179,6 +1209,12 @@ func (m *Manager) publish(c *Call, typ string, data map[string]any) {
 	}
 	if c.route != "" {
 		data["route"] = c.route
+	}
+	if c.label != "" {
+		data["label"] = c.label
+	}
+	if c.direct {
+		data["direct"] = true
 	}
 	e := events.Event{Type: typ, Subject: c.ID, Data: data, Traceparent: c.traceparent, Time: time.Now()}
 	if err := m.pub.Publish(context.Background(), e); err != nil {
