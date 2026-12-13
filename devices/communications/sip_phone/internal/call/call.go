@@ -38,10 +38,6 @@ const (
 	CodeBadDuration  = "bad_duration"
 	CodeBusy         = "busy"
 	CodeUnknownRoute = "unknown_route"
-	CodeBadRoute     = "bad_route"
-	CodeFixedRoute   = "fixed_route"
-	// CodeHostNotAllowed: set_route with a host outside SIP_ROUTE_HOSTS.
-	CodeHostNotAllowed = "host_not_allowed"
 )
 
 // Press limits (CONTRACT §2.7).
@@ -105,12 +101,8 @@ type Config struct {
 	StripPlus bool
 	Prefix    string
 	// Routes are named prefixes (SIP_ROUTES, CONTRACT §4): a dial naming one
-	// has its digits put in front of the number instead of Prefix. They are
-	// fixed: set_route neither replaces nor removes them.
+	// has its digits put in front of the number instead of Prefix.
 	Routes map[string]string
-	// RouteHosts is the pool a driver's route may name a host from
-	// (SIP_ROUTE_HOSTS, CONTRACT §4.2); empty: no route names a host.
-	RouteHosts []netip.Prefix
 	// AudioInHost is the host part of the audio_in address the answered
 	// event reports; AudioInPortMin/Max bound the per-call audio_in port.
 	AudioInHost    string
@@ -132,7 +124,7 @@ type Config struct {
 
 type DialRequest struct {
 	To    string
-	Route string // a name in Config.Routes or set by SetRoute; empty: Prefix
+	Route string // a name in Config.Routes; empty: Prefix
 	// Host, Port and Transport name the call's destination itself (§4.3):
 	// the INVITE goes to Host:Port (DefaultSIPPort when 0) over udp, To as
 	// given, none of the trunk's prefix or credentials. Empty Host: Route,
@@ -224,11 +216,6 @@ type Manager struct {
 	contact sip.ContactHeader
 	pub     events.Publisher
 
-	// runtime are the routes set_route made (CONTRACT §4.1); cfg.Routes,
-	// the env's, are never changed.
-	routesMu sync.RWMutex
-	runtime  map[string]route
-
 	mu         sync.Mutex
 	calls      map[string]*Call
 	seenIDs    sync.Map // every call_id we ever gave out: answer of an ended call is not_ringing, not unknown_call
@@ -252,7 +239,6 @@ func NewManager(cfg Config, client *sipgo.Client, pub events.Publisher) *Manager
 		contact: contact,
 		pub:     pub,
 		calls:   map[string]*Call{},
-		runtime: map[string]route{},
 	}
 }
 
@@ -508,13 +494,12 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 		return "", &Error{CodeFromNotAllowed, fmt.Sprintf("from %q is not on the allowlist", from)}
 	}
 	prefix := m.cfg.Prefix
-	var host netip.Addr
 	if req.Route != "" {
-		r, ok := m.lookupRoute(req.Route)
+		digits, ok := m.cfg.Routes[req.Route]
 		if !ok {
 			return "", &Error{CodeUnknownRoute, fmt.Sprintf("no route %q", req.Route)}
 		}
-		prefix, host = r.digits, r.host
+		prefix = digits
 	}
 	ring := req.RingTimeout
 	if ring <= 0 {
@@ -555,7 +540,7 @@ func (m *Manager) Dial(req DialRequest) (string, error) {
 	ringCtx, hangup := context.WithCancelCause(context.Background())
 	c.hangup = hangup
 	m.wg.Add(1)
-	to := m.uri(req.To, prefix, m.destination(host))
+	to := m.uri(req.To, prefix, m.cfg.Trunk)
 	if isDirect {
 		_ = sip.ParseUri("sip:"+req.To+"@"+dir.dest, &to)
 	}

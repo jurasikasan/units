@@ -3,15 +3,15 @@
 
 unit: devices/communications/sip_phone
 kind: device            # device | agent | gateway | service
-summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), dials through routes set in env or by its driver, or straight to the host and port a dial names, reports what happened. Decides nothing.
+summary: A telephone line. Places and takes calls, carries the call's audio both ways, presses keys (DTMF), dials through routes set in env, or straight to the host and port a dial names, reports what happened. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy — happy path only
 
 provides:
   mcp:
-    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.press, phone.hangup, phone.set_route, phone.remove_route
+    hub_name: phone     # the prefix mcp-hub gives its tools: phone.dial, phone.answer, phone.listen, phone.press, phone.hangup
     port: 8080
-    tools: [dial, answer, hangup, listen, press, set_route, remove_route]
+    tools: [dial, answer, hangup, listen, press]
   events:
     stream: phone_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -32,7 +32,7 @@ provides:
 
 consumes:
   infra: [redis]        # REDIS_ADDR, through units/shared/redis
-  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK (or a route host in SIP_ROUTE_HOSTS, or the host:port a dial names) for dial, SIP_INBOUND_ALLOW for who rings
+  outside: [sip-trunk]  # SIP, UDP: SIP_TRUNK (or the host:port a dial names) for dial, SIP_INBOUND_ALLOW for who rings
 
 wire:                   # what the box must open to the world
   - 5070/udp            # SIP, both ways: calls are sent from this port too
@@ -44,7 +44,7 @@ wire:                   # what the box must open to the world
 
 config:
   optional:
-    SIP_TRUNK: host:port calls go to, unless a set_route or the dial names a host; empty = the line only takes calls, dial ends failed
+    SIP_TRUNK: host:port calls go to, unless the dial names a host; empty = the line only takes calls, dial ends failed
     SIP_LISTEN: 0.0.0.0:5070
     SIP_ADVERTISE_ADDR: the IP the trunk reaches us on; guessed from the route when empty
     SIP_USERNAME: digest auth
@@ -52,8 +52,7 @@ config:
     SIP_FROM_ALLOW: comma list; empty = any
     SIP_STRIP_PLUS: true drops the + of E.164
     SIP_NUMBER_PREFIX: prepended to the number
-    SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002), a name of 1-32 of A-Z a-z 0-9 _ -; dial's route picks one instead of SIP_NUMBER_PREFIX; fixed: set_route neither replaces nor removes them; empty = none"
-    SIP_ROUTE_HOSTS: comma list of CIDRs (a bare IP is a /32) a set_route host may be in; empty = no route names a host
+    SIP_ROUTES: "named prefixes, name:digits,... (e.g. tested:7001#,alt1:7002), a name of 1-32 of A-Z a-z 0-9 _ -; dial's route picks one instead of SIP_NUMBER_PREFIX; empty = none"
     RTP_PORT_MIN: "42000"
     RTP_PORT_MAX: "42199"
     AUDIO_IN_HOST: phone

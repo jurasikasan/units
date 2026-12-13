@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 16. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 17. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -34,7 +34,14 @@ itself — `host`, `port`, `transport` (§2.1, §4.3) — so a call needs no rou
 `to` goes into the Request-URI as given, the trunk's prefix and credentials do not, and
 there is no pool. Any call may carry a `label`, on its events, and a call dialled to a host
 carries `direct: true` (§3). New optional arguments, new fields, two new errors: a driver
-of revision 15 sees no difference.
+of revision 15 sees no difference. 17 takes out what 16 made needless: `set_route` and
+`remove_route` (12, 14) are gone, and with them a route's `host`, the pool
+`SIP_ROUTE_HOSTS` and the errors `bad_route`, `fixed_route`, `host_not_allowed`. A call
+that goes elsewhere than `SIP_TRUNK` names its host in `dial` (§4.3); routes are
+`SIP_ROUTES`' only (§4), digits in front of the number, to `SIP_TRUNK`. A driver of
+revision 16 that called either tool gets MCP's error for an unknown tool, and a `dial`
+naming a route it would have set is `unknown_route`, nothing dialled; one that did not
+sees no difference.
 
 ## 1. What it is
 
@@ -44,8 +51,7 @@ It executes and reports; it never decides. Whoever drives it — a script, a
 dialogue engine, an LLM — calls its tools and reads its events.
 
 - **Tools** over MCP, through mcp-hub under the server name `phone`: `dial`, `answer`,
-  `listen`, `press`, `hangup` for calls, `set_route` and `remove_route` for the routes
-  `dial` names. Each returns at once; what follows comes as events.
+  `listen`, `press`, `hangup` for calls. Each returns at once; what follows comes as events.
 - **Audio into a call** is RTP sent to the call's `audio_in` address, which comes with
   `answered` (§2.2). Who sends it — the speech apparatus, a recorder, another line — is
   not phone's business.
@@ -89,7 +95,7 @@ Starts a call and returns before anyone answers.
 | `to` | yes | E.164: `+` and digits (§4). With `host`: the Request-URI's user as given, `0-9 * #` with an optional `+` in front, at most 64 (§4.3) |
 | `from` | no | caller ID as the caller wants it, passed on as given (§4); empty = the trunk's own |
 | `ring_timeout_s` | no | how long to let it ring; default and ceiling from env |
-| `route` | no | a route phone knows by name, from `SIP_ROUTES` or `set_route` (§4, §4.1): its digits go in front of the number instead of the default prefix, and the call goes to its host if it names one (§4.2). Not with `host` |
+| `route` | no | a route phone knows by name, from `SIP_ROUTES` (§4): its digits go in front of the number instead of the default prefix, the call to `SIP_TRUNK`. Not with `host` |
 | `host` | no | the IP address (IPv4 or IPv6, no name) the call goes to instead of the trunk or a route (§4.3) |
 | `port` | no | `host`'s SIP port, 1–65535; default 5060. Only with `host` |
 | `transport` | no | `udp`, the only one in this revision; default `udp`. Only with `host` |
@@ -228,10 +234,7 @@ follows.
 | `unknown_call` | no such call (`hangup`, `listen`, `press` of an id phone never gave) |
 | `not_answered` | `listen` before the call is answered, with no early media up (§2.3.1); `press` before the answer, early media or not |
 | `bad_target` | `listen` with a `to` that is not `host:port` or does not resolve |
-| `unknown_route` | `dial` with a `route` phone does not know: not in `SIP_ROUTES`, never set, or removed (§4, §4.1) |
-| `bad_route` | `set_route` with a name or digits outside the rules of §4, or a `host` that is not an IP address |
-| `fixed_route` | `set_route` or `remove_route` of a route from `SIP_ROUTES` |
-| `host_not_allowed` | `set_route` with a `host` outside `SIP_ROUTE_HOSTS`; with that pool empty, any `host` (§4.2) |
+| `unknown_route` | `dial` with a `route` not in `SIP_ROUTES` (§4) |
 | `not_ringing` | `answer` of a call that is outbound, already answered or ended |
 | `bad_digits` | `press` with no digits, more than 32, or a key outside `0-9 * # A-D` |
 | `bad_duration` | `press` with `duration_ms` outside 40–1000 |
@@ -285,46 +288,9 @@ press sits on the call's timeline beside what was heard.
 
 Errors: `unknown_call`; `not_answered`; `bad_digits`; `bad_duration`; `busy`.
 
-### 2.8 `set_route(name, digits, host?)` and `remove_route(name)`
+### 2.8 `set_route` and `remove_route`
 
-Routes a driver sets while phone runs, for a `dial` to name (§4.1) — a supplier's
-dialling learned per test, not per deployment.
-
-| Argument | Required | Meaning |
-|---|---|---|
-| `name` | yes | what `dial`'s `route` names: 1 to 32 of `A-Z a-z 0-9 _ -` |
-| `digits` | `set_route` | what goes in front of the number: one or more of `0-9 * #` |
-| `host` | no | `set_route`: the IP address (IPv4 or IPv6, no name to resolve) the route's calls go to, on `SIP_TRUNK`'s port, instead of `SIP_TRUNK`'s address; within `SIP_ROUTE_HOSTS` (§4.2). Left out: `SIP_TRUNK` |
-
-```json
-{"name": "mc-1024", "digits": "00000#57", "host": "198.51.100.17"}
-```
-```json
-{"ok": true, "replaced": false}
-```
-
-`set_route` of a name the driver set before replaces its digits and its host — set without
-`host`, the route goes to `SIP_TRUNK` again: `replaced: true`. A call already dialled keeps
-the digits and the host it was dialled with. A refused `set_route` sets nothing: a route it
-would have replaced stays as it was.
-
-```json
-{"name": "mc-1024"}
-```
-```json
-{"ok": true, "removed": true}
-```
-
-`remove_route` forgets the route: from then on a `dial` naming it fails `unknown_route` and
-nothing is dialled. A call already dialled through it goes on. A name that is not set is
-not an error: `removed: false`.
-
-The digits go one way: in. No answer, error, event or log line carries them; a driver and a
-reader of events know the route by its name.
-
-Errors: `bad_route` (`set_route`: name or digits outside the rules, `host` not an IP
-address); `host_not_allowed` (`host` outside the pool, §4.2); `fixed_route` (a name from
-`SIP_ROUTES`: neither replaced nor removed).
+Gone in revision 17: a call names its host in `dial` (§4.3). Revisions 12 to 16 had them.
 
 ## 3. Events
 
@@ -490,43 +456,20 @@ audio of the call was carried in, both ways — what a measurement of the call w
   from env: `SIP_STRIP_PLUS` drops the `+`, then a prefix goes in front.
 - The prefix is `SIP_NUMBER_PREFIX`, or, when `dial` names a `route`, that route's digits
   instead. Routes come from `SIP_ROUTES` — comma-separated `name:digits`, a name of 1 to 32
-  of `A-Z a-z 0-9 _ -`, digits of `0-9 * #`, e.g. `tested:7001#,alt1:7002` — and from
-  `set_route` (§4.1), under the same rules. The digits of `SIP_ROUTES` are the
+  of `A-Z a-z 0-9 _ -`, digits of `0-9 * #`, e.g. `tested:7001#,alt1:7002`. The digits of `SIP_ROUTES` are the
   deployment's and stay in its env; drivers dial routes by name only. `#` and `*` go into
   the Request-URI as they are. A `SIP_ROUTES` phone cannot read stops it at start.
-- A route goes to `SIP_TRUNK`, unless a driver's route names a `host` (§4.2). `SIP_ROUTES`
-  are digits only.
+- A route goes to `SIP_TRUNK`: routes are digits only. A call to elsewhere names its host in
+  `dial` (§4.3).
 - `from` is passed on as given — it may come from an incoming SMS, so it can be anything
   the sender used. phone does not judge it; if the trunk refuses it, the call ends
   `failed` with the trunk's code. An optional allowlist in env limits it; with no
   allowlist, phone tries whatever it is given. Access to `dial` is the control.
 
-### 4.1 Routes set at runtime
+### 4.1 Routes set at runtime, 4.2 A route's host
 
-- `set_route` and `remove_route` (§2.8) change only the routes a driver set. A name from
-  `SIP_ROUTES` is fixed for phone's life: `fixed_route`, its digits untouched. A driver
-  cannot set a name `SIP_ROUTES` has.
-- They live in phone's memory only. **A restart forgets them**: a driver sets a route again
-  before it dials it — after phone was restarted, a `dial` naming it is `unknown_route`
-  and nothing is dialled.
-- One namespace: a driver's route is dialled like an env route, its name on the call's
-  events (§3).
-
-### 4.2 A route's host
-
-- A driver's route may name the `host` its calls go to (§2.8): the INVITE goes to that IP on
-  `SIP_TRUNK`'s port (no port of its own), everything else — digits, caller ID, digest
-  credentials — as for `SIP_TRUNK`. With `SIP_TRUNK` empty there is no port and no line out:
-  `dial` ends `failed`, host or not.
-- The pool is the deployment's: `SIP_ROUTE_HOSTS`, a comma list of CIDRs, a bare IP being a
-  `/32` (`/128`), e.g. `198.51.100.0/24`. A `host` outside it is `host_not_allowed` and
-  nothing is set. With the pool empty no route may name a host, `SIP_TRUNK`'s own included;
-  a pool that is not empty takes `SIP_TRUNK`'s own host without listing it. An IPv4 address
-  written as IPv6 (`::ffff:a.b.c.d`) is the IPv4 one. The pool, not the driver, is the
-  control: a leaked driver access cannot make phone dial anywhere else. A pool phone cannot
-  read stops it at start.
-- The host is on no event, as `SIP_TRUNK`'s address is on none; the route's name stays the
-  handle. Where a log line quotes the Request-URI, it shows the host as it would the trunk's.
+Gone in revision 17 with `set_route` (§2.8), and the pool `SIP_ROUTE_HOSTS` with them: phone
+reads that variable no more. §4.3 is how a call goes to a host of its own.
 
 ### 4.3 A dial's own host
 
@@ -542,7 +485,6 @@ audio of the call was carried in, both ways — what a measurement of the call w
 - **No pool.** phone is a device: it tries the call it is told to make. Who may tell it, and
   where to, is decided before `dial` — by the driver's access to phone — not by phone.
   Test accesses to a supplier are the owner's to keep short-lived and to close.
-  `SIP_ROUTE_HOSTS` is `set_route`'s (§4.2) and has no say here.
 - **No trunk credentials.** `SIP_USERNAME`/`SIP_PASSWORD` belong to `SIP_TRUNK` and go to no
   other host: a 401/407 from `dial`'s host ends the call `failed` with that code. A
   supplier's own digest is not in this revision. With `SIP_TRUNK` empty a call with `host`

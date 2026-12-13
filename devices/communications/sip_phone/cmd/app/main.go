@@ -138,11 +138,8 @@ func configFromEnv() (call.Config, string, error) {
 	if v := os.Getenv("SIP_FROM_ALLOW"); v != "" {
 		cfg.FromAllow = strings.Split(v, ",")
 	}
-	// The pool a route's host may come from, and who may call in: IPs and
-	// CIDRs. One phone cannot read stops it at start: a pool must not widen.
-	if cfg.RouteHosts, err = call.ParsePrefixes("SIP_ROUTE_HOSTS", os.Getenv("SIP_ROUTE_HOSTS")); err != nil {
-		log.Fatalf("phone: %v", err)
-	}
+	// Who may call in: IPs and CIDRs. One phone cannot read stops it at
+	// start: an allowlist must not widen.
 	if cfg.InboundAllow, err = call.ParsePrefixes("SIP_INBOUND_ALLOW", os.Getenv("SIP_INBOUND_ALLOW")); err != nil {
 		log.Fatalf("phone: %v", err)
 	}
