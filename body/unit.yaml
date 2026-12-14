@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own, onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud, look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
 contract: CONTRACT.md
 maturity: probe
 
@@ -22,6 +22,18 @@ provides:
       - speechrecog.start-of-input
       - speechrecog.recognition-complete
       - speechrecog.session-closed
+      # every type of its own sessions is republished; these are the ones the
+      # senses name today, asked for through the spec's hearing (recognize)
+      - dtmfrecog.start-of-input
+      - dtmfrecog.recognition-complete
+      - tonerecog.start-of-input
+      - tonerecog.recognition-complete
+      - levelrecog.start-of-input
+      - levelrecog.recognition-complete
+      - qualityrecog.recognition-complete
+      - voicerecog.recognition-complete
+      - soundrecog.start-of-input
+      - soundrecog.recognition-complete
       - sightrecog.start-of-input
       - sightrecog.recognition-complete
       - sightrecog.session-closed
@@ -37,7 +49,7 @@ provides:
   http:
     port: 8080
     calls:
-      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language; declarative, kept nowhere
+      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given); declarative, kept nowhere
       - GET /bodies
       - DELETE /bodies/{name}
       - GET /bodies/{name}        # who it is, its appearance, its ears and eyes now
@@ -60,14 +72,17 @@ consumes:
     - unit: senses/hearing
       via: mcp
       env: HEARING_MCP_URL
-      tools: [open, close]      # open with idle_timeout_ms 0: an ear in silence stays
+      tools: [open, close]      # open with idle_timeout_ms 0: an ear in silence stays; the rest of open's arguments the spec's hearing, as given
     - unit: senses/hearing
       via: http                 # the ear's ready bus, to the hearing_in open answered
       calls: ["POST /in/{session_id}"]
     - unit: senses/hearing
       via: events
       stream: hearing_events
-      types: [speechrecog.start-of-input, speechrecog.recognition-complete, speechrecog.session-closed]
+      types: [speechrecog.start-of-input, speechrecog.recognition-complete, speechrecog.session-closed,
+              dtmfrecog.start-of-input, dtmfrecog.recognition-complete, tonerecog.start-of-input, tonerecog.recognition-complete,
+              levelrecog.start-of-input, levelrecog.recognition-complete, qualityrecog.recognition-complete,
+              voicerecog.recognition-complete, soundrecog.start-of-input, soundrecog.recognition-complete]
     - unit: senses/sight
       via: mcp
       env: SIGHT_MCP_URL

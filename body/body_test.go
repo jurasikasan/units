@@ -60,6 +60,9 @@ type fakeSense struct {
 	sinks     []*sink          // each session's input: hearing one port, sight a pair
 	ready     *httptest.Server // the ready input: hearing_in, sight_in
 	readies   []string         // what was posted there: path, body
+	// refuse, when set, is open's own refusal of its arguments (hearing's
+	// bad_argument, unsupported_recognizer): an error, or nil to open.
+	refuse func(in map[string]any) error
 }
 
 // sink is a session's input, as a sense has one: UDP ports that keep what
@@ -120,6 +123,11 @@ func (f *fakeSense) server() *httptest.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: "open"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.refuse != nil {
+			if err := f.refuse(in); err != nil {
+				return nil, nil, err
+			}
+		}
 		f.n++
 		f.opens = append(f.opens, in)
 		idle := func(id, source, typ, stream string) {
@@ -525,11 +533,11 @@ func TestSelfAndItsOwnPerceptionOnly(t *testing.T) {
 	publish(t, rdb, SightStream, "/senses/sight", "sightrecog.recognition-complete", "sg-1",
 		map[string]any{"session_id": "sg-1", "text": "a door", "started_at": "2026-11-27T10:00:00.100Z"})
 
-	eventually(t, "two relayed", func() bool { return len(entries(t, rdb, "body_a_events")) == 2 })
+	eventually(t, "three relayed", func() bool { return len(entries(t, rdb, "body_a_events")) == 3 })
 	time.Sleep(100 * time.Millisecond)
 	got := entries(t, rdb, "body_a_events")
-	if len(got) != 2 {
-		t.Fatalf("relayed %d, want 2: %v", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("relayed %d, want 3: %v", len(got), got)
 	}
 	h := got[0]
 	if h["ce_source"] != "/bodies/a/hearing" || h["ce_subject"] != DerivedID("a").String() {
@@ -540,11 +548,15 @@ func TestSelfAndItsOwnPerceptionOnly(t *testing.T) {
 			t.Fatalf("%s changed: %v → %v", k, mine[k], h[k])
 		}
 	}
-	if got[1]["ce_source"] != "/bodies/a/sight" || got[1]["ce_type"] != "sightrecog.recognition-complete" {
-		t.Fatalf("sight: %v", got[1])
+	// A type no contract names yet is its session's all the same (UNIT-216).
+	if got[1]["ce_source"] != "/bodies/a/hearing" || got[1]["ce_type"] != "speechrecog.something-new" {
+		t.Fatalf("a new type: %v", got[1])
+	}
+	if got[2]["ce_source"] != "/bodies/a/sight" || got[2]["ce_type"] != "sightrecog.recognition-complete" {
+		t.Fatalf("sight: %v", got[2])
 	}
 	c := a.body.Counts.Snapshot()
-	if c["relayed"] != 2 || a.host.Foreign.Load() != 1 || c["dropped"] != 1 {
+	if c["relayed"] != 3 || a.host.Foreign.Load() != 1 || c["unlisted"] != 1 {
 		t.Fatalf("counts: %v", c)
 	}
 

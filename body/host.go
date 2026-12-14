@@ -59,7 +59,16 @@ type Spec struct {
 	Voice string `json:"voice,omitempty"`
 	// Language is the senses' session language, ISO 639-1; empty: they guess.
 	Language string `json:"language,omitempty"`
+	// Hearing is the rest of hearing's open arguments (recognize, tones_plan,
+	// onset_ms, …), passed as given, unread (UNIT-216); idle_timeout_ms is
+	// the body's own and refused here.
+	Hearing map[string]any `json:"hearing,omitempty"`
 }
+
+// firstOpenWait bounds how long a PUT waits for a sense to open with the
+// spec's arguments: one that answers later is the body's to ask again, as
+// for any sense.
+const firstOpenWait = 10 * time.Second
 
 // ErrSpec is a spec the host refuses (400).
 var ErrSpec = errors.New("bad_spec")
@@ -213,6 +222,17 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		}
 	}
 	spec.Senses = senses
+	if len(spec.Hearing) == 0 {
+		spec.Hearing = nil
+	} else {
+		if cfg.HearingURL == "" {
+			return Config{}, spec, fmt.Errorf("%w: hearing: open's arguments for a body without hearing", ErrSpec)
+		}
+		if _, set := spec.Hearing["idle_timeout_ms"]; set {
+			return Config{}, spec, fmt.Errorf("%w: hearing: idle_timeout_ms is the body's own (0: an ear never idles out)", ErrSpec)
+		}
+		cfg.HearingArgs = spec.Hearing
+	}
 	if spec.Voice != "" {
 		if h.Cfg.SpeakingURL == "" {
 			return Config{}, spec, fmt.Errorf("%w: voice: this host has no speaking, so no mouth", ErrSpec)
@@ -234,12 +254,31 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 		return Listed{}, false, err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ctx == nil {
+	hctx := h.ctx
+	if old := h.bodies[name]; hctx != nil && old != nil && reflect.DeepEqual(old.spec, spec) {
+		defer h.mu.Unlock()
+		return listed(name, old), false, nil
+	}
+	h.mu.Unlock()
+	if hctx == nil {
 		return Listed{}, false, errors.New("the host is not running")
 	}
+	b := New(cfg, h.Redis, h.HTTP, h.Log.With("body", name))
+	// Hearing's arguments from the spec are tried before anything is let go
+	// or made: ones hearing refuses are the spec's refusal (UNIT-216). Done
+	// outside the host's lock, which the reader takes for every entry.
+	if b.hearing != nil && len(cfg.HearingArgs) > 0 {
+		if err := b.hearing.openFirst(hctx, firstOpenWait); err != nil {
+			return Listed{}, false, fmt.Errorf("%w: hearing: %v", ErrSpec, err)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	old := h.bodies[name]
-	if old != nil && reflect.DeepEqual(old.spec, spec) {
+	if old != nil && reflect.DeepEqual(old.spec, spec) { // the same PUT, done meanwhile
+		if b.hearing != nil {
+			b.hearing.dropFirst()
+		}
 		return listed(name, old), false, nil
 	}
 	if old != nil {
@@ -247,14 +286,16 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 		<-old.done
 		h.Log.Info("host: a body made anew", "body", name)
 	}
-	b := New(cfg, h.Redis, h.HTTP, h.Log.With("body", name))
 	if err := b.makeOrgans(); err != nil {
+		if b.hearing != nil {
+			b.hearing.dropFirst()
+		}
 		if old != nil {
 			delete(h.bodies, name)
 		}
 		return Listed{}, false, fmt.Errorf("organs: %w", err)
 	}
-	ctx, cancel := context.WithCancel(h.ctx)
+	ctx, cancel := context.WithCancel(hctx)
 	x := &hosted{body: b, spec: spec, mcp: b.mcpHandler(), cancel: cancel, done: make(chan struct{})}
 	go func() { defer close(x.done); b.live(ctx) }()
 	<-b.Ready()

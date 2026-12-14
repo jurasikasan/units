@@ -1,5 +1,10 @@
 # body — contract
 
+Revision 7 (UNIT-216): a spec may carry hearing's `open` arguments (`hearing`, §2.6), passed
+as given on every open — so one hearing session per body hears what its owner asks
+(keys, tones, level, quality, voice, sound) —, and arguments hearing refuses are the spec's
+`bad_spec`; every event of the body's own sessions is republished (§2.1), not only
+speech's and sight's.
 Revision 6 (UNIT-148): the body has hands (§2.8). Whoever plays space puts a thing — any
 MCP server over streamable HTTP — into them; the body offers its tools on its own `/mcp`
 as `<thing>__<tool>`, records every call as its act, and carries what the thing shows to
@@ -72,9 +77,16 @@ MCP over streamable HTTP (the official Go SDK) at `HEARING_MCP_URL`, `SIGHT_MCP_
 
 | Call | Arguments sent | Read from the answer |
 |---|---|---|
-| hearing `open` | `idle_timeout_ms` = `0` (never idles out); `speech_language` = `BODY_LANGUAGE`, when set | `session_id`, `audio_in` |
+| hearing `open` | the spec's `hearing` (§2.6) as given; `idle_timeout_ms` = `0` (never idles out); `speech_language` = `BODY_LANGUAGE` or the spec's `language`, when set and `hearing` names none | `session_id`, `audio_in` |
 | sight `open` | `idle_timeout_ms` = `0` (never idles out); `language` = `BODY_LANGUAGE`, when set | `session_id`, `video_in`, `sight_in` |
 | either `close` | `session_id` | nothing (on shutdown) |
+
+The same arguments on every `open` of a body's life: a session reopened after closing by
+itself hears as the first did. With `hearing` in the spec, its first `open` is made by the
+`PUT` itself, before anything is let go or made: an answer `bad_argument` or
+`unsupported_recognizer` is the spec's refusal (§2.6); any other failure (hearing down, at
+`capacity`, no answer in 10 s) is not the spec's — the body is made and asks again every
+`BODY_RETRY`, as for any sense.
 
 Their streams, `hearing_events` and `sight_events`, read once for every body of the host
 by its consumer group `BODY_GROUP` from the host's start (a new group starts at the
@@ -84,15 +96,19 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 
 - An entry whose `ce_subject` is no body's session here: passed over, counted (the host's
   `foreign`).
-- One of its sessions', of a type in the table below: republished (§2.2).
-- One of its sessions', of any other type: counted (`dropped`), not republished.
+- One of its sessions', of any type: republished (§2.2). What a session was asked to
+  recognise is what reaches the body's stream: a body that asked for speech only gets
+  `speechrecog.*`, one whose spec asked for keys and tones gets `dtmfrecog.*` and
+  `tonerecog.*` too. The types the senses' contracts name today are below and in the
+  manifest; one of another type is republished all the same and counted (`unlisted`), so
+  a manifest lagging behind a sense shows.
 - `*.session-closed` of its session: republished, then the session is forgotten and its
   sense opened again; its organ passes on to the new session, its own address unchanged.
 
-| Republished `ce_type` |
-|---|
-| `speechrecog.start-of-input`, `speechrecog.recognition-complete`, `speechrecog.session-closed` |
-| `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
+| Sense | `ce_type`s its contract names today |
+|---|---|
+| hearing | `speechrecog.start-of-input`, `speechrecog.recognition-complete`, `speechrecog.session-closed`; `dtmfrecog.*`, `tonerecog.*`, `levelrecog.*`, `soundrecog.*` (`start-of-input`, `recognition-complete`); `qualityrecog.recognition-complete`, `voicerecog.recognition-complete` |
+| sight | `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
 
 The body reads nothing in `data`: what a sense recognised is the sense's to say and the
 head's to understand.
@@ -241,7 +257,7 @@ data: {"specversion":"1.0","id":"7f1c…","source":"/bodies/b/hearing","type":"s
 - Each watcher holds one blocking read on Redis; there is no fan-out of its own.
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign",
-"errors"}` — a body's counts: `relayed`, `dropped`, `opened`, `open_errors`, `acts`,
+"errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `acts`,
 `act_errors`, `errors`, its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
 top are the host's reader's. For the
 env's body also `self` and its `counts` (with the host's `foreign` and `errors` in them), as
@@ -259,6 +275,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 
 ```json
 {"id": "0f6b…", "senses": ["hearing", "sight"], "voice": "piper_lessac", "language": "en",
+ "hearing": {"recognize": ["speech", "dtmf", "tones"], "tones_plan": "eu", "onset_ms": 300},
  "appearance": [{"type": "text", "text": "a tall woman in a grey coat"},
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ…"}}]}
 ```
@@ -271,10 +288,12 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
+| `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes. Another
 spec: the body is let go and made anew, `200` — its sessions closed and opened again, its
-organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`.
+organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`;
+a body already there under that name is left as it was.
 
 The answer, and each item of `GET /bodies` (by name):
 
@@ -392,7 +411,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 ## 4. What it does not do
 
 - think, or know there is a head: it waits to be told;
-- read what its senses recognised: it carries it;
+- read what its senses recognised, or the arguments it opens them with: it carries them;
 - know devices or other bodies: its organs have addresses, and whoever plays space points
   sources at them and pairs its mouth; it holds what space puts in its hands, and does not
   know where a thing is or whether `pick_up` reached it;
