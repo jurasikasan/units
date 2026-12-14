@@ -1,5 +1,9 @@
 # body — contract
 
+Revision 9 (UNIT-220): a let-go body's stream no longer lives for ever: `DELETE` sets it to
+expire after `BODY_STREAM_RETENTION` (default a day, `0` for ever), so many short-lived
+bodies — one per call — leave nothing behind once it passes; a body made again under that
+name before then keeps it (§2.6).
 Revision 8 (UNIT-218): a body may be cut off (`barge_in`, §2.6): while a phrase plays, its
 ear's hearing reporting someone else beginning to speak makes it call speaking's
 `barge_in_occurred` (§2.3) — MRCP's own reflex —, and `speak_aloud` answers what speaking
@@ -329,7 +333,12 @@ same tools and resource), its stream (§2.5).
 
 **`DELETE /bodies/{name}`** — lets it go: its senses' sessions, its speaking session and its
 organs closed; `204`,
-or `404`.
+or `404`. What it leaves is its stream, ending with `body.let-go`: readable for
+`BODY_STREAM_RETENTION` (default `24h`) — a judge or a replay reads a body after its end —,
+then gone (Redis `PEXPIRE`, set when it was let go). `0` keeps it for ever, as before.
+A body made under that name again (`PUT`) before then takes its stream back, all of it,
+and keeps it (`PERSIST`). A host that stops lets nothing go: its bodies' streams keep no
+expiry, and are theirs again when they are PUT again.
 
 The env's body (`BODY_NAME`) is made by the same `PUT` at start, its MCP also at `/mcp`.
 
@@ -462,6 +471,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
+| `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |
 | `PORT` | `/bodies`, each body's MCP, self and events, `/mcp` and `GET /body` for the env's, `GET /health` | `8080` |
 
 `BODY_ID`, `BODY_APPEARANCE(_FILE)`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`

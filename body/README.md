@@ -28,7 +28,8 @@ working inside it.
   `cmd/body` reads the environment, makes the env's body through the host, fails on a
   malformed value.
 - `host.go` — the host: a spec read into a body's config, `Put` (the same spec changes
-  nothing, another makes the body anew), `Delete`, one reader for every body's sessions,
+  nothing, another makes the body anew; the stream's expiry removed), `Delete` (its
+  stream set to expire after `BODY_STREAM_RETENTION`), one reader for every body's sessions,
   the `/bodies` API, `/mcp` and `GET /body` for the env's body, `GET /health`.
 - `body.go` — `Body`, `Self` (what `GET /bodies/{name}` answers), the counts, `live`.
 - `organs.go` — the organs: the host's port pool, the ear's and the eye's relay to their
@@ -64,6 +65,8 @@ which `check.sh` starts in docker. The host is tested through its HTTP API
 host, A's mouth paired with B's ear, speaking's packets coming out in B's hearing session.
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
+A let-go body's stream (`retention_test.go`): readable, then expired; kept when the body
+is made again; kept for ever with no retention.
 Barge-in (`barge_in_test.go`): a phrase cut by another source's start-of-input, not by the
 mouth's own SSRC, once; a body without `barge_in` talks on.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image

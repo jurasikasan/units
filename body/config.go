@@ -42,6 +42,9 @@ const (
 	DefaultOrganHost    = "body"
 	DefaultOrganPortMin = 46000
 	DefaultOrganPortMax = 46199
+	// DefaultStreamRetention is how long a let-go body's stream stays
+	// (BODY_STREAM_RETENTION): a judge or a replay reads it after the end.
+	DefaultStreamRetention = 24 * time.Hour
 	// DefaultHostGroup is a host's consumer group when it carries bodies
 	// made only through its API; one made from the env keeps body_{name}.
 	DefaultHostGroup = "bodies"

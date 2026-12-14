@@ -40,6 +40,9 @@ type HostConfig struct {
 	// URL is the base the host is reached by from outside (the organs'
 	// ready buses); empty: not told in GET /body.
 	URL string
+	// StreamRetention is how long a let-go body's stream stays before it
+	// expires (UNIT-220); 0: it stays for ever.
+	StreamRetention time.Duration
 }
 
 // Spec is what PUT /bodies/{name} says a body is (CONTRACT §2.6). The units
@@ -309,6 +312,12 @@ func (h *Host) Put(name string, spec Spec) (Listed, bool, error) {
 	go func() { defer close(x.done); b.live(ctx) }()
 	<-b.Ready()
 	h.bodies[name] = x
+	// Made again before its stream expired: the stream is its again, kept
+	// (UNIT-220).
+	if err := h.Redis.Persist(ctx, cfg.Stream).Err(); err != nil {
+		h.Errors.Add(1)
+		h.Log.Warn("host: its stream's expiry not removed", "body", name, "stream", cfg.Stream, "err", err.Error())
+	}
 	// Whoever plays space reads it here instead of asking every body: the
 	// organs are new (a body made anew pairs with nobody), their addresses
 	// may still be the same as before.
@@ -334,6 +343,20 @@ func (h *Host) Delete(name string) bool {
 	<-x.done
 	x.body.record(context.Background(), bodyLetGo, map[string]any{})
 	h.Log.Info("host: a body let go", "body", name)
+	// Its stream outlives it for a while, for whoever reads it after the end
+	// (a judge, a replay), then goes (UNIT-220): body.let-go is its last entry.
+	// Under the host's lock, as Put's PERSIST is: a body made again under
+	// this name meanwhile keeps its stream.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ttl := h.Cfg.StreamRetention; ttl > 0 && h.bodies[name] == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		if err := h.Redis.PExpire(ctx, x.body.Cfg.Stream, ttl).Err(); err != nil {
+			h.Errors.Add(1)
+			h.Log.Warn("host: its stream's expiry not set", "body", name, "stream", x.body.Cfg.Stream, "err", err.Error())
+		}
+		cancel()
+	}
 	return true
 }
 

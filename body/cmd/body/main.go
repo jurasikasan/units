@@ -37,6 +37,15 @@ func main() {
 		OrganPortMax: envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),
 		URL:          envStr("BODY_URL", "http://body:"+strconv.Itoa(envInt("PORT", body.DefaultPort))),
 	}
+	// 0 keeps a let-go body's stream for ever.
+	hc.StreamRetention = body.DefaultStreamRetention
+	if v := envStr("BODY_STREAM_RETENTION", ""); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			log.Fatalf("body: BODY_STREAM_RETENTION=%q is not a duration, 0 or more", v)
+		}
+		hc.StreamRetention = d
+	}
 	if hc.OrganPortMax < hc.OrganPortMin+3 {
 		log.Fatalf("body: BODY_ORGAN_PORT_MIN..MAX (%d-%d) has no room for one body's organs (4 ports)", hc.OrganPortMin, hc.OrganPortMax)
 	}

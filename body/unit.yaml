@@ -51,7 +51,7 @@ provides:
     calls:
       - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given), barge_in; declarative, kept nowhere
       - GET /bodies
-      - DELETE /bodies/{name}
+      - DELETE /bodies/{name}     # let go; its stream expires after BODY_STREAM_RETENTION unless it is PUT again
       - GET /bodies/{name}        # who it is, its appearance, its ears and eyes now
       - GET /body                 # the same, for the env's body
       - GET /bodies/{name}/events # its stream as server-sent events, CloudEvents JSON; from now, ?from=<id>, Last-Event-ID
@@ -144,4 +144,5 @@ config:
     BODY_SPEAK_TIMEOUT: 60s       # how long speak_aloud waits for its phrase to be spoken
     BODY_RETRY: 2s                # the pause before a sense that would not open, or a held thing that does not answer, is asked again
     BODY_THING_CHECK: 10s         # how often a held thing is asked for its tools: how soon one gone silent is noticed
+    BODY_STREAM_RETENTION: 24h    # how long a let-go body's stream stays, then expires; 0: for ever
   secrets: {}
