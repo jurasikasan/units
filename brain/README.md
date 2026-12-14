@@ -25,7 +25,8 @@ working inside it.
 - `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
   moments, the counts.
 - `mind.go` — the loop: gate, repeats (a percept equal to the last from its source is
-  dropped), buffers, tick (settle, max wait, one thought in flight), the
+  dropped), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
+  `BRAIN_TICK` `no`, never starts one), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
   name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
@@ -42,7 +43,7 @@ working inside it.
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per
   policy that does not say), `Put` (a policy changed alone,
   a brain made anew on another spec), `Delete`, the `/brains` API and `GET /health`.
-- `config.go` — `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
+- `config.go` — `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
   `cmd/brain` reads the environment, makes the env's brain through the host when
   `BRAIN_SENSES` is set, fails on a malformed value.
 - `prompt.txt` — the default system prompt, embedded.
@@ -70,7 +71,9 @@ told apart (two named, one RTP voice), the same scene seen twice dropped as a re
 new thought, remembered once), the thought in the brain's log, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a slow model would): its thought withdrawn when new words come, the next
-request carrying the old words and the new:
+request carrying the old words and the new; and a brain whose hearing does not start thoughts
+(`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
+its own starting the thought that carries them, in perception order:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

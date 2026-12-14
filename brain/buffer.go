@@ -115,6 +115,16 @@ func (b *Buffers) Len() int {
 	return n
 }
 
+// Any: a percept waits on a channel for which is true.
+func (b *Buffers) Any(which func(channel string) bool) bool {
+	for ch, buf := range b.bufs {
+		if len(buf) > 0 && which(ch) {
+			return true
+		}
+	}
+	return false
+}
+
 // Take empties every buffer and gives what was in them, ordered by
 // perception time (started_at; channel and then arrival break ties).
 func (b *Buffers) Take() []Percept {

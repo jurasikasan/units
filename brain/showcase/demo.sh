@@ -17,6 +17,9 @@
 #   - reframe: a brain made through PUT /brains with a policy that reframes,
 #     at a slow model door, withdraws its thought in flight when new words
 #     come, and its next request carries the old words and the new;
+#   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
+#     buffers what it hears without thinking, and a cue on a stream of its
+#     own starts the thought that carries it all, in perception order;
 #   - the log: a thought line with the thought, its perception span, the
 #     lag behind it and the model's latency, and percept lines with both
 #     times; and GET /health counts a type the brain does not read.
@@ -257,5 +260,40 @@ check(slow_counts["reframed"] == 1 and slow_counts["withdrawn"] == 0 and slow_co
 lines = [json.loads(l) for l in open("/logs/brain.log") if l.startswith("{")]
 check(any(l.get("msg") == "no thought: new percepts, the thought withdrawn to be framed anew" for l in lines),
       "the log says the thought was withdrawn to be framed anew")
+
+# Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
+# hears accumulates, kept for minutes; a cue on a stream of its own (a
+# director's) starts the thought that carries it all, in perception order.
+put(BRAIN + "/brains/quiet", {"senses": ["quiet_events", "quiet_cues"], "recall": 0, "tick": "hearing:no",
+                              "keep": "4s,hearing:5m", "buffer_max": 256, "max_wait": "1s",
+                              "policy": {"model_url": MODEL + "/v1", "model": "quiet", "images": False}})
+quiet_requests = lambda: [r for r in get(MODEL + "/requests") if r["model"] == "quiet"]
+t5 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=30)
+heard = []
+for i in range(5):
+    at = t5 + timedelta(seconds=5 * i)
+    text = f"line {i} of the call"
+    publish("quiet_events", "/bodies/q/hearing", "speechrecog.recognition-complete", "q",
+            {"request_id": f"q-{i}", "completion_cause": "success", "text": text, "input_type": "speech",
+             "started_at": iso(at), "ended_at": iso(at + timedelta(seconds=1))})
+    heard.append(f'[{at:%H:%M:%S}.000 hearing] "{text}"')
+time.sleep(3)  # past settle and max wait: a channel that starts thoughts would have ticked
+check(quiet_requests() == [] and get(BRAIN + "/brains/quiet")["buffered"] == 5,
+      "a quiet channel accumulates: five percepts buffered, no thought")
+cue_at = t5 + timedelta(seconds=28)
+publish("quiet_cues", "/director/cue", "cuerecog.recognition-complete", "q",
+        {"request_id": "cue-1", "completion_cause": "success", "text": "decide now: the reflexes cannot tell",
+         "started_at": iso(cue_at), "ended_at": iso(cue_at)})
+for _ in range(40):
+    if quiet_requests():
+        break
+    time.sleep(0.25)
+qr = quiet_requests()
+check(len(qr) == 1, "the cue started one thought")
+texts = [t for m in qr[0]["messages"][1:] for t in m["texts"]]
+print("the cue's thought was sent:", texts)
+check(texts == heard + [f"[{cue_at:%H:%M:%S}.000 cue] decide now: the reflexes cannot tell"],
+      "the thought carries what was heard, in perception order, then the cue")
+check(get(BRAIN + "/brains/quiet")["buffered"] == 0, "nothing left waiting")
 print("OK")
 EOF

@@ -172,6 +172,7 @@ func TestHostRefusesASpec(t *testing.T) {
 		"recall over 1000":    Spec{Senses: []string{"s"}, Recall: new(1001)},
 		"settle not duration": Spec{Senses: []string{"s"}, Settle: "soon"},
 		"gate not open":       Spec{Senses: []string{"s"}, Gate: "sight:ajar"},
+		"tick not yes or no":  Spec{Senses: []string{"s"}, Tick: "hearing:quiet"},
 		"policy no model":     Spec{Senses: []string{"s"}, Policy: &PolicySpec{ModelURL: "http://m/v1"}},
 		"policy bad URL":      Spec{Senses: []string{"s"}, Policy: &PolicySpec{ModelURL: "m", Model: "x"}},
 		"unknown field":       `{"senses": ["s"], "polcy": {}}`,

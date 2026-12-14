@@ -29,6 +29,9 @@ var DefaultPrompt string
 type Config struct {
 	// Closed channels: their events are dropped before the buffer.
 	Closed map[string]bool
+	// Quiet channels (BRAIN_TICK channel:no) never start a thought: their
+	// percepts are buffered as any and go with the next thought.
+	Quiet map[string]bool
 	// Keep is each channel's lifetime in perception time; KeepDefault any other's.
 	Keep        map[string]time.Duration
 	KeepDefault time.Duration
@@ -117,8 +120,9 @@ type Mind struct {
 	// last is, per channel and source, what the last percept from it held:
 	// one equal to it is a repeat (CONTRACT §3). In the process only.
 	last map[string]string
-	// Since the last tick: a recognition came; when the last event came;
-	// when the oldest buffered percept came.
+	// Since the last tick, of the channels that start thoughts (not Quiet):
+	// a recognition came; when the last event came; when the oldest
+	// buffered percept came.
 	recognized bool
 	lastEvent  time.Time
 	waiting    time.Time
@@ -275,13 +279,13 @@ func (m *Mind) giveBack(ps []Percept) {
 		return
 	}
 	before := m.bufs.Len()
-	if before == 0 {
+	if !m.bufs.Any(m.starts) {
 		m.waiting = m.now()
 	}
 	for _, p := range ps {
 		m.bufs.Add(p)
 	}
-	m.recognized = true
+	m.recognized = m.bufs.Any(m.starts)
 	m.buffered.Store(int64(m.bufs.Len()))
 	m.Log.Info("percepts given back", "percepts", len(ps), "dropped", before+len(ps)-m.bufs.Len(), "buffered", m.bufs.Len())
 }
@@ -333,10 +337,16 @@ func (m *Mind) take(ev Event) {
 		return
 	}
 	now := m.now()
-	m.lastEvent = now
+	starts := m.starts(ev.Channel)
+	if starts {
+		// A quiet channel's events neither hold nor settle the tick.
+		m.lastEvent = now
+	}
 	key := ev.Channel + "\x00" + ev.RequestID
 	if ev.Kind == Start {
-		m.opens[key] = now
+		if starts {
+			m.opens[key] = now
+		}
 		return
 	}
 	delete(m.opens, key)
@@ -353,13 +363,19 @@ func (m *Mind) take(ev Event) {
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
 		return
 	}
-	if m.bufs.Len() == 0 {
-		m.waiting = now
+	if starts {
+		if !m.bufs.Any(m.starts) {
+			m.waiting = now
+		}
+		m.recognized = true
 	}
-	m.recognized = true
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
 }
+
+// starts: a percept of this channel starts a thought (BRAIN_TICK yes, the
+// default); a quiet channel's wait for the next.
+func (m *Mind) starts(channel string) bool { return !m.Cfg.Quiet[channel] }
 
 // repeat: p holds what the last percept from its source on its channel
 // held — the same text, read and frame, times aside — however long ago.
@@ -384,8 +400,10 @@ func (m *Mind) repeat(p Percept) bool {
 	return false
 }
 
-// due: something is buffered, and either the channels have settled after a
-// recognition, or the oldest percept has waited BRAIN_MAX_WAIT.
+// due: a percept of a channel that starts thoughts is buffered, and either
+// those channels have settled after a recognition, or the oldest of their
+// percepts has waited BRAIN_MAX_WAIT. Percepts of quiet channels alone are
+// never due: they go with the next thought.
 func (m *Mind) due() bool {
 	now := m.now()
 	for k, at := range m.opens { // a start whose recognition never came holds nothing for ever
@@ -393,7 +411,7 @@ func (m *Mind) due() bool {
 			delete(m.opens, k)
 		}
 	}
-	if m.bufs.Len() == 0 {
+	if !m.bufs.Any(m.starts) {
 		return false
 	}
 	if now.Sub(m.waiting) >= m.Cfg.MaxWait {

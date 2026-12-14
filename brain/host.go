@@ -68,6 +68,7 @@ type Spec struct {
 	Self       string      `json:"self,omitempty"`
 	Prompt     string      `json:"prompt,omitempty"`
 	Gate       string      `json:"gate,omitempty"`
+	Tick       string      `json:"tick,omitempty"`
 	Keep       string      `json:"keep,omitempty"`
 	Senders    string      `json:"senders,omitempty"`
 	BufferMax  int         `json:"buffer_max,omitempty"`
@@ -275,6 +276,9 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	var err error
 	if cfg.Closed, err = ParseGate(spec.Gate); err != nil {
 		return b, fmt.Errorf("%w: gate: %v", ErrSpec, err)
+	}
+	if cfg.Quiet, err = ParseTick(spec.Tick); err != nil {
+		return b, fmt.Errorf("%w: tick: %v", ErrSpec, err)
 	}
 	if cfg.Keep, cfg.KeepDefault, err = ParseKeep(spec.Keep, DefaultKeep); err != nil {
 		return b, fmt.Errorf("%w: keep: %v", ErrSpec, err)

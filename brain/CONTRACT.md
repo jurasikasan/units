@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 15 (UNIT-214): a channel may be set not to start thoughts (`BRAIN_TICK`, a spec's
+`tick`: `hearing:no`): its percepts are buffered as any and go with the next thought, but
+neither settle nor max wait fires for them alone, and its starts hold nothing; a cue is an
+ordinary percept on a channel that starts thoughts. Default: every channel starts them (§3,
+§4).
 Revision 14 (UNIT-219): a recognition with no words — keys, a tone, a silence, a level, a
 sound, the line's quality — is told in a line from its `input_type` and its scalar fields
 (`dtmf: 1234#`, `tones: busy, 3 cycles`, `level: silence, 4.2s`), not dropped as empty;
@@ -386,7 +391,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
  "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
- "gate": "sight:closed", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
+ "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s"}
 ```
 
@@ -398,7 +403,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below); `images` whether its model takes pictures (§2.3) — absent, the router is asked | nobody: it perceives and does not think |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
-| the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
+| the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
 
 `201` with the brain when it is new. A spec that differs from the brain's only in `policy`
 changes the policy and nothing else (`200`); the same spec, `200`, nothing changes; another
@@ -494,16 +499,32 @@ and for the env's brain `buffered` and `counts` at the top as well.
    what they tell of (a vision model's latency); a backlog read after a restart keeps only
    each channel's last lifetime. At most `BRAIN_BUFFER_MAX` per channel, the oldest pushed
    out (`overflow`).
-4. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
-   wait, and either
-   - a recognition came since the last tick, no start-of-input is open, and `BRAIN_SETTLE`
-     has passed since the last event; or
-   - the oldest waiting percept came `BRAIN_MAX_WAIT` ago (an open start then holds nothing;
-     a start whose recognition never comes is forgotten after `BRAIN_MAX_WAIT`).
+4. **Tick.** One thought at a time. A channel **starts** thoughts (`yes`, the default) or
+   does not (`no`, `BRAIN_TICK`). A tick fires when nothing is being thought and percepts of
+   a channel that starts thoughts wait, and either
+   - a recognition of such a channel came since the last tick, no start-of-input of such a
+     channel is open, and `BRAIN_SETTLE` has passed since the last event of such a channel; or
+   - the oldest waiting percept of such a channel came `BRAIN_MAX_WAIT` ago (an open start
+     then holds nothing; a start whose recognition never comes is forgotten after
+     `BRAIN_MAX_WAIT`).
 
    Settle and max wait run on the brain's clock: they are about when it may think, not about
    when things happened. While a thought is made, percepts accumulate. The tick takes
-   everything buffered, ordered by perception time.
+   everything buffered, of every channel, ordered by perception time.
+
+   **A channel that does not start thoughts** (`hearing:no`) is perceived as any — gated,
+   repeats dropped, buffered with its lifetime and cap — and its percepts go with the next
+   thought, whatever starts it; they never start one: neither settle nor max wait fires for
+   them alone, its events do not delay settle, and its open start-of-input holds nothing. A
+   **cue** is no special event: an ordinary percept on a channel that does start thoughts —
+   a supervisor's stream of its own added to the brain's senses, its line telling the model
+   why now. Cues that come while a thought is made accumulate for the next one, as any
+   percept. To hold a quiet channel for minutes between thoughts, give it a long lifetime
+   and a larger cap (`keep: "4s,hearing:5m"`, `buffer_max: 256`): its percepts stay in
+   perception order with their times and reach the model in the thought's new moments. A
+   brain let go with no thought leaves them unthought, as ever; nothing is written to
+   memory without a thought. A policy change and `reframe` give back and carry them as any
+   percept (§2.7).
 5. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
    that moment's end (overlapping is within) and the moment holds another channel than its
    own: the senses' reports of one moment bind; two utterances alone are two moments.
@@ -528,6 +549,7 @@ grows).
 | `BRAIN_NAME` | the env's brain's name on `/brains` | `self` |
 | `BRAIN_GROUP` | the env's brain's consumer group | `brain` |
 | `BRAIN_GATE` | `channel:open\|closed`, comma-separated | every channel open |
+| `BRAIN_TICK` | `channel:yes\|no`, comma-separated: whether a channel's percepts start a thought (§3) | every channel `yes` |
 | `BRAIN_KEEP` | `channel:duration`, and a bare duration for every channel not named | `4s` |
 | `BRAIN_BUFFER_MAX` | percepts per channel at most | `32` |
 | `BRAIN_SETTLE` | quiet after the last event before a tick | `500ms` |
