@@ -67,6 +67,9 @@ type Config struct {
 	HearingArgs map[string]any
 	// Voice is speaking's voice_name; required with a mouth.
 	Voice string
+	// BargeIn: a phrase is cut when its ear hears another start speaking
+	// (UNIT-218); needs a mouth and an ear.
+	BargeIn bool
 	// URL is the base its host is reached by from outside, for the organs'
 	// ready buses in GET /body; empty: they are not told.
 	URL string

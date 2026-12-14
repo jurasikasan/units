@@ -2,6 +2,7 @@ package body
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -129,6 +130,7 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		if session != "" {
 			b.mu.Lock()
 			delete(b.spoken, session)
+			b.playing = ""
 			b.mu.Unlock()
 		}
 	}()
@@ -148,6 +150,9 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		err = b.speaking.Call(ctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
 		if err == nil {
 			requestID = out.RequestID
+			b.mu.Lock()
+			b.playing, b.cut = session, false
+			b.mu.Unlock()
 			break
 		}
 		b.mu.Lock()
@@ -226,3 +231,48 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 }
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// startOfInput is the reflex of a body whose spec has barge_in (UNIT-218),
+// MRCP's (RFC 6787 §8.8): a speechrecog.start-of-input of its ear's session
+// while a phrase plays, from a source other than its own mouth, makes it
+// call speaking's barge_in_occurred on that phrase's session, once. The
+// phrase's speak-complete then says barge-in and how much was spoken, and
+// speak_aloud answers it as it came. Its own voice heard back on the line
+// keeps its mouth's SSRC, so it does not cut itself.
+func (b *Body) startOfInput(data string) {
+	if !b.Cfg.BargeIn || b.speaking == nil {
+		return
+	}
+	var d struct {
+		Source string `json:"source"`
+	}
+	_ = json.Unmarshal([]byte(data), &d)
+	if d.Source == b.mouthSource() {
+		return
+	}
+	b.mu.Lock()
+	session := b.playing
+	if session == "" || b.cut {
+		b.mu.Unlock()
+		return
+	}
+	b.cut = true
+	b.mu.Unlock()
+	b.Counts.BargeIns.Add(1)
+	b.Log.Info("mouth: barge-in, the phrase is cut", "session", session, "source", d.Source)
+	// Not on the host's reader, which reads for every body.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := b.speaking.Call(ctx, "barge_in_occurred", map[string]any{"session_id": session}, "", nil); err != nil {
+			b.Counts.Errors.Add(1)
+			b.Log.Warn("mouth: barge_in_occurred failed", "session", session, "err", err.Error())
+		}
+	}()
+}
+
+// mouthSource is the mouth's SSRC as hearing names a source: 8 lowercase
+// hex digits.
+func (b *Body) mouthSource() string {
+	return fmt.Sprintf("%08x", voiceSSRC(b.Cfg.ID.String()))
+}

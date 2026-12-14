@@ -1,5 +1,10 @@
 # body — contract
 
+Revision 8 (UNIT-218): a body may be cut off (`barge_in`, §2.6): while a phrase plays, its
+ear's hearing reporting someone else beginning to speak makes it call speaking's
+`barge_in_occurred` (§2.3) — MRCP's own reflex —, and `speak_aloud` answers what speaking
+says of the phrase: `completion_cause` `barge-in`, `spoken` how far it got. Its own voice
+heard back does not cut it. Off by default.
 Revision 7 (UNIT-216): a spec may carry hearing's `open` arguments (`hearing`, §2.6), passed
 as given on every open — so one hearing session per body hears what its owner asks
 (keys, tones, level, quality, voice, sound) —, and arguments hearing refuses are the spec's
@@ -111,7 +116,8 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 | sight | `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
 
 The body reads nothing in `data`: what a sense recognised is the sense's to say and the
-head's to understand.
+head's to understand. One exception, on a body with `barge_in` (§2.3): the `source` of a
+`speechrecog.start-of-input` of its hearing session — who began to speak, not what was said.
 
 ### 2.2 Out: the body's stream
 
@@ -177,8 +183,23 @@ mouth (a voice). The body says it through its mouth (§2.7):
    (`speech_events`, the same group; `request_id`, `spoken`, `completion_cause` read) — at
    most `BODY_SPEAK_TIMEOUT`.
 
-`spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it);
-`listeners` how many targets the mouth had when it was said. Speaking failing is
+`spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it;
+`barge-in`: cut, `spoken` the part that went out); `listeners` how many targets the mouth
+had when it was said.
+
+**Barge-in**, on a body whose spec has `barge_in` (§2.6) — MRCP's reflex (RFC 6787 §8.8:
+BARGE-IN-OCCURRED on the recogniser's START-OF-INPUT). While `speak_aloud` waits for its
+phrase (from `speak`'s answer to the phrase's `speak-complete`), a
+`speechrecog.start-of-input` of the body's hearing session whose `source` is not its own
+mouth's SSRC (§2.7, as hearing names a source: 8 lowercase hex digits) makes the body call
+speaking's `barge_in_occurred {session_id}` on the phrase's session, once per phrase
+(counted, `barge_ins`). Speaking cuts the phrase and reports its `speak-complete`
+(`barge-in`, `spoken` so far), which `speak_aloud` answers and its act carries, as for any
+phrase. So its own voice coming back on the line does not cut it; anyone else's does,
+words that came on the ear's ready bus included (their `source` is a SenML name). How
+long someone must speak before it counts is hearing's `onset_ms`, given in the spec's
+`hearing`. A body without `barge_in` talks on, as before; whether a phrase may refuse
+to be cut (speaking's `kill_on_barge_in: false`) is not offered. Speaking failing is
 `speaking: …`; no phrase reported in time is `timeout: …`.
 
 Text with nothing a voice says — no letter or digit: `"?"`, `"..."`, `""` — is not said.
@@ -258,7 +279,7 @@ data: {"specversion":"1.0","id":"7f1c…","source":"/bodies/b/hearing","type":"s
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign",
 "errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `acts`,
-`act_errors`, `errors`, its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
+`act_errors`, `errors`, `barge_ins` (§2.3), its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
 top are the host's reader's. For the
 env's body also `self` and its `counts` (with the host's `foreign` and `errors` in them), as
 a body run alone always answered.
@@ -288,6 +309,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
+| `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes. Another
@@ -411,7 +433,8 @@ args, result, is_error, act_ms), and every failure with its `err`.
 ## 4. What it does not do
 
 - think, or know there is a head: it waits to be told;
-- read what its senses recognised, or the arguments it opens them with: it carries them;
+- read what its senses recognised, or the arguments it opens them with: it carries them
+  (with `barge_in`, it reads who began to speak, §2.3);
 - know devices or other bodies: its organs have addresses, and whoever plays space points
   sources at them and pairs its mouth; it holds what space puts in its hands, and does not
   know where a thing is or whether `pick_up` reached it;

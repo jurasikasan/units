@@ -63,6 +63,9 @@ type Spec struct {
 	// onset_ms, …), passed as given, unread (UNIT-216); idle_timeout_ms is
 	// the body's own and refused here.
 	Hearing map[string]any `json:"hearing,omitempty"`
+	// BargeIn: while a phrase plays, its ear hearing another start speaking
+	// cuts it (UNIT-218); off by default.
+	BargeIn bool `json:"barge_in,omitempty"`
 }
 
 // firstOpenWait bounds how long a PUT waits for a sense to open with the
@@ -238,6 +241,12 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 			return Config{}, spec, fmt.Errorf("%w: voice: this host has no speaking, so no mouth", ErrSpec)
 		}
 		cfg.SpeakingURL, cfg.Voice = h.Cfg.SpeakingURL, spec.Voice
+	}
+	if spec.BargeIn {
+		if cfg.SpeakingURL == "" || cfg.HearingURL == "" {
+			return Config{}, spec, fmt.Errorf("%w: barge_in: a phrase is cut by what its ear hears, so a body with a voice and hearing", ErrSpec)
+		}
+		cfg.BargeIn = true
 	}
 	if h.Overrides != nil && name == h.Default {
 		h.Overrides(&cfg)

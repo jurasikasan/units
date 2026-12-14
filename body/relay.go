@@ -36,6 +36,10 @@ var named = map[string]bool{
 	"sightrecog.session-closed":         true,
 }
 
+// startOfSpeech is hearing's word that someone began to speak: what cuts a
+// phrase of a body with barge_in.
+const startOfSpeech = "speechrecog.start-of-input"
+
 // What a body reads of speaking's stream, about its own speaking sessions.
 const (
 	speakComplete  = "speechsynth.speak-complete"
@@ -73,6 +77,9 @@ func (b *Body) take(ctx context.Context, stream string, f map[string]any) {
 		b.Log.Warn("relay: not republished", "type", typ, "session", subject, "err", err.Error())
 	} else {
 		b.Counts.Relayed.Add(1)
+	}
+	if typ == startOfSpeech && s == b.hearing {
+		b.startOfInput(str("data"))
 	}
 	if typ == s.closed {
 		b.closedBy(s, subject)

@@ -40,7 +40,9 @@ working inside it.
   pointed at it (`body.sense-attached`), reopened when it closes by itself
   (`body.sense-detached` meanwhile), closed on the way out.
 - `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
-  (and `actOn`, through a held thing) that records each on the stream.
+  (and `actOn`, through a held thing) that records each on the stream; the barge-in
+  reflex (`startOfInput`): another's start-of-input while a phrase plays calls speaking's
+  `barge_in_occurred`.
 - `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
@@ -62,6 +64,8 @@ which `check.sh` starts in docker. The host is tested through its HTTP API
 host, A's mouth paired with B's ear, speaking's packets coming out in B's hearing session.
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
+Barge-in (`barge_in_test.go`): a phrase cut by another source's start-of-input, not by the
+mouth's own SSRC, once; a body without `barge_in` talks on.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio

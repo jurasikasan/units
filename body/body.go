@@ -63,6 +63,7 @@ type Counts struct {
 	Acts     atomic.Int64
 	ActErrs  atomic.Int64
 	Errors   atomic.Int64 // reads, publishes, acks that failed
+	BargeIns atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent)
 }
 
 // Snapshot is the counts as JSON.
@@ -71,6 +72,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"relayed": c.Relayed.Load(), "unlisted": c.Unlisted.Load(),
 		"opened": c.Opened.Load(), "open_errors": c.OpenErrs.Load(),
 		"acts": c.Acts.Load(), "act_errors": c.ActErrs.Load(), "errors": c.Errors.Load(),
+		"barge_ins": c.BargeIns.Load(),
 	}
 }
 
@@ -90,6 +92,8 @@ type Body struct {
 	mine    map[string]*sense              // a sense session id → its sense
 	voice   string                         // the speaking session aimed at the mouth; empty while there is none
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
+	playing string                         // the speaking session whose phrase speak_aloud waits for; empty while none
+	cut     bool                           // barge_in_occurred already sent for that phrase
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	ready   chan struct{}
 
