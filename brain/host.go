@@ -411,6 +411,9 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 	memory := &Memory{URL: h.Cfg.ThreadsURL, Client: client, Self: b.Cfg.Self, Thread: b.Thread}
 	x.mind = &Mind{Cfg: b.Cfg, Store: Store{URL: h.Cfg.ArtifactURL, Client: client}, Memory: memory,
 		Body: x.body, Counts: counts, Log: log}
+	if h.Redis != nil {
+		x.mind.Events = Outbox{Client: h.Redis, Stream: StreamFor(name), Source: SourceFor(name)}
+	}
 	x.mind.SetPolicy(b.Policy)
 	ctx, cancel := context.WithCancel(h.ctx)
 	x.cancel = cancel

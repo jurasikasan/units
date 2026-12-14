@@ -113,13 +113,18 @@ func (m *Memory) Recall(ctx context.Context, n int) ([]Entry, error) {
 	return out, err
 }
 
-// Append writes one entry at the end of the thread.
-func (m *Memory) Append(ctx context.Context, e Entry) error {
+// Append writes one entry at the end of the thread and gives its id, as
+// threads minted it.
+func (m *Memory) Append(ctx context.Context, e Entry) (string, error) {
 	id, _, err := m.Resolve(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return m.call(ctx, http.MethodPost, "/threads/"+id+"/entries", e, nil)
+	var written struct {
+		ID string `json:"id"`
+	}
+	err = m.call(ctx, http.MethodPost, "/threads/"+id+"/entries", e, &written)
+	return written.ID, err
 }
 
 func (m *Memory) call(ctx context.Context, method, path string, in, out any) error {

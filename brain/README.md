@@ -4,7 +4,9 @@ The first brain (`CONTRACT.md`): it reads what the senses recognised off their R
 streams, gates and buffers it per channel by perception time, thinks one thought at a time
 through an OpenAI chat door — the frames sent as pictures to a model that takes them,
 words only to one that does not (the policy says, or the router is asked) — and writes the thought to its
-log and, with what it perceived, to its thread in `threads`. With a body (`BRAIN_BODY`,
+log and, with what it perceived, to its thread in `threads`; each thought's passport (what
+started it, the model, its latency and tokens, its act's traceparent) goes on the brain's
+own stream. With a body (`BRAIN_BODY`,
 [`body/`](../body/)) it acts: the body's tools are offered to the model, and the first call
 of each answer is done on the body — words with no call are said aloud through its
 `speak_aloud` — one act per thought, its result remembered, never fed back within the
@@ -40,6 +42,8 @@ working inside it.
   `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.
+- `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
+  `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per
   policy that does not say), `Put` (a policy changed alone,
   a brain made anew on another spec), `Delete`, the `/brains` API and `GET /health`.
@@ -68,7 +72,8 @@ their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
 bytes — the fake model answers `/v1/model/info` as LiteLLM, its group `brain` seeing), the thread's entries with `occurred`, recall in the second request, three senders
 told apart (two named, one RTP voice), the same scene seen twice dropped as a repeat (no
-new thought, remembered once), the thought in the brain's log, and a brain made
+new thought, remembered once), the thought in the brain's log, a `brain.thought` per thought on
+`brain_self_events`, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a slow model would): its thought withdrawn when new words come, the next
 request carrying the old words and the new; and a brain whose hearing does not start thoughts

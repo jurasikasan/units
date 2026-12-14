@@ -99,6 +99,9 @@ type Mind struct {
 	Body   *Body
 	Counts *Counts
 	Log    *slog.Logger
+	// Events is the brain's own stream (brain.thought, brain.no-thought,
+	// CONTRACT §2.8); nil: nothing is published.
+	Events Publisher
 	// Now is the brain's clock; time.Now when nil.
 	Now func() time.Time
 
@@ -427,16 +430,31 @@ func (m *Mind) due() bool {
 // acted on and remembered whatever happens to the policy after it.
 func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (back []Percept) {
 	start, end := Span(ps)
+	// asked is when the model was asked, zero until it is: a thought that
+	// did not happen tells what it cost (brain.no-thought, §2.8).
+	var asked time.Time
+	noThought := func(reason string, usage map[string]int64) {
+		data := map[string]any{"reason": reason, "model": pol.Model.Name}
+		if !asked.IsZero() {
+			data["model_ms"] = m.now().Sub(asked).Milliseconds()
+		}
+		if usage != nil {
+			data["usage"] = usage
+		}
+		m.publish(ctx, TypeNoThought, "", data)
+	}
 	withdrawn := func() bool {
 		switch cause := context.Cause(thought); {
 		case errors.Is(cause, errPolicyChanged):
 			m.Counts.Withdrawn.Add(1)
 			m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
 				"span_start", start, "span_end", end)
+			noThought("withdrawn", nil)
 		case errors.Is(cause, errReframed):
 			m.Counts.Reframed.Add(1)
 			m.Log.Info("no thought: new percepts, the thought withdrawn to be framed anew", "percepts", len(ps),
 				"span_start", start, "span_end", end)
+			noThought("reframed", nil)
 		default:
 			return false
 		}
@@ -502,7 +520,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		timeout = m.Cfg.ModelTimeout
 	}
 	mctx, cancel := context.WithTimeout(thought, timeout)
-	asked := m.now()
+	asked = m.now()
 	answer, err := pol.Model.Think(mctx, msgs, tools)
 	cancel()
 	if err != nil && withdrawn() {
@@ -520,6 +538,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 	if err != nil {
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
+		noThought("model_error", answer.Usage)
 	} else {
 		m.Counts.Thoughts.Add(1)
 		stripped := 0
@@ -533,7 +552,31 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		// The words are the act: remembered once, as the call (§2.4).
 		words = ""
 	}
-	m.remember(ctx, ps, words, act, start, end)
+	thread, written := m.remember(ctx, ps, words, act, start, end)
+	if err == nil {
+		// The thought's passport, after memory is written (§2.8).
+		data := map[string]any{
+			"started_by": m.takenRefs(ps), "percepts": len(ps), "moments": len(moments),
+			"span_start": start, "span_end": end, "model": pol.Model.Name,
+			"model_ms": answered.Sub(asked).Milliseconds(),
+		}
+		if answer.Usage != nil {
+			data["usage"] = answer.Usage
+		}
+		tp := ""
+		if act != nil {
+			data["act"] = act.Name
+			if act.Traceparent != "" {
+				tp = act.Traceparent
+				data["traceparent"] = tp
+			}
+		}
+		if thread != "" {
+			data["thread"] = thread
+			data["entries"] = written
+		}
+		m.publish(ctx, TypeThought, tp, data)
+	}
 	return nil
 }
 
@@ -567,6 +610,9 @@ type Act struct {
 	Started, Ended time.Time
 	// Spoken: the act is the model's words with no call, said aloud.
 	Spoken bool
+	// Traceparent is the brain's own, sent with the act (§2.5); empty when
+	// the act was not called (bad arguments).
+	Traceparent string
 }
 
 // stamp is a percept's line head at the start of a line: [21:00:12.500 sight, bard].
@@ -653,6 +699,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		tp := newTraceparent()
 		m.markOwn(tp)
+		act.Traceparent = tp
 		result, isError, err := m.Body.Act(actx, act.Name, args, tp)
 		cancel()
 		if err != nil {
@@ -682,13 +729,14 @@ func offers(tools []openai.ChatCompletionToolUnionParam, name string) bool {
 }
 
 // remember appends each percept, then the thought with its act's call, then
-// what the act answered, each with occurred.
-func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) {
+// what the act answered, each with occurred; it gives the thread and the
+// ids of the entries written, as far as they were.
+func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) (thread string, written []string) {
 	id, opened, err := m.Memory.Resolve(ctx)
 	if err != nil {
 		m.Counts.MemoryErrs.Add(1)
 		m.Log.Warn("memory: no thread, nothing written", "err", err.Error())
-		return
+		return "", nil
 	}
 	if opened {
 		m.Log.Info("memory: thread opened", "thread", id, "self", m.Cfg.Self.String())
@@ -721,13 +769,17 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 			Content:  []Block{{Type: "tool_result", CallID: act.ID, Text: act.Result, IsError: act.IsError}},
 			Occurred: &Occurred{Start: act.Started, End: &ended}})
 	}
+	written = []string{}
 	for _, e := range entries {
-		if err := m.Memory.Append(ctx, e); err != nil {
+		eid, err := m.Memory.Append(ctx, e)
+		if err != nil {
 			m.Counts.MemoryErrs.Add(1)
 			m.Log.Warn("memory: append failed, the rest not written", "err", err.Error())
-			return
+			return id, written
 		}
+		written = append(written, eid)
 	}
+	return id, written
 }
 
 // recallMessages: the brain's own entries are what it thought and did

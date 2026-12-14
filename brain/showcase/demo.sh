@@ -20,6 +20,8 @@
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order;
+#   - its stream: a brain.thought per thought on brain_self_events, and for
+#     the slow brain a brain.no-thought (reframed) beside its brain.thought;
 #   - the log: a thought line with the thought, its perception span, the
 #     lag behind it and the model's latency, and percept lines with both
 #     times; and GET /health counts a type the brain does not read.
@@ -217,6 +219,18 @@ check(sum(1 for e in es for b in e.get("content", []) if (b.get("text") or "").s
 counts = get(BRAIN + "/health")["counts"]
 print("health counts:", counts)
 check(counts["thoughts"] == 4 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+# Its passports (UNIT-213): one brain.thought per thought on its own stream.
+def xlen(stream, want):
+    """The stream's length once it is want (a passport follows memory), or as it is after 5 s."""
+    for _ in range(20):
+        n = int(command("XLEN", stream)[1:])
+        if n == want:
+            break
+        time.sleep(0.25)
+    return n
+
+
+check(xlen("brain_self_events", 4) == 4, "four brain.thought on brain_self_events")
 # Reframe (UNIT-136): a brain whose policy reframes, at a door that holds
 # each request for seconds as a person at a seat would.
 def put(url, obj):
@@ -257,6 +271,8 @@ slow_counts = get(BRAIN + "/brains/slow")["counts"]
 print("slow brain counts:", slow_counts)
 check(slow_counts["reframed"] == 1 and slow_counts["withdrawn"] == 0 and slow_counts["thoughts"] == 1,
       "counted reframed, one thought")
+check(xlen("brain_slow_events", 2) == 2,
+      "brain_slow_events: a brain.no-thought (reframed) and a brain.thought")
 lines = [json.loads(l) for l in open("/logs/brain.log") if l.startswith("{")]
 check(any(l.get("msg") == "no thought: new percepts, the thought withdrawn to be framed anew" for l in lines),
       "the log says the thought was withdrawn to be framed anew")

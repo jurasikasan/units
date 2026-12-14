@@ -68,6 +68,7 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 	bs := body.server(t)
 	h, base := startHost(t, ts.URL)
 	c := h.Redis
+	c.Del(context.Background(), "brain_a_events")
 	stream := "host_test_" + uuid.NewString()[:8]
 	subject := uuid.MustParse("00000000-0000-0000-0000-0000000000c1")
 
@@ -89,6 +90,11 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 	}
 	hear("hello")
 	eventually(t, "the first policy thought and acted", func() bool { return len(m1.got()) == 1 && len(body.got()) == 1 })
+	// Its passport on its own stream (UNIT-213).
+	eventually(t, "brain.thought on brain_a_events", func() bool {
+		es, _ := c.XRange(context.Background(), "brain_a_events", "-", "+").Result()
+		return len(es) > 0 && es[len(es)-1].Values["ce_source"] == "/brains/a" && es[len(es)-1].Values["ce_type"] == TypeThought
+	})
 
 	// The policy alone changes: the next thought goes to the other model,
 	// recalling what came before.

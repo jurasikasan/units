@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 16 (UNIT-213): a brain publishes its thoughts' passports on a stream of its own,
+`brain_<name>_events`: `brain.thought` per answered thought (what started it, the model,
+`model_ms`, `usage`, the act's tool and traceparent, the thread entries written) and
+`brain.no-thought` per thought that did not happen (`model_error`, `withdrawn`,
+`reframed`); no texts (§2.8).
 Revision 15 (UNIT-214): a channel may be set not to start thoughts (`BRAIN_TICK`, a spec's
 `tick`: `hearing:no`): its percepts are buffered as any and go with the next thought, but
 neither settle nor max wait fires for them alone, and its starts hold nothing; a cue is an
@@ -50,6 +55,7 @@ the senses; it perceives and thinks; its thoughts go to its log and to its memor
 ```
 sense streams → gate → per-channel buffers → tick → model (OpenAI, the body's tools)
               → thought + at most one act on the body (MCP) → log + memory (threads)
+              → its passport on the brain's own stream (brain_<name>_events)
 ```
 
 The point is its walls. The brain knows a sense only by its events, the model only by
@@ -375,7 +381,7 @@ nothing told), `expired`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
 be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
-source, dropped, §3). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
+source, dropped, §3), `event_errors` (the brain's own events not published, §2.8). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -470,6 +476,43 @@ whenever, the turn showing what arrived since — is its own task, UNIT-165.
 `GET /health`: `{"status": "ok", "version", "brains": {"<name>": {"buffered", "counts"}}}`,
 and for the env's brain `buffered` and `counts` at the top as well.
 
+### 2.8 Out: the brain's own stream
+
+What a brain did, as data for whoever explains or supervises it — a judge, a replay, a
+watchdog that stops a brain going in loops: one event per thought, on the stream
+**`brain_<name>_events`** (the env's brain: `brain_<BRAIN_NAME>_events`), in the envelope of
+[`contracts/events.md`](../contracts/events.md): `ce_source` `/brains/<name>`,
+`ce_subject` the brain's subject (§2.4). Capped at about 2000 entries (shared/redis's
+`EphemeralStreamMaxLen`): read as it comes or soon after, it is no archive.
+
+Only a thought's passport crosses here. Its texts stay in memory (§2.4: the percepts'
+lines, the thought, the call and its result); its act stays the body's
+(`body.act-complete`, body CONTRACT §2.2), linked by the traceparent.
+
+**`brain.thought`** — one per answered thought, published after memory is written:
+
+| Field of `data` | What |
+|---|---|
+| `started_by` | the percepts the thought took, in perception order: `{ce_id, ce_source, channel, type, fired}` — `fired` true for a percept of a channel that starts thoughts (what made the tick fire, §3), false for a quiet channel's, which came along |
+| `percepts`, `moments` | how many of each (§3) |
+| `span_start`, `span_end` | the perception time the thought is about |
+| `model` | the policy's `model` |
+| `model_ms` | from asking the model to its answer |
+| `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, each only when given; absent when none was |
+| `act` | the tool called on the body (`speak_aloud` for words said aloud); absent when there was no act |
+| `traceparent` | the one sent with the act (§2.5), also the entry's `ce_traceparent`; absent when no act was called |
+| `thread`, `entries` | the memory thread and the `id`s of the entries written for this thought, in order; absent when no thread was had (§2.4: an outage); `entries` stops where an append failed |
+
+**`brain.no-thought`** — a thought that did not happen, though it may have cost a call:
+`reason` — `model_error` (the model failed or timed out, §2.3), `withdrawn` (a policy
+change, §2.7) or `reframed` (§2.7) — `model`, `model_ms` when the model had been asked, and
+`usage` when known. A tick with no policy (`unthought`, §3) asks nobody and publishes
+nothing.
+
+Nothing else is published: no texts, no act results. The log and memory are as ever. A
+publish that fails is logged (`msg: "events: not published"`) and counted
+(`event_errors`), and stops nothing.
+
 ## 3. The loop
 
 1. **Gate.** Per channel, open (default) or closed (`BRAIN_GATE`). A closed channel's
@@ -531,8 +574,8 @@ and for the env's brain `buffered` and `counts` at the top as well.
 6. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
    nothing remembered, counted (`unthought`). The world does not wait for a player; what
    happened meanwhile is learned later, from carriers or from others.
-7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
-   (§2.4). The tick is not free again until the act is answered: one thought and one act
+7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6), memory
+   (§2.4) and its passport (§2.8). The tick is not free again until the act is answered: one thought and one act
    at a time, turn by turn. A policy change withdraws a thought still waiting for its
    answer, its percepts given back (§2.7).
 

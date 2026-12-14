@@ -35,6 +35,8 @@ type fakeModel struct {
 	maxIn    atomic.Int32
 	// answer, when set, is the k-th answer's message (tool calls and all).
 	answer func(k int) map[string]any
+	// usage, when set, goes with every answer as the completion's usage.
+	usage map[string]any
 	// hold, when set, keeps each request until it is closed or the caller
 	// withdraws the request (a seat holding a turn): held counts those
 	// taken, withdrawn those whose caller went away.
@@ -72,8 +74,11 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	k := len(f.requests)
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
-		"message": f.message(k)}}})
+	resp := map[string]any{"choices": []any{map[string]any{"message": f.message(k)}}}
+	if f.usage != nil {
+		resp["usage"] = f.usage
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (f *fakeModel) message(k int) map[string]any {
@@ -133,6 +138,7 @@ func (f *fakeThreads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		e["seq"] = len(f.entries[parts[1]]) + 1
+		e["id"] = uuid.NewString()
 		f.entries[parts[1]] = append(f.entries[parts[1]], e)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(e)
