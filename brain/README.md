@@ -46,7 +46,8 @@ working inside it.
   `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per
   policy that does not say), `Put` (a policy changed alone,
-  a brain made anew on another spec), `Delete`, the `/brains` API and `GET /health`.
+  a brain made anew on another spec), `Delete` (its groups destroyed, its own stream given
+  `BRAIN_STREAM_RETENTION`; the env's brain keeps both), the `/brains` API and `GET /health`.
 - `config.go` — `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
   `cmd/brain` reads the environment, makes the env's brain through the host when
   `BRAIN_SENSES` is set, fails on a malformed value.
@@ -78,7 +79,8 @@ through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake 
 holding each request as a slow model would): its thought withdrawn when new words come, the next
 request carrying the old words and the new; and a brain whose hearing does not start thoughts
 (`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
-its own starting the thought that carries them, in perception order:
+its own starting the thought that carries them, in perception order; let go, it leaves no
+group on the streams it read and its own stream expiring in 24 hours:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

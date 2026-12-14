@@ -19,7 +19,8 @@
 #     come, and its next request carries the old words and the new;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
-#     own starts the thought that carries it all, in perception order;
+#     own starts the thought that carries it all, in perception order; let
+#     go, it leaves no group on its streams and its own stream expiring;
 #   - its stream: a brain.thought per thought on brain_self_events, and for
 #     the slow brain a brain.no-thought (reframed) beside its brain.thought;
 #   - the log: a thought line with the thought, its perception span, the
@@ -311,5 +312,13 @@ print("the cue's thought was sent:", texts)
 check(texts == heard + [f"[{cue_at:%H:%M:%S}.000 cue] decide now: the reflexes cannot tell"],
       "the thought carries what was heard, in perception order, then the cue")
 check(get(BRAIN + "/brains/quiet")["buffered"] == 0, "nothing left waiting")
+
+# Letting go (UNIT-220): the quiet brain's groups are destroyed on both its
+# streams; its own stream, with its passport, expires after the retention.
+u.urlopen(u.Request(BRAIN + "/brains/quiet", method="DELETE"))
+check(command("XINFO", "GROUPS", "quiet_events") == b"*0\r\n" and command("XINFO", "GROUPS", "quiet_cues") == b"*0\r\n",
+      "let go: no group left on the streams it read")
+ttl = int(command("PTTL", "brain_quiet_events")[1:])
+check(23 * 3600_000 < ttl <= 24 * 3600_000, "its own stream expires in 24h (BRAIN_STREAM_RETENTION's default)")
 print("OK")
 EOF

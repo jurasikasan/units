@@ -34,6 +34,8 @@ func main() {
 		ArtifactURL:  envStr("ARTIFACT_URL", brain.DefaultArtifactURL),
 		Prompt:       prompt,
 		ModelTimeout: envDur("BRAIN_MODEL_TIMEOUT", brain.DefaultModelTimeout),
+		// 0 keeps a let-go brain's stream for ever.
+		StreamRetention: envDur("BRAIN_STREAM_RETENTION", brain.DefaultStreamRetention),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

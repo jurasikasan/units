@@ -22,8 +22,10 @@ const (
 	DefaultModel        = "brain"
 	DefaultModelTimeout = 60 * time.Second
 	DefaultActTimeout   = 90 * time.Second
-	DefaultThreadsURL   = "http://threads:8085"
-	DefaultArtifactURL  = "http://artifact_store:8094"
+	// DefaultStreamRetention is how long a let-go brain's own stream is kept.
+	DefaultStreamRetention = 24 * time.Hour
+	DefaultThreadsURL      = "http://threads:8085"
+	DefaultArtifactURL     = "http://artifact_store:8094"
 )
 
 // ParseList splits "a,b, c" into its non-empty items.

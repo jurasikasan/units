@@ -14,7 +14,7 @@ provides:
       - PUT /brains/{name}          # a spec: subject, body, policy, self, prompt, knobs; declarative, kept nowhere
       - GET /brains
       - GET /brains/{name}
-      - DELETE /brains/{name}
+      - DELETE /brains/{name}         # let go: its groups destroyed, its own stream expiring after BRAIN_STREAM_RETENTION
       - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?, reframe?, images?} or null
       - GET /brains/{name}/policy
   events:
@@ -82,8 +82,8 @@ config:
   optional:
     PORT: "8080"
     # A brain made from the env at start when BRAIN_SENSES is set; the knobs
-    # below are its. THREADS_URL, ARTIFACT_URL, BRAIN_PROMPT_FILE and
-    # BRAIN_MODEL_TIMEOUT are the host's, for every brain.
+    # below are its. THREADS_URL, ARTIFACT_URL, BRAIN_PROMPT_FILE,
+    # BRAIN_MODEL_TIMEOUT and BRAIN_STREAM_RETENTION are the host's, for every brain.
     BRAIN_SENSES: ""              # the senses' streams to read, comma-separated, e.g. hearing_events,sight_events; empty: no brain from the env
     BRAIN_NAME: self              # the env's brain's name on /brains
     BRAIN_GROUP: brain            # the consumer group on each stream; a restart resumes where it left off
@@ -99,6 +99,7 @@ config:
     BRAIN_THREAD: ""              # the thread id; empty: found by BRAIN_SUBJECT's membership, or opened and joined
     BRAIN_SUBJECT: ""             # the brain's subject id; empty: one derived, the same on every start
     BRAIN_SENDERS: ""             # channel:subject-id, comma-separated, what each sense writes as; a channel not named: one derived from its name
+    BRAIN_STREAM_RETENTION: 24h   # how long a brain let go through DELETE keeps its own stream (brain_<name>_events); 0: for ever; the host's
     BRAIN_MODEL_TIMEOUT: 60s      # how long one thought may take, for a policy that names no timeout
     BRAIN_BODY: ""                # the body's MCP, e.g. http://body_a:8080/mcp; empty: no body, it only thinks
     BRAIN_ACT_TIMEOUT: 90s        # how long one act on the body may take

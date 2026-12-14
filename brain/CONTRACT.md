@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 17 (UNIT-220): a brain let go through `DELETE /brains/{name}` destroys its consumer
+group on each stream it read, and its own stream expires `BRAIN_STREAM_RETENTION` (default
+`24h`, `0` for ever) after; made again under the name, its stream is kept again and its
+group starts anew at the streams' end. The env's brain keeps both (§2.1, §2.7, §2.8, §4).
 Revision 16 (UNIT-213): a brain publishes its thoughts' passports on a stream of its own,
 `brain_<name>_events`: `brain.thought` per answered thought (what started it, the model,
 `model_ms`, `usage`, the act's tool and traceparent, the thread entries written) and
@@ -87,7 +91,8 @@ Redis streams named in `BRAIN_SENSES` (a spec's `senses`, or its body's stream),
 the brain's consumer group — `BRAIN_GROUP` for the env's brain, `brain_<name>` for one made
 through the API (one consumer each). A new group starts at the stream's end: on its first start the brain perceives
 from then on, not the stream's history. A restart reads first what was delivered and not
-acknowledged, then resumes where the group left off. Every entry is acknowledged once
+acknowledged, then resumes where the group left off. A brain let go through the API takes
+its group with it (§2.7): one made again under the name starts a new group at the end. Every entry is acknowledged once
 taken, an unreadable one too (counted).
 
 The envelope is [`contracts/events.md`](../contracts/events.md). Read from it: `ce_source`,
@@ -471,7 +476,24 @@ whenever, the turn showing what arrived since — is its own task, UNIT-165.
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;
-  `204`, or `404`.
+  `204`, or `404`. What a let-go brain leaves:
+  - **no group**: its consumer group `brain_<name>` is destroyed on each stream it read
+    (`XGROUP DESTROY`) — nobody else reads through it. A brain made again under the name
+    makes a new group, at the streams' end: what came meanwhile is not perceived;
+  - **its own stream for a while** (§2.8): `brain_<name>_events` expires
+    `BRAIN_STREAM_RETENTION` after the brain is let go (`PEXPIRE`; default `24h`, `0` keeps
+    it for ever) — a judge or a replay reads the brain's thoughts after it is gone. A brain
+    made again under the name before then keeps the stream, its expiry taken off
+    (`PERSIST`);
+  - memory as ever: its thread is threads', found again by its subject.
+
+  Logged once: `msg: "host: a brain let go"` with `groups_destroyed`, `stream`,
+  `retention`. A group or an expiry that Redis refuses is logged and left. A brain made
+  anew on another spec through `PUT` is not let go: its group resumes, its stream stays.
+  **The env's brain** (`BRAIN_SENSES`) keeps its group and its stream even through a
+  `DELETE`: it is made again from the env at the next start, and resumes where it left
+  off. Nor does stopping the process let any brain go: the host keeps nothing, and what
+  is declared again resumes (above).
 
 `GET /health`: `{"status": "ok", "version", "brains": {"<name>": {"buffered", "counts"}}}`,
 and for the env's brain `buffered` and `counts` at the top as well.
@@ -483,7 +505,8 @@ watchdog that stops a brain going in loops: one event per thought, on the stream
 **`brain_<name>_events`** (the env's brain: `brain_<BRAIN_NAME>_events`), in the envelope of
 [`contracts/events.md`](../contracts/events.md): `ce_source` `/brains/<name>`,
 `ce_subject` the brain's subject (§2.4). Capped at about 2000 entries (shared/redis's
-`EphemeralStreamMaxLen`): read as it comes or soon after, it is no archive.
+`EphemeralStreamMaxLen`): read as it comes or soon after, it is no archive. A brain let go
+leaves it for `BRAIN_STREAM_RETENTION` (§2.7), then it is gone.
 
 Only a thought's passport crosses here. Its texts stay in memory (§2.4: the percepts'
 lines, the thought, the call and its result); its act stays the body's
@@ -604,6 +627,7 @@ grows).
 | `BRAIN_SUBJECT` | the brain's subject id | derived: uuid v5 (URL namespace) of `urn:units:brain:self` |
 | `BRAIN_SENDERS` | `channel:subject-id`, comma-separated | derived per channel: uuid v5 of `urn:units:brain:channel:<channel>` |
 | `BRAIN_MODEL_TIMEOUT` | how long one thought may take, for a policy that names no timeout | `60s` |
+| `BRAIN_STREAM_RETENTION` | how long a brain let go through `DELETE` keeps its own stream (§2.7); `0` for ever | `24h` |
 | `BRAIN_BODY` | the body's MCP, e.g. `http://body_a:8080/mcp` | — (no body: it only thinks) |
 | `BRAIN_ACT_TIMEOUT` | how long one act may take | `90s` |
 | `MODEL_URL` | an OpenAI-shaped chat base | `http://litellm:4000/v1` |
@@ -615,8 +639,8 @@ grows).
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |
 | `PORT` | `/brains`, `GET /health` | `8080` |
 
-`THREADS_URL`, `ARTIFACT_URL`, `BRAIN_PROMPT_FILE` and `BRAIN_MODEL_TIMEOUT` are the host's,
-for every brain; the rest make the env's brain only.
+`THREADS_URL`, `ARTIFACT_URL`, `BRAIN_PROMPT_FILE`, `BRAIN_MODEL_TIMEOUT` and
+`BRAIN_STREAM_RETENTION` are the host's, for every brain; the rest make the env's brain only.
 
 A malformed value stops the start: a brain running on a knob it did not read is worse than
 one that did not start.
