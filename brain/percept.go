@@ -82,11 +82,16 @@ type Percept struct {
 	Received   time.Time
 	Frame      *Frame
 	FrameError string
+	// Told is what a recognition with no words tells, from its input_type
+	// and its data's scalar fields: "tones: busy, 3 cycles" (Told, CONTRACT
+	// §2.3). Empty when it has words or a frame.
+	Told string
 }
 
-// Empty is a recognition with nothing in it to think about: no words, no frame.
+// Empty is a recognition with nothing in it to think about: no words, no
+// frame, nothing told of it.
 func (p Percept) Empty() bool {
-	return p.Text == "" && p.Read == "" && p.Frame == nil
+	return p.Text == "" && p.Read == "" && p.Frame == nil && p.Told == ""
 }
 
 // Event is one stream entry as the brain reads it.
@@ -119,7 +124,8 @@ func ChannelOf(source string) string {
 // ParseEvent reads a stream entry in the envelope of contracts/events.md.
 // Only ce_source, ce_id, ce_type, ce_time, ce_traceparent and, for the types
 // it reads, data's request_id, started_at, ended_at, text, read, input_type,
-// completion_cause, source, frame and frame_error — and a body's act's tool, args,
+// completion_cause, source, frame and frame_error — with no words, the scalar
+// fields its input_type tells (Told) — and a body's act's tool, args,
 // is_error, error, started_at, ended_at — are looked at.
 func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	str := func(k string) string { s, _ := fields[k].(string); return s }
@@ -190,6 +196,9 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 			}
 			p.Frame = &f
 		}
+	}
+	if p.Text == "" && p.Read == "" && p.Frame == nil {
+		p.Told = toldOf(str("data"), p.InputType, p.Started, p.Ended)
 	}
 	e.Percept = p
 	return e, nil

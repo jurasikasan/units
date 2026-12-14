@@ -641,3 +641,44 @@ func TestRepeatsDropped(t *testing.T) {
 	r.see("n2", "a draft", t0.Add(2600*time.Millisecond), "")
 	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 6 })
 }
+
+// Keys, a tone and a silence reach the model and memory as lines (UNIT-219);
+// a tone's start holds the tick as speech's does; a voice's embedding is
+// empty, counted.
+func TestWordlessRecognitionsThoughtAbout(t *testing.T) {
+	r := newRig(t, nil)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	line := func(typ string, data map[string]any) {
+		data["source"], data["completion_cause"] = "85705989", "success"
+		r.send("/bodies/a/hearing", typ, data)
+	}
+	line("tonerecog.start-of-input", map[string]any{"request_id": "t1", "input_type": "tones", "tone": "busy", "started_at": stamp(now)})
+	line("dtmfrecog.recognition-complete", map[string]any{"request_id": "d1", "input_type": "dtmf", "digits": "12#",
+		"started_at": stamp(now), "ended_at": stamp(now.Add(500 * time.Millisecond))})
+	line("voicerecog.recognition-complete", map[string]any{"request_id": "u1", "input_type": "voice", "dim": 2,
+		"embedding": []any{0.1, 0.2}, "started_at": stamp(now), "ended_at": stamp(now)})
+	time.Sleep(300 * time.Millisecond) // past settle: the tone's start holds the tick
+	if len(r.model.got()) != 0 {
+		t.Fatal("thought while the tone was open")
+	}
+	line("tonerecog.recognition-complete", map[string]any{"request_id": "t1", "input_type": "tones", "tone": "busy",
+		"cycles": 3, "cadence": []any{map[string]any{"hz": []any{425}}}, "started_at": stamp(now.Add(time.Second)), "ended_at": stamp(now.Add(3 * time.Second))})
+	eventually(t, "thought", func() bool { return len(r.model.got()) == 1 })
+	b, _ := json.Marshal(r.model.got()[0]["messages"])
+	got := string(b)
+	if !strings.Contains(got, "hearing, source 1] dtmf: 12#") || !strings.Contains(got, "hearing, source 1] tones: busy, 3 cycles") ||
+		strings.Contains(got, "425") || strings.Contains(got, "0.1") {
+		t.Fatalf("lines: %s", got)
+	}
+	if c := r.mind.Counts.Snapshot(); c["empty"] != 1 {
+		t.Fatalf("the voice's embedding: %v", c)
+	}
+	eventually(t, "remembered", func() bool {
+		for _, e := range r.threads.all() {
+			if b, _ := json.Marshal(e); strings.Contains(string(b), "dtmf: 12#") {
+				return true
+			}
+		}
+		return false
+	})
+}

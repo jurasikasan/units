@@ -373,7 +373,7 @@ func (m *Mind) repeat(p Percept) bool {
 		return false
 	}
 	key := p.Channel + "\x00" + p.From
-	what := p.Text + "\x00" + p.Read + "\x00"
+	what := p.Text + "\x00" + p.Read + "\x00" + p.Told + "\x00"
 	if p.Frame != nil {
 		what += p.Frame.SHA256
 	}
@@ -810,7 +810,8 @@ func argsText(raw json.RawMessage) string {
 // the channel, the sender within it when the sense names one (its Label:
 // [21:00:12.500 hearing, voice 1], [21:00:12.500 hearing, bard]), what was
 // perceived. Words that came as speech (MRCP's
-// input_type) are quoted, as said; text read in a scene follows as read: "…".
+// input_type) are quoted, as said; text read in a scene follows as read: "…";
+// a recognition with no words is what it tells (Told: "dtmf: 12#").
 func Line(p Percept) string {
 	var what []string
 	if p.Text != "" {
@@ -822,6 +823,9 @@ func Line(p Percept) string {
 	}
 	if p.Read != "" {
 		what = append(what, `read: "`+p.Read+`"`)
+	}
+	if len(what) == 0 && p.Told != "" {
+		what = append(what, p.Told)
 	}
 	if len(what) == 0 {
 		w := "(no words"

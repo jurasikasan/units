@@ -19,7 +19,9 @@ working inside it.
 
 - `percept.go` — a stream entry read as an event: the envelope's `ce_*`, the
   `*.start-of-input` / `*.recognition-complete` suffixes, the `frame` reference. The only
-  place that reads a sense's data.
+  place that reads a sense's data, with `told.go`: a recognition with no words (keys, a
+  tone, a silence, a level, a sound, quality) told in a line from its `input_type` and
+  scalar fields.
 - `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
   moments, the counts.
 - `mind.go` — the loop: gate, repeats (a percept equal to the last from its source is

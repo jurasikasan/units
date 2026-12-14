@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 14 (UNIT-219): a recognition with no words — keys, a tone, a silence, a level, a
+sound, the line's quality — is told in a line from its `input_type` and its scalar fields
+(`dtmf: 1234#`, `tones: busy, 3 cycles`, `level: silence, 4.2s`), not dropped as empty;
+arrays and objects never reach the model; a voice's embedding is still empty (§2.1, §2.3).
 Revision 13 (UNIT-163): a policy at a seat takes no `reframe`: a seat is a slow model for
 now, and what arrives while a person holds a turn waits for the next thought (§2.7).
 Revision 12 (UNIT-161): a percept equal to the last one from its named source on its
@@ -98,12 +102,13 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT` |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error` | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
-logged, dropped. A recognition with no `text`, no `read` and no `frame` is empty: it closes
-its start, and is counted, not thought about.
+logged, dropped. A recognition with no `text`, no `read` and no `frame` is told by its
+`input_type` and its scalar fields (§2.3, *Recognitions with no words*); one with nothing
+to tell is empty: it closes its start, and is counted, not thought about.
 
 `frame` is the reference senses/sight's CONTRACT (§3, Frames) names for every sense:
 `{sha256, space, name, content_type, at}`. Only `sha256` (64 lower-case hex digits; otherwise
@@ -205,7 +210,9 @@ nothing (or `false`). A seat shows a person the pictures, so a policy at a seat 
 A percept's line: `[HH:MM:SS.mmm channel] what`, or `[HH:MM:SS.mmm channel, sender] what`
 when the event names its `source` — `started_at` in UTC; `what` is `text`,
 quoted when `input_type` is `speech` (words as said), then `read: "…"` when `read` is set;
-with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
+with neither, what a recognition with no words tells (below); with nothing told either (a
+frame with no words), `(no words)`, or `(no words: <completion_cause>)` when that is not
+`success`.
 
 The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
 `sight_in`), as a model can use it. **A label belongs to the source** — the `source`
@@ -231,6 +238,32 @@ Labels are kept in the process, not in memory: memory holds lines, which name a 
 not the source behind it. A brain made anew gives named labels again in the order it then
 perceives its sources — a source that went by its whole name may then get the short one,
 when the source that had it is not perceived first.
+
+**Recognitions with no words.** Keys pressed, a tone, a silence, a level, a sound, how the
+line was: a recognition with no `text`, `read` or `frame` is told after the head as
+`<input_type>: ` and the scalar fields of its `data` that the sense documents, the most
+telling first. What a sense means by them stays the sense's: the brain renders, it does
+not interpret. A fixed renderer per `input_type` that hearing documents (hearing CONTRACT
+§3):
+
+| `input_type` | Line after the head | From |
+|---|---|---|
+| `dtmf` | `dtmf: 1234#` | `digits` |
+| `tones` | `tones: busy, 3 cycles` | `tone`, `cycles` (`1 cycle`) |
+| `level`, `finding: silence` | `level: silence, 4.2s` | how long: `ended_at` − `started_at`, to a tenth of a second |
+| `level`, any other finding | `level: -38 dBFS (peak -30)` | `level_dbfs`, `peak_dbfs`, to a tenth of a dB; a finding other than `level` named first |
+| `sound` | `sound: music 0.82` | `sound`, `score` to two places |
+| `quality` | `quality: lost 3/150, jitter 12 ms` | `lost`/`expected`, `jitter_ms` rounded; then `late`, `reordered`, `duplicated` when not 0; `final` when true |
+| `voice` | — empty, counted (`empty`): an embedding and nothing to say | |
+| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock` |
+
+Arrays and objects (a tone's `cadence`, a voice's `embedding`) are never rendered. A
+renderer with no field to tell (a `dtmf` with no `digits`), a recognition with no
+`input_type`, or one whose `input_type` is of words or pictures (`speech`; sight's
+`video`, `frame`, `description`, `read`) is empty, as ever. The sender is labelled as any
+(an SSRC is `source N`): `[21:00:12.500 hearing, source 1] tones: busy, 3 cycles`. A
+`start-of-input` of these holds the tick as speech's does (§3); repeats are as for any
+percept — an SSRC never repeats.
 
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
@@ -331,7 +364,8 @@ Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).
 
 `GET /health` on `PORT`: `{"status": "ok", "version", "buffered", "counts"}` — `counts` by
-reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty`, `expired`,
+reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty` (no words, no frame,
+nothing told), `expired`,
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
