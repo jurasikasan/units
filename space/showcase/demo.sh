@@ -112,7 +112,7 @@ space0 = last_id("space_events")
 # --- three bodies on the host, each an ear, an eye and a mouth -------------
 for n in "abc":
     code, out = send("PUT", f"{H}/bodies/{n}", {"description": DESC[n], "senses": ["hearing", "sight"],
-                                               "voice": "piper_lessac", "language": "en"})
+                                               "voice": "piper_ljspeech", "language": "en"})
     check(code in (200, 201), f"body {n} made on the host: {code} {out}")
 for n in "abc":
     wait(f"{n}'s ear and eye", lambda: (lambda s: s["ears"][0]["sense"] and s["eyes"][0]["sense"])(body(n)))
@@ -187,7 +187,7 @@ check(out["listeners"] == 0, "a, alone in the tavern, speaks to nobody")
 # --- c made anew on its host: paired again without a PUT --------------------
 before = {n: last_id(f"body_{n}_events") for n in "abc"}
 code, out = send("PUT", f"{H}/bodies/c", {"description": DESC["c"] + ", made anew", "senses": ["hearing", "sight"],
-                                          "voice": "piper_lessac", "language": "en"})
+                                          "voice": "piper_ljspeech", "language": "en"})
 check(code == 200, "c made anew on its host (another spec), no PUT to space")
 wait("c paired again", lambda: (lambda b, c: c["mouth"]["targets"].get("b") == b["ears"][0]["audio_in"]
      and b["mouth"]["targets"].get("c") == c["ears"][0]["audio_in"])(body("b"), body("c")), seconds=30)
