@@ -55,6 +55,9 @@ const (
 	EarlySDPNoMedia = "+380000000014"
 	// NotAcceptable rings, then refuses the offer with 488: no codec agreed.
 	NotAcceptable = "+380000000015"
+	// TryingOnly sends 100 Trying and then nothing at all until cancelled:
+	// the trunk took the INVITE, the far end never said a word (UNIT-212).
+	TryingOnly = "+380000000016"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -63,7 +66,7 @@ const (
 // scripts are the numbers whose script the far end plays.
 var scripts = []string{AnswerThenBye, Busy, RingForever, Decline, Auth, AnswerAndHold, NotFound,
 	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed,
-	EarlySDPNoMedia, NotAcceptable}
+	EarlySDPNoMedia, NotAcceptable, TryingOnly}
 
 // scriptUser is the script number (without +) that user ends with, or user
 // itself when none.
@@ -229,6 +232,12 @@ func StartAt(t *testing.T, addr string) *FarEnd {
 			fe.AuthOK.Store(true)
 		}
 
+		if "+"+user == TryingOnly {
+			_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusTrying, "Trying", nil))
+			<-tx.Done()
+			return
+		}
+
 		dlg, err := dsc.ReadInvite(req, tx)
 		if err != nil {
 			return
@@ -301,6 +310,37 @@ func StartAt(t *testing.T, addr string) *FarEnd {
 	go srv.ServeUDP(conn) //nolint:errcheck
 	t.Cleanup(func() { _ = ua.Close(); _ = conn.Close() })
 	return fe
+}
+
+// Silent is a far end that sends nothing back, not even 100 Trying: a
+// trunk that is down, or a host that drops SIP. A sipgo UA would not do
+// (its INVITE transaction sends 100 on its own), so it is a bare socket that
+// reads and counts the INVITEs that reach it, retransmissions included.
+type Silent struct {
+	Addr    string
+	Invites atomic.Int32
+}
+
+// StartSilent starts a Silent far end on loopback.
+func StartSilent(t *testing.T) *Silent {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s := &Silent{Addr: conn.LocalAddr().String()}
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, _, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if bytes.HasPrefix(buf[:n], []byte("INVITE ")) {
+				s.Invites.Add(1)
+			}
+		}
+	}()
+	t.Cleanup(func() { _ = conn.Close() })
+	return s
 }
 
 // earlyMediaThenAnswer is the EarlyMediaThenAnswer script.

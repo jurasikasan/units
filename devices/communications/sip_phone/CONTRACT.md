@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 17. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 18. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -41,7 +41,10 @@ that goes elsewhere than `SIP_TRUNK` names its host in `dial` (§4.3); routes ar
 `SIP_ROUTES`' only (§4), digits in front of the number, to `SIP_TRUNK`. A driver of
 revision 16 that called either tool gets MCP's error for an unknown tool, and a `dial`
 naming a route it would have set is `unknown_route`, nothing dialled; one that did not
-sees no difference.
+sees no difference. 18 puts `first_response` on an outbound call's `ended` (§3.5): the
+code and time of the first SIP response of any kind to its INVITE, absent when none came —
+whether the trunk answered the INVITE at all. A new field: a driver of revision 17 sees no
+difference.
 
 ## 1. What it is
 
@@ -311,7 +314,7 @@ or `to` (§4.3).
 | `phone.call.progress` | early media came up on a later 180/183, after a `ringing` that had none (§3.1) | `kind`, `early_media`, `progress_at`, `codec` (§3.4) |
 | `phone.call.answered` | 200 OK, media up | `answered_at`, `audio_in`, `codec` (§3.4) |
 | `phone.call.pressed` | a key of a `press` went down the line and is over (§2.7) | `digit`, `method` (`rfc4733` or `inband`), `pressed_at` (when it began), `duration_ms` |
-| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2); `far_media` on an outbound call (§3.3); `codec` when one was agreed (§3.4) |
+| `phone.call.ended` | the call is over, for any reason | `reason`, `sip_status`, `duration_ms`; the far end's Reason when it gave one (§3.2); `far_media` on an outbound call (§3.3); `codec` when one was agreed (§3.4); `first_response` on an outbound call that got any response (§3.5) |
 
 Guarantees a consumer may build on:
 
@@ -449,6 +452,31 @@ audio of the call was carried in, both ways — what a measurement of the call w
 - A later SDP that changes the codec (a further 18x, a re-INVITE) is reported by nothing
   until `ended`. `far_media` (§3.3) is what the far end really sent; `codec` is what was
   agreed.
+
+### 3.5 `first_response`
+
+`first_response` on an outbound call's `ended` is the first SIP response of any kind
+phone received to the call's INVITE — `100 Trying`, a 18x, the 2xx, a 4xx–6xx, a 401/407
+challenge:
+
+- `code` — its status code, integer.
+- `at` — when phone received it, RFC 3339 UTC in the format of `answered_at`.
+
+It is absent when nothing came back: the INVITE timed out (Timer B) or never left (a
+transport error). Inbound calls have none. Later responses, and the one that ended the
+call, are on `sip_status` and the other events, not here.
+
+What it tells, and what not: `100 Trying` is hop-by-hop. It comes from the next hop — the
+trunk, an SBC — not from the far end, and says the trunk answered the INVITE at all, not
+that the far end did. So `first_response.code: 100` with no `ringing` is "the trunk took
+the call and nothing more came", and no `first_response` is "nothing came back", which
+an `ended` of `reason: no-answer` or `failed` with `sip_status: 0` does not tell apart
+on its own.
+
+```json
+{"call_id": "call-0b8e41f2", "reason": "no-answer", "sip_status": 0, "duration_ms": 0,
+ "far_media": {"early_packets": 0}, "first_response": {"code": 100, "at": "2026-10-29T10:15:00.412Z"}}
+```
 
 ## 4. Numbers and caller ID
 
