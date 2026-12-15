@@ -1,5 +1,22 @@
 # brain — contract
 
+Revision 19 (UNIT-229): a percept perceived while the brain's last act was in flight is told
+as it reached the brain, in arrival order, with what it overlapped in words before its line:
+`(while you were saying "…")`, `(while you were saying "…", cut after "…")`,
+`(while you were doing <tool>)`; one that overlapped the last thought and not its act,
+`(while you were deciding what to do)`. Memory keeps the line as told; `occurred` as ever
+(§2.3, §2.4).
+Revision 18 (UNIT-228): attention per channel and input type (`BRAIN_ATTENTION`, a spec's
+`attention`: `hearing.speech:reframe, door:interrupt`; default `next`). At `reframe` an
+input's onset holds the thought in flight — the model call goes on, its answer is kept and
+not acted — and when the input ends a judge tells a backchannel (short, few words, every
+word in the spec's `backchannel` list, no `?`: the answer is acted) from a turn (the thought
+withdrawn and framed anew with their words). At `interrupt` the same for a thought, and an
+act in flight is cancelled at once (MCP `notifications/cancelled`). A policy's
+`reframe: true` is every channel not named at `reframe`; a policy at a seat (`seat: true`)
+takes no `reframe`, and `interrupt` stops its acts only. Counted `held`, `released`,
+`backchannels`, `interrupted`; a held thought's passport carries `held_ms` (§2.1, §2.5–§2.8,
+§3.1, §4).
 Revision 17 (UNIT-220): a brain let go through `DELETE /brains/{name}` destroys its consumer
 group on each stream it read, and its own stream expires `BRAIN_STREAM_RETENTION` (default
 `24h`, `0` for ever) after; made again under the name, its stream is kept again and its
@@ -117,8 +134,8 @@ sense keeps):
 
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
-| `*.start-of-input` | `request_id` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT` |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
+| `*.start-of-input` | `request_id`, `input_type` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -281,6 +298,30 @@ renderer with no field to tell (a `dtmf` with no `digits`), a recognition with n
 `start-of-input` of these holds the tick as speech's does (§3); repeats are as for any
 percept — an SSRC never repeats.
 
+**What it overlapped.** A thought is made of what reached the brain since the last one, in
+perception order within it, as ever: no percept is placed back in time. But a percept may
+have happened while the brain was busy — their «Алло, кто это?» said while our 9 s question
+went out — and its time alone does not say so. So the brain keeps, on its own clock, the
+span of its **last act** (from the call to the body's answer, §2.5), its tool and, for
+`speak_aloud`, the words and the result's `spoken` and `completion_cause`; and the span of
+its **last thought** answered (from its tick to the model's answer). When a thought is
+framed, a percept whose perception span overlaps the last act gets, before its line:
+
+- `(while you were saying "<text>")` — the act was `speak_aloud`; `<text>` its words, cut to
+  80 characters with `…`;
+- `(while you were saying "<text>", cut after "<spoken>")` — the phrase was cut (a
+  `completion_cause` other than `normal`, e.g. `barge-in`); `<spoken>` how far it got, its
+  last 80 characters with `…` before them when longer;
+- `(while you were doing <tool>)` — any other tool.
+
+One that overlaps the last thought and not its act: `(while you were deciding what to
+do)`. One that overlaps neither is told as ever. An act not done on the body (bad
+arguments) has no span; an act cancelled with no answer (§3.1) is told as said, not cut,
+since how far it got is not known. So:
+`(while you were saying "Hello, I'm calling from the phone company…") [12:00:07.000 hearing, voice 1] "Алло, кто это?"`.
+The act's and the thought's spans are the brain's clock, a percept's the sense's: one host
+(or synchronised clocks) is assumed. The line heads stay as they are.
+
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
 `[06:21:40.100 hearing, voice 1] "hello?"`. The same line goes to memory (§2.4) and to a
@@ -305,7 +346,7 @@ its act's call, then what the act answered.
 
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
-| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
+| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
 | the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 
@@ -362,6 +403,13 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   to the model within the thought: there is one completion per thought, and the next turn
   sees what came of the act through the senses and through recall. An act may take
   `BRAIN_ACT_TIMEOUT`; while it runs, percepts accumulate for the next tick.
+- **An act cancelled.** An input at `interrupt` (§3.1) cancels the act in flight: its
+  `tools/call`'s context is cancelled, and the SDK sends MCP's `notifications/cancelled`
+  for it. The act is remembered with the body's answer when it came first, else with the
+  result `cancelled` (`is_error`); logged with `interrupted: true`, counted
+  `interrupted` (not `act_errors`). The session to the body is kept. That the body's phrase
+  actually stops is the body's (body UNIT-232); a cancel of a call already answered is
+  nothing (MCP ignores a cancel for a finished request).
 - `parallel_tool_calls` is not sent: not every provider takes it, and the brain holds the
   one act itself.
 
@@ -374,10 +422,14 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
 `tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
 model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off the
-thought, §2.4).
+thought, §2.4), `held_ms` (a thought that was held, §3.1).
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
-`ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).
+`ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5),
+`interrupted` (cancelled by an input at `interrupt`, §3.1). Attention (§3.1):
+`msg: "thought held: …"` with `level`; `msg: "thought released: …"` and
+`msg: "thought judged: they took a turn"`, each with `backchannels`;
+`msg: "act interrupted: …"`.
 
 `GET /health` on `PORT`: `{"status": "ok", "version", "buffered", "counts"}` — `counts` by
 reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty` (no words, no frame,
@@ -386,7 +438,9 @@ nothing told), `expired`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
 be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
-source, dropped, §3), `event_errors` (the brain's own events not published, §2.8). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
+source, dropped, §3), `event_errors` (the brain's own events not published, §2.8),
+`held` (thoughts held by an onset, §3.1), `released` (holds released: only backchannels
+came), `backchannels` (inputs the judge took for one), `interrupted` (acts cancelled). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -400,9 +454,11 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
+ "attention": "hearing.speech:reframe, door:interrupt",
+ "backchannel": {"max": "700ms", "words": 2, "list": {"ru": ["угу", "ага", "да", "так", "ну"], "*": ["mhm"]}},
  "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s"}
 ```
 
@@ -411,7 +467,9 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below); `images` whether its model takes pictures (§2.3) — absent, the router is asked | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below) | nobody: it perceives and does not think |
+| `attention` | each channel's level, `<channel>[.<input_type>]:next\|reframe\|interrupt`, comma-separated (§3.1) | every channel `next` (or `reframe` under a policy that reframes) |
+| `backchannel` | what the judge takes for a backchannel (§3.1): `max` a duration, `words` a count, `list` words by language (`*` for any) | `700ms`, `2`, no list: nothing is one |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
@@ -445,30 +503,37 @@ dropped and counted (`expired`, `overflow`) — logged once as
 `msg: "percepts given back"` with `percepts`, `dropped`, `buffered`. The next thought goes
 to the new policy (with `null`, its percepts are `unthought`). A policy equal to the one
 in place (same `model_url`, `model`, `key`, `timeout`) is no change; one that differs only
-in `reframe` or `images` changes that from now on and does not end the thought in flight. A thought
-whose answer is already in is not withdrawn: its act and memory go on.
+in `reframe`, `images` or `seat` changes that from now on and does not end the thought in flight. A thought
+whose answer is already in is not withdrawn by it: its act and memory go on (a hold, §3.1,
+still decides whether it is acted).
 
 **A policy that reframes** (`reframe: true`; the env's brain: `BRAIN_REFRAME`) does not
 let a thought go stale. A thought is framed from the percepts it had; a slow policy — a
-large model on a busy door — answers a moment that has moved on. With the
-knob, when new percepts are due while a thought is in flight (a tick would fire, §3), the
-thought is withdrawn as above (its request cancelled: a seat counts the turn `withdrawn`;
-nothing of it logged as a thought or remembered), counted (`reframed`) and logged
+large model on a busy door — answers a moment that has moved on. With the knob, every
+channel not named in `attention` is at `reframe` (§3.1): an input's onset holds the
+thought in flight and, when the input ends, a turn withdraws it (with no `backchannel`
+list, every input is a turn). The thought withdrawn — its request cancelled if it is still
+out (a seat counts the turn `withdrawn`), its answer dropped if it is in and held; nothing
+of it logged as a thought or remembered — is counted (`reframed`) and logged
 (`msg: "no thought: new percepts, the thought withdrawn to be framed anew"`). Its percepts
 are carried into the next thought whole — they were taken into a thought already, so
 their channel's lifetime no longer drops them — logged once as
 `msg: "percepts carried into the next thought"` with `percepts`, `buffered`. The next
-request is framed at once with the old percepts and the new, in perception order, and
-memory then holds them once, with that thought. An answer already in when new percepts
-come is not withdrawn: the new percepts make the next thought. Without the knob (the
-default) nothing of this happens: the thought in flight is answered as framed, and what
-came meanwhile is the next thought.
+request is framed at once — once no open start holds the tick — with the old percepts and
+the new, in perception order, and memory then holds them once, with that thought. An act
+already in flight is not touched by `reframe`: what comes meanwhile is the next thought.
+Without the knob and with no `attention` (the default) nothing of this happens: the
+thought in flight is answered and acted as framed, and what came meanwhile is the next
+thought.
 
 **A seat does not take `reframe`, for now.** A seat (seat CONTRACT §1) is a debug mode, as
 close as it can be to what a model gets: a person answering as a model would, only slower.
 A reframe would withdraw the turn under the person's fingers — what they read and half
 typed — every time something new arrived; a model loses nothing by it, a person loses
-their answer. So a policy at a seat is a slow model: no `reframe`, a long `timeout`
+their answer. The brain knows a seat only by its policy saying so (`seat: true`; the env's
+brain `BRAIN_SEAT`): then `reframe` is `next` for every channel, whatever `attention` and
+the policy's `reframe` say, and `interrupt` stops an act in flight but never holds a turn
+(§3.1). So a policy at a seat is a slow model: no `reframe`, a long `timeout`
 (`10m`), and what arrives while the turn is held waits for the next thought, as for any
 model without the knob. A turn left open past the timeout is a model that did not answer
 (§2.3): no thought, the percepts remembered. A realtime seat — a person cutting in
@@ -519,6 +584,7 @@ lines, the thought, the call and its result); its act stays the body's
 | `started_by` | the percepts the thought took, in perception order: `{ce_id, ce_source, channel, type, fired}` — `fired` true for a percept of a channel that starts thoughts (what made the tick fire, §3), false for a quiet channel's, which came along |
 | `percepts`, `moments` | how many of each (§3) |
 | `span_start`, `span_end` | the perception time the thought is about |
+| `held_ms` | how long the thought was held by onsets (§3.1); absent when it was not held |
 | `model` | the policy's `model` |
 | `model_ms` | from asking the model to its answer |
 | `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, each only when given; absent when none was |
@@ -529,7 +595,7 @@ lines, the thought, the call and its result); its act stays the body's
 **`brain.no-thought`** — a thought that did not happen, though it may have cost a call:
 `reason` — `model_error` (the model failed or timed out, §2.3), `withdrawn` (a policy
 change, §2.7) or `reframed` (§2.7) — `model`, `model_ms` when the model had been asked, and
-`usage` when known. A tick with no policy (`unthought`, §3) asks nobody and publishes
+`usage` when known, `held_ms` when it was held (§3.1). A tick with no policy (`unthought`, §3) asks nobody and publishes
 nothing.
 
 Nothing else is published: no texts, no act results. The log and memory are as ever. A
@@ -539,8 +605,8 @@ publish that fails is logged (`msg: "events: not published"`) and counted
 ## 3. The loop
 
 1. **Gate.** Per channel, open (default) or closed (`BRAIN_GATE`). A closed channel's
-   events — starts too — are dropped before the buffer and counted. Attention plugs in here
-   later; now only open or closed.
+   events — starts too — are dropped before the buffer and counted. What is let in takes
+   the attention its channel is set to (§3.1).
 2. **Repeats.** What is perceived again unchanged is not new. The brain keeps, per
    channel and source (`data.source`), what the last percept from it held: its `text`,
    `read` and frame `sha256`. A percept equal to it — times, ids and `request_id` aside —
@@ -598,9 +664,76 @@ publish that fails is logged (`msg: "events: not published"`) and counted
    nothing remembered, counted (`unthought`). The world does not wait for a player; what
    happened meanwhile is learned later, from carriers or from others.
 7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6), memory
-   (§2.4) and its passport (§2.8). The tick is not free again until the act is answered: one thought and one act
+   (§2.4) and its passport (§2.8). The tick is not free again until the act is answered (or cancelled, §3.1): one thought and one act
    at a time, turn by turn. A policy change withdraws a thought still waiting for its
    answer, its percepts given back (§2.7).
+
+### 3.1 Attention
+
+Nobody is deaf: every channel is perceived and buffered as above. Attention says only
+**when** an input gets thought about while a thought or an act is in flight — at once,
+or with the next thought. It is a setting of the brain per channel and input type
+(`BRAIN_ATTENTION`, a spec's `attention`), set by the application: a sense reports facts
+and does not know what matters to this mind.
+
+**Levels.** `<channel>[.<input_type>]:<level>`, e.g. `hearing.speech:reframe,
+door:interrupt`. The most specific key wins: `hearing.speech` over `hearing`. Every channel
+not named is at `next`, or at `reframe` under a policy that reframes (`reframe: true`,
+§2.7). Lines a sense reports on its own beat — `input_type` `level`, `quality`, `tones` —
+take a level only from their own key (`hearing.level:reframe`), never from their channel's
+or the policy's: a phone call would be held every second.
+
+- `next` (the default): what comes while a thought or an act is in flight waits for the
+  next thought, as §3 says.
+- `reframe`: an **onset** holds the thought in flight (below). An act in flight is not
+  touched.
+- `interrupt`: an onset holds a thought in flight as `reframe` does; an **act** in flight
+  is cancelled at once, no judge (§2.5), and the tick is free for what came.
+
+**An onset** is a `*.start-of-input` whose channel and `input_type` are at `reframe` or
+`interrupt`; for a percept that comes with no start (a one-shot: sight's scene, a body's
+act, a `door` event), its recognition, which is at once its end. A start still open when a
+thought starts (max wait fired past it, §3) holds that thought from its start.
+
+**A hold.** While a thought is in flight — the model asked, or its answer in and not yet
+acted — an onset holds it: the model call goes on, and an answer that comes is kept, not
+acted (counted `held`; logged `msg: "thought held: …"`). When every input open at
+`reframe` or `interrupt` has ended — its `recognition-complete` by `request_id`, or its
+start forgotten after `BRAIN_MAX_WAIT` — the **judge** looks at each input that ended while
+the thought was held:
+
+- a **backchannel** iff it lasted (`ended_at` − `started_at`) no longer than the spec's
+  `backchannel.max`, has no more than `words` words, every word — lower-cased, its
+  punctuation stripped — is in the list for its recognition's `language` (`ru-RU` is
+  `ru`) or in `"*"`, and its text has no `?`. With no list nothing is one; a recognition
+  with no words (keys, a told line) is not one;
+- a start forgotten with nothing heard is a turn: what was said is not known, and it is
+  not acted over;
+- a recognition with nothing to tell (empty, §2.1) or a repeat (§3) ends its input and is
+  not judged: nobody said anything.
+
+**All backchannels** (or nothing judged): **released** — the kept answer is acted, or the
+thought goes on unheld (counted `released`, each backchannel `backchannels`; logged
+`msg: "thought released: …"`). The percepts stay buffered for the next thought, as any.
+**Any turn**: the thought is **withdrawn** as a reframe (§2.7): counted `reframed`,
+`brain.no-thought` with reason `reframed`, its percepts carried, the next thought framed at
+once with the old and the new — once no open start holds the tick. The time held is the
+thought's `held_ms` (§2.6, §2.8).
+
+The judge is one function: an input, and what the brain is doing (thinking; holding an
+answer, with what it is about to say) → a backchannel or a turn. Two thresholds and a list
+today; it is the place where a fast judge by expectation (System 1) goes later.
+
+**A seat** (`seat: true`, §2.7) takes no `reframe`: at a seat `reframe` is `next`, and
+`interrupt` cancels acts and never holds a turn under a person's fingers.
+
+**Voice on a body's ear.** The body's `barge_in` (body CONTRACT) owns cutting our phrase
+when their voice comes: it sits at the media, with hearing's onset as its threshold, and
+needs no round trip through the brain. For a phone the recommended setting is
+`hearing.speech:reframe` with the body's `barge_in`; `interrupt` is for what is not a voice
+on the ear (`door:interrupt`) and for a body without `barge_in`. Set both on speech and
+nothing is cut twice: one phrase gets one speak-complete, and the brain's cancel of a call
+the body already answered is nothing.
 
 Bounded everywhere: buffers by lifetime and count, one thought in flight, recall by count,
 the read from Redis by a channel of 64 events (a brain behind slows its reading; no queue
@@ -616,6 +749,8 @@ grows).
 | `BRAIN_GROUP` | the env's brain's consumer group | `brain` |
 | `BRAIN_GATE` | `channel:open\|closed`, comma-separated | every channel open |
 | `BRAIN_TICK` | `channel:yes\|no`, comma-separated: whether a channel's percepts start a thought (§3) | every channel `yes` |
+| `BRAIN_ATTENTION` | `channel[.input_type]:next\|reframe\|interrupt`, comma-separated (§3.1) | every channel `next` (`reframe` under `BRAIN_REFRAME`) |
+| `BRAIN_BACKCHANNEL` | JSON, a spec's `backchannel`: `{"max": "700ms", "words": 2, "list": {"ru": ["угу", "ага"]}}` (§3.1) | no list: nothing is a backchannel |
 | `BRAIN_KEEP` | `channel:duration`, and a bare duration for every channel not named | `4s` |
 | `BRAIN_BUFFER_MAX` | percepts per channel at most | `32` |
 | `BRAIN_SETTLE` | quiet after the last event before a tick | `500ms` |
@@ -634,7 +769,8 @@ grows).
 | `MODEL` | OpenAI's `model`: the router's group, or the engine's name | `brain` |
 | `MODEL_KEY` | its bearer; empty for an engine | — |
 | `BRAIN_MODEL_IMAGES` | `true` / `false`: whether the env's model takes pictures (§2.3) | — (asked of the router; unknown is `false`) |
-| `BRAIN_REFRAME` | `true`: the env's policy reframes a thought in flight when new percepts are due (§2.7) | `false` |
+| `BRAIN_REFRAME` | `true`: every channel not named in `BRAIN_ATTENTION` is at `reframe` (§2.7, §3.1) | `false` |
+| `BRAIN_SEAT` | `true`: the env's policy is a person at a seat: no `reframe`, `interrupt` stops acts only (§2.7) | `false` |
 | `THREADS_URL` | threads' base | `http://threads:8085` |
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |
 | `PORT` | `/brains`, `GET /health` | `8080` |
@@ -649,7 +785,8 @@ one that did not start.
 
 - **Several acts in one turn**, or a result read by the model before its turn ends — not
   now, on purpose: one turn, one act, so the brain never captures an agent loop.
-- **Attention** at the gate: more than open and closed.
+- **System 1**: a fast judge by expectation in the judge's place (§3.1) — what is expected
+  while the brain speaks, and whether to drop it and go on or call the policy.
 - **Recall of pictures** — recalled frames come back as words only.
 - **A sense's own subject** from `subjects` rather than config or a derived id.
 - **Several consumers** of one group (a brain scaled out) — one consumer now, since one

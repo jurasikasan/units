@@ -52,14 +52,17 @@ func main() {
 		name := envStr("BRAIN_NAME", "self")
 		spec := brain.Spec{
 			Subject: envStr("BRAIN_SUBJECT", ""), Senses: senses, Thread: envStr("BRAIN_THREAD", ""),
-			Gate: envStr("BRAIN_GATE", ""), Tick: envStr("BRAIN_TICK", ""), Keep: envStr("BRAIN_KEEP", ""), Senders: envStr("BRAIN_SENDERS", ""),
+			Gate: envStr("BRAIN_GATE", ""), Tick: envStr("BRAIN_TICK", ""), Attention: envStr("BRAIN_ATTENTION", ""), Keep: envStr("BRAIN_KEEP", ""), Senders: envStr("BRAIN_SENDERS", ""),
 			BufferMax: envInt("BRAIN_BUFFER_MAX", brain.DefaultBufferMax),
 			Settle:    envStr("BRAIN_SETTLE", ""), MaxWait: envStr("BRAIN_MAX_WAIT", ""), Bind: envStr("BRAIN_BIND", ""),
 			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""),
 			Policy: &brain.PolicySpec{ModelURL: envStr("MODEL_URL", brain.DefaultModelURL),
 				Model: envStr("MODEL", brain.DefaultModel), Key: envStr("MODEL_KEY", ""),
-				Reframe: envBool("BRAIN_REFRAME"), Images: envOptBool("BRAIN_MODEL_IMAGES")},
+				Reframe: envBool("BRAIN_REFRAME"), Seat: envBool("BRAIN_SEAT"), Images: envOptBool("BRAIN_MODEL_IMAGES")},
 		}
+		bc, err := brain.ParseBackchannelEnv(os.Getenv("BRAIN_BACKCHANNEL"))
+		must(err, "BRAIN_BACKCHANNEL")
+		spec.Backchannel = bc
 		recall := envInt("BRAIN_RECALL", brain.DefaultRecall)
 		spec.Recall = &recall
 		bodyMCP, group := envStr("BRAIN_BODY", ""), envStr("BRAIN_GROUP", brain.DefaultGroup)

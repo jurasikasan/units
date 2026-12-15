@@ -67,7 +67,10 @@ type Percept struct {
 	Text      string
 	Read      string
 	InputType string
-	Cause     string // completion_cause
+	// Language is the recognition's language (hearing: what STT reports),
+	// for the judge's list of backchannels.
+	Language string
+	Cause    string // completion_cause
 	// From is data's source: the sender within the sense — an RTP SSRC, or a
 	// named sender like urn:zone:tavern:bard: (hearing CONTRACT §3, §4.2).
 	From string
@@ -82,6 +85,10 @@ type Percept struct {
 	Received   time.Time
 	Frame      *Frame
 	FrameError string
+	// While is how it relates to what the brain was doing when it was
+	// perceived — `(while you were saying "…")` — set when a thought is
+	// framed (Overlap), told before its line (CONTRACT §2.3).
+	While string
 	// Told is what a recognition with no words tells, from its input_type
 	// and its data's scalar fields: "tones: busy, 3 cycles" (Told, CONTRACT
 	// §2.3). Empty when it has words or a frame.
@@ -102,6 +109,9 @@ type Event struct {
 	Source    string
 	ID        string
 	RequestID string
+	// InputType is a start's or a recognition's input_type: what attention
+	// it takes is keyed by it (hearing.speech).
+	InputType string
 	// Traceparent is the entry's ce_traceparent: whose act a BodyAct is.
 	Traceparent string
 	// Percept is set for a Recognition and a BodyAct.
@@ -153,6 +163,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 		Text       string          `json:"text"`
 		Read       string          `json:"read"`
 		InputType  string          `json:"input_type"`
+		Language   string          `json:"language"`
 		Cause      string          `json:"completion_cause"`
 		Source     string          `json:"source"`
 		StartedAt  time.Time       `json:"started_at"`
@@ -163,7 +174,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	if err := json.Unmarshal([]byte(str("data")), &data); err != nil {
 		return e, fmt.Errorf("%w: data: %v", ErrMalformed, err)
 	}
-	e.RequestID = data.RequestID
+	e.RequestID, e.InputType = data.RequestID, data.InputType
 	if e.Kind == Start {
 		return e, nil
 	}
@@ -173,7 +184,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	p := &Percept{
 		Channel: e.Channel, Source: e.Source, ID: e.ID, Type: e.Type,
 		RequestID: data.RequestID, Text: strings.TrimSpace(data.Text), Read: strings.TrimSpace(data.Read),
-		InputType: data.InputType, Cause: data.Cause, From: strings.TrimSpace(data.Source),
+		InputType: data.InputType, Language: strings.TrimSpace(data.Language), Cause: data.Cause, From: strings.TrimSpace(data.Source),
 		Started: data.StartedAt.UTC(), Ended: data.EndedAt.UTC(),
 		Received: received, FrameError: data.FrameError,
 	}
