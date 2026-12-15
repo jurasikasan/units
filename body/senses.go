@@ -22,6 +22,54 @@ type sense struct {
 	session string            // the open session; empty while there is none
 	at      map[string]string // what open answered: audio_in, or video_in and sight_in
 	gone    chan struct{}     // signalled when the session closed by itself
+	first   map[string]any    // what open answered before the body was made (openFirst); keep takes it
+}
+
+// refused is a sense's answer that the arguments it was given are wrong:
+// asking again with the same would be refused again.
+func refused(err error) bool {
+	return IsCode(err, "bad_argument") || IsCode(err, "unsupported_recognizer")
+}
+
+// openFirst opens s's first session before its body is made, so that
+// arguments the sense refuses are the spec's refusal (UNIT-216): that error
+// is returned, and nothing is left open. Any other failure (the sense down,
+// at capacity, too slow) is not the spec's: nil, and keep asks again as it
+// does for any sense.
+func (s *sense) openFirst(ctx context.Context, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	var out map[string]any
+	err := s.door.Call(ctx, "open", s.args, "", &out)
+	if refused(err) {
+		s.door.Close()
+		return err
+	}
+	if id, _ := out["session_id"].(string); err == nil && id != "" {
+		s.mu.Lock()
+		s.first = out
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+// takeFirst is the session openFirst opened, once; nil when there is none.
+func (s *sense) takeFirst() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.first
+	s.first = nil
+	return out
+}
+
+// dropFirst closes a session openFirst opened that no body took.
+func (s *sense) dropFirst() {
+	if out := s.takeFirst(); out != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.door.Call(ctx, "close", map[string]any{"session_id": out["session_id"]}, "", nil)
+		cancel()
+	}
+	s.door.Close()
 }
 
 func (s *sense) address() map[string]string {
@@ -39,12 +87,15 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 	s.gone = make(chan struct{}, 1)
 	s.mu.Unlock()
 	for ctx.Err() == nil {
-		var out map[string]any
-		args := s.args
-		if args == nil {
-			args = map[string]any{}
+		var err error
+		out := s.takeFirst()
+		if out == nil {
+			args := s.args
+			if args == nil {
+				args = map[string]any{}
+			}
+			err = s.door.Call(ctx, "open", args, "", &out)
 		}
-		err := s.door.Call(ctx, "open", args, "", &out)
 		id, _ := out["session_id"].(string)
 		if err == nil && id == "" {
 			err = &ToolError{Text: "open answered no session_id"}
@@ -111,7 +162,7 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 			b.forget(id)
 		}
 	}
-	s.door.Close()
+	s.dropFirst() // let go before it took the session it was made with
 }
 
 // closedBy is called by the reader on a session-closed of one of the body's

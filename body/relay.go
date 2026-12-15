@@ -11,17 +11,34 @@ import (
 	sharedredis "github.com/jurasikasan/units/shared/redis"
 )
 
-// relayed are the types a body republishes from its own sense sessions:
-// MRCP's recognizer shape, as the senses report it. Anything else of its
-// sessions is counted and passed over.
-var relayed = map[string]bool{
-	"speechrecog.start-of-input":       true,
-	"speechrecog.recognition-complete": true,
-	"speechrecog.session-closed":       true,
-	"sightrecog.start-of-input":        true,
-	"sightrecog.recognition-complete":  true,
-	"sightrecog.session-closed":        true,
+// named are the types the senses' contracts name today, and the body's
+// manifest with them: what a reader of its stream may expect. A body
+// republishes every event of its own sessions, of these types or not
+// (UNIT-216): what a session was asked to recognise is what it passes on.
+// One of no listed type is counted (unlisted), so a manifest that lags
+// behind a sense shows.
+var named = map[string]bool{
+	"speechrecog.start-of-input":        true,
+	"speechrecog.recognition-complete":  true,
+	"speechrecog.session-closed":        true,
+	"dtmfrecog.start-of-input":          true,
+	"dtmfrecog.recognition-complete":    true,
+	"tonerecog.start-of-input":          true,
+	"tonerecog.recognition-complete":    true,
+	"levelrecog.start-of-input":         true,
+	"levelrecog.recognition-complete":   true,
+	"qualityrecog.recognition-complete": true,
+	"voicerecog.recognition-complete":   true,
+	"soundrecog.start-of-input":         true,
+	"soundrecog.recognition-complete":   true,
+	"sightrecog.start-of-input":         true,
+	"sightrecog.recognition-complete":   true,
+	"sightrecog.session-closed":         true,
 }
+
+// startOfSpeech is hearing's word that someone began to speak: what cuts a
+// phrase of a body with barge_in.
+const startOfSpeech = "speechrecog.start-of-input"
 
 // What a body reads of speaking's stream, about its own speaking sessions.
 const (
@@ -52,13 +69,17 @@ func (b *Body) take(ctx context.Context, stream string, f map[string]any) {
 	if s == nil { // the host hands a body only its own; one closed meanwhile
 		return
 	}
-	if !relayed[typ] {
-		b.Counts.Dropped.Add(1)
-	} else if err := b.republish(ctx, s, f); err != nil {
+	if !named[typ] {
+		b.Counts.Unlisted.Add(1)
+	}
+	if err := b.republish(ctx, s, f); err != nil {
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("relay: not republished", "type", typ, "session", subject, "err", err.Error())
 	} else {
 		b.Counts.Relayed.Add(1)
+	}
+	if typ == startOfSpeech && s == b.hearing {
+		b.startOfInput(str("data"))
 	}
 	if typ == s.closed {
 		b.closedBy(s, subject)

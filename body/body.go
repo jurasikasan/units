@@ -57,20 +57,22 @@ type Self struct {
 // Counts are what GET /health reports.
 type Counts struct {
 	Relayed  atomic.Int64 // percepts of its own sessions republished
-	Dropped  atomic.Int64 // its own sessions' events of a type it does not relay
+	Unlisted atomic.Int64 // its own sessions' events of a type its manifest does not name, republished all the same
 	Opened   atomic.Int64 // sense sessions opened (reopened included)
 	OpenErrs atomic.Int64
 	Acts     atomic.Int64
 	ActErrs  atomic.Int64
 	Errors   atomic.Int64 // reads, publishes, acks that failed
+	BargeIns atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent)
 }
 
 // Snapshot is the counts as JSON.
 func (c *Counts) Snapshot() map[string]int64 {
 	return map[string]int64{
-		"relayed": c.Relayed.Load(), "dropped": c.Dropped.Load(),
+		"relayed": c.Relayed.Load(), "unlisted": c.Unlisted.Load(),
 		"opened": c.Opened.Load(), "open_errors": c.OpenErrs.Load(),
 		"acts": c.Acts.Load(), "act_errors": c.ActErrs.Load(), "errors": c.Errors.Load(),
+		"barge_ins": c.BargeIns.Load(),
 	}
 }
 
@@ -90,6 +92,8 @@ type Body struct {
 	mine    map[string]*sense              // a sense session id → its sense
 	voice   string                         // the speaking session aimed at the mouth; empty while there is none
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
+	playing string                         // the speaking session whose phrase speak_aloud waits for; empty while none
+	cut     bool                           // barge_in_occurred already sent for that phrase
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	ready   chan struct{}
 
@@ -124,8 +128,14 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 			door: &Door{Name: "hearing", URL: cfg.HearingURL, HTTP: doorClient}}
 		// An ear in the air is always there: silence is heard, so the
 		// session never idles out and the ear keeps its address (UNIT-131).
-		b.hearing.args = map[string]any{"idle_timeout_ms": 0}
-		if cfg.Language != "" {
+		// The rest of open's arguments are the spec's, passed as given
+		// (UNIT-216); idle_timeout_ms stays the body's.
+		b.hearing.args = map[string]any{}
+		for k, v := range cfg.HearingArgs {
+			b.hearing.args[k] = v
+		}
+		b.hearing.args["idle_timeout_ms"] = 0
+		if _, set := b.hearing.args["speech_language"]; !set && cfg.Language != "" {
 			b.hearing.args["speech_language"] = cfg.Language
 		}
 	}

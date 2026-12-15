@@ -42,6 +42,9 @@ const (
 	DefaultOrganHost    = "body"
 	DefaultOrganPortMin = 46000
 	DefaultOrganPortMax = 46199
+	// DefaultStreamRetention is how long a let-go body's stream stays
+	// (BODY_STREAM_RETENTION): a judge or a replay reads it after the end.
+	DefaultStreamRetention = 24 * time.Hour
 	// DefaultHostGroup is a host's consumer group when it carries bodies
 	// made only through its API; one made from the env keeps body_{name}.
 	DefaultHostGroup = "bodies"
@@ -62,8 +65,14 @@ type Config struct {
 	HearingURL, SightURL, SpeakingURL string
 	// Language is passed to the senses as the session's language; empty lets them guess.
 	Language string
+	// HearingArgs are hearing's open arguments from the spec, passed as
+	// given; idle_timeout_ms is never among them (the body's own, 0).
+	HearingArgs map[string]any
 	// Voice is speaking's voice_name; required with a mouth.
 	Voice string
+	// BargeIn: a phrase is cut when its ear hears another start speaking
+	// (UNIT-218); needs a mouth and an ear.
+	BargeIn bool
 	// URL is the base its host is reached by from outside, for the organs'
 	// ready buses in GET /body; empty: they are not told.
 	URL string

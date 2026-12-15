@@ -1,5 +1,19 @@
 # body — contract
 
+Revision 9 (UNIT-220): a let-go body's stream no longer lives for ever: `DELETE` sets it to
+expire after `BODY_STREAM_RETENTION` (default a day, `0` for ever), so many short-lived
+bodies — one per call — leave nothing behind once it passes; a body made again under that
+name before then keeps it (§2.6).
+Revision 8 (UNIT-218): a body may be cut off (`barge_in`, §2.6): while a phrase plays, its
+ear's hearing reporting someone else beginning to speak makes it call speaking's
+`barge_in_occurred` (§2.3) — MRCP's own reflex —, and `speak_aloud` answers what speaking
+says of the phrase: `completion_cause` `barge-in`, `spoken` how far it got. Its own voice
+heard back does not cut it. Off by default.
+Revision 7 (UNIT-216): a spec may carry hearing's `open` arguments (`hearing`, §2.6), passed
+as given on every open — so one hearing session per body hears what its owner asks
+(keys, tones, level, quality, voice, sound) —, and arguments hearing refuses are the spec's
+`bad_spec`; every event of the body's own sessions is republished (§2.1), not only
+speech's and sight's.
 Revision 6 (UNIT-148): the body has hands (§2.8). Whoever plays space puts a thing — any
 MCP server over streamable HTTP — into them; the body offers its tools on its own `/mcp`
 as `<thing>__<tool>`, records every call as its act, and carries what the thing shows to
@@ -72,9 +86,16 @@ MCP over streamable HTTP (the official Go SDK) at `HEARING_MCP_URL`, `SIGHT_MCP_
 
 | Call | Arguments sent | Read from the answer |
 |---|---|---|
-| hearing `open` | `idle_timeout_ms` = `0` (never idles out); `speech_language` = `BODY_LANGUAGE`, when set | `session_id`, `audio_in` |
+| hearing `open` | the spec's `hearing` (§2.6) as given; `idle_timeout_ms` = `0` (never idles out); `speech_language` = `BODY_LANGUAGE` or the spec's `language`, when set and `hearing` names none | `session_id`, `audio_in` |
 | sight `open` | `idle_timeout_ms` = `0` (never idles out); `language` = `BODY_LANGUAGE`, when set | `session_id`, `video_in`, `sight_in` |
 | either `close` | `session_id` | nothing (on shutdown) |
+
+The same arguments on every `open` of a body's life: a session reopened after closing by
+itself hears as the first did. With `hearing` in the spec, its first `open` is made by the
+`PUT` itself, before anything is let go or made: an answer `bad_argument` or
+`unsupported_recognizer` is the spec's refusal (§2.6); any other failure (hearing down, at
+`capacity`, no answer in 10 s) is not the spec's — the body is made and asks again every
+`BODY_RETRY`, as for any sense.
 
 Their streams, `hearing_events` and `sight_events`, read once for every body of the host
 by its consumer group `BODY_GROUP` from the host's start (a new group starts at the
@@ -84,18 +105,23 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 
 - An entry whose `ce_subject` is no body's session here: passed over, counted (the host's
   `foreign`).
-- One of its sessions', of a type in the table below: republished (§2.2).
-- One of its sessions', of any other type: counted (`dropped`), not republished.
+- One of its sessions', of any type: republished (§2.2). What a session was asked to
+  recognise is what reaches the body's stream: a body that asked for speech only gets
+  `speechrecog.*`, one whose spec asked for keys and tones gets `dtmfrecog.*` and
+  `tonerecog.*` too. The types the senses' contracts name today are below and in the
+  manifest; one of another type is republished all the same and counted (`unlisted`), so
+  a manifest lagging behind a sense shows.
 - `*.session-closed` of its session: republished, then the session is forgotten and its
   sense opened again; its organ passes on to the new session, its own address unchanged.
 
-| Republished `ce_type` |
-|---|
-| `speechrecog.start-of-input`, `speechrecog.recognition-complete`, `speechrecog.session-closed` |
-| `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
+| Sense | `ce_type`s its contract names today |
+|---|---|
+| hearing | `speechrecog.start-of-input`, `speechrecog.recognition-complete`, `speechrecog.session-closed`; `dtmfrecog.*`, `tonerecog.*`, `levelrecog.*`, `soundrecog.*` (`start-of-input`, `recognition-complete`); `qualityrecog.recognition-complete`, `voicerecog.recognition-complete` |
+| sight | `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
 
 The body reads nothing in `data`: what a sense recognised is the sense's to say and the
-head's to understand.
+head's to understand. One exception, on a body with `barge_in` (§2.3): the `source` of a
+`speechrecog.start-of-input` of its hearing session — who began to speak, not what was said.
 
 ### 2.2 Out: the body's stream
 
@@ -161,8 +187,23 @@ mouth (a voice). The body says it through its mouth (§2.7):
    (`speech_events`, the same group; `request_id`, `spoken`, `completion_cause` read) — at
    most `BODY_SPEAK_TIMEOUT`.
 
-`spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it);
-`listeners` how many targets the mouth had when it was said. Speaking failing is
+`spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it;
+`barge-in`: cut, `spoken` the part that went out); `listeners` how many targets the mouth
+had when it was said.
+
+**Barge-in**, on a body whose spec has `barge_in` (§2.6) — MRCP's reflex (RFC 6787 §8.8:
+BARGE-IN-OCCURRED on the recogniser's START-OF-INPUT). While `speak_aloud` waits for its
+phrase (from `speak`'s answer to the phrase's `speak-complete`), a
+`speechrecog.start-of-input` of the body's hearing session whose `source` is not its own
+mouth's SSRC (§2.7, as hearing names a source: 8 lowercase hex digits) makes the body call
+speaking's `barge_in_occurred {session_id}` on the phrase's session, once per phrase
+(counted, `barge_ins`). Speaking cuts the phrase and reports its `speak-complete`
+(`barge-in`, `spoken` so far), which `speak_aloud` answers and its act carries, as for any
+phrase. So its own voice coming back on the line does not cut it; anyone else's does,
+words that came on the ear's ready bus included (their `source` is a SenML name). How
+long someone must speak before it counts is hearing's `onset_ms`, given in the spec's
+`hearing`. A body without `barge_in` talks on, as before; whether a phrase may refuse
+to be cut (speaking's `kill_on_barge_in: false`) is not offered. Speaking failing is
 `speaking: …`; no phrase reported in time is `timeout: …`.
 
 Text with nothing a voice says — no letter or digit: `"?"`, `"..."`, `""` — is not said.
@@ -241,8 +282,8 @@ data: {"specversion":"1.0","id":"7f1c…","source":"/bodies/b/hearing","type":"s
 - Each watcher holds one blocking read on Redis; there is no fan-out of its own.
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign",
-"errors"}` — a body's counts: `relayed`, `dropped`, `opened`, `open_errors`, `acts`,
-`act_errors`, `errors`, its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
+"errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `acts`,
+`act_errors`, `errors`, `barge_ins` (§2.3), its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
 top are the host's reader's. For the
 env's body also `self` and its `counts` (with the host's `foreign` and `errors` in them), as
 a body run alone always answered.
@@ -259,6 +300,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 
 ```json
 {"id": "0f6b…", "senses": ["hearing", "sight"], "voice": "piper_lessac", "language": "en",
+ "hearing": {"recognize": ["speech", "dtmf", "tones"], "tones_plan": "eu", "onset_ms": 300},
  "appearance": [{"type": "text", "text": "a tall woman in a grey coat"},
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ…"}}]}
 ```
@@ -271,10 +313,13 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
+| `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
+| `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes. Another
 spec: the body is let go and made anew, `200` — its sessions closed and opened again, its
-organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`.
+organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`;
+a body already there under that name is left as it was.
 
 The answer, and each item of `GET /bodies` (by name):
 
@@ -288,7 +333,12 @@ same tools and resource), its stream (§2.5).
 
 **`DELETE /bodies/{name}`** — lets it go: its senses' sessions, its speaking session and its
 organs closed; `204`,
-or `404`.
+or `404`. What it leaves is its stream, ending with `body.let-go`: readable for
+`BODY_STREAM_RETENTION` (default `24h`) — a judge or a replay reads a body after its end —,
+then gone (Redis `PEXPIRE`, set when it was let go). `0` keeps it for ever, as before.
+A body made under that name again (`PUT`) before then takes its stream back, all of it,
+and keeps it (`PERSIST`). A host that stops lets nothing go: its bodies' streams keep no
+expiry, and are theirs again when they are PUT again.
 
 The env's body (`BODY_NAME`) is made by the same `PUT` at start, its MCP also at `/mcp`.
 
@@ -392,7 +442,8 @@ args, result, is_error, act_ms), and every failure with its `err`.
 ## 4. What it does not do
 
 - think, or know there is a head: it waits to be told;
-- read what its senses recognised: it carries it;
+- read what its senses recognised, or the arguments it opens them with: it carries them
+  (with `barge_in`, it reads who began to speak, §2.3);
 - know devices or other bodies: its organs have addresses, and whoever plays space points
   sources at them and pairs its mouth; it holds what space puts in its hands, and does not
   know where a thing is or whether `pick_up` reached it;
@@ -420,6 +471,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
+| `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |
 | `PORT` | `/bodies`, each body's MCP, self and events, `/mcp` and `GET /body` for the env's, `GET /health` | `8080` |
 
 `BODY_ID`, `BODY_APPEARANCE(_FILE)`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`
