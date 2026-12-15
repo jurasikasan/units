@@ -26,7 +26,7 @@ from lib import Redis, acts, check, ear, get, heard, pair, send, tool, wait
 BODIES, BRAINS, THREADS, MODEL = "http://bodies:8080", "http://brains:8080", "http://threads:8085", "http://fake_model:8000"
 BRAIN_A, BRAIN_B = "00000000-0000-0000-0000-00000000a0a1", "00000000-0000-0000-0000-00000000b0b1"
 OPENING = "hello, who is there?"
-B_LINES = ["It is me, B. Who are you?", "Nice to meet you, A."]
+B_LINES = ["It is me, the man in the raincoat. Who are you?", "Nice to meet you, A."]
 A_LINES = ["Hello, I am the one holding an umbrella."]
 POLICY = {"model_url": MODEL + "/v1"}
 SELF = {"a": "You are Ann, a tall woman in a grey coat, holding an umbrella. You speak English."}
@@ -35,9 +35,9 @@ PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 A_LOOKS = [{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"},
            {"type": "image_url", "image_url": {"url": PNG}}]
 bodies = {
-    "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_lessac", "language": "en"},
+    "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_ljspeech", "language": "en"},
     "b": {"description": "a small man in a yellow raincoat", "senses": ["hearing"],
-          "voice": "piper_lessac", "language": "en"},
+          "voice": "piper_ljspeech", "language": "en"},
 }
 for name, spec in bodies.items():
     code, out = send("PUT", f"{BODIES}/bodies/{name}", spec)

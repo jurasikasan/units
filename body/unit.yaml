@@ -135,7 +135,7 @@ config:
     HEARING_MCP_URL: ""           # hearing's MCP, e.g. http://hearing:8080/mcp; empty: no ears
     SIGHT_MCP_URL: ""             # sight's MCP, e.g. http://sight:8080/mcp; empty: no eyes
     SPEAKING_MCP_URL: ""          # speaking's MCP, e.g. http://speaking:8080/; empty: no mouth, no speak_aloud
-    BODY_VOICE: ""                # speaking's voice_name, e.g. piper_lessac; required with a mouth
+    BODY_VOICE: ""                # speaking's voice_name, e.g. piper_ljspeech; required with a mouth
     BODY_LANGUAGE: ""             # ISO 639-1, the senses' session language; empty: they guess
     BODY_ORGAN_HOST: body         # the host the organs' addresses are given out with
     BODY_ORGAN_PORT_MIN: "46000"  # the organs' UDP ports: an ear 1, an eye 2, a mouth 1 per body

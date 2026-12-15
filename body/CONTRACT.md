@@ -299,7 +299,7 @@ again (a body's stream stays in Redis). The units a body is made of are the host
 letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the source.
 
 ```json
-{"id": "0f6b…", "senses": ["hearing", "sight"], "voice": "piper_lessac", "language": "en",
+{"id": "0f6b…", "senses": ["hearing", "sight"], "voice": "piper_ljspeech", "language": "en",
  "hearing": {"recognize": ["speech", "dtmf", "tones"], "tones_plan": "eu", "onset_ms": 300},
  "appearance": [{"type": "text", "text": "a tall woman in a grey coat"},
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ…"}}]}

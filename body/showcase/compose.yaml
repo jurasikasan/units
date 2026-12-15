@@ -27,7 +27,7 @@ services:
   whisper:
     build: ../../engines/stt/whisper
     environment:
-      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
       # hearing has cut the clip with its own VAD; a second pass drops short words
       WHISPER_VAD_FILTER: "false"
     volumes: [hf-cache:/root/.cache/huggingface]
@@ -73,7 +73,7 @@ services:
       BODY_APPEARANCE: '[{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"}]'
       HEARING_MCP_URL: http://hearing:8080/mcp
       SPEAKING_MCP_URL: http://speaking:8080/
-      BODY_VOICE: piper_lessac
+      BODY_VOICE: piper_ljspeech
       BODY_LANGUAGE: en
       BODY_ORGAN_HOST: body_a       # its organs' addresses, as speaking and the other body reach them
       BODY_URL: http://body_a:8080

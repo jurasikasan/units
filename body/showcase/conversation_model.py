@@ -13,7 +13,7 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LINES = {
-    "b": ["It is me, B. Who are you?", "Nice to meet you, A."],
+    "b": ["It is me, the man in the raincoat. Who are you?", "Nice to meet you, A."],
     "a": ["Hello, I am the one holding an umbrella."],
 }
 # The hosts' step changes B's policy mid-conversation to another model with

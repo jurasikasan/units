@@ -5,7 +5,7 @@
 #     else: B heard A's lines, A heard B's;
 #   - each body's stream records its acts: B's two lines, A's line, then
 #     A's skip_turn once nothing is left to say;
-#   - the model was offered the body's tools (speak_aloud, look_around, skip_turn) with
+#   - the model was offered the body's tools (speak_aloud, look_around, skip_turn among them) with
 #     no tool_choice sent, every request ended with the new moment (a
 #     result never came back within a thought), and each brain made exactly
 #     one act per thought;
@@ -15,6 +15,7 @@
 #     its tool message.
 set -eu
 exec python3 -u - <<'EOF'
+import re
 import sys
 sys.path.insert(0, "/")
 from lib import Redis, acts, check, ear, get, heard, pair, tool, wait
@@ -22,7 +23,7 @@ from lib import Redis, acts, check, ear, get, heard, pair, tool, wait
 A, B, THREADS, MODEL = "http://body_a:8080", "http://body_b:8080", "http://threads:8085", "http://fake_model:8000"
 BRAIN_A, BRAIN_B = "00000000-0000-0000-0000-00000000a0a1", "00000000-0000-0000-0000-00000000b0b1"
 OPENING = "hello, who is there?"
-B_LINES = ["It is me, B. Who are you?", "Nice to meet you, A."]
+B_LINES = ["It is me, the man in the raincoat. Who are you?", "Nice to meet you, A."]
 A_LINES = ["Hello, I am the one holding an umbrella."]
 
 a = wait("A's ear", lambda: ear(A + "/body"))
@@ -63,12 +64,13 @@ check(all(x["data"]["result"]["listeners"] == 1 for x in acts(on_a, "speak_aloud
 reqs = get(MODEL + "/requests")
 for who, body in (("a", on_a), ("b", on_b)):
     mine = [q for q in reqs if q["model"] == who]
-    check(mine and all(q["tools"] == ["look_around", "skip_turn", "speak_aloud"] and q["tool_choice"] is None for q in mine),
+    check(mine and all({"look_around", "skip_turn", "speak_aloud"} <= set(q["tools"]) and q["tool_choice"] is None for q in mine),
           f"{who}: the body's tools offered, no tool_choice sent, in all {len(mine)} requests")
     check(all(q["roles"][-1] == "user" for q in mine), f"{who}: every request ends with the new moment")
     # UNIT-128: words heard reach the model quoted, as said
-    heard_parts = [p for q in mine for p in q["last"].split(" | ") if " hearing] " in p]
-    check(heard_parts and all(" hearing] \"" in p for p in heard_parts),
+    # a line's head names the sense and, since UNIT-142, its sender: [… hearing, voice 1]
+    heard_parts = [p for q in mine for p in q["last"].split(" | ") if re.search(r" hearing(, [^\]]*)?\] ", p)]
+    check(heard_parts and all(re.search(r" hearing(, [^\]]*)?\] \"", p) for p in heard_parts),
           f"{who}: what was heard reached the model quoted: {heard_parts}")
     # The opening was the demo's act on A, not A's brain's.
     brain_acts = len(acts(body)) - (1 if who == "a" else 0)
