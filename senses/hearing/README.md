@@ -15,7 +15,7 @@ words is someone else's job.
 ## What it does
 
 - Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
-  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
+  - `open(recognize?, speech_language?, stt_model?, stt_prompt?, stt_timeout_ms?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
     `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"tones"`, `"level"`, `"quality"`, `"voice"` (only beside `"speech"`) and `"sound"`, e.g.
     `["speech", "dtmf"]`; a recogniser not asked for is never made (a
@@ -207,6 +207,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `STT_URL` | `http://litellm:4000/v1` | an OpenAI-shaped audio base: `POST /audio/transcriptions` (multipart `file`, WAV, `model`, `language`) |
 | `STT_KEY` | — | the router's bearer; empty for an engine |
 | `STT_MODEL` | `stt` | OpenAI's `model`: the router's group, or the engine's name; a session's `stt_model` instead |
+| `HEARING_STT_TIMEOUT` | `15s` | how long one transcription may take before the utterance is heard with `recognizer-error`; a session's `stt_timeout_ms` instead; not above zero stops hearing at start |
 | `HEARING_VAD` | `silero` | `silero` or `energy` |
 | `VAD_URL` | `http://vad:8096` | `POST/DELETE /vad/{id}` (silero only) |
 | `HEARING_ENERGY_THRESHOLD` | `500` | RMS cutoff for the energy VAD |

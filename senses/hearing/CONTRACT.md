@@ -1,5 +1,8 @@
 # hearing — contract (C5)
 
+Revision 14 (UNIT-210): how long one transcription may take is `HEARING_STT_TIMEOUT` (§5),
+or the session's own `stt_timeout_ms` (§2.1): one hearing may serve a line that cannot wait
+and a bench that can; past it the utterance is heard with `recognizer-error`.
 Revision 13 (UNIT-178): a `sound` recogniser names the kinds of sound heard — speech, music,
 a dog, traffic, a beep: AudioSet's classes, from a sound engine — in spans over windows
 (§3, Sound); what a sound means for a call stays the consumer's.
@@ -116,7 +119,7 @@ send; a line sends, so it is told (phone `listen`, revision 3).
 
 Errors are MCP tool errors whose text starts with a code from §2.3.
 
-### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `session_id`, `audio_in`, `hearing_in`
+### 2.1 `open(recognize?, speech_language?, stt_model?, stt_prompt?, stt_timeout_ms?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `session_id`, `audio_in`, `hearing_in`
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -124,6 +127,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
+| `stt_timeout_ms` | no | this session's `HEARING_STT_TIMEOUT`: how long one transcription may take before the utterance is heard with `recognizer-error`; above zero; default the deployment's |
 | `onset_ms` | no | this session's `HEARING_ONSET` (§3); default the deployment's |
 | `merge_window_ms` | no | this session's `HEARING_MERGE_WINDOW`: the pause that ends an utterance; default the deployment's |
 | `preroll_ms` | no | this session's `HEARING_PREROLL`; `0` is none; default the deployment's |
@@ -148,7 +152,8 @@ A `dtmf_term_char` that is not one key is `bad_argument`; so is a `tones_plan` t
 shipped plan or is not a plan (the error says what is wrong with it), and a
 `level_silence_dbfs` above zero (`0` keeps the deployment's). A timing below zero
 is `bad_argument`; zero (or absent) keeps the deployment's, except `preroll_ms`, where `0`
-means none, and `idle_timeout_ms`, where `0` means never. An ear that is always there — a
+means none, and `idle_timeout_ms`, where `0` means never; `stt_timeout_ms` must be above zero,
+`0` is `bad_argument` too. An ear that is always there — a
 body's, in the air — is opened with `idle_timeout_ms: 0`: with nobody speaking it would
 otherwise close every `HEARING_IDLE_TIMEOUT` and come back at another address.
 
@@ -517,8 +522,8 @@ engine classifies them: the engine's classes, AudioSet's 527 from
 - `completion_cause` — RFC 6787 §9.4.11: `success` (000); `no-match` (001) when the text
   came back empty; `success-maxtime` (008) when the utterance was cut at
   `HEARING_MAX_UTTERANCE`; `recognizer-error` (006) when transcription failed
-  (STT unreachable or 5xx after the router's fallbacks) — `text` is then empty. The
-  utterance happened either way.
+  (STT unreachable, 5xx after the router's fallbacks, or no answer within
+  `HEARING_STT_TIMEOUT`) — `text` is then empty. The utterance happened either way.
 - `error` — only on `recognizer-error`: what failed, one line of at most 200
   characters — the transport error (the door unreachable, a timeout), or the HTTP status
   and the start of the answer's body (a router's names the providers it tried). The
@@ -633,6 +638,7 @@ a name, a time and a string is what they are.
 | `STT_URL` | an OpenAI-shaped audio base | `http://litellm:4000/v1` |
 | `STT_KEY` | its bearer (a router's key); empty for an engine | — |
 | `STT_MODEL` | OpenAI's `model`: the router's group, or the engine's name; a session's `stt_model` instead | `stt` |
+| `HEARING_STT_TIMEOUT` | how long one transcription may take, a deadline of its own per call; past it the utterance is heard with `recognizer-error`; a session's `stt_timeout_ms` instead. Not above zero stops hearing at start | `15s` |
 | `HEARING_VAD` | `silero` (through `VAD_URL`) or `energy` | `silero` |
 | `VAD_URL` | the VAD engine | `http://vad:8096` |
 | `HEARING_ONSET` | speech shorter than this is not reported; a session's `onset_ms` instead | `200ms` |

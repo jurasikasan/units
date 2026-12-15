@@ -53,6 +53,10 @@ const (
 	DefaultInURL           = "http://hearing:8080"
 )
 
+// DefaultSTTTimeout is HEARING_STT_TIMEOUT: how long one transcription may
+// take before it is given up as a recognizer-error (C5 §5).
+const DefaultSTTTimeout = 15 * time.Second
+
 // What becomes of a burst of speech shorter than HEARING_ONSET (C5 §3, Short).
 const (
 	// ShortTranscribe sends it to STT once the merge window closes it, and
@@ -159,7 +163,10 @@ type Config struct {
 	SoundModel    string
 	SoundWindow   time.Duration
 	SoundMinScore float64
-	HTTPClient    *http.Client
+	// STTTimeout is one transcription's deadline, set on each call's
+	// context; a session's own instead (C5 §2.1).
+	STTTimeout time.Duration
+	HTTPClient *http.Client
 }
 
 // Service runs hearing sessions.
@@ -168,6 +175,10 @@ type Service struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	active   int
+
+	// sttClient is HTTPClient without its Timeout: a transcription's
+	// deadline is the session's STTTimeout, set on each call's context.
+	sttClient *http.Client
 }
 
 // NewService applies the C5 defaults to cfg and returns a Service.
@@ -259,10 +270,15 @@ func NewService(cfg Config) *Service {
 	if cfg.SoundMinScore <= 0 || cfg.SoundMinScore > 1 {
 		cfg.SoundMinScore = DefaultSoundMinScore
 	}
+	if cfg.STTTimeout <= 0 {
+		cfg.STTTimeout = DefaultSTTTimeout
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Service{cfg: cfg, sessions: map[string]*session{}}
+	sttClient := *cfg.HTTPClient
+	sttClient.Timeout = 0
+	return &Service{cfg: cfg, sessions: map[string]*session{}, sttClient: &sttClient}
 }
 
 // Open opens a new session with the requested recognizers (default
@@ -290,6 +306,9 @@ type Options struct {
 	MergeWindow time.Duration
 	PreRoll     *time.Duration
 	IdleTimeout *time.Duration
+	// STTTimeout is this session's HEARING_STT_TIMEOUT; 0 keeps the
+	// deployment's, below zero is bad_argument.
+	STTTimeout time.Duration
 
 	// The dtmf recognizer's own (C5 §2.1): given without "dtmf" in Recognize
 	// they are bad_argument.
@@ -315,12 +334,15 @@ type Options struct {
 // OpenWith is Open with the session's own ear and timings (C5 §2.1).
 func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (string, string, error) {
 	recognize, language := o.Recognize, o.Language
-	if o.Onset < 0 || o.MergeWindow < 0 || o.PreRoll != nil && *o.PreRoll < 0 || o.IdleTimeout != nil && *o.IdleTimeout < 0 {
+	if o.STTTimeout < 0 || o.Onset < 0 || o.MergeWindow < 0 || o.PreRoll != nil && *o.PreRoll < 0 || o.IdleTimeout != nil && *o.IdleTimeout < 0 {
 		return "", "", fmt.Errorf("bad_argument: a timing below zero")
 	}
 	cfg := s.cfg
 	if o.STTModel != "" {
 		cfg.STTModel = o.STTModel
+	}
+	if o.STTTimeout > 0 {
+		cfg.STTTimeout = o.STTTimeout
 	}
 	if o.Onset > 0 {
 		cfg.Onset = o.Onset
@@ -642,13 +664,15 @@ type transcription struct {
 }
 
 func (se *session) transcribe(ctx context.Context, audio []int16) *transcription {
-	ctx, cancel := context.WithCancel(ctx)
+	// Each call has the session's own deadline: one hearing may serve a
+	// line that cannot wait and a bench that can (C5 §2.1, stt_timeout_ms).
+	ctx, cancel := context.WithTimeout(ctx, se.cfg.STTTimeout)
 	tr := &transcription{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(tr.done)
 		defer cancel()
 		tr.res, tr.err = stt.Transcribe(ctx, stt.Door{URL: se.cfg.STTURL, Key: se.cfg.STTKey,
-			Model: se.cfg.STTModel, Prompt: se.prompt}, se.cfg.HTTPClient, audio, se.language)
+			Model: se.cfg.STTModel, Prompt: se.prompt}, se.svc.sttClient, audio, se.language)
 	}()
 	return tr
 }
