@@ -1,6 +1,7 @@
 #!/bin/sh
 # The nginx cache as speaking sees it: a phrase made once and then served,
-# the same request spelled another way served too, every change that makes
+# the same request spelled another way served too, the same text typed
+# another way (quotes, dashes, spaces) served too, every change that makes
 # other audio a miss, identical requests at once made once, the warm-up
 # file's phrases, a refusal, a stream, an oversized body, the voice list.
 # Each step shows status, X-Cache, time and the audio's sha256; the
@@ -37,6 +38,20 @@ cmp -s /tmp/a1 /tmp/a2 && echo "identical to the first" || fail "bytes differ"
 step "the same request spelled another way (order, spaces, \\u escapes): the same key"
 r=$(speak '{ "input" : "Алло, здравствуйте!", "voice":"ru_vera",  "model":"zonos3" }' /tmp/a3); echo "$r"
 [ "$(echo "$r" | state)" = HIT ] && cmp -s /tmp/a1 /tmp/a3 || fail "not the same entry"
+
+step "the same text typed another way (quotes, dashes, ellipsis, spaces): the same entry; the upstream got it as asked"
+r=$(speak '{"model":"zonos3","voice":"ru_vera","input":"\u201cHello \u2014  world\u2026\u201d"}' /tmp/t1); echo "$r"
+[ "$(echo "$r" | state)" = MISS ] || fail "not a miss"
+curl -s "$U/heard" | grep -qxF '“Hello —  world…”' && echo 'upstream got: “Hello —  world…”' || fail "the upstream did not get the text as asked"
+r=$(speak '{"model":"zonos3","voice":"ru_vera","input":" \"Hello - world...\" "}' /tmp/t2); echo "$r"
+[ "$(echo "$r" | state)" = HIT ] && cmp -s /tmp/t1 /tmp/t2 || fail "not the same entry"
+
+step "what is read aloud differently stays apart: . and ?, case"
+for b in '{"model":"zonos3","voice":"ru_vera","input":"Hello."}' \
+         '{"model":"zonos3","voice":"ru_vera","input":"Hello?"}' \
+         '{"model":"zonos3","voice":"ru_vera","input":"HELLO."}'; do
+  r=$(speak "$b" /tmp/x); echo "$r  $b"; [ "$(echo "$r" | state)" = MISS ] || fail "not a miss"
+done
 
 step "anything that changes the audio misses: voice, text, format, speed, instructions, model"
 for b in \
