@@ -46,6 +46,15 @@ func main() {
 		}
 		hc.StreamRetention = d
 	}
+	// 0: a body's stream is not capped.
+	hc.StreamMaxLen = body.DefaultStreamMaxLen
+	if v := envStr("BODY_STREAM_MAXLEN", ""); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			log.Fatalf("body: BODY_STREAM_MAXLEN=%q is not a whole number, 0 or more", v)
+		}
+		hc.StreamMaxLen = n
+	}
 	if hc.OrganPortMax < hc.OrganPortMin+3 {
 		log.Fatalf("body: BODY_ORGAN_PORT_MIN..MAX (%d-%d) has no room for one body's organs (4 ports)", hc.OrganPortMin, hc.OrganPortMax)
 	}

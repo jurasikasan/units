@@ -43,6 +43,9 @@ type HostConfig struct {
 	// StreamRetention is how long a let-go body's stream stays before it
 	// expires (UNIT-220); 0: it stays for ever.
 	StreamRetention time.Duration
+	// StreamMaxLen is about how many entries each body's stream keeps
+	// (UNIT-222); 0: no cap.
+	StreamMaxLen int64
 }
 
 // Spec is what PUT /bodies/{name} says a body is (CONTRACT §2.6). The units
@@ -202,7 +205,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 	}
 	cfg := Config{Name: name, Appearance: appearance, Language: spec.Language,
 		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
-		URL: h.Cfg.URL, pool: h.pool}
+		StreamMaxLen: h.Cfg.StreamMaxLen, URL: h.Cfg.URL, pool: h.pool}
 	spec.Appearance, spec.Description = appearance, ""
 	cfg.ID = DerivedID(name)
 	if spec.ID != "" {

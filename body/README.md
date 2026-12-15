@@ -50,6 +50,8 @@ working inside it.
   subscribed, an updated one read and posted to the eye's ready bus as SenML.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished, every type (one its manifest does not name counted `unlisted`); speaking's `speak-complete` to the act waiting.
+  `xadd` is every write to the body's stream (percepts, acts, its life), each trimming it to
+  about `BODY_STREAM_MAXLEN` entries (`MAXLEN ~`; `0` no cap).
 - `server.go` — the MCP tools (`pick_up`, `drop`, `give` among them) and `body://self`
   (official Go SDK, streamable HTTP, stateless), `GET /body`.
 - `events.go` — `GET /bodies/<name>/events`: the body's stream as server-sent events, each
@@ -66,7 +68,8 @@ host, A's mouth paired with B's ear, speaking's packets coming out in B's hearin
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
 A let-go body's stream (`retention_test.go`): readable, then expired; kept when the body
-is made again; kept for ever with no retention.
+is made again; kept for ever with no retention. A capped one: written far past a small
+cap, it is found bounded; with no cap it keeps every entry.
 Barge-in (`barge_in_test.go`): a phrase cut by another source's start-of-input, not by the
 mouth's own SSRC, once; a body without `barge_in` talks on.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image

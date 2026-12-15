@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-redis/redis/v8"
 
+	"github.com/jurasikasan/units/shared/events"
 	sharedredis "github.com/jurasikasan/units/shared/redis"
 )
 
@@ -101,7 +102,30 @@ func (b *Body) republish(ctx context.Context, s *sense, f map[string]any) error 
 			out[k] = v
 		}
 	}
-	return b.Redis.XAdd(ctx, sharedredis.XAddArgs(b.Cfg.Stream, out)).Err()
+	return b.xadd(ctx, out)
+}
+
+// publish puts one of the body's own events (an act, an organ's, its life)
+// on its stream, from /bodies/<name>.
+func (b *Body) publish(ctx context.Context, e events.Event) error {
+	f, err := events.Fields(SourceFor(b.Cfg.Name), e)
+	if err != nil {
+		return err
+	}
+	return b.xadd(ctx, f)
+}
+
+// xadd is every write to the body's stream: each trims it to about
+// Cfg.StreamMaxLen entries (MAXLEN ~), none when that is 0.
+func (b *Body) xadd(ctx context.Context, f map[string]any) error {
+	args := sharedredis.XAddArgs(b.Cfg.Stream, f)
+	if n := b.Cfg.StreamMaxLen; n > 0 {
+		args.MaxLen, args.Approx = n, true
+	}
+	if err := b.Redis.XAdd(ctx, args).Err(); err != nil {
+		return fmt.Errorf("XAdd %s: %w", b.Cfg.Stream, err)
+	}
+	return nil
 }
 
 // heardFromMouth takes speaking's events about the body's own speaking
