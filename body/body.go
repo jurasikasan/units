@@ -96,6 +96,7 @@ type Body struct {
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
 	playing string                         // the speaking session whose phrase speak_aloud waits for; empty while none
 	cut     bool                           // barge_in_occurred already sent for that phrase
+	talking map[string]time.Time           // with barge_in: another's speech inputs open on its ear, request_id → when its start came (UNIT-231)
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	ready   chan struct{}
 

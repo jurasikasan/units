@@ -1,5 +1,17 @@
 # body — contract
 
+Revision 14 (UNIT-232): a `speak_aloud` its caller cancels stops the phrase through
+speaking's `stop` and answers what speaking says of it — `completion_cause` `cancelled`,
+`spoken` so far —, which its act carries (§2.3); before, the phrase played on. A call's
+cancel reaches the body as its caller closing the request (MCP 2026-07-28).
+Revision 13 (UNIT-231): a body with `barge_in` does not begin a phrase over someone already
+speaking: while another's speech input is open on its ear (its `start-of-input` came, its
+`recognition-complete` not yet), `speak_aloud` says nothing and answers `barge-in`, `spoken`
+empty (§2.3). Whether an echo of its own previous phrase may hold the next one back is
+open, with UNIT-226.
+Revision 12 (UNIT-230): an act's start is told on the body's stream, before it is done:
+`body.act-start`, paired with its `body.act-complete` by an `act_id` the body makes (§2.2).
+While a phrase is being said, whoever reads the stream knows the mouth is busy.
 Revision 11 (UNIT-223): a body says which session of its senses is behind each organ:
 `body.sense-attached` and `body.sense-detached` carry its `session_id` (§2.2), the ear's and
 the eye's `session` in `GET /bodies/<name>`, `GET /body` and `…/organs` (§2.4, §2.7). Whoever
@@ -128,8 +140,10 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 | sight | `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
 
 The body reads nothing in `data`: what a sense recognised is the sense's to say and the
-head's to understand. One exception, on a body with `barge_in` (§2.3): the `source` of a
-`speechrecog.start-of-input` of its hearing session — who began to speak, not what was said.
+head's to understand. One exception, on a body with `barge_in` (§2.3): the `source` and
+`request_id` of a `speechrecog.start-of-input` of its hearing session, and the `request_id`
+of a `speechrecog.recognition-complete` — who began to speak and when they finished, not
+what was said.
 
 ### 2.2 Out: the body's stream
 
@@ -146,11 +160,27 @@ exactly as the sense wrote them — perception times and transport time unchange
 `ce_source` = `/bodies/<name>/hearing` or `/bodies/<name>/sight`, so a consumer that
 names a channel by the source's last segment (the brain) sees `hearing` and `sight`.
 
-**Acts**: `ce_type` `body.act-complete`, `ce_source` `/bodies/<name>`, one per tool call
-that ran (§2.3), when it ended; `ce_traceparent` the call's, when it came with one.
+**Acts**: two events per tool call that ran (§2.3), `ce_source` `/bodies/<name>`,
+`ce_traceparent` the call's, when it came with one:
+
+- `body.act-start` when it begins — its turn come (one act at a time), before it is done:
+  `{"act_id", "tool", "args", "thing" (through a held thing, §2.8), "started_at"}`;
+- `body.act-complete` when it ended: the same `act_id`, `tool`, `args`, `thing` and
+  `started_at`, and what came of it.
+
+`act_id` is a uuid the body makes for the call, so a listener pairs the two; between them
+the body is doing that act — for `speak_aloud`, its mouth is saying the phrase. A call
+refused before it runs (an unknown tool, arguments the tool refuses: `bad_argument`) gets
+neither. A start is told at most once and always before its completion; it is not
+withdrawn.
 
 ```json
-{"tool": "speak_aloud", "args": {"text": "hello, who is there?"},
+{"act_id": "6a0c4f6e-…", "tool": "speak_aloud", "args": {"text": "hello, who is there?"},
+ "started_at": "2026-11-27T10:15:02.310Z"}
+```
+
+```json
+{"act_id": "6a0c4f6e-…", "tool": "speak_aloud", "args": {"text": "hello, who is there?"},
  "result": {"spoken": "hello, who is there?", "completion_cause": "normal", "listeners": 1},
  "is_error": false, "started_at": "2026-11-27T10:15:02.310Z", "ended_at": "2026-11-27T10:15:04.020Z"}
 ```
@@ -163,7 +193,7 @@ own tool name; `args` as the head sent them; `result` the thing's structured con
 act, `error` its text.
 
 ```json
-{"thing": "phone", "tool": "dial", "args": {"number": "112"}, "result": {"calling": "112"},
+{"act_id": "…", "thing": "phone", "tool": "dial", "args": {"number": "112"}, "result": {"calling": "112"},
  "is_error": false, "started_at": "…", "ended_at": "…"}
 ```
 
@@ -201,8 +231,22 @@ mouth (a voice). The body says it through its mouth (§2.7):
    most `BODY_SPEAK_TIMEOUT`.
 
 `spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it;
-`barge-in`: cut, `spoken` the part that went out); `listeners` how many targets the mouth
-had when it was said.
+`barge-in`: cut, `spoken` the part that went out; `cancelled`: stopped by its caller, below);
+`listeners` how many targets the mouth had when it was said.
+
+**Cancelled**: a `speak_aloud` its caller cancels (MCP's cancellation — on the
+2026-07-28 protocol, which the official SDKs speak, the caller closing the call's request,
+as the brain's `interrupt` does) is not left playing. Once its phrase is asked for, opening
+and `speak` are not cut short by the cancel (they are bounded by `BODY_SPEAK_TIMEOUT`
+instead), so the body knows the phrase's session; it then calls speaking's
+`stop {session_id}` on it, waits — bounded as for any phrase — for the phrase's
+`speak-complete` (`cancelled`, `spoken` so far), and answers that, not an error:
+`{spoken, completion_cause: "cancelled", listeners}`. Whatever the cancelled caller no
+longer reads, the act on the stream (§2.2) says what was said. A call cancelled before its
+turn came (it waited for another act) says nothing and answers `cancelled`, `spoken` empty.
+A phrase nobody cancels plays out as before. Any other tool's call, cancelled, ends as its
+handler does: a held thing's call is cancelled towards the thing. An older client's
+`notifications/cancelled` lands on no session of a stateless server and stops nothing.
 
 **Barge-in**, on a body whose spec has `barge_in` (§2.6) — MRCP's reflex (RFC 6787 §8.8:
 BARGE-IN-OCCURRED on the recogniser's START-OF-INPUT). While `speak_aloud` waits for its
@@ -216,8 +260,29 @@ phrase. So its own voice coming back on the line does not cut it; anyone else's 
 words that came on the ear's ready bus included (their `source` is a SenML name). How
 long someone must speak before it counts is hearing's `onset_ms`, given in the spec's
 `hearing`. A body without `barge_in` talks on, as before; whether a phrase may refuse
-to be cut (speaking's `kill_on_barge_in: false`) is not offered. Speaking failing is
-`speaking: …`; no phrase reported in time is `timeout: …`.
+to be cut (speaking's `kill_on_barge_in: false`) is not offered.
+
+**Not over another**, on the same body: a phrase does not begin while someone else is
+speaking (UNIT-231; in MRCP terms, the recogniser was in speech before SPEAK). The body
+keeps every input another opened on its ear — a `speechrecog.start-of-input` of its hearing
+session whose `source` is not its mouth's — open until the `recognition-complete` with the
+same `request_id`, or its hearing session closes, or 30 s pass with no completion (hearing
+always reports one, by its `HEARING_MAX_UTTERANCE`; the bound is only against one lost). A
+`speak_aloud` called while one is open says nothing: nothing reaches speaking, the far end
+hears nothing, and it answers at once as a phrase cut before it played —
+`{spoken: "", completion_cause: "barge-in", listeners}` — which its act carries (counted,
+`barge_ins`). After that input's `recognition-complete`, a phrase plays as before. An input
+that opens between the look and `speak`'s answer cuts the phrase as one during it does.
+
+Open, with UNIT-226: on a phone our own voice comes back under the line's SSRC, not the
+mouth's, so the echo of the tail of our previous phrase opens an input like anyone's and
+holds the next phrase back until its `recognition-complete` (hearing's merge window after
+the echo ends) — the same false barge-in UNIT-226 is about for a phrase cut. Whatever
+window UNIT-226 settles (an onset within N ms of our own phrase is not another's) will
+apply here too: an onset inside it will not hold the next phrase back. Until then, none is
+excused.
+
+Speaking failing is `speaking: …`; no phrase reported in time is `timeout: …`.
 
 Text with nothing a voice says — no letter or digit: `"?"`, `"..."`, `""` — is not said.
 Speaking refuses it (its `nothing_to_say`, speaking's §2.2), and the body passes that on as
@@ -297,7 +362,7 @@ data: {"specversion":"1.0","id":"7f1c…","source":"/bodies/b/hearing","type":"s
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign",
 "errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `acts`,
-`act_errors`, `errors`, `barge_ins` (§2.3), its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
+`act_errors`, `errors`, `barge_ins` (§2.3: phrases cut, or not begun over another), its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
 top are the host's reader's. For the
 env's body also `self` and its `counts` (with the host's `foreign` and `errors` in them), as
 a body run alone always answered.
@@ -327,7 +392,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
-| `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
+| `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak, and not begun while another is speaking (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes. Another

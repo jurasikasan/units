@@ -7,11 +7,17 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/jurasikasan/units/shared/events"
 )
 
-// actComplete is what a body reports of each act on its own stream.
-const actComplete = "body.act-complete"
+// What a body reports of each act on its own stream: its start, before it
+// is done (UNIT-230), and its completion, paired by the act's act_id.
+const (
+	actStart    = "body.act-start"
+	actComplete = "body.act-complete"
+)
 
 // Spoken is speak_aloud's answer: what went out through the mouth.
 type Spoken struct {
@@ -117,12 +123,26 @@ func (b *Body) closeVoice() {
 // speak-complete), or SpeakTimeout has passed. A mouth paired with nobody
 // (or closed) says nothing: no listeners, not an error. Text with nothing a
 // voice says ("?", "...", "") is speaking's to refuse (nothing_to_say); its
-// error is the act's, passed on as it is (UNIT-164).
+// error is the act's, passed on as it is (UNIT-164). A call its caller
+// cancels stops the phrase through speaking's stop and answers what
+// speaking says of it: cancelled, spoken so far (UNIT-232).
 func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken, error) {
 	n := b.listeners()
 	if n == 0 {
 		b.Log.Info("mouth: paired with nobody, nothing said")
 		return Spoken{}, nil
+	}
+	if ctx.Err() != nil {
+		// Cancelled before its turn came: nothing said (UNIT-232).
+		b.Log.Info("mouth: the phrase was cancelled before it began")
+		return Spoken{CompletionCause: "cancelled", Listeners: n}, nil
+	}
+	if b.othersTalking() {
+		// Someone else began to speak and has not finished: the phrase is
+		// not said, as one queued behind a barge-in is not (UNIT-231).
+		b.Counts.BargeIns.Add(1)
+		b.Log.Info("mouth: another is speaking, the phrase is not said")
+		return Spoken{CompletionCause: "barge-in", Listeners: n}, nil
 	}
 	var done chan map[string]any
 	var session, requestID string
@@ -134,9 +154,14 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			b.mu.Unlock()
 		}
 	}()
+	// Opening and speaking are not left half-done by a caller that cancels:
+	// once a phrase is asked for, its session and request are known, so a
+	// cancel can stop it (UNIT-232). SpeakTimeout bounds them instead.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), b.Cfg.SpeakTimeout)
+	defer scancel()
 	for attempt := 0; ; attempt++ {
 		var err error
-		session, err = b.voiceSession(ctx, traceparent)
+		session, err = b.voiceSession(sctx, traceparent)
 		if err != nil {
 			return Spoken{}, fmt.Errorf("speaking: %w", err)
 		}
@@ -147,12 +172,17 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		var out struct {
 			RequestID string `json:"request_id"`
 		}
-		err = b.speaking.Call(ctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
+		err = b.speaking.Call(sctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
 		if err == nil {
 			requestID = out.RequestID
 			b.mu.Lock()
 			b.playing, b.cut = session, false
 			b.mu.Unlock()
+			// Someone began to speak between the look before and now: cut
+			// at once, as if it came while the phrase played.
+			if b.othersTalking() {
+				b.bargeIn("an input opened as it began")
+			}
 			break
 		}
 		b.mu.Lock()
@@ -171,6 +201,7 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 	}
 	deadline := time.NewTimer(b.Cfg.SpeakTimeout)
 	defer deadline.Stop()
+	cancelled := ctx.Done()
 	for {
 		select {
 		case d := <-done:
@@ -184,8 +215,14 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			return Spoken{Spoken: spoken, CompletionCause: cause, Listeners: n}, nil
 		case <-deadline.C:
 			return Spoken{Listeners: n}, fmt.Errorf("timeout: the phrase was not reported spoken within %s", b.Cfg.SpeakTimeout)
-		case <-ctx.Done():
-			return Spoken{Listeners: n}, ctx.Err()
+		case <-cancelled:
+			// The caller cancelled the call (MCP's notifications/cancelled,
+			// the brain's interrupt): the phrase is stopped through
+			// speaking's own stop, and its speak-complete — cancelled,
+			// spoken so far — is still waited for and answered, so the
+			// act on the stream says what was said.
+			cancelled = nil
+			b.stopPhrase(session)
 		}
 	}
 }
@@ -200,12 +237,24 @@ func (b *Body) act(ctx context.Context, tool string, args any, traceparent strin
 func (b *Body) actOn(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
+	actID := uuid.NewString()
 	started := time.Now()
+	start := map[string]any{"act_id": actID, "tool": tool, "args": args, "started_at": stamp(started)}
+	if thing != "" {
+		start["thing"] = thing
+	}
+	// Told before it is done, so a listener knows the body is busy (the
+	// mouth saying a phrase) while it is.
+	if perr := b.publish(context.WithoutCancel(ctx), events.Event{Type: actStart, Subject: b.Cfg.ID.String(),
+		Data: start, Traceparent: traceparent, Time: started}); perr != nil {
+		b.Counts.Errors.Add(1)
+		b.Log.Warn("act: its start not recorded on the stream", "tool", tool, "err", perr.Error())
+	}
 	result, err := do()
 	ended := time.Now()
 	b.Counts.Acts.Add(1)
 	data := map[string]any{
-		"tool": tool, "args": args, "result": result, "is_error": err != nil,
+		"act_id": actID, "tool": tool, "args": args, "result": result, "is_error": err != nil,
 		"started_at": stamp(started), "ended_at": stamp(ended),
 	}
 	if thing != "" {
@@ -231,11 +280,31 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
+// stopPhrase calls speaking's stop on the phrase's session: what plays is
+// cut, and its speak-complete says cancelled and how much was spoken.
+func (b *Body) stopPhrase(session string) {
+	b.Log.Info("mouth: the phrase is cancelled, stopped", "session", session)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.speaking.Call(ctx, "stop", map[string]any{"session_id": session}, "", nil); err != nil {
+		b.Counts.Errors.Add(1)
+		b.Log.Warn("mouth: stop failed", "session", session, "err", err.Error())
+	}
+}
+
+// openInputBound is how long a start-of-input of another is taken as open
+// with no recognition-complete after it: hearing closes an utterance at its
+// HEARING_MAX_UTTERANCE (25 s by default) and always reports it, so this is
+// only against a report lost.
+const openInputBound = 30 * time.Second
+
 // startOfInput is the reflex of a body whose spec has barge_in (UNIT-218),
 // MRCP's (RFC 6787 §8.8): a speechrecog.start-of-input of its ear's session
-// while a phrase plays, from a source other than its own mouth, makes it
-// call speaking's barge_in_occurred on that phrase's session, once. The
-// phrase's speak-complete then says barge-in and how much was spoken, and
+// from a source other than its own mouth is someone else beginning to speak.
+// It is kept open until its recognition-complete (UNIT-231), so no phrase
+// starts over it; and while a phrase plays it makes the body call speaking's
+// barge_in_occurred on that phrase's session, once. The phrase's
+// speak-complete then says barge-in and how much was spoken, and
 // speak_aloud answers it as it came. Its own voice heard back on the line
 // keeps its mouth's SSRC, so it does not cut itself.
 func (b *Body) startOfInput(data string) {
@@ -243,12 +312,64 @@ func (b *Body) startOfInput(data string) {
 		return
 	}
 	var d struct {
-		Source string `json:"source"`
+		Source    string `json:"source"`
+		RequestID string `json:"request_id"`
 	}
 	_ = json.Unmarshal([]byte(data), &d)
 	if d.Source == b.mouthSource() {
 		return
 	}
+	b.mu.Lock()
+	if d.RequestID != "" {
+		if b.talking == nil {
+			b.talking = map[string]time.Time{}
+		}
+		b.talking[d.RequestID] = time.Now()
+	}
+	b.mu.Unlock()
+	b.bargeIn("source " + d.Source)
+}
+
+// endOfInput closes the input a recognition-complete names; data empty
+// closes every one (the ear's session ended).
+func (b *Body) endOfInput(data string) {
+	if !b.Cfg.BargeIn {
+		return
+	}
+	var d struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal([]byte(data), &d)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if data == "" {
+		b.talking = nil
+		return
+	}
+	delete(b.talking, d.RequestID)
+}
+
+// othersTalking says whether another's speech input is open on the ear of a
+// body with barge_in; one open past openInputBound is forgotten.
+func (b *Body) othersTalking() bool {
+	if !b.Cfg.BargeIn {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, since := range b.talking {
+		if time.Since(since) > openInputBound {
+			delete(b.talking, id)
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// bargeIn calls speaking's barge_in_occurred on the phrase playing, once
+// per phrase; none playing, nothing.
+func (b *Body) bargeIn(why string) {
 	b.mu.Lock()
 	session := b.playing
 	if session == "" || b.cut {
@@ -258,7 +379,7 @@ func (b *Body) startOfInput(data string) {
 	b.cut = true
 	b.mu.Unlock()
 	b.Counts.BargeIns.Add(1)
-	b.Log.Info("mouth: barge-in, the phrase is cut", "session", session, "source", d.Source)
+	b.Log.Info("mouth: barge-in, the phrase is cut", "session", session, "why", why)
 	// Not on the host's reader, which reads for every body.
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

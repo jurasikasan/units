@@ -121,12 +121,14 @@ func (b *Body) MCPServer() *mcp.Server {
 
 // mcpHandler serves the body's MCP: streamable HTTP, stateless, JSON
 // responses. Its server is the body's one: a held thing's tools are put on it
-// and taken off.
+// and taken off. A call's handler is cancelled when its caller cancels it:
+// on MCP 2026-07-28 the POST is the request's whole life, so its caller
+// closing it is the cancel (UNIT-232).
 func (b *Body) mcpHandler() http.Handler {
 	srv := b.MCPServer()
 	b.srv = srv
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true})
 }
 
 // traceparent reads the W3C traceparent of an MCP call from its _meta.

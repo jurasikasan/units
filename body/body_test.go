@@ -229,6 +229,7 @@ type fakeSpeaking struct {
 	speakFor time.Duration
 	playing  map[string]string // session → the request playing now
 	barges   []string          // the sessions barge_in_occurred was called on
+	stops    []string          // the sessions stop was called on
 }
 
 func (f *fakeSpeaking) server() *httptest.Server {
@@ -291,6 +292,19 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		}
 		return nil, map[string]any{"ok": true}, nil
 	})
+	mcp.AddTool(srv, &mcp.Tool{Name: "stop"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		f.mu.Lock()
+		id, _ := in["session_id"].(string)
+		f.stops = append(f.stops, id)
+		rid, playing := f.playing[id]
+		delete(f.playing, id)
+		f.mu.Unlock()
+		if playing { // stopped where it was, its speak-complete before the answer (speaking's §2.4)
+			_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
+				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "cancelled", "spoken": "hello,"}})
+		}
+		return nil, map[string]any{"ok": true}, nil
+	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "close"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -307,6 +321,12 @@ func (f *fakeSpeaking) forget(id string) {
 	f.mu.Lock()
 	delete(f.sessions, id)
 	f.mu.Unlock()
+}
+
+func (f *fakeSpeaking) stopped() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.stops...)
 }
 
 func (f *fakeSpeaking) bargedIn() []string {
@@ -1005,8 +1025,9 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	if out := call(t, cs, "skip_turn", nil); out["skipped"] != true {
 		t.Fatalf("skip_turn: %v", out)
 	}
-	acts := entries(t, rdb, "body_a_events")
-	if len(acts) != 1 || !strings.Contains(acts[0]["data"].(string), `"tool":"skip_turn"`) {
+	acts := entries(t, rdb, "body_a_events") // its start, then its completion (UNIT-230)
+	if len(acts) != 2 || acts[0]["ce_type"] != actStart || acts[1]["ce_type"] != actComplete ||
+		!strings.Contains(acts[1]["data"].(string), `"tool":"skip_turn"`) {
 		t.Fatalf("act: %v", acts)
 	}
 

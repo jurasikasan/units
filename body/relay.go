@@ -41,6 +41,10 @@ var named = map[string]bool{
 // phrase of a body with barge_in.
 const startOfSpeech = "speechrecog.start-of-input"
 
+// endOfSpeech closes what a start-of-input opened, by its request_id: until
+// it comes, a body with barge_in says no new phrase over it (UNIT-231).
+const endOfSpeech = "speechrecog.recognition-complete"
+
 // What a body reads of speaking's stream, about its own speaking sessions.
 const (
 	speakComplete  = "speechsynth.speak-complete"
@@ -79,10 +83,18 @@ func (b *Body) take(ctx context.Context, stream string, f map[string]any) {
 	} else {
 		b.Counts.Relayed.Add(1)
 	}
-	if typ == startOfSpeech && s == b.hearing {
-		b.startOfInput(str("data"))
+	if s == b.hearing {
+		switch typ {
+		case startOfSpeech:
+			b.startOfInput(str("data"))
+		case endOfSpeech:
+			b.endOfInput(str("data"))
+		}
 	}
 	if typ == s.closed {
+		if s == b.hearing {
+			b.endOfInput("") // what was open on that session ends with it
+		}
 		b.closedBy(s, subject)
 	}
 }
