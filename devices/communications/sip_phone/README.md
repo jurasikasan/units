@@ -92,6 +92,21 @@ arrival and counts packets until `Answered`, before the payload-type filter;
 `EarlySDPNoMedia` (183 with SDP, silence, then the answer and a tone) and
 `RingThenAnswer` (nothing at all) are the three cases the tests tell apart.
 
+## first_response (contract revision 18, §3.5)
+
+`run` notes the first response to the INVITE (`Call.noteResponse`) from
+WaitAnswer's `OnResponse`, which sees every response — 100 included, a 401/407
+before sipgo retries with credentials, the final one. A response sipgo reads
+itself while cancelling (the ring timeout came before anything) passes no
+`OnResponse`, so `run` also notes `sess.InviteResponse` once WaitAnswer returns.
+`end` puts it on an outbound call's `ended`, absent when none came.
+
+`100 Trying` is hop-by-hop: it tells the trunk answered the INVITE at all, not
+that the far end did. The test far ends: `TryingOnly` sends 100 and then
+nothing; `farend.StartSilent` is a bare socket that sends nothing at all (a
+sipgo UA sends 100 on its own after 200 ms), and its test shortens sipgo's T1
+so Timer B comes in about a second.
+
 ## codec (contract revision 13, §3.4)
 
 The call keeps the G.711 last agreed (`Call.agreed`): `provisional` sets it

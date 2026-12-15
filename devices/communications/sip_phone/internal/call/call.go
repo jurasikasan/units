@@ -176,6 +176,10 @@ type Call struct {
 	// early media comes up and at the answer, read by ended; "" while none
 	// was. Under mu.
 	agreed string
+	// first is the first SIP response of any kind to an outbound call's
+	// INVITE (§3.5, first_response): set once, read by ended; nil while none
+	// came. Under mu.
+	first *firstResponse
 
 	// Inbound (taken) calls. The dialog context is the source of truth:
 	// CANCEL cancels it with sip.ErrTransactionCanceled (sipgo has sent 487),
@@ -741,6 +745,7 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 	rang := false
 	opts := sipgo.AnswerOptions{
 		OnResponse: func(r *sip.Response) error {
+			c.noteResponse(r)
 			m.provisional(mediaCtx, c, r, &rang)
 			return nil
 		},
@@ -755,6 +760,11 @@ func (m *Manager) run(c *Call, ringCtx context.Context, ring time.Duration, to s
 		if !tooManyResponses(ctx, err, sess) {
 			break
 		}
+	}
+	// A response sipgo read while cancelling (the ring timeout or a hangup
+	// before anything came) passes no OnResponse; it is still the first.
+	if sess.InviteResponse != nil {
+		c.noteResponse(sess.InviteResponse)
 	}
 	if err != nil {
 		var dr *sipgo.ErrDialogResponse
@@ -867,6 +877,24 @@ func (m *Manager) provisional(ctx context.Context, c *Call, r *sip.Response, ran
 	case newlyEarly:
 		m.publish(c, events.CallProgress, map[string]any{"kind": kind, "early_media": true, "progress_at": at, "codec": codec})
 	}
+}
+
+// firstResponse is ended's first_response (§3.5).
+type firstResponse struct {
+	code int
+	at   time.Time
+}
+
+// noteResponse keeps the first response to the INVITE, whatever it was: 100
+// Trying from the next hop, a 18x, the answer, a refusal. Later ones change
+// nothing.
+func (c *Call) noteResponse(r *sip.Response) {
+	at := time.Now()
+	c.mu.Lock()
+	if c.first == nil {
+		c.first = &firstResponse{code: int(r.StatusCode), at: at}
+	}
+	c.mu.Unlock()
 }
 
 // startReading starts mirroring the far end's audio to the listen
@@ -1134,6 +1162,7 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 		dur = time.Since(c.answeredAt).Milliseconds()
 	}
 	codec := c.agreed
+	first := c.first
 	c.answered = false
 	c.early = false
 	c.mu.Unlock()
@@ -1161,6 +1190,9 @@ func (m *Manager) end(c *Call, reason string, status int, err error) {
 	}
 	if codec != "" {
 		data["codec"] = codec
+	}
+	if first != nil {
+		data["first_response"] = map[string]any{"code": first.code, "at": first.at.UTC().Format(time.RFC3339Nano)}
 	}
 	m.publish(c, events.CallEnded, data)
 }
