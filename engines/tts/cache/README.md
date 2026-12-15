@@ -29,9 +29,31 @@ speaking ──TTS_URL──▶ nginx (proxy_cache, /data) ──CACHE_UPSTREAM�
 **The key** is `CACHE_UPSTREAM_REVISION` and the request with its fields
 sorted (`key.js`, njs): every field counts — model, voice, input, format,
 speed, instructions, anything else — but key order, spaces and `\u` escapes
-do not, so a warm-up list written by hand meets what a client marshals. The
-text is not normalised. A number is read as a number (`1` and `1.0` are one
-key).
+do not, so a warm-up list written by hand meets what a client marshals. A
+number is read as a number (`1` and `1.0` are one key).
+
+`input` is keyed as it is said, not as it is typed, so a model that copies a
+line and changes its typography still hits:
+
+| in the text | in the key |
+|---|---|
+| a run of whitespace (tabs, newlines, NBSP and other Unicode spaces) | one space |
+| leading and trailing whitespace | gone |
+| `“ ” „ « »` | `"` |
+| `‘ ’` | `'` |
+| `– — −` | `-` |
+| `…` | `...` |
+
+Kept, because a voice reads them differently: case (`NATO` and `nato`, `US`
+and `us`) and the punctuation `. ? ! , : ;`. Unicode NFC is not applied:
+the image's njs (1.0.2, both its engines) has no `String.prototype.normalize`,
+so a letter composed and the same letter decomposed are two keys.
+
+Only the key is normalised: the upstream gets the text as asked, and a hit
+answers with the audio of whichever spelling came first, which says the same.
+Only `input`: `instructions` and every other field are keyed as they come. A
+text already plain keys exactly as before this rule (UNIT-221), so the
+entries kept before it still hit.
 
 **The store** is nginx's: files under `/data` (a volume), `CACHE_MAX_BYTES`
 at most, least recently used out first, an entry unused for `CACHE_INACTIVE`
@@ -61,7 +83,8 @@ found within that, the cache not restarted.
 - The upstream's name goes to DNS, not `/etc/hosts`: a name only in the
   hosts file is not found; give an address or a name DNS knows.
 - Warm-up has no progress of its own; the log says when it is done.
-- The key is the request's JSON, not what it means: a field left out and
+- The key is the request's JSON, not what it means (beyond `input`'s
+  typography above): a field left out and
   the same field at its default are two entries. At worst a second
   synthesis, never wrong audio.
 
@@ -77,7 +100,10 @@ cd showcase && docker compose up --build --exit-code-from demo; docker compose d
 A fake TTS that takes a second per phrase and counts its calls, the cache in
 front with a warm-up file, and a demo: a miss of a second, then a hit in
 under a millisecond, byte-identical, the upstream not asked; the same request
-with its fields reordered and escaped is the same entry; a change of voice,
+with its fields reordered and escaped is the same entry; the same text with
+typographic quotes, a dash, an ellipsis and doubled spaces is the same entry
+too, while the upstream got it as asked; `Hello.`, `Hello?` and `HELLO.` are
+three; a change of voice,
 text, format, speed, instructions or model each a miss; four identical
 requests at once reach the upstream once; the warm-up file's phrases are hits
 on first use; a refusal and a stream pass, not kept; a body over 1 MiB 413;
@@ -86,5 +112,7 @@ the voice list passed through.
 ## Checks
 
 `./check.sh`: the warm-up script parses, the manifest holds, the image
-builds, nginx accepts the rendered configuration, and the showcase's demo
+builds, the key's tests (`key_test.js`) pass under the image's own njs —
+texts said the same one key, texts read differently two, a text already
+plain its key as before — nginx accepts the rendered configuration, and the showcase's demo
 passes.

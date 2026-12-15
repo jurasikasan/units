@@ -1,12 +1,14 @@
 """An OpenAI-shaped TTS that takes a second per phrase and counts its calls:
 what the cache stands in front of, without an engine's image or its minutes.
-GET /calls says how many speeches it was asked for."""
+GET /calls says how many speeches it was asked for, GET /heard the texts it
+was given, one per line."""
 import hashlib
 import http.server
 import json
 import time
 
 calls = 0
+heard = []
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -22,6 +24,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self._send(200, "application/json", b'{"status":"ok"}')
         elif self.path == "/calls":
             self._send(200, "application/json", json.dumps({"calls": calls}).encode())
+        elif self.path == "/heard":
+            self._send(200, "text/plain; charset=utf-8", "".join(t + "\n" for t in heard).encode())
         elif self.path == "/v1/audio/voices":
             self._send(200, "application/json", b'{"voices":[{"id":"ru_vera","gender":"female","langs":["ru"]}]}')
         else:
@@ -35,6 +39,7 @@ class H(http.server.BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, "application/json", b'{"error":{"message":"the body is not JSON"}}')
             return
+        heard.append(str(body.get("input", "")))
         if body.get("voice") == "nobody":
             self._send(400, "application/json", b'{"error":{"message":"voice nobody: no such voice"}}')
             return
