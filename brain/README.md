@@ -33,9 +33,14 @@ working inside it.
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
   name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
   beside its channel; `SetPolicy`, which
-  withdraws the thought in flight and gives its percepts back to the buffers; a policy's
-  `Reframe`, which withdraws it when new percepts are due and carries its percepts into
-  the next (`policy_test.go`).
+  withdraws the thought in flight and gives its percepts back to the buffers; a reframe,
+  which withdraws it and carries its percepts into the next (`policy_test.go`); `onset`
+  and `judge`, attention's part of the loop.
+- `attention.go` — attention per channel and input type (`BRAIN_ATTENTION`: next,
+  reframe, interrupt; a policy's `reframe` and `seat`), the judge that tells a backchannel
+  from a turn (`BRAIN_BACKCHANNEL`; the seam where System 1 goes), and the hold between the
+  loop and the thought in flight: an answer kept until judged, an act cancelled at
+  interrupt (`attention_test.go`, with a fake body that sees MCP's cancel).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words.
 - `doors.go` — the model (`POST /chat/completions`, through openai-go; `Vision`, LiteLLM's
@@ -77,7 +82,9 @@ new thought, remembered once), the thought in the brain's log, a `brain.thought`
 `brain_self_events`, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a slow model would): its thought withdrawn when new words come, the next
-request carrying the old words and the new; and a brain whose hearing does not start thoughts
+request carrying the old words and the new; a brain with `hearing.speech:reframe` at the
+slow door: their speech beginning holds its thought, a short «угу» releases it, «Кто это?»
+withdraws it and the next request carries their words; and a brain whose hearing does not start thoughts
 (`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
 its own starting the thought that carries them, in perception order; let go, it leaves no
 group on the streams it read and its own stream expiring in 24 hours:

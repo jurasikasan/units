@@ -45,6 +45,9 @@ type PolicySpec struct {
 	// Images: whether the model takes pictures (CONTRACT §2.3). Absent: the
 	// router is asked, once, when the policy is set.
 	Images *bool `json:"images,omitempty"`
+	// Seat: the policy is a person at a seat: reframe is next for it, and
+	// interrupt stops acts only (CONTRACT §3, Attention).
+	Seat bool `json:"seat,omitempty"`
 }
 
 // PolicyView is a policy as the host answers it: its key left out, images
@@ -68,19 +71,23 @@ type Spec struct {
 	Thread string   `json:"thread,omitempty"`
 	// Self is who the mind is (a name, what it looks like, its language):
 	// put before the prompt, which says how a mind works.
-	Self       string      `json:"self,omitempty"`
-	Prompt     string      `json:"prompt,omitempty"`
-	Gate       string      `json:"gate,omitempty"`
-	Tick       string      `json:"tick,omitempty"`
-	Keep       string      `json:"keep,omitempty"`
-	Senders    string      `json:"senders,omitempty"`
-	BufferMax  int         `json:"buffer_max,omitempty"`
-	Settle     string      `json:"settle,omitempty"`
-	MaxWait    string      `json:"max_wait,omitempty"`
-	Bind       string      `json:"bind,omitempty"`
-	Recall     *int        `json:"recall,omitempty"`
-	ActTimeout string      `json:"act_timeout,omitempty"`
-	Policy     *PolicySpec `json:"policy,omitempty"`
+	Self   string `json:"self,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	Gate   string `json:"gate,omitempty"`
+	Tick   string `json:"tick,omitempty"`
+	// Attention is each channel's level, "hearing.speech:reframe,door:interrupt";
+	// Backchannel what the judge takes for one (CONTRACT §3, Attention).
+	Attention   string           `json:"attention,omitempty"`
+	Backchannel *BackchannelSpec `json:"backchannel,omitempty"`
+	Keep        string           `json:"keep,omitempty"`
+	Senders     string           `json:"senders,omitempty"`
+	BufferMax   int              `json:"buffer_max,omitempty"`
+	Settle      string           `json:"settle,omitempty"`
+	MaxWait     string           `json:"max_wait,omitempty"`
+	Bind        string           `json:"bind,omitempty"`
+	Recall      *int             `json:"recall,omitempty"`
+	ActTimeout  string           `json:"act_timeout,omitempty"`
+	Policy      *PolicySpec      `json:"policy,omitempty"`
 }
 
 // ErrSpec is a spec the host refuses (400).
@@ -212,7 +219,7 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe}
+	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe, Seat: p.Seat}
 	if p.Images != nil {
 		pol.Images, pol.ImagesBy = *p.Images, "policy"
 	}
@@ -283,6 +290,12 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	}
 	if cfg.Quiet, err = ParseTick(spec.Tick); err != nil {
 		return b, fmt.Errorf("%w: tick: %v", ErrSpec, err)
+	}
+	if cfg.Attention, err = ParseAttention(spec.Attention); err != nil {
+		return b, fmt.Errorf("%w: attention: %v", ErrSpec, err)
+	}
+	if cfg.Backchannel, err = BuildBackchannel(spec.Backchannel); err != nil {
+		return b, fmt.Errorf("%w: backchannel: %v", ErrSpec, err)
 	}
 	if cfg.Keep, cfg.KeepDefault, err = ParseKeep(spec.Keep, DefaultKeep); err != nil {
 		return b, fmt.Errorf("%w: keep: %v", ErrSpec, err)

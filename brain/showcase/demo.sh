@@ -17,6 +17,9 @@
 #   - reframe: a brain made through PUT /brains with a policy that reframes,
 #     at a slow model door, withdraws its thought in flight when new words
 #     come, and its next request carries the old words and the new;
+#   - attention: a brain with hearing.speech at reframe holds its thought
+#     when speech begins; a short «угу» releases it, «Кто это?» withdraws
+#     it and the next request carries their words;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
@@ -277,6 +280,59 @@ check(xlen("brain_slow_events", 2) == 2,
 lines = [json.loads(l) for l in open("/logs/brain.log") if l.startswith("{")]
 check(any(l.get("msg") == "no thought: new percepts, the thought withdrawn to be framed anew" for l in lines),
       "the log says the thought was withdrawn to be framed anew")
+
+# Attention (UNIT-228): hearing.speech at reframe, at the slow door. Their
+# speech beginning while the model thinks holds the thought; a short «угу»
+# from the list releases it (the answer goes on); «Кто это?» withdraws it,
+# and the next request is framed with their words.
+put(BRAIN + "/brains/attentive", {"senses": ["attentive_events"], "recall": 0,
+                                  "attention": "hearing.speech:reframe, hearing.level:next",
+                                  "backchannel": {"max": "700ms", "words": 2, "list": {"ru": ["угу", "ага", "да"]}},
+                                  "policy": {"model_url": MODEL + "/slow/v1", "model": "attentive", "timeout": "30s"}})
+attentive = lambda: [r for r in get(MODEL + "/slow/requests") if r["model"] == "attentive"]
+acounts = lambda: get(BRAIN + "/brains/attentive")["counts"]
+
+
+def said(rid, text, at, ms):
+    publish("attentive_events", "/senses/hearing", "speechrecog.start-of-input", "hs-att",
+            {"request_id": rid, "input_type": "speech", "started_at": iso(at)})
+    time.sleep(0.3)
+    publish("attentive_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-att",
+            {"request_id": rid, "completion_cause": "success", "text": text, "input_type": "speech", "language": "ru",
+             "started_at": iso(at), "ended_at": iso(at + timedelta(milliseconds=ms))})
+
+
+def wait(cond, tries=80):
+    for _ in range(tries):
+        if cond():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+t6 = datetime.now(timezone.utc).replace(microsecond=0)
+publish("attentive_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-att",
+        {"request_id": "att-1", "completion_cause": "success", "text": "Алло?", "input_type": "speech",
+         "language": "ru", "started_at": iso(t6), "ended_at": iso(t6 + timedelta(milliseconds=600))})
+check(wait(lambda: len(attentive()) == 1), "the slow door holds the first thought")
+said("att-2", "угу", t6 + timedelta(seconds=1), 300)
+check(wait(lambda: acounts()["thoughts"] == 1), "the held answer released: a thought")
+c = acounts()
+check(c["held"] == 1 and c["released"] == 1 and c["backchannels"] == 1 and c["reframed"] == 0,
+      "«угу» judged a backchannel: held, released")
+check(wait(lambda: len(attentive()) == 2), "the next thought asked, with the «угу»")
+said("att-3", "Кто это?", t6 + timedelta(seconds=3), 500)
+check(wait(lambda: len(attentive()) == 3 and acounts()["thoughts"] == 2), "«Кто это?» withdraws; framed anew, answered")
+reqs = attentive()
+for r in reqs:
+    print("attentive door:", json.dumps(r, ensure_ascii=False))
+check(reqs[1]["withdrawn"] and not reqs[2]["withdrawn"], "the second request withdrawn at the door, the third answered")
+check([t for m in reqs[2]["messages"][1:] for t in m["texts"]] == [f'[{t6 + timedelta(seconds=1):%H:%M:%S}.000 hearing] "угу"',
+                                                                     f'[{t6 + timedelta(seconds=3):%H:%M:%S}.000 hearing] "Кто это?"'],
+      "the request framed anew carries the «угу» and their question")
+c = acounts()
+print("attentive brain counts:", c)
+check(c["held"] == 2 and c["released"] == 1 and c["reframed"] == 1, "counted: held twice, released once, reframed once")
 
 # Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
 # hears accumulates, kept for minutes; a cue on a stream of its own (a

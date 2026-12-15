@@ -55,6 +55,13 @@ type Config struct {
 	ModelTimeout time.Duration
 	// ActTimeout bounds one act on the body.
 	ActTimeout time.Duration
+	// Attention is each channel's level (BRAIN_ATTENTION), keyed by
+	// channel or channel.input_type; a channel not named is at next (or at
+	// reframe under a policy that reframes).
+	Attention map[string]Level
+	// Backchannel is what the judge takes for one (BRAIN_BACKCHANNEL);
+	// nil or no list: nothing is one.
+	Backchannel *Backchannel
 }
 
 // SubjectFor gives the subject id a channel writes into memory as: the
@@ -88,6 +95,9 @@ type Policy struct {
 	Reframe  bool
 	Images   bool
 	ImagesBy string
+	// Seat: the policy is a person at a seat — reframe is next for it, and
+	// interrupt stops acts only, never a turn under their fingers (UNIT-163).
+	Seat bool
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -129,6 +139,22 @@ type Mind struct {
 	recognized bool
 	lastEvent  time.Time
 	waiting    time.Time
+
+	// att is the thought in flight as attention sees it: held, judged,
+	// acting (CONTRACT §3, Attention).
+	att attention
+	// triggers are the inputs open at reframe or interrupt: channel +
+	// request_id of a start → when it came and its level.
+	triggers map[string]trigger
+	// heard is what ended while the thought was held, for the judge; nil
+	// is a start forgotten with nothing heard.
+	heard []*Percept
+}
+
+// trigger is an input open at reframe or interrupt.
+type trigger struct {
+	at    time.Time
+	level Level
 }
 
 // errPolicyChanged is why a thought in flight is withdrawn: its policy was
@@ -182,6 +208,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.opens = map[string]time.Time{}
 	m.seen = newRecent(4096)
 	m.last = map[string]string{}
+	m.triggers = map[string]trigger{}
 
 	poll := m.Cfg.Settle / 5
 	if poll < 5*time.Millisecond {
@@ -199,7 +226,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 		reframed bool
 	}
 	done := make(chan ended, 1)
-	thinking, reframing := false, false
+	thinking := false
 
 	for {
 		select {
@@ -215,7 +242,9 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}
 			m.take(ev)
 		case e := <-done:
-			thinking, reframing = false, false
+			thinking = false
+			m.att.end()
+			m.heard = nil
 			if e.reframed {
 				m.carry(e.back)
 			} else {
@@ -223,18 +252,8 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}
 		case <-ticker.C:
 		}
-		if thinking && !reframing && m.due() {
-			// New percepts are due while a thought is in flight: under a
-			// policy that reframes, the thought is withdrawn and the next
-			// one carries its percepts with the new.
-			if p := m.Policy(); p != nil && p.Reframe {
-				m.thoughtMu.Lock()
-				if m.withdraw != nil {
-					m.withdraw(errReframed)
-					reframing = true
-				}
-				m.thoughtMu.Unlock()
-			}
+		if thinking {
+			m.judge()
 		}
 		if !thinking && m.due() {
 			ps := m.bufs.Take()
@@ -261,12 +280,19 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.withdraw = withdraw
 			m.thoughtMu.Unlock()
 			thinking = true
+			m.att.begin()
+			m.heard = nil
+			// An input at reframe still open as the thought starts (max
+			// wait fired past it) holds it from the start.
+			for _, tr := range m.triggers {
+				m.onset(tr.level, p)
+			}
 			go func() {
 				back := m.think(tctx, ctx, ps, p)
 				m.thoughtMu.Lock()
 				m.withdraw = nil
 				m.thoughtMu.Unlock()
-				reframed := back != nil && errors.Is(context.Cause(tctx), errReframed)
+				reframed := back != nil && (errors.Is(context.Cause(tctx), errReframed) || m.att.withdrawn())
 				withdraw(nil)
 				done <- ended{back, reframed}
 			}()
@@ -298,6 +324,10 @@ func (m *Mind) giveBack(ps []Percept) {
 // already, so their channel's lifetime no longer drops them — a seat may
 // have held them for a minute.
 func (m *Mind) carry(ps []Percept) {
+	if len(m.carried) == 0 && !m.bufs.Any(m.starts) {
+		m.waiting = m.now()
+	}
+	m.recognized = true
 	m.carried = append(m.carried, ps...)
 	m.buffered.Store(int64(m.bufs.Len() + len(m.carried)))
 	m.Log.Info("percepts carried into the next thought", "percepts", len(ps), "buffered", m.bufs.Len())
@@ -346,13 +376,20 @@ func (m *Mind) take(ev Event) {
 		m.lastEvent = now
 	}
 	key := ev.Channel + "\x00" + ev.RequestID
+	pol := m.Policy()
 	if ev.Kind == Start {
 		if starts {
 			m.opens[key] = now
 		}
+		if l := levelOf(m.Cfg.Attention, ev.Channel, ev.InputType, pol); l > Next {
+			m.triggers[key] = trigger{at: now, level: l}
+			m.onset(l, pol)
+		}
 		return
 	}
 	delete(m.opens, key)
+	_, opened := m.triggers[key]
+	delete(m.triggers, key)
 	p := *ev.Percept
 	m.Log.Info("percept", "channel", p.Channel, "source", p.From, "type", p.Type, "request_id", p.RequestID,
 		"started_at", p.Started, "ended_at", p.Ended, "ce_time", p.Sent, "received", p.Received,
@@ -366,6 +403,17 @@ func (m *Mind) take(ev Event) {
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
 		return
 	}
+	if l := levelOf(m.Cfg.Attention, p.Channel, p.InputType, pol); opened || l > Next {
+		// What ends an input at reframe or interrupt — or is one, when it
+		// came with no start (a one-shot) — goes to the judge.
+		if !opened {
+			m.onset(l, pol)
+		}
+		if m.att.isHeld() {
+			heard := p
+			m.heard = append(m.heard, &heard)
+		}
+	}
 	if starts {
 		if !m.bufs.Any(m.starts) {
 			m.waiting = now
@@ -374,6 +422,71 @@ func (m *Mind) take(ev Event) {
 	}
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
+}
+
+// onset: an input at reframe or interrupt has begun (its start, or a
+// one-shot's recognition). At interrupt an act in flight is cancelled at
+// once; at either a thought in flight, or its answer not yet acted, is held
+// until the judge decides — but not at a seat, where interrupt stops acts
+// only.
+func (m *Mind) onset(l Level, pol *Policy) {
+	if l == Interrupt && m.att.interrupt() {
+		m.Counts.Interrupted.Add(1)
+		m.Log.Info("act interrupted: an input at interrupt came, the act cancelled")
+		return
+	}
+	if l == Interrupt && pol != nil && pol.Seat {
+		return
+	}
+	if l >= Reframe && m.att.hold(m.now()) {
+		m.Counts.Held.Add(1)
+		m.Log.Info("thought held: an input began, its answer is not acted until it ends", "level", l.String())
+	}
+}
+
+// judge decides a hold once every input at reframe or interrupt has ended:
+// its recognition came, or its start was forgotten after BRAIN_MAX_WAIT (a
+// turn: what was said is not known). All backchannels: the thought goes on
+// and its answer is acted; the percepts stay buffered for the next thought.
+// Anything else: the thought is withdrawn and framed anew with them, as a
+// reframe (§2.7).
+func (m *Mind) judge() {
+	now := m.now()
+	for k, tr := range m.triggers {
+		if now.Sub(tr.at) > m.Cfg.MaxWait {
+			delete(m.triggers, k)
+			if m.att.isHeld() {
+				m.heard = append(m.heard, nil)
+			}
+		}
+	}
+	if !m.att.isHeld() || len(m.triggers) > 0 {
+		return
+	}
+	doing := m.att.doing()
+	turn, backchannels := false, 0
+	for _, p := range m.heard {
+		if p == nil || m.Cfg.Backchannel.Judge(*p, doing) == Turn {
+			turn = true
+			continue
+		}
+		backchannels++
+	}
+	m.heard = nil
+	m.Counts.Backchannels.Add(int64(backchannels))
+	if turn {
+		m.thoughtMu.Lock()
+		if m.withdraw != nil {
+			m.withdraw(errReframed)
+		}
+		m.thoughtMu.Unlock()
+		m.att.decide(now, true)
+		m.Log.Info("thought judged: they took a turn", "backchannels", backchannels)
+		return
+	}
+	m.att.decide(now, false)
+	m.Counts.Released.Add(1)
+	m.Log.Info("thought released: a backchannel, the answer goes on", "backchannels", backchannels)
 }
 
 // starts: a percept of this channel starts a thought (BRAIN_TICK yes, the
@@ -414,7 +527,7 @@ func (m *Mind) due() bool {
 			delete(m.opens, k)
 		}
 	}
-	if !m.bufs.Any(m.starts) {
+	if !m.bufs.Any(m.starts) && len(m.carried) == 0 {
 		return false
 	}
 	if now.Sub(m.waiting) >= m.Cfg.MaxWait {
@@ -441,20 +554,26 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		if usage != nil {
 			data["usage"] = usage
 		}
+		if m.att.wasHeld() {
+			data["held_ms"] = m.att.heldMs()
+		}
 		m.publish(ctx, TypeNoThought, "", data)
+	}
+	reframed := func(usage map[string]int64) {
+		m.Counts.Reframed.Add(1)
+		m.Log.Info("no thought: new percepts, the thought withdrawn to be framed anew", "percepts", len(ps),
+			"span_start", start, "span_end", end)
+		noThought("reframed", usage)
 	}
 	withdrawn := func() bool {
 		switch cause := context.Cause(thought); {
+		case errors.Is(cause, errReframed):
+			reframed(nil)
 		case errors.Is(cause, errPolicyChanged):
 			m.Counts.Withdrawn.Add(1)
 			m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
 				"span_start", start, "span_end", end)
 			noThought("withdrawn", nil)
-		case errors.Is(cause, errReframed):
-			m.Counts.Reframed.Add(1)
-			m.Log.Info("no thought: new percepts, the thought withdrawn to be framed anew", "percepts", len(ps),
-				"span_start", start, "span_end", end)
-			noThought("reframed", nil)
 		default:
 			return false
 		}
@@ -540,9 +659,21 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 		noThought("model_error", answer.Usage)
 	} else {
-		m.Counts.Thoughts.Add(1)
 		stripped := 0
 		answer.Text, stripped = StripStamps(answer.Text)
+		// The answer is in; held, it waits for the judge: a turn withdraws
+		// it, and nothing of it is acted or remembered (§3, Attention).
+		if !m.att.mayAct(ctx, answer.Text) {
+			if ctx.Err() != nil { // the brain let go
+				return nil
+			}
+			reframed(answer.Usage)
+			return ps
+		}
+		m.Counts.Thoughts.Add(1)
+		if m.att.wasHeld() {
+			attrs = append(attrs, "held_ms", m.att.heldMs())
+		}
 		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
 		act = m.actOn(ctx, answer, tools)
 	}
@@ -562,6 +693,9 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		}
 		if answer.Usage != nil {
 			data["usage"] = answer.Usage
+		}
+		if m.att.wasHeld() {
+			data["held_ms"] = m.att.heldMs()
 		}
 		tp := ""
 		if act != nil {
@@ -610,6 +744,10 @@ type Act struct {
 	Started, Ended time.Time
 	// Spoken: the act is the model's words with no call, said aloud.
 	Spoken bool
+	// Interrupted: an input at interrupt cancelled the call in flight
+	// (MCP's notifications/cancelled); its Result is the body's answer if
+	// one came first, else "cancelled".
+	Interrupted bool
 	// Traceparent is the brain's own, sent with the act (§2.5); empty when
 	// the act was not called (bad arguments).
 	Traceparent string
@@ -697,24 +835,32 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 			timeout = DefaultActTimeout
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
+		ictx, interrupt := context.WithCancelCause(actx)
+		m.att.acting(interrupt)
 		tp := newTraceparent()
 		m.markOwn(tp)
 		act.Traceparent = tp
-		result, isError, err := m.Body.Act(actx, act.Name, args, tp)
+		result, isError, err := m.Body.Act(ictx, act.Name, args, tp)
+		m.att.acting(nil)
+		act.Interrupted = errors.Is(context.Cause(ictx), errInterrupted)
+		interrupt(nil)
 		cancel()
-		if err != nil {
+		switch {
+		case err != nil && act.Interrupted:
+			result, isError = "cancelled", true
+		case err != nil:
 			result, isError = err.Error(), true
 		}
 		act.Result, act.IsError = result, isError
 	}
 	act.Ended = m.now()
 	m.Counts.Acts.Add(1)
-	if act.IsError {
+	if act.IsError && !act.Interrupted {
 		m.Counts.ActErrors.Add(1)
 	}
 	m.Log.Info("act", "tool", act.Name, "call_id", act.ID, "args", string(act.Args), "result", act.Result,
 		"is_error", act.IsError, "act_ms", act.Ended.Sub(act.Started).Milliseconds(), "ignored_calls", max(len(a.Calls)-1, 0),
-		"words_spoken", spoken)
+		"words_spoken", spoken, "interrupted", act.Interrupted)
 	return act
 }
 

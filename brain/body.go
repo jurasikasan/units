@@ -94,7 +94,9 @@ func (b *Body) Act(ctx context.Context, name string, args map[string]any, tracep
 	}
 	res, err := cs.CallTool(ctx, params)
 	if err != nil {
-		b.drop(cs)
+		if ctx.Err() == nil { // a call cancelled (MCP's notifications/cancelled) leaves the session as it is
+			b.drop(cs)
+		}
 		return "", false, fmt.Errorf("body: %s: %w", name, err)
 	}
 	var parts []string
