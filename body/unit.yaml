@@ -42,8 +42,8 @@ provides:
       - body.organ-closed
       - body.organ-paired       # {organ: mouth, target, to}
       - body.organ-unpaired
-      - body.sense-attached     # {organ, sense}: its ready bus answers from now on
-      - body.sense-detached
+      - body.sense-attached     # {organ, sense, session_id}: its ready bus answers from now on
+      - body.sense-detached     # {organ, sense, session_id}: the session that closed
       - body.made               # {body: as GET /bodies/{name}, anew}: organs new, paired with nobody
       - body.let-go             # {}
   http:

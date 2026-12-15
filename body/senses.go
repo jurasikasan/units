@@ -128,12 +128,12 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 		b.Log.Info("sense: opened", "sense", s.channel, "session", id, "at", at)
 		attached := false
 		if s.organ != nil {
-			if err := s.organ.attach(at[s.input]); err != nil {
+			if err := s.organ.attach(at[s.input], id); err != nil {
 				b.Counts.Errors.Add(1)
 				b.Log.Warn("organ: its sense's input does not resolve", "organ", s.organ.kind, "at", at[s.input], "err", err.Error())
 			} else {
 				attached = true
-				b.record(ctx, senseAttached, map[string]any{"organ": s.organ.kind, "sense": s.channel})
+				b.record(ctx, senseAttached, map[string]any{"organ": s.organ.kind, "sense": s.channel, "session_id": id})
 			}
 		}
 
@@ -146,11 +146,11 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 		s.session, s.at = "", nil
 		s.mu.Unlock()
 		if s.organ != nil {
-			_ = s.organ.attach("")
+			_ = s.organ.attach("", "")
 			// A body let go says so once, with body.let-go; a session lost
 			// while it lives is told, as the organ now passes nothing on.
 			if attached && ctx.Err() == nil {
-				b.record(ctx, senseDetached, map[string]any{"organ": s.organ.kind, "sense": s.channel})
+				b.record(ctx, senseDetached, map[string]any{"organ": s.organ.kind, "sense": s.channel, "session_id": id})
 			}
 		}
 		if ctx.Err() != nil {

@@ -1,5 +1,10 @@
 # body — contract
 
+Revision 11 (UNIT-223): a body says which session of its senses is behind each organ:
+`body.sense-attached` and `body.sense-detached` carry its `session_id` (§2.2), the ear's and
+the eye's `session` in `GET /bodies/<name>`, `GET /body` and `…/organs` (§2.4, §2.7). Whoever
+made a body learns its hearing session's id before any audio, and the new one each time the
+sense is opened again.
 Revision 10 (UNIT-222): a body's stream is capped: every write to it — percept, act, life
 event — trims it to about `BODY_STREAM_MAXLEN` entries (default `10000`, `0` no cap,
 §2.2), so a body that lives for weeks keeps its latest, not all it ever perceived.
@@ -168,8 +173,8 @@ from its stream alone:
 | `ce_type` | When | `data` |
 |---|---|---|
 | `body.made` | the host made it (§2.6): new, or anew from another spec — its organs new, the mouth paired with nobody, their addresses possibly the same as before | `{"body": <as GET /bodies/<name>, §2.4>, "anew": bool}` |
-| `body.sense-attached` | a sense's session got behind an organ: from now on what the organ takes reaches the sense, its ready bus answers | `{"organ": "ear", "sense": "hearing"}` |
-| `body.sense-detached` | that session closed by itself while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same |
+| `body.sense-attached` | a sense's session got behind an organ: from now on what the organ takes reaches the sense, its ready bus answers. The first comes right after `body.made`, before any input: a spec's `hearing` arguments open the first hearing session inside the `PUT` (§2.6). A session opened again is a new one, with a new id | `{"organ": "ear", "sense": "hearing", "session_id": "…"}`: the session's id, as the sense's own events carry it |
+| `body.sense-detached` | that session closed by itself while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same, the session that closed |
 | `body.let-go` | `DELETE /bodies/<name>` let it go | `{}` |
 
 A body made anew says nothing of the old one's going but its new `body.made`; a host that
@@ -253,15 +258,16 @@ time with the body's own.
 
 ```json
 {"id": "0f6b…", "name": "a", "appearance": [{"type": "text", "text": "a tall woman in a grey coat"}],
- "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true}],
- "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true}],
+ "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true, "session": "hs-7f…"}],
+ "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true, "session": "sg-2c…"}],
  "mouth": {"open": true, "targets": {"b": "body:46004"}},
  "held": [{"id": "phone", "mcp": "http://phone:8080/mcp", "answers": true, "tools": ["phone__dial"],
            "counts": {"connects": 1, "lost": 0, "tools_left_out": 0, "updates": 3, "posted": 3, "dropped": 0, "errors": 0}}]}
 ```
 
 The body as an observer perceives it (`appearance`, absent when it has none) and its organs: where each takes input (§2.7),
-whether it is open, whether a sense session is behind it now (`sense`), and whom the
+whether it is open, whether a sense session is behind it now (`sense`) and which (`session`,
+its id; absent while there is none), and whom the
 mouth is paired with; and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
 `ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
 given with `BODY_URL`, absent when it is empty. The env's body answers at `GET /body`
@@ -388,7 +394,8 @@ change is recorded: `body.organ-paired` / `body.organ-unpaired`, `data` `{"organ
 web call's `audio_in`), anything that takes speaking's L16.
 
 `GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
-(ear, eye), `targets` (mouth), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
+and `session` (ear, eye: the id of the sense session behind it, absent while there is none),
+`targets` (mouth), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
 in `GET /health` under each body's `organs`.
 
 ### 2.8 Hands: held things

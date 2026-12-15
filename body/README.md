@@ -38,7 +38,8 @@ working inside it.
 - `senses.go` — one session per sense, kept open: opened (never to idle out; hearing with
   the spec's `hearing` arguments, its first open made by the `PUT`, so a refusal is
   `bad_spec`), its organ
-  pointed at it (`body.sense-attached`), reopened when it closes by itself
+  pointed at it (`body.sense-attached`, with the session's id, which the organ's view
+  carries too), reopened when it closes by itself
   (`body.sense-detached` meanwhile), closed on the way out.
 - `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
   (and `actOn`, through a held thing) that records each on the stream; the barge-in

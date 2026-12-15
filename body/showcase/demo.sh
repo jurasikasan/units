@@ -18,7 +18,8 @@
 #   - a head outside sees the same over HTTP: GET /bodies/<name>/events
 #     from the start carries B's percept and A's act, as CloudEvents;
 #   - each body's stream tells its life: body.made with its organs, then its
-#     ear's sense attached (UNIT-145);
+#     ear's sense attached (UNIT-145), naming the session (UNIT-223), which
+#     GET …/organs names too;
 #   - B looks around (UNIT-144): the act answers at once with the organs
 #     asked; the demo, playing space, sees it on B's stream and sends what is
 #     there to B's ear, and B hears it, its source named;
@@ -112,8 +113,15 @@ for name, url, me in (("a", A, a), ("b", B, b)):
     life = [x for x in r.entries(f"body_{name}_events") if x["ce_type"] in ("body.made", "body.sense-attached")]
     check([x["ce_type"] for x in life[:2]] == ["body.made", "body.sense-attached"]
           and life[0]["data"]["anew"] is False and life[0]["data"]["body"]["ears"][0]["audio_in"] == me["ears"][0]["audio_in"]
-          and life[1]["data"] == {"organ": "ear", "sense": "hearing"},
+          and {k: v for k, v in life[1]["data"].items() if k != "session_id"} == {"organ": "ear", "sense": "hearing"},
           f"{name}'s stream tells it was made, with its ear, then its ear's sense attached")
+    # UNIT-223: which session, before anything is heard: the one behind the ear now,
+    # the one whose events the body republishes as its hearing.
+    sid = life[1]["data"].get("session_id")
+    mine = [x for x in r.entries(f"body_{name}_events") if x["ce_source"] == f"/bodies/{name}/hearing"]
+    check(sid and get(f"{url}/bodies/{name}/organs")["ear"].get("session") == sid
+          and all(x["data"].get("session_id") == sid for x in mine),
+          f"{name}'s ear's session is named: {sid}, the same in …/organs and in its hearing's events")
 
 # Looking around (UNIT-144) is an act; space answers it with what is there.
 out = tool(B + "/mcp", "look_around", {})
