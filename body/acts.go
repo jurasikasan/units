@@ -130,6 +130,13 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		b.Log.Info("mouth: paired with nobody, nothing said")
 		return Spoken{}, nil
 	}
+	if b.othersTalking() {
+		// Someone else began to speak and has not finished: the phrase is
+		// not said, as one queued behind a barge-in is not (UNIT-231).
+		b.Counts.BargeIns.Add(1)
+		b.Log.Info("mouth: another is speaking, the phrase is not said")
+		return Spoken{CompletionCause: "barge-in", Listeners: n}, nil
+	}
 	var done chan map[string]any
 	var session, requestID string
 	defer func() {
@@ -159,6 +166,11 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			b.mu.Lock()
 			b.playing, b.cut = session, false
 			b.mu.Unlock()
+			// Someone began to speak between the look before and now: cut
+			// at once, as if it came while the phrase played.
+			if b.othersTalking() {
+				b.bargeIn("an input opened as it began")
+			}
 			break
 		}
 		b.mu.Lock()
@@ -249,11 +261,19 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
+// openInputBound is how long a start-of-input of another is taken as open
+// with no recognition-complete after it: hearing closes an utterance at its
+// HEARING_MAX_UTTERANCE (25 s by default) and always reports it, so this is
+// only against a report lost.
+const openInputBound = 30 * time.Second
+
 // startOfInput is the reflex of a body whose spec has barge_in (UNIT-218),
 // MRCP's (RFC 6787 §8.8): a speechrecog.start-of-input of its ear's session
-// while a phrase plays, from a source other than its own mouth, makes it
-// call speaking's barge_in_occurred on that phrase's session, once. The
-// phrase's speak-complete then says barge-in and how much was spoken, and
+// from a source other than its own mouth is someone else beginning to speak.
+// It is kept open until its recognition-complete (UNIT-231), so no phrase
+// starts over it; and while a phrase plays it makes the body call speaking's
+// barge_in_occurred on that phrase's session, once. The phrase's
+// speak-complete then says barge-in and how much was spoken, and
 // speak_aloud answers it as it came. Its own voice heard back on the line
 // keeps its mouth's SSRC, so it does not cut itself.
 func (b *Body) startOfInput(data string) {
@@ -261,12 +281,64 @@ func (b *Body) startOfInput(data string) {
 		return
 	}
 	var d struct {
-		Source string `json:"source"`
+		Source    string `json:"source"`
+		RequestID string `json:"request_id"`
 	}
 	_ = json.Unmarshal([]byte(data), &d)
 	if d.Source == b.mouthSource() {
 		return
 	}
+	b.mu.Lock()
+	if d.RequestID != "" {
+		if b.talking == nil {
+			b.talking = map[string]time.Time{}
+		}
+		b.talking[d.RequestID] = time.Now()
+	}
+	b.mu.Unlock()
+	b.bargeIn("source " + d.Source)
+}
+
+// endOfInput closes the input a recognition-complete names; data empty
+// closes every one (the ear's session ended).
+func (b *Body) endOfInput(data string) {
+	if !b.Cfg.BargeIn {
+		return
+	}
+	var d struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal([]byte(data), &d)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if data == "" {
+		b.talking = nil
+		return
+	}
+	delete(b.talking, d.RequestID)
+}
+
+// othersTalking says whether another's speech input is open on the ear of a
+// body with barge_in; one open past openInputBound is forgotten.
+func (b *Body) othersTalking() bool {
+	if !b.Cfg.BargeIn {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, since := range b.talking {
+		if time.Since(since) > openInputBound {
+			delete(b.talking, id)
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// bargeIn calls speaking's barge_in_occurred on the phrase playing, once
+// per phrase; none playing, nothing.
+func (b *Body) bargeIn(why string) {
 	b.mu.Lock()
 	session := b.playing
 	if session == "" || b.cut {
@@ -276,7 +348,7 @@ func (b *Body) startOfInput(data string) {
 	b.cut = true
 	b.mu.Unlock()
 	b.Counts.BargeIns.Add(1)
-	b.Log.Info("mouth: barge-in, the phrase is cut", "session", session, "source", d.Source)
+	b.Log.Info("mouth: barge-in, the phrase is cut", "session", session, "why", why)
 	// Not on the host's reader, which reads for every body.
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

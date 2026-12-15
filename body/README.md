@@ -45,7 +45,8 @@ working inside it.
   (and `actOn`, through a held thing) that records each on the stream — `body.act-start`
   when its turn comes, `body.act-complete` when it ends, paired by a body-made `act_id`; the barge-in
   reflex (`startOfInput`): another's start-of-input while a phrase plays calls speaking's
-  `barge_in_occurred`.
+  `barge_in_occurred`; it stays open (`talking`) until its recognition-complete
+  (`endOfInput`), and `speak_aloud` begins no phrase while one is (`othersTalking`).
 - `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
@@ -75,7 +76,11 @@ cap, it is found bounded; with no cap it keeps every entry.
 An act's start (`act_start_test.go`): a call's start before its completion, one
 `act_id` and `started_at` in both, a held thing's call too; a refused call neither.
 Barge-in (`barge_in_test.go`): a phrase cut by another source's start-of-input, not by the
-mouth's own SSRC, once; a body without `barge_in` talks on.
+mouth's own SSRC, once; a body without `barge_in` talks on. Not over another
+(`talking_over_test.go`): a phrase asked while another's input is open is not said
+(`barge-in`, `spoken` empty, nothing reaches speaking), one asked after its
+recognition-complete plays, the mouth's own onset holds nothing back, a body without
+`barge_in` talks on.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
