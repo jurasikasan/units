@@ -7,11 +7,11 @@ language is one the model card declares. The voice decides the language, as in
 silero: there is no detection and no language field in the request.
 
 ZONOS3 is a cloning model: any preset can read any declared language. Upstream
-ships presets for ten languages; ours (voices/ in this unit, UNIT-192) add
-ru, uk and bg. A language with no preset is read by a stand-in pair, the
-American English presets savannah (f) and wyatt (m), with an accent: in ru,
-uk and bg route_tester heard short phrases come out as babble with English
-fragments, which is why those three have native presets now.
+ships presets for ten languages; ours (voices/ in this unit) add ru, uk and
+bg (UNIT-192), pl, nl and ar (UNIT-211). A language with no preset is read by
+a stand-in pair, the American English presets savannah (f) and wyatt (m), with
+an accent: in ru, uk and bg route_tester heard short phrases come out as
+babble with English fragments, which is why those have native presets now.
 
 Where each preset comes from and under what licence is in voices/SOURCES,
 one `<path>|<source>|<licence>` line per clip of ours; upstream's own presets
@@ -39,6 +39,7 @@ _DIR_LANG = {
     "Telugu": "te",
     # Ours (voices/ in this unit), not upstream's.
     "Russian": "ru", "Ukrainian": "uk", "Bulgarian": "bg",
+    "Polish": "pl", "Dutch": "nl", "Arabic": "ar",
 }
 
 # Upstream's 27 presets: what gguf/voices/README.md says of them, and the
@@ -47,7 +48,7 @@ UPSTREAM_SOURCE = ("Zyphra/ZONOS3-Mini gguf/voices/", "Apache-2.0")
 SOURCES_FILE = "SOURCES"
 
 # Languages whose presets are ours, not upstream's: each needs a SOURCES line.
-OURS = ("ru", "uk", "bg")
+OURS = ("ru", "uk", "bg", "pl", "nl", "ar")
 
 STAND_INS = ("savannah", "wyatt")
 

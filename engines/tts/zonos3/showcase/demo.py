@@ -1,7 +1,8 @@
 """zonos3 on its own: phrases spoken, each heard back by whisper, and an
 undeclared language refused. Exits non-zero on the first broken promise.
 
-The native voices of ru, uk and bg (ours, UNIT-192) must be heard: whisper's
+The native voices of ru, uk, bg (ours, UNIT-192), pl, nl and ar (UNIT-211)
+must be heard: whisper's
 transcript has to come close to the text (CLOSE, a character ratio after
 lowercasing and dropping punctuation), since a voice that babbles is the
 failure they were added to fix. The rest is printed for a person to judge.
@@ -21,6 +22,10 @@ PHRASES = [
     ("ru", "ru_vera", RU, True),
     ("uk", "uk_oksana", "Добрий день, це короткий тестовий дзвінок з нашої мережі.", True),
     ("bg", "bg_boyan", "Здравейте, това е кратко тестово обаждане от мрежата.", True),
+    # route_tester's director lines (UNIT-211), the text these voices exist for.
+    ("pl", "pl_zofia", "Sprawdzamy, czy numer wyświetla się poprawnie. Nic więcej nie potrzebuję.", True),
+    ("nl", "nl_daan", "We controleren of het nummer goed wordt weergegeven. Meer heb ik niet nodig.", True),
+    ("ar", "ar_karim", "نتحقق من أن الرقم يظهر بشكل صحيح. هذا كل ما أحتاجه.", True),
     ("ur", "ur_wyatt", "ہیلو، یہ ہمارے نیٹ ورک سے ایک مختصر ٹیسٹ کال ہے۔", False),
     ("tl", "tl_savannah", "Kumusta, ito ay isang maikling pagsubok na tawag mula sa network.", False),
 ]
@@ -58,11 +63,12 @@ voices = {v["id"]: v for v in json.load(u.urlopen(TTS + "/v1/audio/voices"))["vo
 langs = {l for v in voices.values() for l in v["langs"]}
 check(len(langs) == 43, f"voices cover the 43 declared languages ({len(voices)} voices)")
 check("lv" not in langs and "sw" not in langs, "lv and sw, which the model does not declare, have no voice")
-for vid in ("ru_pavel", "ru_vera", "uk_oksana", "bg_boyan"):
+for vid in ("ru_pavel", "ru_vera", "uk_oksana", "bg_boyan",
+            "pl_jan", "pl_zofia", "nl_daan", "ar_karim", "ar_layla"):
     v = voices.get(vid, {})
     check(v.get("native") and v.get("gender") and v.get("source") and v.get("licence"),
           f"{vid}: native, {v.get('gender')}, from {v.get('source')} ({v.get('licence')})")
-for lang in ("ru", "uk", "bg"):
+for lang in ("ru", "uk", "bg", "pl", "nl", "ar"):
     check(f"{lang}_wyatt" not in voices, f"{lang} has native voices, no stand-ins")
 
 # One warm-up: the first request pays for graph caches the rest reuse.
