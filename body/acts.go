@@ -221,8 +221,7 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 		attrs = append([]any{"thing", thing}, attrs...)
 	}
 	b.Log.Info("act", attrs...)
-	pub := events.Redis{Client: b.Redis, Stream: b.Cfg.Stream, Source: SourceFor(b.Cfg.Name)}
-	if perr := pub.Publish(context.WithoutCancel(ctx), events.Event{Type: actComplete, Subject: b.Cfg.ID.String(),
+	if perr := b.publish(context.WithoutCancel(ctx), events.Event{Type: actComplete, Subject: b.Cfg.ID.String(),
 		Data: data, Traceparent: traceparent, Time: ended}); perr != nil {
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("act: not recorded on the stream", "tool", tool, "err", perr.Error())

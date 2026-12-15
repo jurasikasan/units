@@ -524,8 +524,7 @@ func (o *organ) targetIDs() []string {
 
 // record puts an organ's event on the body's stream.
 func (b *Body) record(ctx context.Context, typ string, data map[string]any) {
-	pub := events.Redis{Client: b.Redis, Stream: b.Cfg.Stream, Source: SourceFor(b.Cfg.Name)}
-	if err := pub.Publish(context.WithoutCancel(ctx), events.Event{Type: typ, Subject: b.Cfg.ID.String(), Data: data}); err != nil {
+	if err := b.publish(context.WithoutCancel(ctx), events.Event{Type: typ, Subject: b.Cfg.ID.String(), Data: data}); err != nil {
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("organ: not recorded on the stream", "type", typ, "err", err.Error())
 	}

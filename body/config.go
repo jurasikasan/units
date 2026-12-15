@@ -45,6 +45,10 @@ const (
 	// DefaultStreamRetention is how long a let-go body's stream stays
 	// (BODY_STREAM_RETENTION): a judge or a replay reads it after the end.
 	DefaultStreamRetention = 24 * time.Hour
+	// DefaultStreamMaxLen is about how many entries a body's stream keeps
+	// (BODY_STREAM_MAXLEN): every percept, level and quality reports
+	// included, so a judge reads a five-minute call whole.
+	DefaultStreamMaxLen = 10000
 	// DefaultHostGroup is a host's consumer group when it carries bodies
 	// made only through its API; one made from the env keeps body_{name}.
 	DefaultHostGroup = "bodies"
@@ -85,6 +89,9 @@ type Config struct {
 	Retry time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration
+	// StreamMaxLen is about how many entries its stream keeps: each write
+	// trims it, approximately (MAXLEN ~); 0: no cap.
+	StreamMaxLen int64
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)

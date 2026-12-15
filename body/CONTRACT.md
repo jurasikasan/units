@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 10 (UNIT-222): a body's stream is capped: every write to it — percept, act, life
+event — trims it to about `BODY_STREAM_MAXLEN` entries (default `10000`, `0` no cap,
+§2.2), so a body that lives for weeks keeps its latest, not all it ever perceived.
 Revision 9 (UNIT-220): a let-go body's stream no longer lives for ever: `DELETE` sets it to
 expire after `BODY_STREAM_RETENTION` (default a day, `0` for ever), so many short-lived
 bodies — one per call — leave nothing behind once it passes; a body made again under that
@@ -127,6 +130,11 @@ head's to understand. One exception, on a body with `barge_in` (§2.3): the `sou
 
 `BODY_STREAM` (default `body_<name>_events`), the envelope of
 [`contracts/events.md`](../contracts/events.md), `ce_subject` = `BODY_ID` on every entry.
+It is capped: every entry the body writes — percepts, acts, its life — trims it to about
+`BODY_STREAM_MAXLEN` entries (Redis `XADD … MAXLEN ~`: approximately, whole nodes at a
+time, so a little above it), oldest first. The default `10000` holds a five-minute call
+whole, every level and quality report included; `0` caps nothing. It is the latest of a
+body's perception, not an archive: whoever needs all of it reads it as it comes.
 
 **Percepts**, republished: `ce_id`, `ce_type`, `ce_time`, `ce_traceparent` and `data`
 exactly as the sense wrote them — perception times and transport time unchanged —;
@@ -472,6 +480,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |
+| `BODY_STREAM_MAXLEN` | about how many entries each body's stream keeps, trimmed on every write (§2.2); `0`: no cap | `10000` |
 | `PORT` | `/bodies`, each body's MCP, self and events, `/mcp` and `GET /body` for the env's, `GET /health` | `8080` |
 
 `BODY_ID`, `BODY_APPEARANCE(_FILE)`, `BODY_DESCRIPTION(_FILE)`, `BODY_STREAM`, `BODY_VOICE` and `BODY_LANGUAGE`
