@@ -22,8 +22,10 @@ const (
 	DefaultModel        = "brain"
 	DefaultModelTimeout = 60 * time.Second
 	DefaultActTimeout   = 90 * time.Second
-	DefaultThreadsURL   = "http://threads:8085"
-	DefaultArtifactURL  = "http://artifact_store:8094"
+	// DefaultStreamRetention is how long a let-go brain's own stream is kept.
+	DefaultStreamRetention = 24 * time.Hour
+	DefaultThreadsURL      = "http://threads:8085"
+	DefaultArtifactURL     = "http://artifact_store:8094"
 )
 
 // ParseList splits "a,b, c" into its non-empty items.
@@ -76,6 +78,31 @@ func ParseGate(s string) (map[string]bool, error) {
 		}
 	}
 	return closed, nil
+}
+
+// ParseTick reads BRAIN_TICK: "hearing:no,cue:yes". A channel set to no
+// never starts a thought: its percepts wait for the next one. Every channel
+// not named starts thoughts (yes).
+func ParseTick(s string) (map[string]bool, error) {
+	ps, err := pairs(s)
+	if err != nil {
+		return nil, err
+	}
+	quiet := map[string]bool{}
+	for _, p := range ps {
+		if p[0] == "" {
+			return nil, fmt.Errorf("%q names no channel", p[1])
+		}
+		switch p[1] {
+		case "no":
+			quiet[p[0]] = true
+		case "yes":
+			delete(quiet, p[0])
+		default:
+			return nil, fmt.Errorf("%s: %q is neither yes nor no", p[0], p[1])
+		}
+	}
+	return quiet, nil
 }
 
 // ParseKeep reads BRAIN_KEEP: "hearing:4s,sight:1s", and a bare duration

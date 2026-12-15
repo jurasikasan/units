@@ -35,6 +35,8 @@ type fakeModel struct {
 	maxIn    atomic.Int32
 	// answer, when set, is the k-th answer's message (tool calls and all).
 	answer func(k int) map[string]any
+	// usage, when set, goes with every answer as the completion's usage.
+	usage map[string]any
 	// hold, when set, keeps each request until it is closed or the caller
 	// withdraws the request (a seat holding a turn): held counts those
 	// taken, withdrawn those whose caller went away.
@@ -72,8 +74,11 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	k := len(f.requests)
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
-		"message": f.message(k)}}})
+	resp := map[string]any{"choices": []any{map[string]any{"message": f.message(k)}}}
+	if f.usage != nil {
+		resp["usage"] = f.usage
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (f *fakeModel) message(k int) map[string]any {
@@ -133,6 +138,7 @@ func (f *fakeThreads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		e["seq"] = len(f.entries[parts[1]]) + 1
+		e["id"] = uuid.NewString()
 		f.entries[parts[1]] = append(f.entries[parts[1]], e)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(e)
@@ -640,4 +646,91 @@ func TestRepeatsDropped(t *testing.T) {
 	eventually(t, "a sourceless percept thought about", func() bool { return len(r.model.got()) == 5 })
 	r.see("n2", "a draft", t0.Add(2600*time.Millisecond), "")
 	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 6 })
+}
+
+// Keys, a tone and a silence reach the model and memory as lines (UNIT-219);
+// a tone's start holds the tick as speech's does; a voice's embedding is
+// empty, counted.
+func TestWordlessRecognitionsThoughtAbout(t *testing.T) {
+	r := newRig(t, nil)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	line := func(typ string, data map[string]any) {
+		data["source"], data["completion_cause"] = "85705989", "success"
+		r.send("/bodies/a/hearing", typ, data)
+	}
+	line("tonerecog.start-of-input", map[string]any{"request_id": "t1", "input_type": "tones", "tone": "busy", "started_at": stamp(now)})
+	line("dtmfrecog.recognition-complete", map[string]any{"request_id": "d1", "input_type": "dtmf", "digits": "12#",
+		"started_at": stamp(now), "ended_at": stamp(now.Add(500 * time.Millisecond))})
+	line("voicerecog.recognition-complete", map[string]any{"request_id": "u1", "input_type": "voice", "dim": 2,
+		"embedding": []any{0.1, 0.2}, "started_at": stamp(now), "ended_at": stamp(now)})
+	time.Sleep(300 * time.Millisecond) // past settle: the tone's start holds the tick
+	if len(r.model.got()) != 0 {
+		t.Fatal("thought while the tone was open")
+	}
+	line("tonerecog.recognition-complete", map[string]any{"request_id": "t1", "input_type": "tones", "tone": "busy",
+		"cycles": 3, "cadence": []any{map[string]any{"hz": []any{425}}}, "started_at": stamp(now.Add(time.Second)), "ended_at": stamp(now.Add(3 * time.Second))})
+	eventually(t, "thought", func() bool { return len(r.model.got()) == 1 })
+	b, _ := json.Marshal(r.model.got()[0]["messages"])
+	got := string(b)
+	if !strings.Contains(got, "hearing, source 1] dtmf: 12#") || !strings.Contains(got, "hearing, source 1] tones: busy, 3 cycles") ||
+		strings.Contains(got, "425") || strings.Contains(got, "0.1") {
+		t.Fatalf("lines: %s", got)
+	}
+	if c := r.mind.Counts.Snapshot(); c["empty"] != 1 {
+		t.Fatalf("the voice's embedding: %v", c)
+	}
+	eventually(t, "remembered", func() bool {
+		for _, e := range r.threads.all() {
+			if b, _ := json.Marshal(e); strings.Contains(string(b), "dtmf: 12#") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A quiet channel (tick hearing:no) never starts a thought — not by settle,
+// not by max wait, not past an open start of its own — and its percepts,
+// kept for minutes, go with the thought a cue starts, in perception order
+// (UNIT-214).
+func TestAQuietChannelWaitsForACue(t *testing.T) {
+	r := newRig(t, func(c *Config) {
+		c.Quiet = map[string]bool{"hearing": true}
+		c.Keep = map[string]time.Duration{"hearing": 5 * time.Minute}
+		c.MaxWait = 300 * time.Millisecond
+		c.BufferMax = 256
+	})
+	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Minute)
+	for i := 0; i < 40; i++ {
+		at := t0.Add(time.Duration(i) * 3 * time.Second)
+		r.hear(fmt.Sprint("utt-", i), fmt.Sprint("line ", i), at, at.Add(time.Second))
+	}
+	r.startHearing("utt-open", t0.Add(2*time.Minute))
+	time.Sleep(600 * time.Millisecond) // past settle and max wait
+	if n := len(r.model.got()); n != 0 || r.mind.Buffered() != 40 {
+		t.Fatalf("a quiet channel ticked: %d requests, %d buffered", n, r.mind.Buffered())
+	}
+
+	// A cue: an ordinary percept of a channel that starts thoughts. The open
+	// start on hearing holds nothing.
+	cueAt := t0.Add(2*time.Minute + time.Second)
+	r.send("/director/cue", "cuerecog.recognition-complete", map[string]any{"request_id": "c1",
+		"completion_cause": "success", "text": "decide now: the reflexes cannot tell", "started_at": stamp(cueAt)})
+	eventually(t, "the cue's thought", func() bool { return len(r.model.got()) == 1 })
+	b, _ := json.Marshal(r.model.got()[0]["messages"])
+	got := string(b)
+	first, last, cue := strings.Index(got, `\"line 0\"`), strings.Index(got, `\"line 39\"`), strings.Index(got, "cue] decide now")
+	if first < 0 || last < first || cue < last || r.mind.Buffered() != 0 {
+		t.Fatalf("the thought did not carry the quiet percepts in order: %s", got)
+	}
+	if c := r.mind.Counts.Snapshot(); c["expired"] != 0 || c["overflow"] != 0 {
+		t.Fatalf("counts: %v", c)
+	}
+
+	// Without a cue nothing more is thought however long it waits.
+	r.hear("utt-late", "anyone?", cueAt.Add(time.Second), cueAt.Add(2*time.Second))
+	time.Sleep(600 * time.Millisecond)
+	if len(r.model.got()) != 1 {
+		t.Fatal("a quiet percept started a thought")
+	}
 }

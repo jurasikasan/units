@@ -29,6 +29,9 @@ var DefaultPrompt string
 type Config struct {
 	// Closed channels: their events are dropped before the buffer.
 	Closed map[string]bool
+	// Quiet channels (BRAIN_TICK channel:no) never start a thought: their
+	// percepts are buffered as any and go with the next thought.
+	Quiet map[string]bool
 	// Keep is each channel's lifetime in perception time; KeepDefault any other's.
 	Keep        map[string]time.Duration
 	KeepDefault time.Duration
@@ -96,6 +99,9 @@ type Mind struct {
 	Body   *Body
 	Counts *Counts
 	Log    *slog.Logger
+	// Events is the brain's own stream (brain.thought, brain.no-thought,
+	// CONTRACT §2.8); nil: nothing is published.
+	Events Publisher
 	// Now is the brain's clock; time.Now when nil.
 	Now func() time.Time
 
@@ -117,8 +123,9 @@ type Mind struct {
 	// last is, per channel and source, what the last percept from it held:
 	// one equal to it is a repeat (CONTRACT §3). In the process only.
 	last map[string]string
-	// Since the last tick: a recognition came; when the last event came;
-	// when the oldest buffered percept came.
+	// Since the last tick, of the channels that start thoughts (not Quiet):
+	// a recognition came; when the last event came; when the oldest
+	// buffered percept came.
 	recognized bool
 	lastEvent  time.Time
 	waiting    time.Time
@@ -275,13 +282,13 @@ func (m *Mind) giveBack(ps []Percept) {
 		return
 	}
 	before := m.bufs.Len()
-	if before == 0 {
+	if !m.bufs.Any(m.starts) {
 		m.waiting = m.now()
 	}
 	for _, p := range ps {
 		m.bufs.Add(p)
 	}
-	m.recognized = true
+	m.recognized = m.bufs.Any(m.starts)
 	m.buffered.Store(int64(m.bufs.Len()))
 	m.Log.Info("percepts given back", "percepts", len(ps), "dropped", before+len(ps)-m.bufs.Len(), "buffered", m.bufs.Len())
 }
@@ -333,10 +340,16 @@ func (m *Mind) take(ev Event) {
 		return
 	}
 	now := m.now()
-	m.lastEvent = now
+	starts := m.starts(ev.Channel)
+	if starts {
+		// A quiet channel's events neither hold nor settle the tick.
+		m.lastEvent = now
+	}
 	key := ev.Channel + "\x00" + ev.RequestID
 	if ev.Kind == Start {
-		m.opens[key] = now
+		if starts {
+			m.opens[key] = now
+		}
 		return
 	}
 	delete(m.opens, key)
@@ -353,13 +366,19 @@ func (m *Mind) take(ev Event) {
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
 		return
 	}
-	if m.bufs.Len() == 0 {
-		m.waiting = now
+	if starts {
+		if !m.bufs.Any(m.starts) {
+			m.waiting = now
+		}
+		m.recognized = true
 	}
-	m.recognized = true
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
 }
+
+// starts: a percept of this channel starts a thought (BRAIN_TICK yes, the
+// default); a quiet channel's wait for the next.
+func (m *Mind) starts(channel string) bool { return !m.Cfg.Quiet[channel] }
 
 // repeat: p holds what the last percept from its source on its channel
 // held — the same text, read and frame, times aside — however long ago.
@@ -373,7 +392,7 @@ func (m *Mind) repeat(p Percept) bool {
 		return false
 	}
 	key := p.Channel + "\x00" + p.From
-	what := p.Text + "\x00" + p.Read + "\x00"
+	what := p.Text + "\x00" + p.Read + "\x00" + p.Told + "\x00"
 	if p.Frame != nil {
 		what += p.Frame.SHA256
 	}
@@ -384,8 +403,10 @@ func (m *Mind) repeat(p Percept) bool {
 	return false
 }
 
-// due: something is buffered, and either the channels have settled after a
-// recognition, or the oldest percept has waited BRAIN_MAX_WAIT.
+// due: a percept of a channel that starts thoughts is buffered, and either
+// those channels have settled after a recognition, or the oldest of their
+// percepts has waited BRAIN_MAX_WAIT. Percepts of quiet channels alone are
+// never due: they go with the next thought.
 func (m *Mind) due() bool {
 	now := m.now()
 	for k, at := range m.opens { // a start whose recognition never came holds nothing for ever
@@ -393,7 +414,7 @@ func (m *Mind) due() bool {
 			delete(m.opens, k)
 		}
 	}
-	if m.bufs.Len() == 0 {
+	if !m.bufs.Any(m.starts) {
 		return false
 	}
 	if now.Sub(m.waiting) >= m.Cfg.MaxWait {
@@ -409,16 +430,31 @@ func (m *Mind) due() bool {
 // acted on and remembered whatever happens to the policy after it.
 func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (back []Percept) {
 	start, end := Span(ps)
+	// asked is when the model was asked, zero until it is: a thought that
+	// did not happen tells what it cost (brain.no-thought, §2.8).
+	var asked time.Time
+	noThought := func(reason string, usage map[string]int64) {
+		data := map[string]any{"reason": reason, "model": pol.Model.Name}
+		if !asked.IsZero() {
+			data["model_ms"] = m.now().Sub(asked).Milliseconds()
+		}
+		if usage != nil {
+			data["usage"] = usage
+		}
+		m.publish(ctx, TypeNoThought, "", data)
+	}
 	withdrawn := func() bool {
 		switch cause := context.Cause(thought); {
 		case errors.Is(cause, errPolicyChanged):
 			m.Counts.Withdrawn.Add(1)
 			m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
 				"span_start", start, "span_end", end)
+			noThought("withdrawn", nil)
 		case errors.Is(cause, errReframed):
 			m.Counts.Reframed.Add(1)
 			m.Log.Info("no thought: new percepts, the thought withdrawn to be framed anew", "percepts", len(ps),
 				"span_start", start, "span_end", end)
+			noThought("reframed", nil)
 		default:
 			return false
 		}
@@ -484,7 +520,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		timeout = m.Cfg.ModelTimeout
 	}
 	mctx, cancel := context.WithTimeout(thought, timeout)
-	asked := m.now()
+	asked = m.now()
 	answer, err := pol.Model.Think(mctx, msgs, tools)
 	cancel()
 	if err != nil && withdrawn() {
@@ -502,6 +538,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 	if err != nil {
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
+		noThought("model_error", answer.Usage)
 	} else {
 		m.Counts.Thoughts.Add(1)
 		stripped := 0
@@ -515,7 +552,31 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		// The words are the act: remembered once, as the call (§2.4).
 		words = ""
 	}
-	m.remember(ctx, ps, words, act, start, end)
+	thread, written := m.remember(ctx, ps, words, act, start, end)
+	if err == nil {
+		// The thought's passport, after memory is written (§2.8).
+		data := map[string]any{
+			"started_by": m.takenRefs(ps), "percepts": len(ps), "moments": len(moments),
+			"span_start": start, "span_end": end, "model": pol.Model.Name,
+			"model_ms": answered.Sub(asked).Milliseconds(),
+		}
+		if answer.Usage != nil {
+			data["usage"] = answer.Usage
+		}
+		tp := ""
+		if act != nil {
+			data["act"] = act.Name
+			if act.Traceparent != "" {
+				tp = act.Traceparent
+				data["traceparent"] = tp
+			}
+		}
+		if thread != "" {
+			data["thread"] = thread
+			data["entries"] = written
+		}
+		m.publish(ctx, TypeThought, tp, data)
+	}
 	return nil
 }
 
@@ -549,6 +610,9 @@ type Act struct {
 	Started, Ended time.Time
 	// Spoken: the act is the model's words with no call, said aloud.
 	Spoken bool
+	// Traceparent is the brain's own, sent with the act (§2.5); empty when
+	// the act was not called (bad arguments).
+	Traceparent string
 }
 
 // stamp is a percept's line head at the start of a line: [21:00:12.500 sight, bard].
@@ -635,6 +699,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		tp := newTraceparent()
 		m.markOwn(tp)
+		act.Traceparent = tp
 		result, isError, err := m.Body.Act(actx, act.Name, args, tp)
 		cancel()
 		if err != nil {
@@ -664,13 +729,14 @@ func offers(tools []openai.ChatCompletionToolUnionParam, name string) bool {
 }
 
 // remember appends each percept, then the thought with its act's call, then
-// what the act answered, each with occurred.
-func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) {
+// what the act answered, each with occurred; it gives the thread and the
+// ids of the entries written, as far as they were.
+func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) (thread string, written []string) {
 	id, opened, err := m.Memory.Resolve(ctx)
 	if err != nil {
 		m.Counts.MemoryErrs.Add(1)
 		m.Log.Warn("memory: no thread, nothing written", "err", err.Error())
-		return
+		return "", nil
 	}
 	if opened {
 		m.Log.Info("memory: thread opened", "thread", id, "self", m.Cfg.Self.String())
@@ -703,13 +769,17 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 			Content:  []Block{{Type: "tool_result", CallID: act.ID, Text: act.Result, IsError: act.IsError}},
 			Occurred: &Occurred{Start: act.Started, End: &ended}})
 	}
+	written = []string{}
 	for _, e := range entries {
-		if err := m.Memory.Append(ctx, e); err != nil {
+		eid, err := m.Memory.Append(ctx, e)
+		if err != nil {
 			m.Counts.MemoryErrs.Add(1)
 			m.Log.Warn("memory: append failed, the rest not written", "err", err.Error())
-			return
+			return id, written
 		}
+		written = append(written, eid)
 	}
+	return id, written
 }
 
 // recallMessages: the brain's own entries are what it thought and did
@@ -810,7 +880,8 @@ func argsText(raw json.RawMessage) string {
 // the channel, the sender within it when the sense names one (its Label:
 // [21:00:12.500 hearing, voice 1], [21:00:12.500 hearing, bard]), what was
 // perceived. Words that came as speech (MRCP's
-// input_type) are quoted, as said; text read in a scene follows as read: "…".
+// input_type) are quoted, as said; text read in a scene follows as read: "…";
+// a recognition with no words is what it tells (Told: "dtmf: 12#").
 func Line(p Percept) string {
 	var what []string
 	if p.Text != "" {
@@ -822,6 +893,9 @@ func Line(p Percept) string {
 	}
 	if p.Read != "" {
 		what = append(what, `read: "`+p.Read+`"`)
+	}
+	if len(what) == 0 && p.Told != "" {
+		what = append(what, p.Told)
 	}
 	if len(what) == 0 {
 		w := "(no words"

@@ -27,6 +27,9 @@ type HostConfig struct {
 	Prompt string
 	// ModelTimeout bounds one thought of a policy that names no timeout.
 	ModelTimeout time.Duration
+	// StreamRetention is how long a brain's own stream outlives its letting
+	// go (BRAIN_STREAM_RETENTION); 0 keeps it for ever.
+	StreamRetention time.Duration
 }
 
 // PolicySpec is who answers a brain's thoughts (CONTRACT §2.7): a model at
@@ -68,6 +71,7 @@ type Spec struct {
 	Self       string      `json:"self,omitempty"`
 	Prompt     string      `json:"prompt,omitempty"`
 	Gate       string      `json:"gate,omitempty"`
+	Tick       string      `json:"tick,omitempty"`
 	Keep       string      `json:"keep,omitempty"`
 	Senders    string      `json:"senders,omitempty"`
 	BufferMax  int         `json:"buffer_max,omitempty"`
@@ -104,13 +108,14 @@ type Listed struct {
 }
 
 type hostedBrain struct {
-	mind   *Mind
-	body   *Body
-	spec   Spec // without its policy
-	policy *PolicySpec
-	counts *Counts
-	cancel context.CancelFunc
-	done   chan struct{}
+	mind    *Mind
+	streams Streams // what it reads, by its group
+	body    *Body
+	spec    Spec // without its policy
+	policy  *PolicySpec
+	counts  *Counts
+	cancel  context.CancelFunc
+	done    chan struct{}
 }
 
 // Host carries many brains in one process (CONTRACT §2.7): made, changed and
@@ -276,6 +281,9 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	if cfg.Closed, err = ParseGate(spec.Gate); err != nil {
 		return b, fmt.Errorf("%w: gate: %v", ErrSpec, err)
 	}
+	if cfg.Quiet, err = ParseTick(spec.Tick); err != nil {
+		return b, fmt.Errorf("%w: tick: %v", ErrSpec, err)
+	}
 	if cfg.Keep, cfg.KeepDefault, err = ParseKeep(spec.Keep, DefaultKeep); err != nil {
 		return b, fmt.Errorf("%w: keep: %v", ErrSpec, err)
 	}
@@ -398,7 +406,16 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 	log := h.Log.With("brain", name)
 	client := &http.Client{Timeout: 30 * time.Second}
 	counts := &Counts{}
-	x := &hostedBrain{counts: counts, done: make(chan struct{})}
+	x := &hostedBrain{counts: counts, streams: streams, done: make(chan struct{})}
+	// Made (again) under this name: its own stream lives as long as it does
+	// (a retention set when one of the name was let go is taken off).
+	if h.Redis != nil {
+		pctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+		if err := h.Redis.Persist(pctx, StreamFor(name)).Err(); err != nil {
+			log.Warn("host: the brain's stream kept with its retention", "stream", StreamFor(name), "err", err.Error())
+		}
+		cancel()
+	}
 	// An act may take as long as the body takes to do it: the act's own
 	// timeout bounds it, not the client's.
 	if b.BodyMCP != "" {
@@ -407,6 +424,9 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 	memory := &Memory{URL: h.Cfg.ThreadsURL, Client: client, Self: b.Cfg.Self, Thread: b.Thread}
 	x.mind = &Mind{Cfg: b.Cfg, Store: Store{URL: h.Cfg.ArtifactURL, Client: client}, Memory: memory,
 		Body: x.body, Counts: counts, Log: log}
+	if h.Redis != nil {
+		x.mind.Events = Outbox{Client: h.Redis, Stream: StreamFor(name), Source: SourceFor(name)}
+	}
 	x.mind.SetPolicy(b.Policy)
 	ctx, cancel := context.WithCancel(h.ctx)
 	x.cancel = cancel
@@ -466,18 +486,47 @@ func modelOf(p *PolicySpec) string {
 	return p.Model
 }
 
-// Delete lets the brain go. false: there was none.
-func (h *Host) Delete(name string) bool {
+// Delete lets the brain go: its reading stops, its thought in flight ends,
+// its consumer group is destroyed on each stream it read (nobody else reads
+// through it), and its own stream expires after StreamRetention — a judge or
+// a replay reads it after the brain is gone. The env's brain keeps both: it
+// is made again from the env at the next start and resumes. false: there
+// was none.
+func (h *Host) Delete(ctx context.Context, name string) bool {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	x := h.brains[name]
 	delete(h.brains, name)
-	h.mu.Unlock()
 	if x == nil {
 		return false
 	}
 	x.cancel()
 	<-x.done
-	h.Log.Info("host: a brain let go", "brain", name)
+	if name == h.Default || h.Redis == nil {
+		h.Log.Info("host: a brain let go", "brain", name)
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var destroyed []string
+	for _, stream := range x.streams.Names {
+		if err := h.Redis.XGroupDestroy(ctx, stream, x.streams.Group).Err(); err != nil {
+			h.Log.Warn("host: a let-go brain's group not destroyed", "brain", name, "stream", stream,
+				"group", x.streams.Group, "err", err.Error())
+			continue
+		}
+		destroyed = append(destroyed, stream)
+	}
+	own, retention := StreamFor(name), "forever"
+	if h.Cfg.StreamRetention > 0 {
+		retention = h.Cfg.StreamRetention.String()
+		if err := h.Redis.PExpire(ctx, own, h.Cfg.StreamRetention).Err(); err != nil {
+			h.Log.Warn("host: a let-go brain's stream kept for ever", "brain", name, "stream", own, "err", err.Error())
+			retention = "forever"
+		}
+	}
+	h.Log.Info("host: a brain let go", "brain", name, "groups_destroyed", destroyed, "group", x.streams.Group,
+		"stream", own, "retention", retention)
 	return true
 }
 
@@ -598,7 +647,7 @@ func (h *Host) Handler(version string) *http.ServeMux {
 		notHere(w)
 	})
 	mux.HandleFunc("DELETE /brains/{name}", func(w http.ResponseWriter, r *http.Request) {
-		if h.Delete(r.PathValue("name")) {
+		if h.Delete(r.Context(), r.PathValue("name")) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

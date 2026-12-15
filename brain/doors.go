@@ -31,6 +31,9 @@ type Model struct {
 type Answer struct {
 	Text  string
 	Calls []openai.ChatCompletionMessageToolCallUnion
+	// Usage is the tokens as the model returned them (prompt_tokens,
+	// completion_tokens, total_tokens), each only when given; nil: none.
+	Usage map[string]int64
 }
 
 // Think asks for one chat completion and gives the first choice. With tools,
@@ -64,7 +67,23 @@ func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessagePar
 		return Answer{}, fmt.Errorf("model %s: no choices", m.Name)
 	}
 	msg := resp.Choices[0].Message
-	return Answer{Text: strings.TrimSpace(msg.Content), Calls: msg.ToolCalls}, nil
+	a := Answer{Text: strings.TrimSpace(msg.Content), Calls: msg.ToolCalls}
+	if u := resp.Usage; resp.JSON.Usage.Valid() {
+		a.Usage = map[string]int64{}
+		if u.JSON.PromptTokens.Valid() {
+			a.Usage["prompt_tokens"] = u.PromptTokens
+		}
+		if u.JSON.CompletionTokens.Valid() {
+			a.Usage["completion_tokens"] = u.CompletionTokens
+		}
+		if u.JSON.TotalTokens.Valid() {
+			a.Usage["total_tokens"] = u.TotalTokens
+		}
+		if len(a.Usage) == 0 {
+			a.Usage = nil
+		}
+	}
+	return a, nil
 }
 
 // modelInfo is LiteLLM's GET /model/info, as much as the brain reads: one

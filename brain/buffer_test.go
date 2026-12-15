@@ -100,6 +100,15 @@ func TestParseConfig(t *testing.T) {
 	if _, err := ParseGate("sight:shut"); err == nil {
 		t.Fatal("shut is no state")
 	}
+	quiet, err := ParseTick("hearing:no, cue:yes")
+	if err != nil || !quiet["hearing"] || quiet["cue"] {
+		t.Fatalf("%v %v", quiet, err)
+	}
+	for _, bad := range []string{"hearing:maybe", "no"} {
+		if _, err := ParseTick(bad); err == nil {
+			t.Fatalf("%q read", bad)
+		}
+	}
 	keep, def, err := ParseKeep("hearing:4s,sight:1s,2s", time.Second)
 	if err != nil || keep["sight"] != time.Second || keep["hearing"] != 4*time.Second || def != 2*time.Second {
 		t.Fatalf("%v %v %v", keep, def, err)

@@ -34,6 +34,8 @@ func main() {
 		ArtifactURL:  envStr("ARTIFACT_URL", brain.DefaultArtifactURL),
 		Prompt:       prompt,
 		ModelTimeout: envDur("BRAIN_MODEL_TIMEOUT", brain.DefaultModelTimeout),
+		// 0 keeps a let-go brain's stream for ever.
+		StreamRetention: envDur("BRAIN_STREAM_RETENTION", brain.DefaultStreamRetention),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -50,7 +52,7 @@ func main() {
 		name := envStr("BRAIN_NAME", "self")
 		spec := brain.Spec{
 			Subject: envStr("BRAIN_SUBJECT", ""), Senses: senses, Thread: envStr("BRAIN_THREAD", ""),
-			Gate: envStr("BRAIN_GATE", ""), Keep: envStr("BRAIN_KEEP", ""), Senders: envStr("BRAIN_SENDERS", ""),
+			Gate: envStr("BRAIN_GATE", ""), Tick: envStr("BRAIN_TICK", ""), Keep: envStr("BRAIN_KEEP", ""), Senders: envStr("BRAIN_SENDERS", ""),
 			BufferMax: envInt("BRAIN_BUFFER_MAX", brain.DefaultBufferMax),
 			Settle:    envStr("BRAIN_SETTLE", ""), MaxWait: envStr("BRAIN_MAX_WAIT", ""), Bind: envStr("BRAIN_BIND", ""),
 			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""),

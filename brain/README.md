@@ -4,7 +4,9 @@ The first brain (`CONTRACT.md`): it reads what the senses recognised off their R
 streams, gates and buffers it per channel by perception time, thinks one thought at a time
 through an OpenAI chat door — the frames sent as pictures to a model that takes them,
 words only to one that does not (the policy says, or the router is asked) — and writes the thought to its
-log and, with what it perceived, to its thread in `threads`. With a body (`BRAIN_BODY`,
+log and, with what it perceived, to its thread in `threads`; each thought's passport (what
+started it, the model, its latency and tokens, its act's traceparent) goes on the brain's
+own stream. With a body (`BRAIN_BODY`,
 [`body/`](../body/)) it acts: the body's tools are offered to the model, and the first call
 of each answer is done on the body — words with no call are said aloud through its
 `speak_aloud` — one act per thought, its result remembered, never fed back within the
@@ -19,11 +21,14 @@ working inside it.
 
 - `percept.go` — a stream entry read as an event: the envelope's `ce_*`, the
   `*.start-of-input` / `*.recognition-complete` suffixes, the `frame` reference. The only
-  place that reads a sense's data.
+  place that reads a sense's data, with `told.go`: a recognition with no words (keys, a
+  tone, a silence, a level, a sound, quality) told in a line from its `input_type` and
+  scalar fields.
 - `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
   moments, the counts.
 - `mind.go` — the loop: gate, repeats (a percept equal to the last from its source is
-  dropped), buffers, tick (settle, max wait, one thought in flight), the
+  dropped), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
+  `BRAIN_TICK` `no`, never starts one), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
   name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
@@ -37,10 +42,13 @@ working inside it.
   `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.
+- `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
+  `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per
   policy that does not say), `Put` (a policy changed alone,
-  a brain made anew on another spec), `Delete`, the `/brains` API and `GET /health`.
-- `config.go` — `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
+  a brain made anew on another spec), `Delete` (its groups destroyed, its own stream given
+  `BRAIN_STREAM_RETENTION`; the env's brain keeps both), the `/brains` API and `GET /health`.
+- `config.go` — `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS` and the defaults;
   `cmd/brain` reads the environment, makes the env's brain through the host when
   `BRAIN_SENSES` is set, fails on a malformed value.
 - `prompt.txt` — the default system prompt, embedded.
@@ -65,10 +73,14 @@ their events straight onto `hearing_events` and `sight_events`, a frame put into
 artifact_store first, and checks the request the model got (an image part with the frame's
 bytes — the fake model answers `/v1/model/info` as LiteLLM, its group `brain` seeing), the thread's entries with `occurred`, recall in the second request, three senders
 told apart (two named, one RTP voice), the same scene seen twice dropped as a repeat (no
-new thought, remembered once), the thought in the brain's log, and a brain made
+new thought, remembered once), the thought in the brain's log, a `brain.thought` per thought on
+`brain_self_events`, and a brain made
 through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake model,
 holding each request as a slow model would): its thought withdrawn when new words come, the next
-request carrying the old words and the new:
+request carrying the old words and the new; and a brain whose hearing does not start thoughts
+(`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
+its own starting the thought that carries them, in perception order; let go, it leaves no
+group on the streams it read and its own stream expiring in 24 hours:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

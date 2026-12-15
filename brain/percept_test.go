@@ -206,3 +206,60 @@ func TestParseSource(t *testing.T) {
 		t.Fatalf("%+v %v", ev.Percept, err)
 	}
 }
+
+// A recognition with no words is told in a line from its input_type and its
+// documented scalar fields (UNIT-219); arrays never go; a voice's embedding
+// is empty; speech and sight with no words stay empty.
+func TestToldWithoutWords(t *testing.T) {
+	cases := []struct {
+		typ  string
+		data map[string]any
+		end  int
+		want string
+	}{
+		{"dtmfrecog.recognition-complete", map[string]any{"input_type": "dtmf", "digits": "1234#"}, 900, `[21:00:12.500 hearing, source 1] dtmf: 1234#`},
+		{"tonerecog.recognition-complete", map[string]any{"input_type": "tones", "tone": "busy", "cycles": 3,
+			"cadence": []any{map[string]any{"hz": []any{425}}}}, 3000, `[21:00:12.500 hearing, source 1] tones: busy, 3 cycles`},
+		{"levelrecog.recognition-complete", map[string]any{"input_type": "level", "finding": "silence", "level_dbfs": -70.0}, 4200, `[21:00:12.500 hearing, source 1] level: silence, 4.2s`},
+		{"levelrecog.recognition-complete", map[string]any{"input_type": "level", "finding": "level", "level_dbfs": -38.04, "peak_dbfs": -30}, 1000, `[21:00:12.500 hearing, source 1] level: -38 dBFS (peak -30)`},
+		{"soundrecog.recognition-complete", map[string]any{"input_type": "sound", "sound": "music", "score": 0.823, "peak_score": 0.9, "windows": 4, "model": "yamnet"}, 2000, `[21:00:12.500 hearing, source 1] sound: music 0.82`},
+		{"qualityrecog.recognition-complete", map[string]any{"input_type": "quality", "lost": 3, "expected": 150, "received": 147, "jitter_ms": 12.4, "late": 0, "final": false}, 5000, `[21:00:12.500 hearing, source 1] quality: lost 3/150, jitter 12 ms`},
+		{"smellrecog.recognition-complete", map[string]any{"input_type": "smell", "odour": "smoke", "ppm": 40, "strong": true, "trace": []any{1, 2}, "where": map[string]any{"x": 1}}, 0, `[21:00:12.500 hearing, source 1] smell: odour=smoke, ppm=40, strong=true`},
+	}
+	for _, tc := range cases {
+		data := map[string]any{"request_id": "r", "source": "85705989", "completion_cause": "success",
+			"started_at": stamp(ms(0)), "ended_at": stamp(ms(tc.end))}
+		for k, v := range tc.data {
+			data[k] = v
+		}
+		ev, err := ParseEvent(fields(t, "/bodies/a/hearing", tc.typ, data), ms(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := *ev.Percept
+		if p.Empty() {
+			t.Fatalf("%s: empty", tc.typ)
+		}
+		var s Sources
+		p.Label = s.Label(p)
+		if got := Line(p); got != tc.want {
+			t.Errorf("got %s, want %s", got, tc.want)
+		}
+	}
+	for _, data := range []map[string]any{
+		{"input_type": "voice", "model": "ecapa", "dim": 192, "embedding": []any{0.1, 0.2}},
+		{"input_type": "speech", "confidence": 0.1},
+		{"input_type": "video"},
+		{"lost": 3},                            // no input type: nothing to tell it by
+		{"input_type": "smell", "x": []any{1}}, // nothing scalar
+	} {
+		data["request_id"], data["started_at"] = "r", stamp(ms(0))
+		ev, err := ParseEvent(fields(t, "/senses/hearing", "xrecog.recognition-complete", data), ms(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ev.Percept.Empty() {
+			t.Errorf("%v: told %q", data, ev.Percept.Told)
+		}
+	}
+}

@@ -17,6 +17,12 @@
 #   - reframe: a brain made through PUT /brains with a policy that reframes,
 #     at a slow model door, withdraws its thought in flight when new words
 #     come, and its next request carries the old words and the new;
+#   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
+#     buffers what it hears without thinking, and a cue on a stream of its
+#     own starts the thought that carries it all, in perception order; let
+#     go, it leaves no group on its streams and its own stream expiring;
+#   - its stream: a brain.thought per thought on brain_self_events, and for
+#     the slow brain a brain.no-thought (reframed) beside its brain.thought;
 #   - the log: a thought line with the thought, its perception span, the
 #     lag behind it and the model's latency, and percept lines with both
 #     times; and GET /health counts a type the brain does not read.
@@ -214,6 +220,18 @@ check(sum(1 for e in es for b in e.get("content", []) if (b.get("text") or "").s
 counts = get(BRAIN + "/health")["counts"]
 print("health counts:", counts)
 check(counts["thoughts"] == 4 and counts["ignored"] >= 1, "the type it does not read counted, not thought about")
+# Its passports (UNIT-213): one brain.thought per thought on its own stream.
+def xlen(stream, want):
+    """The stream's length once it is want (a passport follows memory), or as it is after 5 s."""
+    for _ in range(20):
+        n = int(command("XLEN", stream)[1:])
+        if n == want:
+            break
+        time.sleep(0.25)
+    return n
+
+
+check(xlen("brain_self_events", 4) == 4, "four brain.thought on brain_self_events")
 # Reframe (UNIT-136): a brain whose policy reframes, at a door that holds
 # each request for seconds as a person at a seat would.
 def put(url, obj):
@@ -254,8 +272,53 @@ slow_counts = get(BRAIN + "/brains/slow")["counts"]
 print("slow brain counts:", slow_counts)
 check(slow_counts["reframed"] == 1 and slow_counts["withdrawn"] == 0 and slow_counts["thoughts"] == 1,
       "counted reframed, one thought")
+check(xlen("brain_slow_events", 2) == 2,
+      "brain_slow_events: a brain.no-thought (reframed) and a brain.thought")
 lines = [json.loads(l) for l in open("/logs/brain.log") if l.startswith("{")]
 check(any(l.get("msg") == "no thought: new percepts, the thought withdrawn to be framed anew" for l in lines),
       "the log says the thought was withdrawn to be framed anew")
+
+# Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
+# hears accumulates, kept for minutes; a cue on a stream of its own (a
+# director's) starts the thought that carries it all, in perception order.
+put(BRAIN + "/brains/quiet", {"senses": ["quiet_events", "quiet_cues"], "recall": 0, "tick": "hearing:no",
+                              "keep": "4s,hearing:5m", "buffer_max": 256, "max_wait": "1s",
+                              "policy": {"model_url": MODEL + "/v1", "model": "quiet", "images": False}})
+quiet_requests = lambda: [r for r in get(MODEL + "/requests") if r["model"] == "quiet"]
+t5 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=30)
+heard = []
+for i in range(5):
+    at = t5 + timedelta(seconds=5 * i)
+    text = f"line {i} of the call"
+    publish("quiet_events", "/bodies/q/hearing", "speechrecog.recognition-complete", "q",
+            {"request_id": f"q-{i}", "completion_cause": "success", "text": text, "input_type": "speech",
+             "started_at": iso(at), "ended_at": iso(at + timedelta(seconds=1))})
+    heard.append(f'[{at:%H:%M:%S}.000 hearing] "{text}"')
+time.sleep(3)  # past settle and max wait: a channel that starts thoughts would have ticked
+check(quiet_requests() == [] and get(BRAIN + "/brains/quiet")["buffered"] == 5,
+      "a quiet channel accumulates: five percepts buffered, no thought")
+cue_at = t5 + timedelta(seconds=28)
+publish("quiet_cues", "/director/cue", "cuerecog.recognition-complete", "q",
+        {"request_id": "cue-1", "completion_cause": "success", "text": "decide now: the reflexes cannot tell",
+         "started_at": iso(cue_at), "ended_at": iso(cue_at)})
+for _ in range(40):
+    if quiet_requests():
+        break
+    time.sleep(0.25)
+qr = quiet_requests()
+check(len(qr) == 1, "the cue started one thought")
+texts = [t for m in qr[0]["messages"][1:] for t in m["texts"]]
+print("the cue's thought was sent:", texts)
+check(texts == heard + [f"[{cue_at:%H:%M:%S}.000 cue] decide now: the reflexes cannot tell"],
+      "the thought carries what was heard, in perception order, then the cue")
+check(get(BRAIN + "/brains/quiet")["buffered"] == 0, "nothing left waiting")
+
+# Letting go (UNIT-220): the quiet brain's groups are destroyed on both its
+# streams; its own stream, with its passport, expires after the retention.
+u.urlopen(u.Request(BRAIN + "/brains/quiet", method="DELETE"))
+check(command("XINFO", "GROUPS", "quiet_events") == b"*0\r\n" and command("XINFO", "GROUPS", "quiet_cues") == b"*0\r\n",
+      "let go: no group left on the streams it read")
+ttl = int(command("PTTL", "brain_quiet_events")[1:])
+check(23 * 3600_000 < ttl <= 24 * 3600_000, "its own stream expires in 24h (BRAIN_STREAM_RETENTION's default)")
 print("OK")
 EOF

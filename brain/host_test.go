@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/jurasikasan/units/shared/events"
 )
 
 func call(t *testing.T, method, url string, body any) (int, []byte) {
@@ -68,6 +71,7 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 	bs := body.server(t)
 	h, base := startHost(t, ts.URL)
 	c := h.Redis
+	c.Del(context.Background(), "brain_a_events")
 	stream := "host_test_" + uuid.NewString()[:8]
 	subject := uuid.MustParse("00000000-0000-0000-0000-0000000000c1")
 
@@ -89,6 +93,11 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 	}
 	hear("hello")
 	eventually(t, "the first policy thought and acted", func() bool { return len(m1.got()) == 1 && len(body.got()) == 1 })
+	// Its passport on its own stream (UNIT-213).
+	eventually(t, "brain.thought on brain_a_events", func() bool {
+		es, _ := c.XRange(context.Background(), "brain_a_events", "-", "+").Result()
+		return len(es) > 0 && es[len(es)-1].Values["ce_source"] == "/brains/a" && es[len(es)-1].Values["ce_type"] == TypeThought
+	})
 
 	// The policy alone changes: the next thought goes to the other model,
 	// recalling what came before.
@@ -161,6 +170,90 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 	}
 }
 
+// A brain let go (UNIT-220) leaves no group behind on the streams it read,
+// and its own stream expires after the retention; made again under the
+// name, its stream is kept again. The env's brain keeps both; a retention
+// of 0 keeps the stream for ever.
+func TestLettingGoLeavesNoGroupAndARetention(t *testing.T) {
+	h, base := startHost(t, "http://127.0.0.1:1")
+	c, bg := h.Redis, context.Background()
+	set := func(retention time.Duration, def string) {
+		h.mu.Lock()
+		h.Cfg.StreamRetention, h.Default = retention, def
+		h.mu.Unlock()
+	}
+	set(time.Hour, "")
+	stream := "host_letgo_" + uuid.NewString()[:8]
+	groups := func() []string {
+		// raw: go-redis v8 does not read Redis 7's longer XINFO GROUPS answer
+		gs, err := c.Do(bg, "XINFO", "GROUPS", stream).Slice()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, g := range gs {
+			kv, _ := g.([]any)
+			for i := 0; i+1 < len(kv); i += 2 {
+				if kv[i] == "name" {
+					out = append(out, kv[i+1].(string))
+				}
+			}
+		}
+		return out
+	}
+	ttl := func(name string) time.Duration { d, _ := c.PTTL(bg, StreamFor(name)).Result(); return d }
+	put := func(name string) {
+		t.Helper()
+		if code, raw := call(t, http.MethodPut, base+"/brains/"+name, Spec{Senses: []string{stream}}); code != http.StatusCreated {
+			t.Fatalf("put %s: %d %s", name, code, raw)
+		}
+	}
+	del := func(name string) {
+		t.Helper()
+		if code, _ := call(t, http.MethodDelete, base+"/brains/"+name, nil); code != http.StatusNoContent {
+			t.Fatalf("delete %s: %d", name, code)
+		}
+	}
+	for _, n := range []string{"letgo", "forever", "env"} {
+		c.Del(bg, StreamFor(n))
+		// the brain's own stream, as its thoughts would have written it
+		if err := (Outbox{Client: c, Stream: StreamFor(n), Source: SourceFor(n)}).Publish(bg, events.Event{Type: TypeThought}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { c.Del(bg, stream, StreamFor("letgo"), StreamFor("forever"), StreamFor("env")) })
+
+	put("letgo")
+	if gs := groups(); len(gs) != 1 || gs[0] != "brain_letgo" {
+		t.Fatalf("groups: %v", gs)
+	}
+	del("letgo")
+	if gs := groups(); len(gs) != 0 {
+		t.Fatalf("groups after letting go: %v", gs)
+	}
+	if d := ttl("letgo"); d <= 59*time.Minute || d > time.Hour {
+		t.Fatalf("retention: %v", d)
+	}
+	put("letgo") // made again before the retention ends: its stream kept
+	if d := ttl("letgo"); d != -1 {
+		t.Fatalf("made again, its stream still expires: %v", d)
+	}
+
+	set(0, "")
+	put("forever")
+	del("forever")
+	if d := ttl("forever"); d != -1 {
+		t.Fatalf("retention 0 expires: %v", d)
+	}
+
+	set(time.Hour, "env")
+	put("env")
+	del("env")
+	if gs := groups(); !slices.Contains(gs, "brain_env") || ttl("env") != -1 {
+		t.Fatalf("the env's brain let go: groups %v, ttl %v", gs, ttl("env"))
+	}
+}
+
 func TestHostRefusesASpec(t *testing.T) {
 	h, base := startHost(t, "http://127.0.0.1:1")
 	good := PolicySpec{ModelURL: "http://m/v1", Model: "x"}
@@ -172,6 +265,7 @@ func TestHostRefusesASpec(t *testing.T) {
 		"recall over 1000":    Spec{Senses: []string{"s"}, Recall: new(1001)},
 		"settle not duration": Spec{Senses: []string{"s"}, Settle: "soon"},
 		"gate not open":       Spec{Senses: []string{"s"}, Gate: "sight:ajar"},
+		"tick not yes or no":  Spec{Senses: []string{"s"}, Tick: "hearing:quiet"},
 		"policy no model":     Spec{Senses: []string{"s"}, Policy: &PolicySpec{ModelURL: "http://m/v1"}},
 		"policy bad URL":      Spec{Senses: []string{"s"}, Policy: &PolicySpec{ModelURL: "m", Model: "x"}},
 		"unknown field":       `{"senses": ["s"], "polcy": {}}`,

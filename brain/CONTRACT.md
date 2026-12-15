@@ -1,5 +1,23 @@
 # brain — contract
 
+Revision 17 (UNIT-220): a brain let go through `DELETE /brains/{name}` destroys its consumer
+group on each stream it read, and its own stream expires `BRAIN_STREAM_RETENTION` (default
+`24h`, `0` for ever) after; made again under the name, its stream is kept again and its
+group starts anew at the streams' end. The env's brain keeps both (§2.1, §2.7, §2.8, §4).
+Revision 16 (UNIT-213): a brain publishes its thoughts' passports on a stream of its own,
+`brain_<name>_events`: `brain.thought` per answered thought (what started it, the model,
+`model_ms`, `usage`, the act's tool and traceparent, the thread entries written) and
+`brain.no-thought` per thought that did not happen (`model_error`, `withdrawn`,
+`reframed`); no texts (§2.8).
+Revision 15 (UNIT-214): a channel may be set not to start thoughts (`BRAIN_TICK`, a spec's
+`tick`: `hearing:no`): its percepts are buffered as any and go with the next thought, but
+neither settle nor max wait fires for them alone, and its starts hold nothing; a cue is an
+ordinary percept on a channel that starts thoughts. Default: every channel starts them (§3,
+§4).
+Revision 14 (UNIT-219): a recognition with no words — keys, a tone, a silence, a level, a
+sound, the line's quality — is told in a line from its `input_type` and its scalar fields
+(`dtmf: 1234#`, `tones: busy, 3 cycles`, `level: silence, 4.2s`), not dropped as empty;
+arrays and objects never reach the model; a voice's embedding is still empty (§2.1, §2.3).
 Revision 13 (UNIT-163): a policy at a seat takes no `reframe`: a seat is a slow model for
 now, and what arrives while a person holds a turn waits for the next thought (§2.7).
 Revision 12 (UNIT-161): a percept equal to the last one from its named source on its
@@ -41,6 +59,7 @@ the senses; it perceives and thinks; its thoughts go to its log and to its memor
 ```
 sense streams → gate → per-channel buffers → tick → model (OpenAI, the body's tools)
               → thought + at most one act on the body (MCP) → log + memory (threads)
+              → its passport on the brain's own stream (brain_<name>_events)
 ```
 
 The point is its walls. The brain knows a sense only by its events, the model only by
@@ -72,7 +91,8 @@ Redis streams named in `BRAIN_SENSES` (a spec's `senses`, or its body's stream),
 the brain's consumer group — `BRAIN_GROUP` for the env's brain, `brain_<name>` for one made
 through the API (one consumer each). A new group starts at the stream's end: on its first start the brain perceives
 from then on, not the stream's history. A restart reads first what was delivered and not
-acknowledged, then resumes where the group left off. Every entry is acknowledged once
+acknowledged, then resumes where the group left off. A brain let go through the API takes
+its group with it (§2.7): one made again under the name starts a new group at the end. Every entry is acknowledged once
 taken, an unreadable one too (counted).
 
 The envelope is [`contracts/events.md`](../contracts/events.md). Read from it: `ce_source`,
@@ -98,12 +118,13 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT` |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error` | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `completion_cause`, `source`, `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
-logged, dropped. A recognition with no `text`, no `read` and no `frame` is empty: it closes
-its start, and is counted, not thought about.
+logged, dropped. A recognition with no `text`, no `read` and no `frame` is told by its
+`input_type` and its scalar fields (§2.3, *Recognitions with no words*); one with nothing
+to tell is empty: it closes its start, and is counted, not thought about.
 
 `frame` is the reference senses/sight's CONTRACT (§3, Frames) names for every sense:
 `{sha256, space, name, content_type, at}`. Only `sha256` (64 lower-case hex digits; otherwise
@@ -205,7 +226,9 @@ nothing (or `false`). A seat shows a person the pictures, so a policy at a seat 
 A percept's line: `[HH:MM:SS.mmm channel] what`, or `[HH:MM:SS.mmm channel, sender] what`
 when the event names its `source` — `started_at` in UTC; `what` is `text`,
 quoted when `input_type` is `speech` (words as said), then `read: "…"` when `read` is set;
-with neither, `(no words)`, or `(no words: <completion_cause>)` when that is not `success`.
+with neither, what a recognition with no words tells (below); with nothing told either (a
+frame with no words), `(no words)`, or `(no words: <completion_cause>)` when that is not
+`success`.
 
 The **sender** is the `source` within the sense (hearing CONTRACT §3, §4.2; sight's
 `sight_in`), as a model can use it. **A label belongs to the source** — the `source`
@@ -231,6 +254,32 @@ Labels are kept in the process, not in memory: memory holds lines, which name a 
 not the source behind it. A brain made anew gives named labels again in the order it then
 perceives its sources — a source that went by its whole name may then get the short one,
 when the source that had it is not perceived first.
+
+**Recognitions with no words.** Keys pressed, a tone, a silence, a level, a sound, how the
+line was: a recognition with no `text`, `read` or `frame` is told after the head as
+`<input_type>: ` and the scalar fields of its `data` that the sense documents, the most
+telling first. What a sense means by them stays the sense's: the brain renders, it does
+not interpret. A fixed renderer per `input_type` that hearing documents (hearing CONTRACT
+§3):
+
+| `input_type` | Line after the head | From |
+|---|---|---|
+| `dtmf` | `dtmf: 1234#` | `digits` |
+| `tones` | `tones: busy, 3 cycles` | `tone`, `cycles` (`1 cycle`) |
+| `level`, `finding: silence` | `level: silence, 4.2s` | how long: `ended_at` − `started_at`, to a tenth of a second |
+| `level`, any other finding | `level: -38 dBFS (peak -30)` | `level_dbfs`, `peak_dbfs`, to a tenth of a dB; a finding other than `level` named first |
+| `sound` | `sound: music 0.82` | `sound`, `score` to two places |
+| `quality` | `quality: lost 3/150, jitter 12 ms` | `lost`/`expected`, `jitter_ms` rounded; then `late`, `reordered`, `duplicated` when not 0; `final` when true |
+| `voice` | — empty, counted (`empty`): an embedding and nothing to say | |
+| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock` |
+
+Arrays and objects (a tone's `cadence`, a voice's `embedding`) are never rendered. A
+renderer with no field to tell (a `dtmf` with no `digits`), a recognition with no
+`input_type`, or one whose `input_type` is of words or pictures (`speech`; sight's
+`video`, `frame`, `description`, `read`) is empty, as ever. The sender is labelled as any
+(an SSRC is `source N`): `[21:00:12.500 hearing, source 1] tones: busy, 3 cycles`. A
+`start-of-input` of these holds the tick as speech's does (§3); repeats are as for any
+percept — an SSRC never repeats.
 
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
@@ -331,12 +380,13 @@ Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5).
 
 `GET /health` on `PORT`: `{"status": "ok", "version", "buffered", "counts"}` — `counts` by
-reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty`, `expired`,
+reason: `read`, `ignored`, `malformed`, `duplicates`, `gated`, `empty` (no words, no frame,
+nothing told), `expired`,
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
 be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
-source, dropped, §3). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
+source, dropped, §3), `event_errors` (the brain's own events not published, §2.8). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -352,7 +402,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
  "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
- "gate": "sight:closed", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
+ "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s"}
 ```
 
@@ -364,7 +414,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `policy` | who answers; `timeout` a duration; `reframe` true: a thought in flight is framed anew when new percepts are due (below); `images` whether its model takes pictures (§2.3) — absent, the router is asked | nobody: it perceives and does not think |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
-| the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
+| the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
 
 `201` with the brain when it is new. A spec that differs from the brain's only in `policy`
 changes the policy and nothing else (`200`); the same spec, `200`, nothing changes; another
@@ -426,10 +476,65 @@ whenever, the turn showing what arrived since — is its own task, UNIT-165.
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;
-  `204`, or `404`.
+  `204`, or `404`. What a let-go brain leaves:
+  - **no group**: its consumer group `brain_<name>` is destroyed on each stream it read
+    (`XGROUP DESTROY`) — nobody else reads through it. A brain made again under the name
+    makes a new group, at the streams' end: what came meanwhile is not perceived;
+  - **its own stream for a while** (§2.8): `brain_<name>_events` expires
+    `BRAIN_STREAM_RETENTION` after the brain is let go (`PEXPIRE`; default `24h`, `0` keeps
+    it for ever) — a judge or a replay reads the brain's thoughts after it is gone. A brain
+    made again under the name before then keeps the stream, its expiry taken off
+    (`PERSIST`);
+  - memory as ever: its thread is threads', found again by its subject.
+
+  Logged once: `msg: "host: a brain let go"` with `groups_destroyed`, `stream`,
+  `retention`. A group or an expiry that Redis refuses is logged and left. A brain made
+  anew on another spec through `PUT` is not let go: its group resumes, its stream stays.
+  **The env's brain** (`BRAIN_SENSES`) keeps its group and its stream even through a
+  `DELETE`: it is made again from the env at the next start, and resumes where it left
+  off. Nor does stopping the process let any brain go: the host keeps nothing, and what
+  is declared again resumes (above).
 
 `GET /health`: `{"status": "ok", "version", "brains": {"<name>": {"buffered", "counts"}}}`,
 and for the env's brain `buffered` and `counts` at the top as well.
+
+### 2.8 Out: the brain's own stream
+
+What a brain did, as data for whoever explains or supervises it — a judge, a replay, a
+watchdog that stops a brain going in loops: one event per thought, on the stream
+**`brain_<name>_events`** (the env's brain: `brain_<BRAIN_NAME>_events`), in the envelope of
+[`contracts/events.md`](../contracts/events.md): `ce_source` `/brains/<name>`,
+`ce_subject` the brain's subject (§2.4). Capped at about 2000 entries (shared/redis's
+`EphemeralStreamMaxLen`): read as it comes or soon after, it is no archive. A brain let go
+leaves it for `BRAIN_STREAM_RETENTION` (§2.7), then it is gone.
+
+Only a thought's passport crosses here. Its texts stay in memory (§2.4: the percepts'
+lines, the thought, the call and its result); its act stays the body's
+(`body.act-complete`, body CONTRACT §2.2), linked by the traceparent.
+
+**`brain.thought`** — one per answered thought, published after memory is written:
+
+| Field of `data` | What |
+|---|---|
+| `started_by` | the percepts the thought took, in perception order: `{ce_id, ce_source, channel, type, fired}` — `fired` true for a percept of a channel that starts thoughts (what made the tick fire, §3), false for a quiet channel's, which came along |
+| `percepts`, `moments` | how many of each (§3) |
+| `span_start`, `span_end` | the perception time the thought is about |
+| `model` | the policy's `model` |
+| `model_ms` | from asking the model to its answer |
+| `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, each only when given; absent when none was |
+| `act` | the tool called on the body (`speak_aloud` for words said aloud); absent when there was no act |
+| `traceparent` | the one sent with the act (§2.5), also the entry's `ce_traceparent`; absent when no act was called |
+| `thread`, `entries` | the memory thread and the `id`s of the entries written for this thought, in order; absent when no thread was had (§2.4: an outage); `entries` stops where an append failed |
+
+**`brain.no-thought`** — a thought that did not happen, though it may have cost a call:
+`reason` — `model_error` (the model failed or timed out, §2.3), `withdrawn` (a policy
+change, §2.7) or `reframed` (§2.7) — `model`, `model_ms` when the model had been asked, and
+`usage` when known. A tick with no policy (`unthought`, §3) asks nobody and publishes
+nothing.
+
+Nothing else is published: no texts, no act results. The log and memory are as ever. A
+publish that fails is logged (`msg: "events: not published"`) and counted
+(`event_errors`), and stops nothing.
 
 ## 3. The loop
 
@@ -460,24 +565,40 @@ and for the env's brain `buffered` and `counts` at the top as well.
    what they tell of (a vision model's latency); a backlog read after a restart keeps only
    each channel's last lifetime. At most `BRAIN_BUFFER_MAX` per channel, the oldest pushed
    out (`overflow`).
-4. **Tick.** One thought at a time. A tick fires when nothing is being thought and percepts
-   wait, and either
-   - a recognition came since the last tick, no start-of-input is open, and `BRAIN_SETTLE`
-     has passed since the last event; or
-   - the oldest waiting percept came `BRAIN_MAX_WAIT` ago (an open start then holds nothing;
-     a start whose recognition never comes is forgotten after `BRAIN_MAX_WAIT`).
+4. **Tick.** One thought at a time. A channel **starts** thoughts (`yes`, the default) or
+   does not (`no`, `BRAIN_TICK`). A tick fires when nothing is being thought and percepts of
+   a channel that starts thoughts wait, and either
+   - a recognition of such a channel came since the last tick, no start-of-input of such a
+     channel is open, and `BRAIN_SETTLE` has passed since the last event of such a channel; or
+   - the oldest waiting percept of such a channel came `BRAIN_MAX_WAIT` ago (an open start
+     then holds nothing; a start whose recognition never comes is forgotten after
+     `BRAIN_MAX_WAIT`).
 
    Settle and max wait run on the brain's clock: they are about when it may think, not about
    when things happened. While a thought is made, percepts accumulate. The tick takes
-   everything buffered, ordered by perception time.
+   everything buffered, of every channel, ordered by perception time.
+
+   **A channel that does not start thoughts** (`hearing:no`) is perceived as any — gated,
+   repeats dropped, buffered with its lifetime and cap — and its percepts go with the next
+   thought, whatever starts it; they never start one: neither settle nor max wait fires for
+   them alone, its events do not delay settle, and its open start-of-input holds nothing. A
+   **cue** is no special event: an ordinary percept on a channel that does start thoughts —
+   a supervisor's stream of its own added to the brain's senses, its line telling the model
+   why now. Cues that come while a thought is made accumulate for the next one, as any
+   percept. To hold a quiet channel for minutes between thoughts, give it a long lifetime
+   and a larger cap (`keep: "4s,hearing:5m"`, `buffer_max: 256`): its percepts stay in
+   perception order with their times and reach the model in the thought's new moments. A
+   brain let go with no thought leaves them unthought, as ever; nothing is written to
+   memory without a thought. A policy change and `reframe` give back and carry them as any
+   percept (§2.7).
 5. **Moments.** A percept joins the moment before it when it starts within `BRAIN_BIND` of
    that moment's end (overlapping is within) and the moment holds another channel than its
    own: the senses' reports of one moment bind; two utterances alone are two moments.
 6. **No policy** — a tick with nobody to answer lets the percepts it took go: no thought,
    nothing remembered, counted (`unthought`). The world does not wait for a player; what
    happened meanwhile is learned later, from carriers or from others.
-7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6) and memory
-   (§2.4). The tick is not free again until the act is answered: one thought and one act
+7. **Thought** — §2.3; with a body, its one act (§2.5); then the log (§2.6), memory
+   (§2.4) and its passport (§2.8). The tick is not free again until the act is answered: one thought and one act
    at a time, turn by turn. A policy change withdraws a thought still waiting for its
    answer, its percepts given back (§2.7).
 
@@ -494,6 +615,7 @@ grows).
 | `BRAIN_NAME` | the env's brain's name on `/brains` | `self` |
 | `BRAIN_GROUP` | the env's brain's consumer group | `brain` |
 | `BRAIN_GATE` | `channel:open\|closed`, comma-separated | every channel open |
+| `BRAIN_TICK` | `channel:yes\|no`, comma-separated: whether a channel's percepts start a thought (§3) | every channel `yes` |
 | `BRAIN_KEEP` | `channel:duration`, and a bare duration for every channel not named | `4s` |
 | `BRAIN_BUFFER_MAX` | percepts per channel at most | `32` |
 | `BRAIN_SETTLE` | quiet after the last event before a tick | `500ms` |
@@ -505,6 +627,7 @@ grows).
 | `BRAIN_SUBJECT` | the brain's subject id | derived: uuid v5 (URL namespace) of `urn:units:brain:self` |
 | `BRAIN_SENDERS` | `channel:subject-id`, comma-separated | derived per channel: uuid v5 of `urn:units:brain:channel:<channel>` |
 | `BRAIN_MODEL_TIMEOUT` | how long one thought may take, for a policy that names no timeout | `60s` |
+| `BRAIN_STREAM_RETENTION` | how long a brain let go through `DELETE` keeps its own stream (§2.7); `0` for ever | `24h` |
 | `BRAIN_BODY` | the body's MCP, e.g. `http://body_a:8080/mcp` | — (no body: it only thinks) |
 | `BRAIN_ACT_TIMEOUT` | how long one act may take | `90s` |
 | `MODEL_URL` | an OpenAI-shaped chat base | `http://litellm:4000/v1` |
@@ -516,8 +639,8 @@ grows).
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |
 | `PORT` | `/brains`, `GET /health` | `8080` |
 
-`THREADS_URL`, `ARTIFACT_URL`, `BRAIN_PROMPT_FILE` and `BRAIN_MODEL_TIMEOUT` are the host's,
-for every brain; the rest make the env's brain only.
+`THREADS_URL`, `ARTIFACT_URL`, `BRAIN_PROMPT_FILE`, `BRAIN_MODEL_TIMEOUT` and
+`BRAIN_STREAM_RETENTION` are the host's, for every brain; the rest make the env's brain only.
 
 A malformed value stops the start: a brain running on a knob it did not read is worse than
 one that did not start.
