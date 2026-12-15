@@ -107,7 +107,7 @@ RUN pip install --no-cache-dir fastapi==0.162.0 uvicorn==0.54.0
 COPY --from=build /zonos3-server /usr/local/bin/zonos3-server
 COPY --from=build /licence /licence
 COPY --from=weights /models /models
-# Our presets (ru, uk, bg) with their committed codes and embeddings, beside
+# Our presets (ru, uk, bg, pl, nl, ar) with their committed codes and embeddings, beside
 # upstream's; SOURCES and NOTICE.md say where each clip comes from.
 COPY voices/ /models/voices/
 ENV ZONOS3_MODELS_DIR=/models PYTHONUNBUFFERED=1

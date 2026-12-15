@@ -74,8 +74,8 @@ class Build(unittest.TestCase):
         self.presets = voices.scan(tree(listed() + ours(), os.path.join(OURS, "SOURCES")))
         self.voices = voices.build(self.presets)
 
-    def test_all_31_presets_parse(self):
-        self.assertEqual(len(self.presets), 31)
+    def test_all_36_presets_parse(self):
+        self.assertEqual(len(self.presets), 36)
         self.assertEqual(self.presets["imogen"].gender, "female")
         self.assertEqual(self.presets["haoran"].lang, "zh")
 
@@ -84,8 +84,10 @@ class Build(unittest.TestCase):
         self.assertTrue(v.native)
         self.assertEqual(v.preset.upstream_id, README_IDS["English/Cillian_en-Irish_M_1.wav"])
 
-    def test_native_ru_uk_bg(self):
-        want = {"ru_pavel": "male", "ru_vera": "female", "uk_oksana": "female", "bg_boyan": "male"}
+    def test_native_voices_of_ours(self):
+        want = {"ru_pavel": "male", "ru_vera": "female", "uk_oksana": "female", "bg_boyan": "male",
+                "pl_jan": "male", "pl_zofia": "female", "nl_daan": "male",
+                "ar_karim": "male", "ar_layla": "female"}
         for vid, gender in want.items():
             v = self.voices[vid]
             self.assertTrue(v.native, vid)
@@ -93,9 +95,10 @@ class Build(unittest.TestCase):
             self.assertNotEqual(v.source, voices.UPSTREAM_SOURCE[0], vid)
         self.assertIn("LibriVox", self.voices["uk_oksana"].source)
         self.assertIn("VoxCPM2", self.voices["ru_vera"].source)
+        self.assertIn("LibriVox", self.voices["ar_layla"].source)
 
     def test_native_language_loses_its_stand_ins(self):
-        for lang in ("ru", "uk", "bg"):
+        for lang in ("ru", "uk", "bg", "pl", "nl", "ar"):
             self.assertNotIn(f"{lang}_wyatt", self.voices)
             self.assertNotIn(f"{lang}_savannah", self.voices)
 
@@ -104,7 +107,7 @@ class Build(unittest.TestCase):
         self.assertEqual((v.source, v.licence), voices.UPSTREAM_SOURCE)
 
     def test_language_without_preset_gets_the_stand_ins(self):
-        for lang in ("pl", "ur", "tl"):
+        for lang in ("tr", "ur", "tl"):
             ids = sorted(i for i in self.voices if i.startswith(lang + "_"))
             self.assertEqual(ids, [f"{lang}_savannah", f"{lang}_wyatt"])
             self.assertFalse(self.voices[f"{lang}_wyatt"].native)
@@ -146,8 +149,8 @@ class OurVoices(unittest.TestCase):
     """What ships from voices/ in this unit: every clip with its origin, and
     the codes and embedding upstream's encoders made of it (encode_voices.sh)."""
 
-    def test_four_clips(self):
-        self.assertEqual(len(ours()), 4)
+    def test_nine_clips(self):
+        self.assertEqual(len(ours()), 9)
 
     def test_every_clip_has_a_source_line(self):
         sources = voices.read_sources(os.path.join(OURS, "SOURCES"))

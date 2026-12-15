@@ -70,15 +70,19 @@ through as written, so write numbers out in words there.
 | ru | `ru_pavel` (m), `ru_vera` (f): ours |
 | uk | `uk_oksana` (f): ours |
 | bg | `bg_boyan` (m): ours |
+| pl | `pl_jan` (m), `pl_zofia` (f): ours |
+| nl | `nl_daan` (m): ours |
+| ar | `ar_karim` (m), `ar_layla` (f): ours |
 
-**Every other declared language** (30, pl, ur, tl… among them) has two
+**Every other declared language** (27, tr, ur, tl… among them) has two
 stand-ins: `<lang>_savannah` (f) and `<lang>_wyatt` (m), the American English
 presets reading it. ZONOS3 is a cloning model and reads any declared language
 in any voice, but these voices were recorded in English: expect an accent, and
 on short phrases worse — route_tester heard ru, uk and bg come out as babble
 with English fragments through G.711 (SNOW-71). A language with a native
 preset has no stand-ins: since v0.2.0 `ru_wyatt`, `ru_savannah`, `uk_wyatt`,
-`uk_savannah`, `bg_wyatt` and `bg_savannah` are gone, a 400 "unknown voice".
+`uk_savannah`, `bg_wyatt` and `bg_savannah` are gone, since v0.3.0 the same
+pairs of pl, nl and ar: a 400 "unknown voice".
 
 **Our voices** sit in [`voices/`](voices/), one directory per language as
 upstream's. Where each clip comes from and its licence is in
@@ -86,8 +90,8 @@ upstream's. Where each clip comes from and its licence is in
 which `GET /v1/audio/voices` reads into every voice's `source` and `licence`
 (upstream's presets say `Zyphra/ZONOS3-Mini gguf/voices/`, Apache-2.0). In
 short: `ru_pavel` and `ru_vera` were designed by VoxCPM2 from a description,
-no person behind them; `uk_oksana` and `bg_boyan` are 14 s of public-domain
-LibriVox recordings. A clip without a SOURCES line fails the server's start.
+no person behind them; `uk_oksana`, `bg_boyan` and the pl, nl and ar voices
+are 14 s of public-domain LibriVox recordings. A clip without a SOURCES line fails the server's start.
 
 The serving image has neither speaker encoder nor ffmpeg, so a clip serves only
 with its `.codes.npy` and `.embedding.npy` beside it, committed here.
@@ -146,7 +150,7 @@ warmed graph caches. Through our `/v1/audio/speech` (whole WAV) the same phrases
 
 ## What whisper hears
 
-`showcase/run.sh` speaks seven phrases and has whisper (`small`) transcribe
+`showcase/run.sh` speaks ten phrases and has whisper (`small`) transcribe
 them. For our native voices it asserts that whisper heard the text (a
 character ratio ≥ 0.8 after dropping case and punctuation); the rest a person
 judges. Sampling is not seeded, so the words whisper slips on change from run
@@ -167,6 +171,30 @@ In v0.1.0 the stand-ins read the same ru and bg phrases as "Завдавству
 and "… Крадко Тестиво, обаждане от Мережеда". `uk_oksana` reads slowly: 7.4 s
 for that phrase, where the others take 3.4–4.5 s; it is the pace of its
 LibriVox reader.
+
+### Through a phone line
+
+The bar our native voices are held to (UNIT-211) is route_tester's: the 16
+lines its director says in a call, in the voice's language, through G.711
+A-law (8 kHz) and back, transcribed by whisper **large-v3** with the language
+given; a line is understood at a character ratio ≥ 0.8, as above. 2026-12-15,
+v0.3.0, the voices that ship, and the stand-ins they replace (v0.2.0) on the
+same lines:
+
+| voice | mean | worst line | understood |
+|---|---|---|---|
+| `pl_jan` | 0.99 | 0.95 | 16/16 |
+| `pl_zofia` | 1.00 | 0.96 | 16/16 |
+| `nl_daan` | 1.00 | 0.99 | 16/16 |
+| `ar_karim` | 0.98 | 0.92 | 16/16 |
+| `ar_layla` | 0.99 | 0.94 | 16/16 |
+| `pl_savannah`, `pl_wyatt` (v0.2.0) | 0.94, 0.89 | 0.31, 0.39 | 15/16, 13/16 |
+| `nl_savannah`, `nl_wyatt` (v0.2.0) | 0.89, 0.85 | 0.46, 0.12 | 13/16, 13/16 |
+| `ar_savannah`, `ar_wyatt` (v0.2.0) | 0.61, 0.85 | 0.11, 0.32 | 4/16, 12/16 |
+
+A stand-in fails the way route_tester heard in ru: `pl_savannah` reads
+"A co dalej?" as "A kod LA's? I, I, I, I…". The native slips are a letter or
+a name ("Anna" heard as "Anne").
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
