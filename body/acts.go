@@ -7,11 +7,17 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/jurasikasan/units/shared/events"
 )
 
-// actComplete is what a body reports of each act on its own stream.
-const actComplete = "body.act-complete"
+// What a body reports of each act on its own stream: its start, before it
+// is done (UNIT-230), and its completion, paired by the act's act_id.
+const (
+	actStart    = "body.act-start"
+	actComplete = "body.act-complete"
+)
 
 // Spoken is speak_aloud's answer: what went out through the mouth.
 type Spoken struct {
@@ -200,12 +206,24 @@ func (b *Body) act(ctx context.Context, tool string, args any, traceparent strin
 func (b *Body) actOn(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
+	actID := uuid.NewString()
 	started := time.Now()
+	start := map[string]any{"act_id": actID, "tool": tool, "args": args, "started_at": stamp(started)}
+	if thing != "" {
+		start["thing"] = thing
+	}
+	// Told before it is done, so a listener knows the body is busy (the
+	// mouth saying a phrase) while it is.
+	if perr := b.publish(context.WithoutCancel(ctx), events.Event{Type: actStart, Subject: b.Cfg.ID.String(),
+		Data: start, Traceparent: traceparent, Time: started}); perr != nil {
+		b.Counts.Errors.Add(1)
+		b.Log.Warn("act: its start not recorded on the stream", "tool", tool, "err", perr.Error())
+	}
 	result, err := do()
 	ended := time.Now()
 	b.Counts.Acts.Add(1)
 	data := map[string]any{
-		"tool": tool, "args": args, "result": result, "is_error": err != nil,
+		"act_id": actID, "tool": tool, "args": args, "result": result, "is_error": err != nil,
 		"started_at": stamp(started), "ended_at": stamp(ended),
 	}
 	if thing != "" {

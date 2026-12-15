@@ -247,7 +247,7 @@ func TestHostBodiesHearEachOther(t *testing.T) {
 		map[string]any{"session_id": bSession, "text": "hi b"})
 	eventually(t, "b heard", func() bool { return len(entries(t, rdb, "body_b_events")) == 1 })
 	for _, e := range entries(t, rdb, "body_a_events") {
-		if typ := fmt.Sprint(e["ce_type"]); typ != actComplete && typ != organPaired {
+		if typ := fmt.Sprint(e["ce_type"]); typ != actStart && typ != actComplete && typ != organPaired {
 			t.Fatalf("a's stream has b's perception: %v", e)
 		}
 	}

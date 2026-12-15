@@ -92,6 +92,9 @@ func TestEventsOverHTTP(t *testing.T) {
 		t.Fatalf("data is not JSON: %v", p.Data["data"])
 	}
 	call(t, cs, "skip_turn", nil)
+	if began := next(t, now); began.Data["type"] != "body.act-start" {
+		t.Fatalf("act's start: %v", began.Data)
+	}
 	act := next(t, now)
 	if act.Data["type"] != "body.act-complete" || act.Data["data"].(map[string]any)["tool"] != "skip_turn" {
 		t.Fatalf("act: %v", act.Data)
@@ -99,7 +102,7 @@ func TestEventsOverHTTP(t *testing.T) {
 
 	// The ids are the stream's: from=0 is all of it, Last-Event-ID resumes after.
 	all := entries(t, rdb, "body_a_events")
-	if len(all) != 3 {
+	if len(all) != 5 { // an act's start and completion, the percept, the second act's start and completion
 		t.Fatalf("stream: %d entries", len(all))
 	}
 	// from=0 begins with the body's own life: made, its ear's sense attached.
@@ -109,12 +112,13 @@ func TestEventsOverHTTP(t *testing.T) {
 			t.Fatalf("from 0: %v, want %s", got.Data, want)
 		}
 	}
-	first := next(t, start)
-	if first.Data["type"] != "body.act-complete" || next(t, start).ID != p.ID || next(t, start).ID != act.ID {
-		t.Fatalf("from 0: %v", first)
+	first, second := next(t, start), next(t, start)
+	if first.Data["type"] != "body.act-start" || second.Data["type"] != "body.act-complete" ||
+		next(t, start).ID != p.ID || next(t, start).Data["type"] != "body.act-start" || next(t, start).ID != act.ID {
+		t.Fatalf("from 0: %v %v", first, second)
 	}
 	resumed := watch(t, url+"?from=0", http.Header{"Last-Event-ID": {p.ID}})
-	if got := next(t, resumed); got.ID != act.ID {
+	if got := next(t, resumed); got.Data["type"] != "body.act-start" || next(t, resumed).ID != act.ID {
 		t.Fatalf("Last-Event-ID wins over from and resumes after it: %v", got)
 	}
 }

@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 12 (UNIT-230): an act's start is told on the body's stream, before it is done:
+`body.act-start`, paired with its `body.act-complete` by an `act_id` the body makes (§2.2).
+While a phrase is being said, whoever reads the stream knows the mouth is busy.
 Revision 11 (UNIT-223): a body says which session of its senses is behind each organ:
 `body.sense-attached` and `body.sense-detached` carry its `session_id` (§2.2), the ear's and
 the eye's `session` in `GET /bodies/<name>`, `GET /body` and `…/organs` (§2.4, §2.7). Whoever
@@ -146,11 +149,27 @@ exactly as the sense wrote them — perception times and transport time unchange
 `ce_source` = `/bodies/<name>/hearing` or `/bodies/<name>/sight`, so a consumer that
 names a channel by the source's last segment (the brain) sees `hearing` and `sight`.
 
-**Acts**: `ce_type` `body.act-complete`, `ce_source` `/bodies/<name>`, one per tool call
-that ran (§2.3), when it ended; `ce_traceparent` the call's, when it came with one.
+**Acts**: two events per tool call that ran (§2.3), `ce_source` `/bodies/<name>`,
+`ce_traceparent` the call's, when it came with one:
+
+- `body.act-start` when it begins — its turn come (one act at a time), before it is done:
+  `{"act_id", "tool", "args", "thing" (through a held thing, §2.8), "started_at"}`;
+- `body.act-complete` when it ended: the same `act_id`, `tool`, `args`, `thing` and
+  `started_at`, and what came of it.
+
+`act_id` is a uuid the body makes for the call, so a listener pairs the two; between them
+the body is doing that act — for `speak_aloud`, its mouth is saying the phrase. A call
+refused before it runs (an unknown tool, arguments the tool refuses: `bad_argument`) gets
+neither. A start is told at most once and always before its completion; it is not
+withdrawn.
 
 ```json
-{"tool": "speak_aloud", "args": {"text": "hello, who is there?"},
+{"act_id": "6a0c4f6e-…", "tool": "speak_aloud", "args": {"text": "hello, who is there?"},
+ "started_at": "2026-11-27T10:15:02.310Z"}
+```
+
+```json
+{"act_id": "6a0c4f6e-…", "tool": "speak_aloud", "args": {"text": "hello, who is there?"},
  "result": {"spoken": "hello, who is there?", "completion_cause": "normal", "listeners": 1},
  "is_error": false, "started_at": "2026-11-27T10:15:02.310Z", "ended_at": "2026-11-27T10:15:04.020Z"}
 ```
@@ -163,7 +182,7 @@ own tool name; `args` as the head sent them; `result` the thing's structured con
 act, `error` its text.
 
 ```json
-{"thing": "phone", "tool": "dial", "args": {"number": "112"}, "result": {"calling": "112"},
+{"act_id": "…", "thing": "phone", "tool": "dial", "args": {"number": "112"}, "result": {"calling": "112"},
  "is_error": false, "started_at": "…", "ended_at": "…"}
 ```
 

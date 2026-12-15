@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (cut when its ear hears another begin to speak, with barge_in), look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act, and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, and can be closed; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (cut when its ear hears another begin to speak, with barge_in), look_around, pick_up, drop, give, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired or unpaired, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP) ; their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:.
 contract: CONTRACT.md
 maturity: probe
 
@@ -37,7 +37,8 @@ provides:
       - sightrecog.start-of-input
       - sightrecog.recognition-complete
       - sightrecog.session-closed
-      - body.act-complete
+      - body.act-start          # {act_id, tool, args, thing?, started_at}: a call that runs, before it is done
+      - body.act-complete       # the same act_id and started_at, its result or error, ended_at
       - body.organ-opened       # /bodies/{name}: {organ}
       - body.organ-closed
       - body.organ-paired       # {organ: mouth, target, to}

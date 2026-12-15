@@ -1005,8 +1005,9 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	if out := call(t, cs, "skip_turn", nil); out["skipped"] != true {
 		t.Fatalf("skip_turn: %v", out)
 	}
-	acts := entries(t, rdb, "body_a_events")
-	if len(acts) != 1 || !strings.Contains(acts[0]["data"].(string), `"tool":"skip_turn"`) {
+	acts := entries(t, rdb, "body_a_events") // its start, then its completion (UNIT-230)
+	if len(acts) != 2 || acts[0]["ce_type"] != actStart || acts[1]["ce_type"] != actComplete ||
+		!strings.Contains(acts[1]["data"].(string), `"tool":"skip_turn"`) {
 		t.Fatalf("act: %v", acts)
 	}
 
