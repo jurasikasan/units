@@ -67,6 +67,7 @@ config:
     STT_URL: http://litellm:4000/v1
     STT_KEY: ""                # the router's bearer; empty for an engine
     STT_MODEL: stt             # the router's group, or the engine's name
+    HEARING_STT_TIMEOUT: 15s   # one transcription's deadline; a session's stt_timeout_ms instead
     HEARING_VAD: silero        # silero | energy
     VAD_URL: http://vad:8096
     HEARING_ENERGY_THRESHOLD: "500"

@@ -40,6 +40,16 @@ func main() {
 		InURL:           envStr("HEARING_IN_URL", hearing.DefaultInURL),
 		DTMFInterDigit:  envDur("HEARING_DTMF_INTERDIGIT", hearing.DefaultDTMFInterDigit),
 	}
+	// A timeout of nothing, or a typo, would fail every transcription: stop
+	// at start instead.
+	cfg.STTTimeout = hearing.DefaultSTTTimeout
+	if v := os.Getenv("HEARING_STT_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			log.Fatalf("hearing: HEARING_STT_TIMEOUT=%q: a duration above zero, e.g. 15s", v)
+		}
+		cfg.STTTimeout = d
+	}
 	cfg.LevelSilenceDBFS = envFloat("HEARING_LEVEL_SILENCE_DBFS", hearing.DefaultLevelSilenceDBFS)
 	cfg.LevelSilence = envDur("HEARING_LEVEL_SILENCE", hearing.DefaultLevelSilence)
 	cfg.LevelInterval = envDur("HEARING_LEVEL_INTERVAL", hearing.DefaultLevelInterval)
