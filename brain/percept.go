@@ -85,6 +85,10 @@ type Percept struct {
 	Received   time.Time
 	Frame      *Frame
 	FrameError string
+	// While is how it relates to what the brain was doing when it was
+	// perceived — `(while you were saying "…")` — set when a thought is
+	// framed (Overlap), told before its line (CONTRACT §2.3).
+	While string
 	// Told is what a recognition with no words tells, from its input_type
 	// and its data's scalar fields: "tones: busy, 3 cycles" (Told, CONTRACT
 	// §2.3). Empty when it has words or a frame.

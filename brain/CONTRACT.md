@@ -1,5 +1,11 @@
 # brain — contract
 
+Revision 19 (UNIT-229): a percept perceived while the brain's last act was in flight is told
+as it reached the brain, in arrival order, with what it overlapped in words before its line:
+`(while you were saying "…")`, `(while you were saying "…", cut after "…")`,
+`(while you were doing <tool>)`; one that overlapped the last thought and not its act,
+`(while you were deciding what to do)`. Memory keeps the line as told; `occurred` as ever
+(§2.3, §2.4).
 Revision 18 (UNIT-228): attention per channel and input type (`BRAIN_ATTENTION`, a spec's
 `attention`: `hearing.speech:reframe, door:interrupt`; default `next`). At `reframe` an
 input's onset holds the thought in flight — the model call goes on, its answer is kept and
@@ -292,6 +298,30 @@ renderer with no field to tell (a `dtmf` with no `digits`), a recognition with n
 `start-of-input` of these holds the tick as speech's does (§3); repeats are as for any
 percept — an SSRC never repeats.
 
+**What it overlapped.** A thought is made of what reached the brain since the last one, in
+perception order within it, as ever: no percept is placed back in time. But a percept may
+have happened while the brain was busy — their «Алло, кто это?» said while our 9 s question
+went out — and its time alone does not say so. So the brain keeps, on its own clock, the
+span of its **last act** (from the call to the body's answer, §2.5), its tool and, for
+`speak_aloud`, the words and the result's `spoken` and `completion_cause`; and the span of
+its **last thought** answered (from its tick to the model's answer). When a thought is
+framed, a percept whose perception span overlaps the last act gets, before its line:
+
+- `(while you were saying "<text>")` — the act was `speak_aloud`; `<text>` its words, cut to
+  80 characters with `…`;
+- `(while you were saying "<text>", cut after "<spoken>")` — the phrase was cut (a
+  `completion_cause` other than `normal`, e.g. `barge-in`); `<spoken>` how far it got, its
+  last 80 characters with `…` before them when longer;
+- `(while you were doing <tool>)` — any other tool.
+
+One that overlaps the last thought and not its act: `(while you were deciding what to
+do)`. One that overlaps neither is told as ever. An act not done on the body (bad
+arguments) has no span; an act cancelled with no answer (§3.1) is told as said, not cut,
+since how far it got is not known. So:
+`(while you were saying "Hello, I'm calling from the phone company…") [12:00:07.000 hearing, voice 1] "Алло, кто это?"`.
+The act's and the thought's spans are the brain's clock, a percept's the sense's: one host
+(or synchronised clocks) is assumed. The line heads stay as they are.
+
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
 `[06:21:40.100 hearing, voice 1] "hello?"`. The same line goes to memory (§2.4) and to a
@@ -316,7 +346,7 @@ its act's call, then what the act answered.
 
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
-| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
+| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
 | the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 

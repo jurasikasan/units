@@ -177,7 +177,8 @@ check(len(percepts) == 3 and all(p.get("ce_time") and p.get("started_at") for p 
       "each percept logged with its perception time and its transport time")
 
 # Who (UNIT-142): two senders named on hearing's ready bus and one RTP voice.
-t2 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+# Five seconds back: clear of the last thought's span, so no overlap is told (UNIT-229).
+t2 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=5)
 for i, (src, text) in enumerate([("urn:zone:tavern:bard:", "Once there lived Ragnar the Red"),
                                  ("urn:zone:tavern:fire:", "The fire crackles in the hearth."),
                                  ("85705989", "hello?")]):
@@ -206,7 +207,7 @@ def look(n, at):
                        "content_type": "image/jpeg", "at": iso(at)}})
 
 
-t4 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+t4 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=5)
 look(1, t4)
 thread_entries(4)
 look(2, t4 + timedelta(milliseconds=500))
@@ -293,13 +294,17 @@ attentive = lambda: [r for r in get(MODEL + "/slow/requests") if r["model"] == "
 acounts = lambda: get(BRAIN + "/brains/attentive")["counts"]
 
 
-def said(rid, text, at, ms):
+def said(rid, text, ms):
+    """Speech said now, as a sense stamps it: its start, then its words; gives its line's head."""
+    at = datetime.now(timezone.utc)
+    at = at.replace(microsecond=at.microsecond // 1000 * 1000)
     publish("attentive_events", "/senses/hearing", "speechrecog.start-of-input", "hs-att",
             {"request_id": rid, "input_type": "speech", "started_at": iso(at)})
     time.sleep(0.3)
     publish("attentive_events", "/senses/hearing", "speechrecog.recognition-complete", "hs-att",
             {"request_id": rid, "completion_cause": "success", "text": text, "input_type": "speech", "language": "ru",
              "started_at": iso(at), "ended_at": iso(at + timedelta(milliseconds=ms))})
+    return f"[{at:%H:%M:%S}.{at.microsecond // 1000:03d} hearing]"
 
 
 def wait(cond, tries=80):
@@ -315,21 +320,21 @@ publish("attentive_events", "/senses/hearing", "speechrecog.recognition-complete
         {"request_id": "att-1", "completion_cause": "success", "text": "Алло?", "input_type": "speech",
          "language": "ru", "started_at": iso(t6), "ended_at": iso(t6 + timedelta(milliseconds=600))})
 check(wait(lambda: len(attentive()) == 1), "the slow door holds the first thought")
-said("att-2", "угу", t6 + timedelta(seconds=1), 300)
+uhu = said("att-2", "угу", 300)
 check(wait(lambda: acounts()["thoughts"] == 1), "the held answer released: a thought")
 c = acounts()
 check(c["held"] == 1 and c["released"] == 1 and c["backchannels"] == 1 and c["reframed"] == 0,
       "«угу» judged a backchannel: held, released")
 check(wait(lambda: len(attentive()) == 2), "the next thought asked, with the «угу»")
-said("att-3", "Кто это?", t6 + timedelta(seconds=3), 500)
+who = said("att-3", "Кто это?", 500)
 check(wait(lambda: len(attentive()) == 3 and acounts()["thoughts"] == 2), "«Кто это?» withdraws; framed anew, answered")
 reqs = attentive()
 for r in reqs:
     print("attentive door:", json.dumps(r, ensure_ascii=False))
 check(reqs[1]["withdrawn"] and not reqs[2]["withdrawn"], "the second request withdrawn at the door, the third answered")
-check([t for m in reqs[2]["messages"][1:] for t in m["texts"]] == [f'[{t6 + timedelta(seconds=1):%H:%M:%S}.000 hearing] "угу"',
-                                                                     f'[{t6 + timedelta(seconds=3):%H:%M:%S}.000 hearing] "Кто это?"'],
-      "the request framed anew carries the «угу» and their question")
+check([t for m in reqs[2]["messages"][1:] for t in m["texts"]] == [f'(while you were deciding what to do) {uhu} "угу"',
+                                                                     f'{who} "Кто это?"'],
+      "the request framed anew carries the «угу», said while the first thought was made (UNIT-229), and their question")
 c = acounts()
 print("attentive brain counts:", c)
 check(c["held"] == 2 and c["released"] == 1 and c["reframed"] == 1, "counted: held twice, released once, reframed once")

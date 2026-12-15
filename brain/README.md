@@ -30,7 +30,8 @@ working inside it.
   dropped), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
   `BRAIN_TICK` `no`, never starts one), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
-  message); `Line` is a percept in words, its sender (`Sources`: a named sender by its
+  message); `overlap`, what a percept overlapped of the last act or thought, told before
+  its line (`overlap_test.go`); `Line` is a percept in words, its sender (`Sources`: a named sender by its
   name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
   beside its channel; `SetPolicy`, which
   withdraws the thought in flight and gives its percepts back to the buffers; a reframe,
@@ -84,7 +85,8 @@ through `PUT /brains` whose policy reframes at a slow door (`/slow` of the fake 
 holding each request as a slow model would): its thought withdrawn when new words come, the next
 request carrying the old words and the new; a brain with `hearing.speech:reframe` at the
 slow door: their speech beginning holds its thought, a short «угу» releases it, «Кто это?»
-withdraws it and the next request carries their words; and a brain whose hearing does not start thoughts
+withdraws it and the next request carries their words, the «угу» told as said while the
+first thought was made; and a brain whose hearing does not start thoughts
 (`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
 its own starting the thought that carries them, in perception order; let go, it leaves no
 group on the streams it read and its own stream expiring in 24 hours:

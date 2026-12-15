@@ -149,6 +149,22 @@ type Mind struct {
 	// heard is what ended while the thought was held, for the judge; nil
 	// is a start forgotten with nothing heard.
 	heard []*Percept
+	// lastAct and lastThought are the spans, on the brain's clock, of the
+	// last act done on the body and the last thought answered: a percept
+	// that overlaps one is told so (UNIT-229). Written by the thought in
+	// flight, read by the next: one thought at a time.
+	lastAct     *doneAct
+	lastThought struct{ start, end time.Time }
+}
+
+// doneAct is the last act as a percept's overlap tells it: its span, its
+// tool, and for the mouth what was to be said, how far it got and why it
+// stopped.
+type doneAct struct {
+	start, end           time.Time
+	tool, text           string
+	spoken, cause        string
+	interrupted, partial bool
 }
 
 // trigger is an input open at reframe or interrupt.
@@ -542,6 +558,7 @@ func (m *Mind) due() bool {
 // next thought. The act and memory run on ctx, the brain's: an answer in is
 // acted on and remembered whatever happens to the policy after it.
 func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (back []Percept) {
+	ticked := m.now()
 	start, end := Span(ps)
 	// asked is when the model was asked, zero until it is: a thought that
 	// did not happen tells what it cost (brain.no-thought, §2.8).
@@ -593,6 +610,9 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 	m.sources.Floor(entryTexts(recall))
 	for i := range ps {
 		ps[i].Label = m.sources.Label(ps[i])
+	}
+	for i := range ps {
+		ps[i].While = m.overlap(ps[i])
 	}
 	moments := Bind(ps, m.Cfg.Bind)
 	images, withheld := 0, 0
@@ -671,6 +691,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 			return ps
 		}
 		m.Counts.Thoughts.Add(1)
+		m.lastThought.start, m.lastThought.end = ticked, answered
 		if m.att.wasHeld() {
 			attrs = append(attrs, "held_ms", m.att.heldMs())
 		}
@@ -854,6 +875,9 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		act.Result, act.IsError = result, isError
 	}
 	act.Ended = m.now()
+	if act.Traceparent != "" { // done on the body: what came meanwhile is told against it
+		m.lastAct = actDone(act)
+	}
 	m.Counts.Acts.Add(1)
 	if act.IsError && !act.Interrupted {
 		m.Counts.ActErrors.Add(1)
@@ -862,6 +886,79 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		"is_error", act.IsError, "act_ms", act.Ended.Sub(act.Started).Milliseconds(), "ignored_calls", max(len(a.Calls)-1, 0),
 		"words_spoken", spoken, "interrupted", act.Interrupted)
 	return act
+}
+
+// actDone is an act as an overlap tells it.
+func actDone(a *Act) *doneAct {
+	d := &doneAct{start: a.Started, end: a.Ended, tool: a.Name, interrupted: a.Interrupted}
+	if a.Name != Mouth {
+		return d
+	}
+	var args struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(a.Args, &args)
+	d.text = args.Text
+	var res struct {
+		Spoken *string `json:"spoken"`
+		Cause  string  `json:"completion_cause"`
+	}
+	if json.Unmarshal([]byte(a.Result), &res) == nil && res.Spoken != nil {
+		d.spoken, d.cause = *res.Spoken, res.Cause
+		d.partial = res.Cause != "" && res.Cause != "normal"
+	}
+	return d
+}
+
+// overlap is how a percept relates to what the brain was doing while it
+// was perceived (CONTRACT §2.3): during its last act —
+// `(while you were saying "…")`, `(while you were saying "…", cut after
+// "…")`, `(while you were doing <tool>)` — or else during its last thought
+// (`(while you were deciding what to do)`); empty for neither. The act's
+// and the thought's spans are the brain's clock, the percept's the sense's:
+// one host is assumed.
+func (m *Mind) overlap(p Percept) string {
+	if a := m.lastAct; a != nil && overlaps(p, a.start, a.end) {
+		if a.tool != Mouth {
+			return "(while you were doing " + a.tool + ")"
+		}
+		if a.partial {
+			return `(while you were saying "` + clip(a.text) + `", cut after "` + clipEnd(a.spoken) + `")`
+		}
+		return `(while you were saying "` + clip(a.text) + `")`
+	}
+	if t := m.lastThought; !t.start.IsZero() && overlaps(p, t.start, t.end) {
+		return "(while you were deciding what to do)"
+	}
+	return ""
+}
+
+// overlaps: p's perception span meets [start, end) — a point inside it
+// does.
+func overlaps(p Percept, start, end time.Time) bool {
+	return p.Started.Before(end) && (p.Ended.After(start) || p.Ended.Equal(start) && p.Started.Equal(p.Ended))
+}
+
+// overlapChars is how much of a phrase an overlap tells.
+const overlapChars = 80
+
+// clip is the start of s, at most overlapChars characters, "…" when cut.
+func clip(s string) string {
+	r := []rune(s)
+	if len(r) <= overlapChars {
+		return s
+	}
+	return strings.TrimSpace(string(r[:overlapChars])) + "…"
+}
+
+// clipEnd is the end of s, at most overlapChars characters, "…" before it
+// when cut: where a phrase stopped is at its end.
+func clipEnd(s string) string {
+	r := []rune(s)
+	if len(r) <= overlapChars {
+		return s
+	}
+	return "…" + strings.TrimSpace(string(r[len(r)-overlapChars:]))
 }
 
 // offers: a tool of this name is among those offered.
@@ -1054,7 +1151,11 @@ func Line(p Percept) string {
 	if p.Label != "" {
 		from = ", " + p.Label
 	}
-	return "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + from + "] " + strings.Join(what, "; ")
+	while := ""
+	if p.While != "" {
+		while = p.While + " "
+	}
+	return while + "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + from + "] " + strings.Join(what, "; ")
 }
 
 func channels(ps []Percept) []string {
