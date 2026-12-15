@@ -47,6 +47,9 @@ working inside it.
   reflex (`startOfInput`): another's start-of-input while a phrase plays calls speaking's
   `barge_in_occurred`; it stays open (`talking`) until its recognition-complete
   (`endOfInput`), and `speak_aloud` begins no phrase while one is (`othersTalking`).
+  A `speak_aloud` its caller cancels calls speaking's `stop` on the phrase's session
+  (`stopPhrase`) and answers its `speak-complete` (`cancelled`, spoken so far); the MCP
+  handler propagates the request's cancel to the call (`server.go`).
 - `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
@@ -81,6 +84,9 @@ mouth's own SSRC, once; a body without `barge_in` talks on. Not over another
 (`barge-in`, `spoken` empty, nothing reaches speaking), one asked after its
 recognition-complete plays, the mouth's own onset holds nothing back, a body without
 `barge_in` talks on.
+Cancelled (`cancel_test.go`): a head cancels its `speak_aloud` mid-phrase; speaking's fake
+gets `stop` on the phrase's session, the act says `cancelled` and the part spoken; a phrase
+nobody cancels plays out.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio

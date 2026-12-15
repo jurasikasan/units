@@ -1,5 +1,9 @@
 # body — contract
 
+Revision 14 (UNIT-232): a `speak_aloud` its caller cancels stops the phrase through
+speaking's `stop` and answers what speaking says of it — `completion_cause` `cancelled`,
+`spoken` so far —, which its act carries (§2.3); before, the phrase played on. A call's
+cancel reaches the body as its caller closing the request (MCP 2026-07-28).
 Revision 13 (UNIT-231): a body with `barge_in` does not begin a phrase over someone already
 speaking: while another's speech input is open on its ear (its `start-of-input` came, its
 `recognition-complete` not yet), `speak_aloud` says nothing and answers `barge-in`, `spoken`
@@ -227,8 +231,22 @@ mouth (a voice). The body says it through its mouth (§2.7):
    most `BODY_SPEAK_TIMEOUT`.
 
 `spoken` and `completion_cause` are speaking's for that phrase (`normal`: all of it;
-`barge-in`: cut, `spoken` the part that went out); `listeners` how many targets the mouth
-had when it was said.
+`barge-in`: cut, `spoken` the part that went out; `cancelled`: stopped by its caller, below);
+`listeners` how many targets the mouth had when it was said.
+
+**Cancelled**: a `speak_aloud` its caller cancels (MCP's cancellation — on the
+2026-07-28 protocol, which the official SDKs speak, the caller closing the call's request,
+as the brain's `interrupt` does) is not left playing. Once its phrase is asked for, opening
+and `speak` are not cut short by the cancel (they are bounded by `BODY_SPEAK_TIMEOUT`
+instead), so the body knows the phrase's session; it then calls speaking's
+`stop {session_id}` on it, waits — bounded as for any phrase — for the phrase's
+`speak-complete` (`cancelled`, `spoken` so far), and answers that, not an error:
+`{spoken, completion_cause: "cancelled", listeners}`. Whatever the cancelled caller no
+longer reads, the act on the stream (§2.2) says what was said. A call cancelled before its
+turn came (it waited for another act) says nothing and answers `cancelled`, `spoken` empty.
+A phrase nobody cancels plays out as before. Any other tool's call, cancelled, ends as its
+handler does: a held thing's call is cancelled towards the thing. An older client's
+`notifications/cancelled` lands on no session of a stateless server and stops nothing.
 
 **Barge-in**, on a body whose spec has `barge_in` (§2.6) — MRCP's reflex (RFC 6787 §8.8:
 BARGE-IN-OCCURRED on the recogniser's START-OF-INPUT). While `speak_aloud` waits for its

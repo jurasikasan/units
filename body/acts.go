@@ -123,12 +123,19 @@ func (b *Body) closeVoice() {
 // speak-complete), or SpeakTimeout has passed. A mouth paired with nobody
 // (or closed) says nothing: no listeners, not an error. Text with nothing a
 // voice says ("?", "...", "") is speaking's to refuse (nothing_to_say); its
-// error is the act's, passed on as it is (UNIT-164).
+// error is the act's, passed on as it is (UNIT-164). A call its caller
+// cancels stops the phrase through speaking's stop and answers what
+// speaking says of it: cancelled, spoken so far (UNIT-232).
 func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken, error) {
 	n := b.listeners()
 	if n == 0 {
 		b.Log.Info("mouth: paired with nobody, nothing said")
 		return Spoken{}, nil
+	}
+	if ctx.Err() != nil {
+		// Cancelled before its turn came: nothing said (UNIT-232).
+		b.Log.Info("mouth: the phrase was cancelled before it began")
+		return Spoken{CompletionCause: "cancelled", Listeners: n}, nil
 	}
 	if b.othersTalking() {
 		// Someone else began to speak and has not finished: the phrase is
@@ -147,9 +154,14 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			b.mu.Unlock()
 		}
 	}()
+	// Opening and speaking are not left half-done by a caller that cancels:
+	// once a phrase is asked for, its session and request are known, so a
+	// cancel can stop it (UNIT-232). SpeakTimeout bounds them instead.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), b.Cfg.SpeakTimeout)
+	defer scancel()
 	for attempt := 0; ; attempt++ {
 		var err error
-		session, err = b.voiceSession(ctx, traceparent)
+		session, err = b.voiceSession(sctx, traceparent)
 		if err != nil {
 			return Spoken{}, fmt.Errorf("speaking: %w", err)
 		}
@@ -160,7 +172,7 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		var out struct {
 			RequestID string `json:"request_id"`
 		}
-		err = b.speaking.Call(ctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
+		err = b.speaking.Call(sctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
 		if err == nil {
 			requestID = out.RequestID
 			b.mu.Lock()
@@ -189,6 +201,7 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 	}
 	deadline := time.NewTimer(b.Cfg.SpeakTimeout)
 	defer deadline.Stop()
+	cancelled := ctx.Done()
 	for {
 		select {
 		case d := <-done:
@@ -202,8 +215,14 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			return Spoken{Spoken: spoken, CompletionCause: cause, Listeners: n}, nil
 		case <-deadline.C:
 			return Spoken{Listeners: n}, fmt.Errorf("timeout: the phrase was not reported spoken within %s", b.Cfg.SpeakTimeout)
-		case <-ctx.Done():
-			return Spoken{Listeners: n}, ctx.Err()
+		case <-cancelled:
+			// The caller cancelled the call (MCP's notifications/cancelled,
+			// the brain's interrupt): the phrase is stopped through
+			// speaking's own stop, and its speak-complete — cancelled,
+			// spoken so far — is still waited for and answered, so the
+			// act on the stream says what was said.
+			cancelled = nil
+			b.stopPhrase(session)
 		}
 	}
 }
@@ -260,6 +279,18 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 }
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// stopPhrase calls speaking's stop on the phrase's session: what plays is
+// cut, and its speak-complete says cancelled and how much was spoken.
+func (b *Body) stopPhrase(session string) {
+	b.Log.Info("mouth: the phrase is cancelled, stopped", "session", session)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.speaking.Call(ctx, "stop", map[string]any{"session_id": session}, "", nil); err != nil {
+		b.Counts.Errors.Add(1)
+		b.Log.Warn("mouth: stop failed", "session", session, "err", err.Error())
+	}
+}
 
 // openInputBound is how long a start-of-input of another is taken as open
 // with no recognition-complete after it: hearing closes an utterance at its
