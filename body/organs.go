@@ -167,6 +167,7 @@ type organ struct {
 	mu      sync.Mutex
 	open    bool
 	dest    []*net.UDPAddr    // the ear's and the eye's: their sense session's input, one per port
+	session string            // the ear's and the eye's: the id of that session; empty while there is none
 	targets map[string]target // the mouth's: id → where it sends
 	voice   voiceState        // the mouth's rewriting state
 }
@@ -193,6 +194,7 @@ type OrganView struct {
 	Address string            `json:"address"`
 	Open    bool              `json:"open"`
 	Sense   bool              `json:"sense,omitempty"`
+	Session string            `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
 	Targets map[string]string `json:"targets,omitempty"`
 	Counts  map[string]int64  `json:"counts"`
 }
@@ -201,6 +203,9 @@ func (o *organ) view() OrganView {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	v := OrganView{Address: o.addr, Open: o.open, Sense: o.dest != nil, Counts: o.n.snapshot()}
+	if v.Sense {
+		v.Session = o.session
+	}
 	if o.kind == "mouth" {
 		v.Sense = false
 		v.Targets = map[string]string{}
@@ -212,18 +217,19 @@ func (o *organ) view() OrganView {
 }
 
 // attach points the ear or the eye at its sense's session input (host:port;
-// the eye's RTCP goes to the port above), or at nothing.
-func (o *organ) attach(at string) error {
+// the eye's RTCP goes to the port above), session the id of that session, or
+// at nothing.
+func (o *organ) attach(at, session string) error {
 	if at == "" {
 		o.mu.Lock()
-		o.dest = nil
+		o.dest, o.session = nil, ""
 		o.mu.Unlock()
 		return nil
 	}
 	first, err := net.ResolveUDPAddr("udp", at)
 	if err != nil {
 		o.mu.Lock()
-		o.dest = nil
+		o.dest, o.session = nil, ""
 		o.mu.Unlock()
 		return err
 	}
@@ -234,7 +240,7 @@ func (o *organ) attach(at string) error {
 		dest = append(dest, &next)
 	}
 	o.mu.Lock()
-	o.dest = dest
+	o.dest, o.session = dest, session
 	o.mu.Unlock()
 	return nil
 }

@@ -726,8 +726,12 @@ func TestASenseIsOpenedAgain(t *testing.T) {
 	publish(t, rdb, HearingStream, "/senses/hearing", "speechrecog.session-closed", "hs-1",
 		map[string]any{"session_id": "hs-1", "reason": "failed"})
 	eventually(t, "hearing opened again", func() bool { return hearing.openCount() == 2 && senseOn(a.body, "ear") })
-	if now := a.body.Self().Ears[0]; now != ear {
+	now := a.body.Self().Ears[0]
+	if now.AudioIn != ear.AudioIn || now.HearingIn != ear.HearingIn || !now.Open || !now.Sense {
 		t.Fatalf("the ear moved: %+v, was %+v", now, ear)
+	}
+	if now.Session != "hs-2" { // the session behind it is the new one (UNIT-223)
+		t.Fatalf("the ear's session: %q, want hs-2", now.Session)
 	}
 	sendUDP(t, ear.AudioIn, rtp(1, 1, 1, "x"))
 	if p := hearing.sinkOf(1).next(2 * time.Second); p == nil {
