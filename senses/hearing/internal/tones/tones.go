@@ -152,38 +152,88 @@ type planHz struct{ hz, tol float64 }
 
 type peak struct{ hz, pow float64 }
 
-// segment is a run of frames with the same frequencies.
+// segment is a run of frames with the same frequencies. A pair whose
+// weaker tone hovers near MaxTwist is labelled now the pair, now its
+// stronger tone alone: a frame of one frequency of the segment's pair, or of
+// a pair one of whose frequencies is the segment's one, continues it, so
+// such a burst stays one. Each frequency is averaged over the frames that
+// had it; the segment is the pair once Confirm of its frames were, or all.
 type segment struct {
-	hzSum      []float64
-	n          int
+	sum        [2]float64 // per frequency, ascending
+	cnt        [2]int     // frames that had it
+	k          int        // frequencies seen: 1 or 2
+	n, pairs   int        // frames, and those that were the pair
+	confirm    int
 	efSum      float64   // the labelled frames' energy
 	start, end time.Time // first sounding frame's start, last one's end
 	heard      time.Time // the last labelled frame's end
 }
 
+func (s *segment) mean(i int) float64 { return s.sum[i] / float64(s.cnt[i]) }
+
 func (s *segment) hz() []float64 {
-	out := make([]float64, len(s.hzSum))
-	for i, v := range s.hzSum {
-		out[i] = v / float64(s.n)
+	if s.k == 2 && (s.pairs >= s.confirm || s.pairs == s.n) {
+		return []float64{s.mean(0), s.mean(1)}
 	}
-	return out
+	i := 0
+	if s.k == 2 && s.cnt[1] > s.cnt[0] {
+		i = 1
+	}
+	return []float64{s.mean(i)}
+}
+
+// match says which of the segment's frequencies each of hz is (-1: none).
+func (s *segment) match(hz []float64, join float64) (m [2]int) {
+	for j, f := range hz {
+		m[j] = -1
+		for i := range s.k {
+			if math.Abs(f-s.mean(i)) <= join {
+				m[j] = i
+			}
+		}
+	}
+	return m
 }
 
 func (s *segment) fits(hz []float64, join float64) bool {
-	if len(hz) != len(s.hzSum) {
-		return false
+	m := s.match(hz, join)
+	switch {
+	case len(hz) == 1:
+		return m[0] >= 0
+	case s.k == 2:
+		return m[0] == 0 && m[1] == 1
+	default: // a pair over one frequency: one of them is it
+		return (m[0] == 0) != (m[1] == 0)
 	}
-	for i, f := range hz {
-		if math.Abs(f-s.hzSum[i]/float64(s.n)) > join {
-			return false
-		}
-	}
-	return true
 }
 
-func (s *segment) add(hz []float64, ef float64, end time.Time) {
-	for i, f := range hz {
-		s.hzSum[i] += f
+// add takes a frame of hz, which fits the segment (or starts it).
+func (s *segment) add(hz []float64, ef float64, end time.Time, join float64) {
+	if s.n == 0 {
+		s.k = len(hz)
+		copy(s.sum[:], hz)
+		for i := range hz {
+			s.cnt[i] = 1
+		}
+	} else {
+		m := s.match(hz, join)
+		if len(hz) == 2 && s.k == 1 {
+			// The pair's other frequency joins. hz is ascending: when the
+			// segment's frequency is the pair's higher one, the other goes
+			// below it.
+			if m[1] == 0 {
+				s.sum[1], s.cnt[1] = s.sum[0], s.cnt[0]
+				s.sum[0], s.cnt[0] = 0, 0
+			}
+			s.k, m = 2, [2]int{0, 1}
+		}
+		for j, f := range hz {
+			s.sum[m[j]] += f
+			s.cnt[m[j]]++
+		}
+	}
+	if len(hz) == 2 {
+		s.pairs++
 	}
 	s.n++
 	s.efSum += ef
@@ -358,7 +408,7 @@ func (d *Detector) frame(out []Change, hz []float64, ef float64, start, end time
 		d.loudFrom = start
 	}
 	if d.seg != nil && hz != nil && d.seg.fits(hz, d.p.JoinHz) {
-		d.seg.add(hz, ef, end)
+		d.seg.add(hz, ef, end, d.p.JoinHz)
 		d.pending = nil
 		return out
 	}
@@ -376,7 +426,7 @@ func (d *Detector) frame(out []Change, hz []float64, ef float64, start, end time
 	if d.seg == nil {
 		if d.pending != nil && d.pending.fits(hz, d.p.JoinHz) {
 			d.seg = d.pending
-			d.seg.add(hz, ef, end)
+			d.seg.add(hz, ef, end, d.p.JoinHz)
 		} else {
 			d.seg = d.newSeg(hz, ef, start, end)
 		}
@@ -387,7 +437,7 @@ func (d *Detector) frame(out []Change, hz []float64, ef float64, start, end time
 	if d.pending == nil || !d.pending.fits(hz, d.p.JoinHz) {
 		d.pending = d.newSeg(hz, ef, start, end)
 	} else {
-		d.pending.add(hz, ef, end)
+		d.pending.add(hz, ef, end, d.p.JoinHz)
 	}
 	if d.pending.n >= d.p.Confirm {
 		out = d.closeSeg(out)
@@ -402,8 +452,8 @@ func (d *Detector) frame(out []Change, hz []float64, ef float64, start, end time
 // newSeg starts a segment at a labelled frame, reaching back over the loud
 // frames just before it, never into the segment before.
 func (d *Detector) newSeg(hz []float64, ef float64, start, end time.Time) *segment {
-	s := &segment{hzSum: make([]float64, len(hz)), start: start}
-	s.add(hz, ef, end)
+	s := &segment{confirm: d.p.Confirm, start: start}
+	s.add(hz, ef, end, d.p.JoinHz)
 	if !d.loudFrom.IsZero() && d.loudFrom.Before(start) {
 		s.start = d.loudFrom
 		if s.start.Before(start.Add(-edge)) {

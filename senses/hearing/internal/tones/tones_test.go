@@ -640,3 +640,55 @@ func BenchmarkSecondOfBusy(b *testing.B) {
 		}
 	}
 }
+
+// A far end's 440+480 Hz whose 480 Hz hovers near MaxTwist, at -9 ± 2 dB
+// under the 440, flips frame by frame between the pair and 440 alone. A
+// burst of it is still one burst: the same tones are recognised as when
+// the 480 Hz sits steadily at -3 dB.
+func TestTwistHoveringNearMaxTwist(t *testing.T) {
+	na, err := os.ReadFile(filepath.Join("..", "..", "tone_plans", "na.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := `{"name": "answered", "once": true, "hz_tolerance": 12,
+	  "cadence": [{"hz": [440, 480], "on_ms": [650, 2600], "off_ms": [300, 0]}]}`
+	src := strings.Replace(string(na), `"tones": [`, `"tones": [`+pair+",", 1)
+	plan, err := ParsePlan([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal := func(twist func(sec float64) float64) []int16 {
+		bursts := []struct {
+			on bool
+			d  time.Duration
+		}{
+			{false, 300 * time.Millisecond},
+			{true, 1070 * time.Millisecond}, {false, 350 * time.Millisecond},
+			{true, 2310 * time.Millisecond}, {false, 340 * time.Millisecond},
+			{true, 1220 * time.Millisecond}, {false, 500 * time.Millisecond},
+		}
+		g := &gen{rate: Rate}
+		for _, b := range bursts {
+			n := int(b.d.Seconds() * Rate)
+			for range n {
+				sec := float64(len(g.x)) / Rate
+				var v float64
+				if b.on {
+					v = 6000*math.Sin(2*math.Pi*440*sec) +
+						6000*math.Pow(10, twist(sec)/20)*math.Sin(2*math.Pi*480*sec)
+				}
+				g.x = append(g.x, v)
+			}
+		}
+		g.noise(30, 234)
+		return g.pcm()
+	}
+	steady := detect(plan, signal(func(float64) float64 { return -3 }))
+	hover := detect(plan, signal(func(sec float64) float64 { return -9 + 2*math.Sin(2*math.Pi*1.3*sec) }))
+	if got, want := names(hover), names(steady); got != want {
+		t.Errorf("at -9 ± 2 dB heard %q, at -3 dB %q", got, want)
+	}
+	if !strings.HasPrefix(names(steady), "[answered answered] [answered answered]") {
+		t.Errorf("at -3 dB heard %q, want the first two bursts as answered", names(steady))
+	}
+}
