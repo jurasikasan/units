@@ -352,6 +352,10 @@ session that needs one country's exact plan passes it.
   train whose harmonics have neighbours. Edges are told by each 10 ms frame's energy,
   so on and off are measured to within about 10 ms.
 - A dropout of up to 60 ms (a lost packet is 20 ms) does not part a burst.
+- A pair whose weaker tone hovers about 10 dB under the other, so that blocks hold now
+  the pair, now its stronger tone alone, is one burst, not pieces: a block of one
+  frequency of a pair continues the pair's burst, and the pair continues a burst of one
+  of its frequencies. The burst is the pair once three of its blocks (or all) were.
 - **A repeating tone is recognised once its cadence has been heard**: every step's on
   and off within range, and its first step again (on, off, on for busy). One burst is no
   cadence, and a vowel that happens to be steady is no busy tone. `start-of-input` then

@@ -106,8 +106,9 @@ words is someone else's job.
   the silence after it are over, a continuous one when it has sounded its
   minimum. `tonerecog.start-of-input` names the tone then, `started_at` its
   first burst; `tonerecog.recognition-complete` follows when its cadence
-  breaks, with what was measured. A lost packet (20 ms) does not part a burst;
-  what fits no tone of the plan is not reported.
+  breaks, with what was measured. A lost packet (20 ms) does not part a burst,
+  nor does a pair whose weaker tone comes and goes near the 10 dB twist; what
+  fits no tone of the plan is not reported.
 - With `level`, each source's 16 kHz sound is read in 20 ms blocks
   (`internal/level`): a block below `HEARING_LEVEL_SILENCE_DBFS` (default
   -40 dBFS, or the session's `level_silence_dbfs`) is silent, and so is time
