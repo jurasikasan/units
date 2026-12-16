@@ -19,6 +19,8 @@ TOKENS=/jar/robot-tokens.json
 export GATE_CACERT=/certs/public.crt GATE_CONNECT_TO=nginx:443
 p() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" "$@"; }
 pcode() { p -o /dev/null -w '%{http_code}' "$@"; }
+# A second person's browser, beside the first: its own cookie jar.
+carol() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b /jar/carol -c /jar/carol -o /dev/null -w '%{http_code}' "$@"; }
 login() {
   code -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
     -d "{\"username\":\"$1\",\"password\":\"$2\",\"keepMeLoggedIn\":false}"
@@ -30,6 +32,20 @@ if [ "${1:-}" = session ]; then
   echo "the program's refresh token kept before"
   expect "still gets an access token for robot" "$(p -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" \
     "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
+  exit $FAILED
+fi
+
+# After the walk, an admin ran: gate-user add dave@example.com < dave-showcase;
+# gate-user remove carol.smith@example.com; gate-user remove robot.
+if [ "${1:-}" = accounts ]; then
+  echo "accounts an admin changed after the walk"
+  expect "dave, added after Authelia rewrote the file" "$(login dave@example.com dave-showcase)" 200
+  expect "  … X-Principal-Id" "$(c "$B/api/whoami.txt" | sed -n 's/^principal=//p')" dave@example.com
+  expect "carol removed: her open session" "$(carol "$B/api/whoami.txt")" 401
+  expect "  … and she logs in no more" "$(login carol.smith@example.com carol-own-password)" 401
+  expect "robot removed: the token it holds" "$(pcode -H "Authorization: Bearer $(gate-token token --file "$TOKENS")" "$B/api/whoami.txt")" 401
+  # Authelia still trades the refresh token; what it gives passes no door.
+  expect "  … and one refreshed after" "$(pcode -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" "$B/api/whoami.txt")" 401
   exit $FAILED
 fi
 
@@ -142,6 +158,35 @@ expect "bob" "$(login bob bob-showcase)" 200
 expect "the page" "$(c "$B/" | grep -o 'hello, bob')" "hello, bob"
 expect "X-Principal-Id" "$(c "$B/api/whoami.txt" | sed -n 's/^principal=//p')" bob
 expect "alice's password is not bob's" "$(logout; login bob alice-showcase)" 401
+
+echo "a person named by her address"
+logout
+expect "Carol.Smith@Example.com, as she types it" "$(login Carol.Smith@Example.com carol-showcase)" 200
+expect "X-Principal-Id" "$(c "$B/api/whoami.txt" | sed -n 's/^principal=//p')" carol.smith@example.com
+expect "userinfo" "$(c "$B/api/v1/userinfo" | grep -o '"sub":"[^"]*"')" '"sub":"carol.smith@example.com"'
+logout
+
+echo "a person sets her own password, by mail"
+# The way an account made by an admin becomes the person's own: the admin's
+# password is never told, the person resets it from the login page.
+mails() { c "$MAIL/search?query=to:carol.smith@example.com" | grep -o '"ID":"[^"]*"' | cut -d'"' -f4; }
+before=$(mails | wc -l)
+c -o /dev/null -X POST "$B/auth/api/reset-password/identity/start" -H 'Content-Type: application/json' \
+  -d '{"username":"carol.smith@example.com"}'
+for _ in $(seq 50); do [ "$(mails | wc -l)" -gt "$before" ] && break; sleep 0.1; done
+link=$(c "$MAIL/message/$(mails | head -1)" | grep -o "$B/auth/reset-password/step2?token=[^\"<\\\\ ]*" | head -1)
+expect "a link mailed to her" "$(echo "$link" | grep -o '/auth/reset-password/step2?token=' )" /auth/reset-password/step2?token=
+c -o /dev/null -X POST "$B/auth/api/reset-password/identity/finish" -H 'Content-Type: application/json' \
+  -d "{\"token\":\"${link#*token=}\"}"
+expect "  … followed, she sets a new one" "$(code -X POST "$B/auth/api/reset-password" -H 'Content-Type: application/json' \
+  -d '{"password":"carol-own-password"}')" 200
+expect "  … the old one no longer opens" "$(login carol.smith@example.com carol-showcase)" 401
+expect "  … her own does" "$(login carol.smith@example.com carol-own-password)" 200
+logout
+# A session of hers that stays open: removed, she is to lose it (demo.sh accounts).
+rm -f /jar/carol
+expect "  … a session kept open" "$(carol -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
+  -d '{"username":"carol.smith@example.com","password":"carol-own-password"}')" 200
 
 login alice alice-showcase >/dev/null
 

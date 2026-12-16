@@ -48,6 +48,15 @@ run "up again" compose up -d --wait
 run "session and a program's refresh token survive" compose run --rm demo session
 run "gate on a new address" env COMPOSE_FILE=showcase/compose.yaml ../scripts/move_address.sh gate
 run "nginx finds it there" compose run --rm demo session
+# The walk had carol reset her password, so Authelia has rewritten users.yml
+# in its own layout; gate-user is to work on it as it is.
+admin() {
+  compose exec -T gate sh -c 'echo dave-showcase | gate-user add dave@example.com &&
+    gate-user remove carol.smith@example.com && gate-user remove robot &&
+    gate-user list | cut -f1 | tr "\n" " "' | grep -qx 'alice bob dave@example.com ' && sleep 2
+}
+run "an admin adds dave, removes carol and robot" admin
+run "and gate sees it" compose run --rm demo accounts
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

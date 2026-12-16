@@ -22,8 +22,9 @@ docker compose run --rm demo
 
 Authelia with Redis for sessions, Mailpit catching its mail, nginx with a
 self-signed certificate, and a page behind it that says hello to whoever
-passed. A one-shot `seed` makes the accounts: alice and bob, people, and
-robot, a program's. The demo walks through with curl, and with
+passed. A one-shot `seed` makes the accounts: alice and bob, people,
+carol.smith@example.com, a person named by her address, and robot, a
+program's. The demo walks through with curl, and with
 `client/gate-token` as the program; the person who lets it in is curl too:
 
 ```
@@ -77,24 +78,55 @@ another person
   the page                                   hello, bob
   X-Principal-Id                             bob
   alice's password is not bob's              401
+a person named by her address
+  Carol.Smith@Example.com, as she types it   200
+  X-Principal-Id                             carol.smith@example.com
+  userinfo                                   "sub":"carol.smith@example.com"
+a person sets her own password, by mail
+  a link mailed to her                       /auth/reset-password/step2?token=
+    … followed, she sets a new one         200
+    … the old one no longer opens          401
+    … her own does                         200
+    … a session kept open                  200
 ```
 
 It ends logged in again; `docker compose restart gate` and then
 `docker compose run --rm demo session` show the session and the program's
-refresh token outlive the restart.
+refresh token outlive the restart. Then, as an admin would, with the file
+Authelia has rewritten since carol's reset:
+
+```bash
+docker compose exec gate sh -c 'echo dave-showcase | gate-user add dave@example.com'
+docker compose exec gate gate-user remove carol.smith@example.com
+docker compose exec gate gate-user remove robot
+docker compose run --rm demo accounts
+```
+
+```
+accounts an admin changed after the walk
+  dave, added after Authelia rewrote the file 200
+    … X-Principal-Id                       dave@example.com
+  carol removed: her open session            401
+    … and she logs in no more              401
+  robot removed: the token it holds          401
+    … and one refreshed after              401
+```
 
 In a browser: https://gate.localhost:8443/, `alice` / `alice-showcase` or
-`bob` / `bob-showcase`; a program's is `robot` / `robot-showcase` (showcase passwords, in `showcase/compose.yaml`). The certificate is
+`bob` / `bob-showcase`, `carol.smith@example.com` / `carol-showcase`; a program's is `robot` / `robot-showcase` (showcase passwords, in `showcase/compose.yaml`). The certificate is
 self-signed, so the browser asks first. Mail lands in Mailpit,
 http://localhost:8025. `GATE_PORT` and `MAILPIT_PORT` move the ports.
 
 `./check.sh` validates the configuration, holds `unit.yaml`, and runs the
-demo and the restart on free ports.
+demo, the restart and the admin's changes on free ports.
 
 ## The contract
 
 - `X-Principal-Id` is the **username** of whoever passed. A value a client
-  sends under that name is replaced, always.
+  sends under that name is replaced, always. A username is lowercase, and
+  may be an address (`carol.smith@example.com`); whether an application asks
+  its people to be named so is the application's to say, not gate's. Logging
+  in takes the name in any case, and what passes on is the lowercase one.
 - Neither `Cookie` nor `Authorization` travels past the gate.
 - A page without a session is sent to the login page and comes back after
   it; a login started on the login page itself ends in the application, at
@@ -204,8 +236,14 @@ the program's PKCE verifier is worth nothing, is good for ten minutes and
 once, and the page shows it only with a session.
 
 Any account can let a program in this way, a person's own too: the tokens
-then speak for that person. Taking a program out is deleting its account:
-its tokens, refreshed or not, no longer pass the door.
+then speak for that person. Taking a program out is deleting its account
+(`gate-user remove`): its tokens, refreshed or not, no longer pass the door.
+Authelia still trades its refresh token for a new access token; that token
+is refused at the door like the old one.
+
+Where an application names its people by address, a program's account can
+be an address too, a real one: `team+mediacore-adapter@example.com` lands in
+the mailbox of the people who answer for it.
 
 How long tokens live is the deployment's: `GATE_TOKEN_LIFESPAN` (access,
 10 minutes) and `GATE_REFRESH_LIFESPAN` (refresh, 30 days). A program that
@@ -243,14 +281,31 @@ leaves that out.
 
 ## Accounts
 
-Authelia does not start without one, so the first is made before the first
-start, and more any time after; the password comes on stdin:
+An admin makes and removes them; nobody signs up. Authelia does not start
+without one, so the first is made before the first start, and more any time
+after; the password comes on stdin:
 
 ```bash
 docker compose run --rm gate gate-user add alice alice@example.com "Alice" < password.txt
+docker compose run --rm gate gate-user add carol.smith@example.com "Carol Smith" < password.txt
+docker compose run --rm gate gate-user remove carol.smith@example.com
+docker compose run --rm gate gate-user list
 ```
 
-Authelia notices the file change on its own.
+A name is lowercase letters, digits, `.`, `_`, `+`, `-`, or an address,
+and then the email may be left out: it is the name. Authelia notices the
+file change on its own; a removed person's open session and a removed
+program's tokens stop passing at the next request.
+
+The password an admin sets need not be told to anyone: the person clicks
+"Reset password?" on the login page, gets a link by mail, and sets their own
+(or adds a passkey once logged in). A person who forgot theirs does the same.
+
+Authelia writes `/data/users.yml` too, whenever someone changes their
+password, in its own layout; `gate-user` reads the file as it finds it.
+Authelia also misses a change that comes within half a second or so of the
+one before, so `gate-user` waits until the file has been still for two
+seconds before it writes; a hand edit should wait as well.
 
 ## State
 

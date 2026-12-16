@@ -23,6 +23,10 @@ authentication_backend:
   file:
     path: /data/users.yml
     watch: true
+    # Carol.Smith@Example.com logs in as carol.smith@example.com, and that is
+    # who passes on; gate-user keeps every name lowercase, as this asks.
+    search:
+      case_insensitive: true
 
 access_control:
   default_policy: deny
