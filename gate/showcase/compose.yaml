@@ -33,6 +33,7 @@ services:
       retries: 60
 
   # The accounts, made once: alice / alice-showcase and bob / bob-showcase,
+  # carol.smith@example.com / carol-showcase, a person named by her address,
   # and robot / robot-showcase, a program's (a person logs in as it once, to
   # let the program in); showcase passwords.
   seed:
@@ -44,6 +45,7 @@ services:
         [ -s /data/users.yml ] && exit 0
         echo alice-showcase | gate-user add alice alice@example.com Alice
         echo bob-showcase | gate-user add bob bob@example.com Bob
+        echo carol-showcase | gate-user add carol.smith@example.com "Carol Smith"
         echo robot-showcase | gate-user add robot robot@example.com Robot
     restart: "no"
 

@@ -1,21 +1,113 @@
 #!/bin/sh
-# gate-user add <name> <email> [display name] — the password comes on stdin.
+# gate-user add <name> [email] [display name] — the password comes on stdin.
+#   A name is lowercase letters, digits, '.', '_', '+', '-', or an address:
+#   then the email may be left out, it is the name.
+# gate-user remove <name>
+# gate-user list — name, email, display name, one account a line.
+#
+# /data/users.yml is Authelia's file and Authelia writes it too: a person who
+# changes or resets their password has it rewritten in Authelia's own layout
+# (another indent, keys and values quoted or not). So the file is read for
+# how it is laid out, not assumed to be as this script left it; and it is
+# changed in place, not replaced, since Authelia watches it.
+#
+# Authelia misses a change that comes within half a second or so of the one
+# before: it rereads the file for the first and not for the second, and keeps
+# the stale accounts until a later change, or writes them back over the file
+# when someone next resets a password. So a change waits until the file has
+# been still for two seconds.
 set -eu
 file=/data/users.yml
-usage() { echo "usage: gate-user add <name> <email> [display name] < password" >&2; exit 2; }
-[ "${1:-}" = add ] && [ $# -ge 3 ] || usage
-name=$2 email=$3 display=${4:-$2}
+usage() {
+  echo "usage: gate-user add <name> [email] [display name] < password" >&2
+  echo "       gate-user remove <name>" >&2
+  echo "       gate-user list" >&2
+  exit 2
+}
+die() { echo "gate-user: $*" >&2; exit "${code:-1}"; }
 
-case "$name" in ''|*[!a-z0-9._-]*) echo "gate-user: a name is lowercase letters, digits, '.', '_', '-'" >&2; exit 2 ;; esac
-case "$email" in *@*.*) ;; *) echo "gate-user: $email is no email address" >&2; exit 2 ;; esac
-case "$email$display" in *[\'\"\\]*) echo "gate-user: no quotes or backslashes in an email or display name" >&2; exit 2 ;; esac
-if [ -f "$file" ] && grep -q "^  $name:\$" "$file"; then echo "gate-user: $name exists" >&2; exit 1; fi
+# The accounts' indent, from the file as it is; a file
+# with no account yet gets two spaces.
+indent() {
+  [ -f "$file" ] || return 0
+  awk '/^users:/ { u = 1; next }
+    u && /^ +[^ #]/ { match($0, /^ +/); print RLENGTH; exit }' "$file"
+}
+# One line per account, "name<TAB>email<TAB>display name", quotes taken off.
+accounts() {
+  [ -f "$file" ] || return 0
+  awk -v n="$(indent)" '
+    function bare(s) { sub(/^[ ]+/, "", s); sub(/[ ]+$/, "", s)
+      if (s ~ /^'\''.*'\''$/ || s ~ /^".*"$/) s = substr(s, 2, length(s) - 2); return s }
+    function out() { if (name != "") print name "\t" email "\t" display }
+    /^users:/ { u = 1; next }
+    !u || /^ *(#|$)/ { next }
+    { match($0, /^ */); d = RLENGTH }
+    d == 0 { u = 0; next }
+    d == n { out(); name = $0; sub(/:[ ]*$/, "", name); name = bare(name); email = ""; display = ""; next }
+    d > n && name != "" {
+      k = $0; sub(/^ +/, "", k); v = k; sub(/:.*/, "", k); sub(/^[^:]*:/, "", v)
+      if (k == "email") email = bare(v); else if (k == "displayname") display = bare(v)
+    }
+    END { out() }' "$file"
+}
+exists() { accounts | cut -f1 | grep -Fxq "$1"; }
+settle() {
+  [ -f "$file" ] || return 0
+  while [ $(( $(date +%s) - $(stat -c %Y "$file") )) -lt 2 ]; do sleep 0.5; done
+}
+lower() { printf %s "$1" | tr 'A-Z' 'a-z'; }
 
-IFS= read -r password || true
-[ -n "$password" ] || { echo "gate-user: no password on stdin" >&2; exit 2; }
-hash=$(authelia crypto hash generate argon2 --password "$password" | sed -n 's/^Digest: //p')
-[ -n "$hash" ] || { echo "gate-user: hashing failed" >&2; exit 1; }
+case "${1:-}" in
+add)
+  [ $# -ge 2 ] || usage
+  name=$(lower "$2"); shift 2
+  printf %s "$name" | grep -Eq '^[a-z0-9][a-z0-9._+-]*(@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,})?$' ||
+    code=2 die "a name is lowercase letters, digits, '.', '_', '+', '-', or an address"
+  case "${1:-}" in
+  *@*) email=$1; shift ;;
+  *) case "$name" in *@*) email=$name ;; *) code=2 die "$name is no address, so an email is needed: gate-user add $name <email>" ;; esac ;;
+  esac
+  display=${1:-$name}
+  case "$email" in *@*.*) ;; *) code=2 die "$email is no email address" ;; esac
+  case "$email$display" in *[\'\"\\]*) code=2 die "no quotes or backslashes in an email or display name" ;; esac
+  ! exists "$name" || die "$name exists"
 
-[ -f "$file" ] || echo "users:" > "$file"
-printf "  %s:\n    displayname: '%s'\n    email: '%s'\n    password: '%s'\n" "$name" "$display" "$email" "$hash" >> "$file"
-echo "gate-user: $name added"
+  IFS= read -r password || true
+  [ -n "$password" ] || code=2 die "no password on stdin"
+  hash=$(authelia crypto hash generate argon2 --password "$password" | sed -n 's/^Digest: //p')
+  [ -n "$hash" ] || die "hashing failed"
+
+  settle
+  ! exists "$name" || die "$name exists"
+  n=$(indent); n=${n:-2}
+  a=$(printf "%${n}s" ""); f=$(printf "%$((n * 2))s" "")
+  [ -f "$file" ] || echo "users:" > "$file"
+  printf "%s%s:\n%sdisplayname: '%s'\n%semail: '%s'\n%spassword: '%s'\n" \
+    "$a" "$name" "$f" "$display" "$f" "$email" "$f" "$hash" >> "$file"
+  echo "gate-user: $name added"
+  ;;
+remove)
+  [ $# -eq 2 ] || usage
+  name=$(lower "$2")
+  exists "$name" || die "no account $name"
+  [ "$(accounts | wc -l)" -gt 1 ] || die "$name is the last account, and Authelia does not start without one"
+  settle
+  kept=$(awk -v n="$(indent)" -v name="$name" '
+    function bare(s) { sub(/:[ ]*$/, "", s); sub(/^ +/, "", s)
+      if (s ~ /^'\''.*'\''$/ || s ~ /^".*"$/) s = substr(s, 2, length(s) - 2); return s }
+    /^users:/ { u = 1; print; next }
+    /^ *(#|$)/ { if (!drop) print; next }
+    { match($0, /^ */); d = RLENGTH }
+    d == 0 { u = 0; drop = 0 }
+    u && d == n { drop = (bare($0) == name) }
+    !drop' "$file")
+  printf '%s\n' "$kept" > "$file"
+  echo "gate-user: $name removed"
+  ;;
+list)
+  [ $# -eq 1 ] || usage
+  accounts
+  ;;
+*) usage ;;
+esac

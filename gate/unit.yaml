@@ -11,7 +11,7 @@ provides:
   http:
     port: 9091
     path: /auth            # the login page and Authelia's API, behind the site's nginx
-    headers: [X-Principal-Id]
+    headers: [X-Principal-Id]   # a lowercase username, which may be an address
   oauth:                   # Authelia's OpenID Connect provider, for programs only
     client_id: programs    # public; authorization code + PKCE + PAR, form_post, refresh tokens
     redirect_uri: GATE_URL/gate/code
@@ -25,6 +25,7 @@ provides:
     - nginx/userinfo.conf  # who is logged in, as OIDC UserInfo, plus end_session_endpoint; for the person's page
   health: GET :9091/auth/api/health
   client: client/gate-token  # a program's side: prints the address, takes the code, keeps and refreshes tokens
+  admin: gate-user           # in the image: add, remove, list accounts; nobody signs up
 
 consumes:
   infra: [redis, smtp]     # sessions; mail with one-time codes and reset links
