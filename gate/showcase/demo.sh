@@ -2,6 +2,8 @@
 # Walks through the gate with curl, the way a browser and a program would.
 #   demo.sh          the whole walk; it ends logged in, the session kept in /jar
 #   demo.sh session  that session still opens the page (after gate restarts)
+#   demo.sh keys     after an admin revoked robot's ci key
+#   demo.sh accounts after an admin added and removed accounts
 set -u
 B="https://gate.localhost:$GATE_PORT"
 JAR=/jar/cookies
@@ -19,6 +21,12 @@ TOKENS=/jar/robot-tokens.json
 export GATE_CACERT=/certs/public.crt GATE_CONNECT_TO=nginx:443
 p() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" "$@"; }
 pcode() { p -o /dev/null -w '%{http_code}' "$@"; }
+# robot's API keys, made by an admin (the seed) and handed over in /jar.
+key() { cat "/jar/key-$1"; }
+kwho() { p -H "Authorization: Bearer $(key "$1")" "$B/api/whoami.txt" | sed -n 's/^principal=//p'; }
+kcode() { pcode -H "Authorization: Bearer $(key "$1")" "$B/api/whoami.txt"; }
+# The person who let robot in, logged in as robot: their browser's jar.
+pjar=/jar/person
 # A second person's browser, beside the first: its own cookie jar.
 carol() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b /jar/carol -c /jar/carol -o /dev/null -w '%{http_code}' "$@"; }
 login() {
@@ -31,6 +39,20 @@ if [ "${1:-}" = session ]; then
   expect "still opens the page" "$(code "$B/")" 200
   echo "the program's refresh token kept before"
   expect "still gets an access token for robot" "$(p -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" \
+    "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
+  echo "the program's API key made before"
+  expect "still passes as robot" "$(kwho laptop)" robot
+  exit $FAILED
+fi
+
+# After the walk, an admin ran: gate-user key remove robot ci.
+if [ "${1:-}" = keys ]; then
+  echo "an admin revoked robot's ci key"
+  expect "ci on the API" "$(kcode ci)" 401
+  expect "  … its other key, laptop" "$(kwho laptop)" robot
+  expect "  … its OAuth token" "$(p -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" \
+    "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
+  expect "  … its session" "$(curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$pjar" \
     "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
   exit $FAILED
 fi
@@ -46,6 +68,7 @@ if [ "${1:-}" = accounts ]; then
   expect "robot removed: the token it holds" "$(pcode -H "Authorization: Bearer $(gate-token token --file "$TOKENS")" "$B/api/whoami.txt")" 401
   # Authelia still trades the refresh token; what it gives passes no door.
   expect "  … and one refreshed after" "$(pcode -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" "$B/api/whoami.txt")" 401
+  expect "  … and its API key" "$(kcode laptop)" 401
   exit $FAILED
 fi
 
@@ -69,7 +92,6 @@ echo "a program, robot: a person lets it in once"
 # person, in a browser of their own, logs in as robot, allows it, and is
 # shown the code on /gate/code; pasted to the program, it is exchanged for
 # tokens, the refresh token kept in a file.
-pjar=/tmp/person
 rm -f "$pjar" /tmp/said /tmp/code-in "$TOKENS" "$TOKENS.lock"
 mkfifo /tmp/code-in
 gate-token login --gate "$B" --file "$TOKENS" < /tmp/code-in 2> /tmp/said &
@@ -122,6 +144,17 @@ expect "gate-token refreshes it, no person" "$([ -n "$fresh" ] && [ "$fresh" != 
 expect "  … and the API answers robot" "$(p -H "Authorization: Bearer $fresh" "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
 expect "  … and keeps the new refresh token" "$([ "$(sed -n 's/.*"refresh_token": "\([^"]*\)".*/\1/p' "$TOKENS")" != "$kept" ] && echo new)" new
 expect "a password as Basic opens no page" "$(pcode -u alice:alice-showcase "$B/")" 302
+
+echo "the program on the API with a key an admin made"
+seen=$(p -H "Authorization: Bearer $(key laptop)" -H 'X-Principal-Id: mallory' "$B/api/whoami.txt")
+expect "X-Principal-Id (client sent mallory)" "$(echo "$seen" | sed -n 's/^principal=//p')" robot
+expect "Authorization" "[$(echo "$seen" | sed -n 's/^authorization=//p')]" "[]"
+expect "its other key, ci" "$(kwho ci)" robot
+expect "a page does not open, to the login page" "$(pcode -H "Authorization: Bearer $(key laptop)" "$B/")" 302
+expect "who is logged in: nobody" "$(pcode -H "Authorization: Bearer $(key laptop)" "$B/api/v1/userinfo")" 401
+expect "a wrong key" "$(pcode -H "Authorization: Bearer gate_$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')" "$B/api/whoami.txt")" 401
+expect "a key revoked by the admin" "$(kcode old)" 401
+expect "a key past its end date" "$(kcode brief)" 401
 
 echo "log in"
 expect "wrong password" "$(login alice wrong)" 401

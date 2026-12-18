@@ -35,9 +35,15 @@ services:
   # The accounts, made once: alice / alice-showcase and bob / bob-showcase,
   # carol.smith@example.com / carol-showcase, a person named by her address,
   # and robot / robot-showcase, a program's (a person logs in as it once, to
-  # let the program in); showcase passwords.
+  # let the program in); showcase passwords. Then robot's API keys, as an
+  # admin makes them, handed to the demo in /jar: laptop and ci, old (made
+  # and revoked), and brief, whose end comes in some 9 s.
   seed:
     <<: *gate
+    volumes:
+      - data:/data
+      - secrets:/secrets
+      - jar:/jar
     entrypoint:
       - sh
       - -c
@@ -47,6 +53,11 @@ services:
         echo bob-showcase | gate-user add bob bob@example.com Bob
         echo carol-showcase | gate-user add carol.smith@example.com "Carol Smith"
         echo robot-showcase | gate-user add robot robot@example.com Robot
+        gate-user key add robot laptop > /jar/key-laptop
+        gate-user key add robot ci --days 30 > /jar/key-ci
+        gate-user key add robot old > /jar/key-old
+        gate-user key remove robot old
+        gate-user key add robot brief --days 0.0001 > /jar/key-brief
     restart: "no"
 
   # A self-signed certificate, made once; Authelia refuses a login URL that is not https.
