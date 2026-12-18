@@ -195,3 +195,54 @@ func TestMarkingTouchesTheStartedFileOnTheInvite(t *testing.T) {
 		t.Fatalf("the INVITE's recv does not touch the quoted marker:\n%s", invite)
 	}
 }
+
+// After a move with a codec switch the answer offers both codecs, so the
+// PCMA after the switch is one the caller was told of; the audio is one
+// play, before and after the move.
+func TestMovedCodecOfferedAndPlayedOnce(t *testing.T) {
+	r := rec(t, "moved_codec")
+	x := Render(r, "/tmp/far_end.pcap")
+	if !strings.Contains(x, "m=audio [media_port] RTP/AVP 0 101 8\n") || !strings.Contains(x, "a=rtpmap:8 PCMA/8000\n") {
+		t.Fatalf("the answer does not offer 0 101 8 with PCMA's rtpmap:\n%s", x)
+	}
+	if n := strings.Count(x, "play_pcap_audio"); n != 1 {
+		t.Fatalf("%d plays, want one", n)
+	}
+	var b bytes.Buffer
+	if err := WriteAudio(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	dgs, err := capture.Read(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dgs) != len(r.Audio) || dgs[len(dgs)-1].Payload[1]&0x7f != 8 {
+		t.Fatalf("%d packets written of %d, the last not PCMA", len(dgs), len(r.Audio))
+	}
+}
+
+// The far end's own move, as on the real legs: the stray payload type is
+// written as recorded, and the answer offers what the caller settled on.
+func TestFarMovedPlaysStray(t *testing.T) {
+	r := rec(t, "far_moved")
+	if x := Render(r, "/tmp/far_end.pcap"); !strings.Contains(x, "m=audio [media_port] RTP/AVP 0 101 8\n") {
+		t.Fatalf("the answer does not offer 0 101 8:\n%s", x)
+	}
+	var b bytes.Buffer
+	if err := WriteAudio(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	dgs, err := capture.Read(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := 0
+	for _, d := range dgs {
+		if d.Payload[1]&0x7f == fixture.FarStrayPT {
+			stray++
+		}
+	}
+	if len(dgs) != len(r.Audio) || stray != 1 {
+		t.Fatalf("%d packets written of %d, %d stray: want all, one stray", len(dgs), len(r.Audio), stray)
+	}
+}
