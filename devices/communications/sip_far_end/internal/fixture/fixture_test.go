@@ -34,6 +34,33 @@ func TestALaw(t *testing.T) {
 	}
 }
 
+// ulawDecode is G.711's mu-law expansion, to hold ULaw to it.
+func ulawDecode(u byte) int {
+	u = ^u
+	v := (int(u&0x0f)<<3 + 0x84) << ((u >> 4) & 7)
+	if u&0x80 != 0 {
+		return 0x84 - v
+	}
+	return v - 0x84
+}
+
+func TestULaw(t *testing.T) {
+	if ULaw(0) != 0xff || ULaw(32767) != 0x80 || ULaw(-32768) != 0x00 {
+		t.Fatalf("ULaw(0)=%#x ULaw(max)=%#x ULaw(min)=%#x, want 0xff 0x80 0x00", ULaw(0), ULaw(32767), ULaw(-32768))
+	}
+	for s := -32768; s <= 32767; s += 7 {
+		got := ulawDecode(ULaw(int16(s)))
+		d := got - s
+		if d < 0 {
+			d = -d
+		}
+		// mu-law's step is 1/16 of its segment, and it clips at 32635
+		if lim := 8 + abs(s)/16; d > lim {
+			t.Fatalf("%d → %d, off by %d (limit %d)", s, got, d, lim)
+		}
+	}
+}
+
 func abs(v int) int {
 	if v < 0 {
 		return -v

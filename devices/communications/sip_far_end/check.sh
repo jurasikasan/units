@@ -44,17 +44,20 @@ fi
 # The unit's image, SIPp in it, replays each synthetic leg; the probe calls
 # it as the leg's caller did and holds what comes back to the record: the
 # same responses within 200 ms, and the far end's audio byte for byte.
-# One image, one container per leg.
+# One image, one container per leg. moved_codec (the caller re-INVITEs) and
+# far_moved (the far end re-INVITEs, the caller answers on a new port, as on
+# the real legs that move) hold the audio after the move too: the probe sends
+# no re-INVITE and hears all the far end's audio on its one media port.
 replay() {
   local img=sip-far-end:check dir pids=() kind rc=0
   docker build -q -t "$img" . >/dev/null
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' RETURN
-  for kind in early_answer refused_503 cancelled; do
+  for kind in early_answer refused_503 cancelled moved_codec far_moved; do
     go run ./cmd/far_end fixture -kind "$kind" -out "$dir/$kind.pcap"
   done
   chmod -R a+rX "$dir"
-  for kind in early_answer refused_503 cancelled; do
+  for kind in early_answer refused_503 cancelled moved_codec far_moved; do
     docker run --rm -v "$dir:/rec:ro" -e RECORD="/rec/$kind.pcap" "$img" sh -c \
       'far_end serve >/tmp/serve.log 2>&1 & for _ in $(seq 50); do [ -s /tmp/far_end/scenario.xml ] && break; sleep 0.1; done; sleep 0.5;
        far_end probe -record "$RECORD" -to 127.0.0.1:5060 || { cat /tmp/serve.log; exit 1; }' \
@@ -62,7 +65,7 @@ replay() {
     pids+=($!)
   done
   for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
-  for kind in early_answer refused_503 cancelled; do
+  for kind in early_answer refused_503 cancelled moved_codec far_moved; do
     echo "== $kind"; cat "$dir/$kind.out"
   done
   return $rc

@@ -30,13 +30,17 @@ far_end serve                                  # with RECORD: generate from it, 
                                                # without: resident, MCP on PORT, a leg loaded per call
 far_end load -pcap /rec/leg.pcap               # ask a resident far end (-mcp URL) to load a leg
 far_end probe -record leg.pcap -to host:5060   # call it as the record's caller did; compare
-far_end fixture -kind early_answer -out x.pcap # a synthetic leg (early_answer, refused_503, cancelled)
+far_end fixture -kind early_answer -out x.pcap # a synthetic leg (early_answer, refused_503, cancelled,
+                                               # moved, moved_codec, far_moved)
 ```
 
 `record.json` is what was read from the leg: the responses with their times,
 the final code or the caller's CANCEL, who hung up and when, the far end's codec,
-when its audio began and how many packets it sent. Times are milliseconds since
-the INVITE was captured.
+when its audio began and how many packets it sent, and each move of the
+call's media (`media_moves`: `at_ms`, the re-INVITE's time; `by`, `caller` or
+`far_end`, who sent it; `to`, the caller's media address after it; and
+`formats`, those of the 2xx answer to it, when the answer carried an SDP). Times are milliseconds since the INVITE was
+captured.
 
 ## What is read from the leg
 
@@ -51,13 +55,33 @@ the INVITE was captured.
 - **The caller's CANCEL**: a final response after it (the `487`) answers the
   CANCEL and is not replayed as the far end's own.
 - **The hangup**: the first BYE after a 2xx, and whose it was.
-- **The audio**: every RTP packet sent to the media address of the caller's SDP
-  by anyone but the caller (without an SDP in the INVITE, the RTP from the far
-  end's SDP address). RTCP is left out. Several SSRCs (early media, then the
-  answered stream) stay one timeline.
-- **The codec** offered back is the far end's first SDP: its payload types,
-  `rtpmap`, `fmtp` and `ptime`. G.711, G.729 or any other is replayed as it was
-  sent; a caller that did not offer that codec gets it anyway.
+- **The media moves**: each re-INVITE with an SDP, from either side, and its
+  2xx — an offer/answer exchange after the call's own. The caller's media
+  often moves in one: to a new port in its own re-INVITE, or in its 2xx answer
+  to the far end's; often with a new codec. Each side's re-INVITEs are told
+  apart by their own CSeq. The re-INVITE is not replayed; the audio after it
+  is.
+- **The audio**: every RTP packet sent, by anyone but the caller, to any media
+  address the caller's side named in an SDP of the call — its INVITE, its
+  re-INVITEs, its answers to the far end's re-INVITEs (without an SDP in the
+  INVITE, the RTP from the addresses in any of the far end's SDPs). RTCP is
+  left out. Several SSRCs (early media, the answered stream, the stream after
+  a move) stay one timeline, in time order, played to the caller's one media
+  address; packets the far end still sent to the old port after a move are
+  in it too. Packets go out as recorded, payload type and bytes: nothing is
+  transcoded, and a packet of a payload type no SDP named is played as it
+  came.
+- **The codec** offered back is the far end's first SDP — its payload types,
+  `rtpmap`, `fmtp` and `ptime` — then every payload type that first appears in
+  the answer of a later exchange (the far end's 2xx to the caller's
+  re-INVITE, or the caller's 2xx to the far end's), with its `rtpmap` and
+  `fmtp` from the answer, or else from the offer. So a far end that went from
+  PCMU to PCMA after a move is offered as `0 8`, and the PCMA after the move is
+  a codec the caller was told of; a codec only offered and not answered (G.729
+  offered by the far end, refused by the caller) is not added. A payload type
+  number a later answer uses for another codec keeps its first meaning. G.711, G.729
+  or any other is replayed as it was sent; a caller that did not offer that
+  codec gets it anyway.
 
 Readable: classic pcap (micro- or nanosecond, either byte order), Ethernet
 (VLAN tags too), Linux cooked capture or raw IP; UDP over IPv4, fragments put
@@ -81,8 +105,12 @@ Times drift by the few milliseconds each step takes to send, so a long call
 with many steps arrives a little late at its end: 26 ms over seven steps and
 33 s is the worst seen on real legs.
 
-Not replayed: re-INVITEs and UPDATEs (the count is in `record.json`; to
-SIPp a caller's re-INVITE is an unexpected message, and it aborts the call), reliable
+Not replayed: re-INVITEs and UPDATEs themselves (the count is in
+`record.json`; to SIPp a caller's re-INVITE is an unexpected message, and it
+aborts the call). The audio after a re-INVITE with an SDP, from either side,
+is played, to the caller's first media address; after an UPDATE with SDP, or
+a re-INVITE without one (its offer in the 2xx, its answer in the ACK), the
+audio sent to a new address is not. Nor are reliable
 provisional responses (100rel/PRACK), forking (several To tags), anything
 after the caller cut in, and the far end's DTMF other than what is in its RTP.
 
@@ -125,6 +153,11 @@ header and all, from its media port to the media address in the caller's SDP.
 The RTP comes from the port the SDP names (symmetric RTP). The play begins at
 the recorded time of the first packet.
 
+When the recorded caller's media moved in a re-INVITE exchange, what the far
+end sent before and after the move is one pcap, in time order, played to the
+one media address the replayed caller's INVITE named; its payload types change
+where the recorded far end's did, among those offered (see the codec above).
+
 ## Running
 
 ```
@@ -152,7 +185,9 @@ voices: it stays out of this repository; checks and the showcase use
 
 `check.sh`: build, vet, gofmt, the manifest, lint, the unit tests (reading the
 synthetic legs, the scenario's steps and jumps, the audio pcap, the comparison),
-and, with docker, a replay: the image runs SIPp on each synthetic leg and
+and, with docker, a replay: the image runs SIPp on each synthetic leg (a
+caller's media move with a codec switch among them, one by each side, the far
+end's shaped like the real legs that move) and
 `far_end probe`, in the same container, calls it as the leg's caller did. It
 passes when the same responses come in the same order, each within 200 ms of
 the record, the far end hangs up within 200 ms, and at least 90% of the

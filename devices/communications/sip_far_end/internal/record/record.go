@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/netip"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jurasikasan/units/devices/communications/sip_far_end/internal/capture"
@@ -26,10 +27,36 @@ type Response struct {
 	SDP    bool          `json:"sdp"`
 }
 
-// Media is the far end's audio offer: what it answered with, first seen.
+// Media is the far end's audio offer: what it answered with first, then any
+// format that first appeared in the answer of a later offer/answer exchange
+// (a re-INVITE from either side and its 2xx).
 type Media struct {
 	Formats []string `json:"formats"`         // payload types, in the far end's order
 	Attrs   []string `json:"attrs,omitempty"` // rtpmap, fmtp, ptime lines, without "a="
+}
+
+// MediaMove is one offer/answer exchange after the call's own: a re-INVITE
+// with an SDP, from either side, and its 2xx. To is the caller's media
+// address after it (from the caller's offer or its answer), Formats the
+// answer's, when the 2xx carried one.
+type MediaMove struct {
+	At      time.Duration `json:"-"`
+	AtMs    int64         `json:"at_ms"` // the re-INVITE's time
+	By      string        `json:"by"`    // who sent the re-INVITE: caller or far_end
+	To      string        `json:"to,omitempty"`
+	Formats []string      `json:"formats,omitempty"`
+}
+
+// exchange is a re-INVITE's offer/answer, keyed by who sent the re-INVITE
+// and its CSeq: each side counts its own.
+type exchange struct {
+	move          int
+	offer, answer *sip.SDP
+}
+
+type exchangeKey struct {
+	byCaller bool
+	cseq     int
 }
 
 // Packet is one RTP packet the far end sent, its time since the INVITE.
@@ -55,7 +82,10 @@ type Record struct {
 	HangupBy  string `json:"hangup_by,omitempty"`
 	HangupMs  *int64 `json:"hangup_ms,omitempty"`
 	ReInvites int    `json:"reinvites,omitempty"` // in-dialog INVITEs seen; not replayed
-	Media     *Media `json:"media,omitempty"`
+	// MediaMoves: the re-INVITEs with an SDP, from either side, in order.
+	// The audio after them is played; the re-INVITEs themselves are not.
+	MediaMoves []MediaMove `json:"media_moves,omitempty"`
+	Media      *Media      `json:"media,omitempty"`
 	// AudioMs is when the far end's first RTP packet was seen; AudioPackets
 	// how many it sent.
 	AudioMs      *int64   `json:"audio_ms,omitempty"`
@@ -124,6 +154,11 @@ func FromDatagrams(dgs []capture.Datagram) (*Record, error) {
 
 	rec := &Record{}
 	var farSDP *sip.SDP
+	// The re-INVITEs with an SDP (a retransmission is the same one), in
+	// order; the SDPs each side sent in them, offers and answers.
+	exchanges := map[exchangeKey]*exchange{}
+	var order []*exchange
+	var callerSDPs, farSDPs []sip.SDP
 	for i := range sips {
 		s := &sips[i]
 		m := s.msg
@@ -165,6 +200,50 @@ func FromDatagrams(dgs []capture.Datagram) (*Record, error) {
 			}
 		case m.Method == "INVITE" && m.ToTag() != "":
 			rec.ReInvites++
+			key := exchangeKey{fromCaller, n}
+			if _, seen := exchanges[key]; seen || !m.HasSDP() {
+				continue
+			}
+			d, ok := sip.ParseSDP(m.Body)
+			if !ok {
+				continue
+			}
+			mv := MediaMove{At: since(s.at), By: ByFarEnd}
+			mv.AtMs = ms(mv.At)
+			if fromCaller {
+				mv.By = ByCaller
+				if d.Addr.IsValid() {
+					mv.To = d.Addr.String()
+				}
+				callerSDPs = append(callerSDPs, d)
+			} else {
+				farSDPs = append(farSDPs, d)
+			}
+			x := &exchange{move: len(rec.MediaMoves), offer: &d}
+			exchanges[key] = x
+			order = append(order, x)
+			rec.MediaMoves = append(rec.MediaMoves, mv)
+		case m.Status >= 200 && m.Status < 300 && method == "INVITE" && m.HasSDP():
+			// a 2xx to the other side's re-INVITE
+			x, ok := exchanges[exchangeKey{!fromCaller, n}]
+			if !ok || x.answer != nil {
+				continue
+			}
+			d, ok := sip.ParseSDP(m.Body)
+			if !ok {
+				continue
+			}
+			x.answer = &d
+			mv := &rec.MediaMoves[x.move]
+			mv.Formats = d.Formats
+			if fromCaller {
+				if d.Addr.IsValid() {
+					mv.To = d.Addr.String()
+				}
+				callerSDPs = append(callerSDPs, d)
+			} else {
+				farSDPs = append(farSDPs, d)
+			}
 		}
 	}
 	// A final response after the caller's CANCEL is the far end's answer to
@@ -173,23 +252,41 @@ func FromDatagrams(dgs []capture.Datagram) (*Record, error) {
 		rec.Final = nil
 	}
 	if farSDP != nil {
-		rec.Media = &Media{Formats: farSDP.Formats, Attrs: farSDP.Attrs}
+		rec.Media = offered(*farSDP, order)
 	}
 
-	// The far end's audio is the RTP sent to where the caller asked for it,
-	// by anyone but the caller; without the caller's offer, the RTP from
-	// where the far end said it sends from.
-	var nearMedia netip.AddrPort
+	// The far end's audio is the RTP sent to where the caller's side asked
+	// for it, in any SDP of the call (its INVITE, its re-INVITEs, its answers
+	// to the far end's), by anyone but the caller; without the caller's offer,
+	// the RTP from where the far end said it sends from, in any of its SDPs.
+	nearMedia := map[netip.AddrPort]bool{}
+	nearHosts := map[netip.Addr]bool{}
 	if invite.msg.HasSDP() {
-		if d, ok := sip.ParseSDP(invite.msg.Body); ok {
-			nearMedia = d.Addr
+		if d, ok := sip.ParseSDP(invite.msg.Body); ok && d.Addr.IsValid() {
+			nearMedia[d.Addr] = true
+			nearHosts[d.Addr.Addr()] = true
+			for _, mv := range callerSDPs {
+				if mv.Addr.IsValid() {
+					nearMedia[mv.Addr] = true
+					nearHosts[mv.Addr.Addr()] = true
+				}
+			}
+		}
+	}
+	farMedia := map[netip.AddrPort]bool{}
+	if farSDP != nil && farSDP.Addr.IsValid() {
+		farMedia[farSDP.Addr] = true
+		for _, d := range farSDPs {
+			if d.Addr.IsValid() {
+				farMedia[d.Addr] = true
+			}
 		}
 	}
 	isFar := func(d capture.Datagram) bool {
-		if nearMedia.IsValid() {
-			return d.Dst == nearMedia && d.Src.Addr() != nearMedia.Addr()
+		if len(nearMedia) > 0 {
+			return nearMedia[d.Dst] && !nearHosts[d.Src.Addr()]
 		}
-		return farSDP != nil && farSDP.Addr.IsValid() && d.Src == farSDP.Addr
+		return farMedia[d.Src]
 	}
 	for _, d := range dgs {
 		if d.At.Before(t0) || !isRTP(d.Payload) || !isFar(d) {
@@ -207,6 +304,49 @@ func FromDatagrams(dgs []capture.Datagram) (*Record, error) {
 		return rec, fmt.Errorf("the far end never answered the INVITE in the capture")
 	}
 	return rec, nil
+}
+
+// offered is the far end's offer: its first SDP, then each format that first
+// appears in the answer of a later exchange, with its rtpmap and fmtp lines
+// from the answer, or else from the offer. A format only offered and not
+// answered is not added; a payload type number already offered keeps its
+// first meaning.
+func offered(first sip.SDP, later []*exchange) *Media {
+	m := &Media{Formats: append([]string(nil), first.Formats...), Attrs: append([]string(nil), first.Attrs...)}
+	have := map[string]bool{}
+	for _, f := range m.Formats {
+		have[f] = true
+	}
+	for _, x := range later {
+		if x.answer == nil {
+			continue
+		}
+		for _, f := range x.answer.Formats {
+			if have[f] {
+				continue
+			}
+			have[f] = true
+			m.Formats = append(m.Formats, f)
+			attrs := formatAttrs(x.answer.Attrs, f)
+			if len(attrs) == 0 && x.offer != nil {
+				attrs = formatAttrs(x.offer.Attrs, f)
+			}
+			m.Attrs = append(m.Attrs, attrs...)
+		}
+	}
+	return m
+}
+
+// formatAttrs is the rtpmap and fmtp lines of payload type f.
+func formatAttrs(attrs []string, f string) []string {
+	var out []string
+	for _, a := range attrs {
+		name, rest, _ := strings.Cut(a, ":")
+		if id, _, _ := strings.Cut(rest, " "); (name == "rtpmap" || name == "fmtp") && id == f {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // isRTP: version 2, at least a header, and not RTCP (payload types 72..76
