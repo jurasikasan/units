@@ -10,7 +10,8 @@ and programs' tokens are [Authelia](https://www.authelia.com) (Apache-2.0);
 the asking is nginx `auth_request`. The unit is the configuration that makes
 the two one contract: an image with Authelia's configuration rendered from
 the environment, and nginx snippets a site includes. Ours is a small client
-for programs, `client/gate-token`.
+for programs, `client/gate-token`, and `gate-keys`, which checks programs'
+API keys, a thing Authelia has not (see [API keys](#api-keys)).
 
 ## Showcase
 
@@ -24,8 +25,10 @@ Authelia with Redis for sessions, Mailpit catching its mail, nginx with a
 self-signed certificate, and a page behind it that says hello to whoever
 passed. A one-shot `seed` makes the accounts: alice and bob, people,
 carol.smith@example.com, a person named by her address, and robot, a
-program's. The demo walks through with curl, and with
-`client/gate-token` as the program; the person who lets it in is curl too:
+program's, with four API keys an admin made: `laptop` and `ci`, `old`
+(revoked at once) and `brief` (it ends in some 9 s). The demo walks through
+with curl, and with `client/gate-token` as the program; the person who lets
+it in is curl too:
 
 ```
 no session
@@ -56,6 +59,15 @@ the program on the API with an access token
     … and the API answers robot            robot
     … and keeps the new refresh token      new
   a password as Basic opens no page          302
+the program on the API with a key an admin made
+  X-Principal-Id (client sent mallory)       robot
+  Authorization                              []
+  its other key, ci                          robot
+  a page does not open, to the login page    302
+  who is logged in: nobody                   401
+  a wrong key                                401
+  a key revoked by the admin                 401
+  a key past its end date                    401
 log in
   wrong password                             401
   alice                                      200
@@ -91,9 +103,26 @@ a person sets her own password, by mail
 ```
 
 It ends logged in again; `docker compose restart gate` and then
-`docker compose run --rm demo session` show the session and the program's
-refresh token outlive the restart. Then, as an admin would, with the file
-Authelia has rewritten since carol's reset:
+`docker compose run --rm demo session` show the session, the program's
+refresh token and its API key outlive the restart. An admin revokes one of
+robot's keys, and the rest of robot passes as before:
+
+```bash
+docker compose exec gate gate-user key list robot
+docker compose exec gate gate-user key remove robot ci
+docker compose run --rm demo keys
+```
+
+```
+an admin revoked robot's ci key
+  ci on the API                              401
+    … its other key, laptop                robot
+    … its OAuth token                      robot
+    … its session                          robot
+```
+
+Then, as an admin would, with the file Authelia has rewritten since
+carol's reset:
 
 ```bash
 docker compose exec gate sh -c 'echo dave-showcase | gate-user add dave@example.com'
@@ -110,6 +139,7 @@ accounts an admin changed after the walk
     … and she logs in no more              401
   robot removed: the token it holds          401
     … and one refreshed after              401
+    … and its API key                      401
 ```
 
 In a browser: https://gate.localhost:8443/, `alice` / `alice-showcase` or
@@ -117,8 +147,9 @@ In a browser: https://gate.localhost:8443/, `alice` / `alice-showcase` or
 self-signed, so the browser asks first. Mail lands in Mailpit,
 http://localhost:8025. `GATE_PORT` and `MAILPIT_PORT` move the ports.
 
-`./check.sh` validates the configuration, holds `unit.yaml`, and runs the
-demo, the restart and the admin's changes on free ports.
+`./check.sh` builds, vets and tests `gate-keys`, validates the
+configuration, holds `unit.yaml`, and runs the demo, the restart, the
+admin's keys and accounts on free ports.
 
 ## The contract
 
@@ -133,9 +164,10 @@ demo, the restart and the admin's changes on free ports.
   `GATE_URL/`. An API answers a plain 401.
 - A program is a principal like a person: an account of its own, and behind
   the gate `X-Principal-Id` is that account's name. It passes on API paths
-  only (`api.conf`), with a short-lived Bearer access token (see
-  [Programs](#programs)). Only a session opens a page or userinfo; an
-  `Authorization` header there is not looked at.
+  only (`api.conf`), with a Bearer: an API key an admin made for the
+  account, or a short-lived access token (see [Programs](#programs)). Only
+  a session opens a page or userinfo; an `Authorization` header there is
+  not looked at.
 - Who is logged in is told to the person's own page, not to the
   application: where the site includes `userinfo.conf`, OpenID Connect's
   UserInfo claims (`sub` and `preferred_username` the username, `name`,
@@ -145,7 +177,9 @@ demo, the restart and the admin's changes on free ports.
 ## Putting it in front of an application
 
 The site's nginx includes the snippets in `nginx/` (mounted at, say,
-`/etc/nginx/gate/`) and reaches the unit as `gate:9091`:
+`/etc/nginx/gate/`) and reaches the unit as `gate`: the login page and
+pages' check at `:9091` (Authelia), an API's check at `:9092` (`gate-keys`,
+which passes all but API keys on to Authelia):
 
 ```nginx
 server {
@@ -197,8 +231,56 @@ docker compose run --rm gate gate-user add claude-units claude-units@example.com
 ```
 
 It can do what that account steers and nothing else; applications cannot
-tell it from a person and need not. It does not send the password, though:
-a person lets it in once, and from then on it holds tokens.
+tell it from a person and need not. It does not send the password, though.
+It holds either an [API key](#api-keys) an admin made for the account, set
+up once and good until its end date, or OAuth tokens a person let it have
+once, refreshed by it as they end.
+
+### API keys
+
+```bash
+docker compose exec gate gate-user key add claude-units laptop --days 90 > key.txt
+curl -H "Authorization: Bearer $(cat key.txt)" https://site.example/api/…
+docker compose exec gate gate-user key list [claude-units]
+docker compose exec gate gate-user key remove claude-units laptop
+```
+
+A key is `gate_` and 32 random bytes in base64url, so a person or a secret
+scanner can tell one. `key add` prints it on stdout once, and the end date on
+stderr; gate keeps only its SHA-256 (`/data/keys.json`), never the key. An
+account may hold several, each named (`laptop`, `ci`; lowercase letters,
+digits, `.`, `_`, `-`) and each with its end: `--days N`, 90 unless said, a
+fraction of a day too. `key list` shows account, name, made and end, never
+a key; when a key was last used is not kept, since that would be a write on
+every request. A key is for an account that exists; there is none for one
+that does not.
+
+A key passes on API paths only (`api.conf`), as a token does, and behind
+the door `X-Principal-Id` is its account's name. It stops passing when it is
+removed (`key remove`), when its end date comes, and when its account is
+removed from `users.yml` or has `disabled: true` there. Removing one key
+touches nothing else of the account: its other keys, its sessions, its
+tokens pass as before. `gate-user remove` revokes the account's keys with
+it, so that an account made again under the name does not find them alive.
+
+The check is gate's own, `gate-keys`, where nginx's `auth_request` asks an
+API (`authz.conf`, `gate:9092`). A Bearer that starts with `gate_` it
+answers itself: 200 with `Remote-User` (and `Remote-Name`, `Remote-Email`,
+`Remote-Groups`), the headers Authelia gives, or 401. Anything else, a
+session, an OAuth token, Basic, it passes on to Authelia's authz endpoint
+as it came and relays the answer. So a key costs a SHA-256 and a lookup
+(about a microsecond), never argon2, and Authelia never sees it: a wrong key
+counts toward no one's failed-login lockout. It reads `keys.json` and
+`users.yml` again when either changes, and while it cannot read one, no key
+passes.
+
+`gate-keys` runs in gate's image as the container's first process, with
+Authelia as its child: one service still, and if either stops the
+container does.
+
+### OAuth tokens
+
+A person lets the program in once, and from then on it holds tokens:
 
 ```bash
 gate-token login --gate https://site.example --file ~/.config/claude-units/gate.json
@@ -237,7 +319,8 @@ once, and the page shows it only with a session.
 
 Any account can let a program in this way, a person's own too: the tokens
 then speak for that person. Taking a program out is deleting its account
-(`gate-user remove`): its tokens, refreshed or not, no longer pass the door.
+(`gate-user remove`): its tokens, refreshed or not, and its keys no longer
+pass the door.
 Authelia still trades its refresh token for a new access token; that token
 is refused at the door like the old one.
 
@@ -272,6 +355,9 @@ nothing expires. Pages never take it.
 | `GATE_TOKEN_LIFESPAN` | a program's access token, `10m` unless said |
 | `GATE_REFRESH_LIFESPAN` | a program's refresh token, `30d` unless said |
 | `GATE_API_BASIC` | `true`: programs may also pass APIs with a password as HTTP Basic; off unless said |
+
+API keys need no variable: they are made by an admin, with their end date,
+and kept in `/data`.
 
 Authelia refuses a login URL that is not https, so even a local run has a
 certificate; it also refuses a mail server without STARTTLS. The showcase
@@ -312,6 +398,7 @@ seconds before it writes; a hand edit should wait as well.
 | Path | What |
 |---|---|
 | `/data/users.yml` | accounts: username, display name, email, argon2 hash |
+| `/data/keys.json` | programs' API keys: account, name, made, ends, the key's SHA-256 (`gate-keys`; `keys.json.lock` beside it) |
 | `/data/db.sqlite3` | passkeys, second factors, failed-login records, programs' tokens; the sensitive columns encrypted with the storage key |
 | `/secrets/` | the session, storage and reset keys, the token signing key and HMAC secret, made on the first start |
 

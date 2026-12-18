@@ -4,6 +4,11 @@
 #   then the email may be left out, it is the name.
 # gate-user remove <name>
 # gate-user list — name, email, display name, one account a line.
+# gate-user key add <account> <name> [--days N] — an API key for a program,
+#   printed once and kept only as its hash; it ends in N days, 90 unless said.
+# gate-user key list [<account>] — account, name, made, ends; never the key.
+# gate-user key remove <account> <name> — revokes that key, and no other.
+#   Keys are gate-keys' (/data/keys.json); removing an account revokes its keys.
 #
 # /data/users.yml is Authelia's file and Authelia writes it too: a person who
 # changes or resets their password has it rewritten in Authelia's own layout
@@ -22,6 +27,9 @@ usage() {
   echo "usage: gate-user add <name> [email] [display name] < password" >&2
   echo "       gate-user remove <name>" >&2
   echo "       gate-user list" >&2
+  echo "       gate-user key add <account> <name> [--days N]" >&2
+  echo "       gate-user key list [<account>]" >&2
+  echo "       gate-user key remove <account> <name>" >&2
   exit 2
 }
 die() { echo "gate-user: $*" >&2; exit "${code:-1}"; }
@@ -104,10 +112,17 @@ remove)
     !drop' "$file")
   printf '%s\n' "$kept" > "$file"
   echo "gate-user: $name removed"
+  # Its keys pass no more with the account gone; dropped too, so that an
+  # account made again under the name does not find them alive.
+  gate-keys drop "$name"
   ;;
 list)
   [ $# -eq 1 ] || usage
   accounts
+  ;;
+key)
+  shift
+  case "${1:-}" in add|list|remove) exec gate-keys "$@" ;; *) usage ;; esac
   ;;
 *) usage ;;
 esac

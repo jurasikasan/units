@@ -1,8 +1,9 @@
 #!/bin/bash
-# gate holds no code of ours: the checks are that Authelia accepts the
-# configuration, that the manifest holds, that the showcase's demo passes, and
-# that a session and a program's refresh token outlive gate restarted and gate
-# recreated on a new address.
+# gate's own code is gate-keys, the checker for API keys: built, vetted,
+# formatted and tested here. The rest is configuration: the checks are that
+# Authelia accepts it, that the manifest holds, that the showcase's demo
+# passes, and that a session, a program's refresh token and its API key
+# outlive gate restarted and gate recreated on a new address.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -30,6 +31,22 @@ export GATE_PORT MAILPIT_PORT
 # tags its own.
 export COMPOSE_PROJECT_NAME="gate-check-$$" UNITS_TAG="gate-check-$$"
 compose() { docker compose -f showcase/compose.yaml "$@"; }
+gofmt_check() {
+  local bad
+  bad=$(gofmt -l .)
+  [ -z "$bad" ] && return 0
+  echo "not gofmt'd:"
+  echo "$bad"
+  return 1
+}
+run "go build" go build ./...
+run "go vet"   go vet ./...
+run "gofmt"    gofmt_check
+if command -v golangci-lint &>/dev/null; then
+  run "lint" golangci-lint run ./...
+fi
+run "go test"  go test ./...
+
 trap 'compose --profile demo down -v --remove-orphans >/dev/null 2>&1 || true; docker image rm "units-gate:$UNITS_TAG" "units-gate-demo:$UNITS_TAG" >/dev/null 2>&1 || true' EXIT
 
 run "build"  compose --profile demo build -q
@@ -48,6 +65,16 @@ run "up again" compose up -d --wait
 run "session and a program's refresh token survive" compose run --rm demo session
 run "gate on a new address" env COMPOSE_FILE=showcase/compose.yaml ../scripts/move_address.sh gate
 run "nginx finds it there" compose run --rm demo session
+# An admin's keys: none for an account that is not there, the list never
+# shows a key, and one revoked leaves robot's other key, token and session.
+keys_admin() {
+  compose exec -T gate sh -c '! gate-user key add nobody x 2>/dev/null &&
+    gate-user key list robot > /tmp/keys && ! grep -q gate_ /tmp/keys &&
+    cut -f2 /tmp/keys | tr "\n" " " | grep -qx "laptop ci brief " &&
+    gate-user key remove robot ci'
+}
+run "an admin's keys; ci revoked" keys_admin
+run "one key revoked, the rest pass" compose run --rm demo keys
 # The walk had carol reset her password, so Authelia has rewritten users.yml
 # in its own layout; gate-user is to work on it as it is.
 admin() {

@@ -3,7 +3,7 @@
 
 unit: gate
 kind: gateway
-summary: The door in front of applications. Authelia keeps accounts and sessions, nginx asks it before serving; the application behind gets X-Principal-Id and nothing else. A program is an account like a person's and passes with short-lived OAuth tokens a person let it have once.
+summary: The door in front of applications. Authelia keeps accounts and sessions, nginx asks it before serving; the application behind gets X-Principal-Id and nothing else. A program is an account like a person's and passes APIs with an API key an admin made for it (named, with an end date, revoked one by one), or with short-lived OAuth tokens a person let it have once.
 contract: README.md
 maturity: probe
 
@@ -11,6 +11,7 @@ provides:
   http:
     port: 9091
     path: /auth            # the login page and Authelia's API, behind the site's nginx
+    authz_port: 9092       # gate-keys: where an API's auth_request asks (authz.conf); our API keys, the rest passed on to 9091
     headers: [X-Principal-Id]   # a lowercase username, which may be an address
   oauth:                   # Authelia's OpenID Connect provider, for programs only
     client_id: programs    # public; authorization code + PKCE + PAR, form_post, refresh tokens
@@ -20,18 +21,21 @@ provides:
     - nginx/authz.conf
     - nginx/portal.conf
     - nginx/page.conf      # a session only; Authorization is not looked at
-    - nginx/api.conf       # a session, or a program's Bearer access token (Basic too, by GATE_API_BASIC)
+    - nginx/api.conf       # a session, or a program's Bearer: an API key or an access token (Basic too, by GATE_API_BASIC)
     - nginx/code.conf      # /gate/code: shows the person the code to paste to the program; a session only
     - nginx/userinfo.conf  # who is logged in, as OIDC UserInfo, plus end_session_endpoint; for the person's page
   health: GET :9091/auth/api/health
   client: client/gate-token  # a program's side: prints the address, takes the code, keeps and refreshes tokens
-  admin: gate-user           # in the image: add, remove, list accounts; nobody signs up
+  admin: gate-user           # in the image: add, remove, list accounts (nobody signs up); key add, list, remove API keys
+  api_keys:                  # Authorization: Bearer gate_…, API paths only; X-Principal-Id is the key's account
+    stored: /data/keys.json  # SHA-256 only; the key is printed once, by gate-user key add
+    ends: --days N, 90 unless said
 
 consumes:
   infra: [redis, smtp]     # sessions; mail with one-time codes and reset links
 
 state:                     # back up and restore both together
-  /data: users.yml (accounts), db.sqlite3 (passkeys, second factors)
+  /data: users.yml (accounts), keys.json (API keys, as SHA-256), db.sqlite3 (passkeys, second factors)
   /secrets: session, storage and reset keys, the OIDC signing key and HMAC secret, made on the first start
 
 config:
