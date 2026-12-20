@@ -1,5 +1,11 @@
 # body — contract
 
+Revision 15 (UNIT-242): a phrase that grows. `speak_aloud` calls that carry the same
+`_meta.phrase` id are one phrase and one act: the first opens it, those with `more` feed it
+and are answered at once, the one without `more` closes it and is answered when it is
+spoken (§2.3) — for a head that hands on its model's words as they are written. Speaking
+cuts it into sentences (its `speak` with `more`, `append`). A call with no `_meta.phrase`
+is as before.
 Revision 14 (UNIT-232): a `speak_aloud` its caller cancels stops the phrase through
 speaking's `stop` and answers what speaking says of it — `completion_cause` `cancelled`,
 `spoken` so far —, which its act carries (§2.3); before, the phrase played on. A call's
@@ -293,6 +299,46 @@ the act's own error, as it is: `nothing_to_say: nothing to say aloud`, `is_error
 What speaking reports is what it *sent*, not what anyone heard: whether a listener heard
 it is that listener's own perception, on its own stream.
 
+**A phrase that grows** (UNIT-242) — for a head that streams its model's answer and hands
+the words on as they are written. The tool and its `inputSchema` stay as they are (the
+schema is what a model sees, and it would fill fields of this kind); the phrase rides in
+the call's `_meta`, beside `traceparent`:
+
+```json
+{"name": "speak_aloud", "arguments": {"text": "Добрый д"},
+ "_meta": {"phrase": {"id": "<the caller's id>", "more": true}}}
+```
+
+- **Opened** by the first call with an id not seen: the phrase is one act. It waits for the
+  body's one-act turn as any act does, then goes as above — nobody paired, not over
+  another, the session — and is opened at speaking (`speak` with `more`) once its text has
+  a letter or digit (speaking refuses a phrase with none). Its calls do not wait for the
+  turn: what they bring is kept until speaking has the phrase, and handed on then.
+- **Fed** by calls with the same id and `"more": true`: their text is handed on by
+  speaking's `append` as it comes (any text, half a word too — speaking cuts sentences).
+  Each is answered **at once**: `{"open": true, …}` while the phrase still takes text, or
+  — the phrase already over: cut by a barge-in, cancelled, not said (nobody paired,
+  someone else speaking) — its answer as below, so the head stops feeding. Text brought to
+  a phrase that is over is not said.
+- **Closed** by the call with the id and no `more`: its text is the last; it is answered,
+  as `speak_aloud` is, once the phrase is spoken — `{spoken, completion_cause?, listeners}`
+  for the whole phrase. A call of the phrase after that gets that answer again (for a
+  minute) and says nothing.
+- **Stopped** by a cancelled call of it (the closing one, or a piece cancelled as it
+  came), or by a call whose `_meta.phrase` has `"stop": true` — for a head with no call of
+  the phrase in flight: as a cancelled `speak_aloud`, speaking's `stop`, answered
+  `cancelled`, `spoken` so far.
+- **Left open**: a phrase with no piece for `BODY_PHRASE_IDLE` is closed by the body, as
+  if its last piece had come, and what came of it is said.
+- **One act on the stream**: its `body.act-start` when its turn comes, `args.text` the text
+  so far; its `body.act-complete` with `args.text` all of the text brought.
+- Barge-in and not-over-another hold for the phrase's whole life, as for one call.
+- A call with the id unseen and no `more` is an ordinary `speak_aloud`.
+- When `speak_aloud` grows arguments beyond `text` (a voice, …), `text` stays last in its
+  `inputSchema`: a model writes arguments in the schema's order, and a streamed `text`
+  must have the rest before it starts. A phrase's arguments other than `text` are its
+  first call's.
+
 **`look_around(organs?)`** → `{asked: [...]}` — only on a body with an ear or an eye.
 Takes in anew what is around, through the perceiving organs named (`ear`, `eye`; none
 named: every one the body has), each once, in that order. It answers at once with the
@@ -549,6 +595,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_ORGAN_PORT_MIN`, `BODY_ORGAN_PORT_MAX` | the organs' UDP ports, for every body here (4 a body with all its organs) | `46000`, `46199` |
 | `BODY_URL` | the base the organs' ready buses are given out with in `GET /body` | `http://body:<PORT>` |
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
+| `BODY_PHRASE_IDLE` | how long a phrase that grows waits for its next piece before the body closes it (§2.3) | `10s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |

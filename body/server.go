@@ -45,6 +45,10 @@ func (b *Body) MCPServer() *mcp.Server {
 				"Text with no letter or digit (\"?\", \"...\") is not said: an error, nothing to say aloud.",
 		}, func(ctx context.Context, req *mcp.CallToolRequest, in speakIn) (*mcp.CallToolResult, Spoken, error) {
 			tp := traceparent(req)
+			if m, ok := metaPhrase(req.Params.Meta); ok && (m.More || m.Stop || b.hasPhrase(m.ID)) {
+				s, err := b.speakPhrase(ctx, m, in.Text, tp)
+				return nil, s, err
+			}
 			res, err := b.act(ctx, "speak_aloud", in, tp, func() (any, error) { return b.SpeakAloud(ctx, in.Text, tp) })
 			s, _ := res.(Spoken)
 			return nil, s, err

@@ -34,10 +34,12 @@ def wait(what, fn, seconds=120):
         time.sleep(0.5)
 
 
-def tool(mcp_url, name, args, timeout=120):
+def tool(mcp_url, name, args, timeout=120, meta=None):
     """One tools/call; the structured answer, or SystemExit on a tool error."""
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": name, "arguments": args}}).encode()
+    params = {"name": name, "arguments": args}
+    if meta:
+        params["_meta"] = meta
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode()
     req = u.Request(mcp_url, data=body, headers={
         "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     res = json.load(u.urlopen(req, timeout=timeout))["result"]

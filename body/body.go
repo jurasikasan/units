@@ -98,6 +98,7 @@ type Body struct {
 	cut     bool                           // barge_in_occurred already sent for that phrase
 	talking map[string]time.Time           // with barge_in: another's speech inputs open on its ear, request_id → when its start came (UNIT-231)
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
+	phrases map[string]*phrase             // phrases that grow, by their _meta.phrase id, while open and a while after (UNIT-242)
 	ready   chan struct{}
 
 	srv     *mcp.Server // what a head sees; a held thing's tools come and go on it
@@ -116,6 +117,9 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	}
 	if cfg.SpeakTimeout <= 0 {
 		cfg.SpeakTimeout = DefaultSpeakTimeout
+	}
+	if cfg.PhraseIdle <= 0 {
+		cfg.PhraseIdle = DefaultPhraseIdle
 	}
 	if cfg.ThingCheck <= 0 {
 		cfg.ThingCheck = DefaultThingCheck

@@ -29,6 +29,7 @@ type HostConfig struct {
 	// streams: one per running host, never shared by two.
 	Group        string
 	SpeakTimeout time.Duration
+	PhraseIdle   time.Duration
 	Retry        time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration
@@ -204,7 +205,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
 	}
 	cfg := Config{Name: name, Appearance: appearance, Language: spec.Language,
-		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
+		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, PhraseIdle: h.Cfg.PhraseIdle, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
 		StreamMaxLen: h.Cfg.StreamMaxLen, URL: h.Cfg.URL, pool: h.pool}
 	spec.Appearance, spec.Description = appearance, ""
 	cfg.ID = DerivedID(name)

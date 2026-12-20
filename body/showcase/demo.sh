@@ -23,12 +23,16 @@
 #   - B looks around (UNIT-144): the act answers at once with the organs
 #     asked; the demo, playing space, sees it on B's stream and sends what is
 #     there to B's ear, and B hears it, its source named;
+#   - a phrase that grows (UNIT-242): handed on in pieces under one
+#     _meta.phrase id, it is one act, its first sentence out before its
+#     last piece, and B hears it;
 #   - silence is heard: past hearing's idle timeout the ears stay put and
 #     no session-closed is published.
 set -eu
 exec python3 -u - <<'EOF'
 import sys
 sys.path.insert(0, "/")
+import json
 from lib import Redis, acts, check, ear, get, heard, pair, send, sse, tool, voice, wait
 
 A, B = "http://body_a:8080", "http://body_b:8080"
@@ -98,6 +102,36 @@ tool(A + "/mcp", "speak_aloud", {"text": AGAIN})
 wait("B to hear A again", lambda: heard(r.entries("body_b_events"), AGAIN), seconds=60)
 check([x["ce_type"] for x in r.entries("body_b_events") if x["ce_type"].startswith("body.organ-")]
       == ["body.organ-paired", "body.organ-closed", "body.organ-opened"], "B's stream records its organs' acts")
+
+# A phrase that grows (UNIT-242): A's head hands its words on a few characters
+# at a time, as a model writes them, under one _meta.phrase id. One act, one
+# speak at speaking; the first sentence is out (its speech-marker) before the
+# last piece is handed on, and B hears it.
+GROWN = "the train to the city leaves at nine. please be on time, it will not wait."
+bits = [GROWN[i:i + 6] for i in range(0, len(GROWN), 6)]
+first = tool(A + "/mcp", "speak_aloud", {"text": bits[0]}, meta={"phrase": {"id": "grow-1", "more": True}})
+check(first.get("open") is True,
+      f"a phrase's first piece is answered at once, open: {first}")
+for bit in bits[1:]:
+    time.sleep(0.25)
+    tool(A + "/mcp", "speak_aloud", {"text": bit}, meta={"phrase": {"id": "grow-1", "more": True}})
+sec, usec = r.command("TIME")
+last_ms = int(sec) * 1000 + int(usec) // 1000
+out = tool(A + "/mcp", "speak_aloud", {"text": ""}, meta={"phrase": {"id": "grow-1"}})
+print("the phrase that grew:", out)
+check(out["spoken"] == GROWN and out["completion_cause"] == "normal" and out["listeners"] == 1,
+      "the closing piece answers the whole phrase, spoken, to one listener")
+grown = [x for x in acts(r.entries("body_a_events"), "speak_aloud") if x["data"]["args"]["text"] == GROWN]
+check(len(grown) == 1 and grown[0]["data"]["result"]["spoken"] == GROWN, "A's stream records it as one act, its text whole")
+marks = []
+for eid, fields in r.command("XRANGE", "speech_events", "-", "+") or []:
+    f = dict(zip(fields[::2], fields[1::2]))
+    d = json.loads(f.get("data") or "null") or {}
+    if f.get("ce_type") == "speechsynth.speech-marker" and d.get("text", "").startswith("the train"):
+        marks.append(int(eid.split("-")[0]))
+check(marks and marks[0] < last_ms,
+      f"its first sentence went out before the last piece was handed on ({marks[:1]} < {last_ms})")
+wait("B to hear the phrase that grew", lambda: heard(r.entries("body_b_events"), GROWN), seconds=60)
 
 # The ready bus: words already heard go through B's ear to hearing, and come
 # back as B's recognition, the sender named.

@@ -230,11 +230,14 @@ type fakeSpeaking struct {
 	playing  map[string]string // session → the request playing now
 	barges   []string          // the sessions barge_in_occurred was called on
 	stops    []string          // the sessions stop was called on
+	growing  map[string]string // a request opened with more → its text so far (speaking's §2.2)
+	appends  []map[string]any
 }
 
 func (f *fakeSpeaking) server() *httptest.Server {
 	f.sessions = map[string]string{}
 	f.playing = map[string]string{}
+	f.growing = map[string]string{}
 	pub := events.Redis{Client: f.rdb, Stream: SpeechStream, Source: "/abilities/speaking"}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "speech", Version: "0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "open"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -261,23 +264,39 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		}
 		f.mu.Lock()
 		f.playing[id] = rid
-		wait := f.speakFor
 		f.mu.Unlock()
-		if wait == 0 {
-			wait = 50 * time.Millisecond
-		}
-		go func() {
-			time.Sleep(wait)
+		if more, _ := in["more"].(bool); more {
 			f.mu.Lock()
-			still := f.playing[id] == rid
-			delete(f.playing, id)
+			f.growing[rid], _ = in["text"].(string)
 			f.mu.Unlock()
-			if still {
-				_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
-					Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "normal", "spoken": in["text"]}})
-			}
-		}()
+			return nil, map[string]any{"request_id": rid}, nil
+		}
+		text, _ := in["text"].(string)
+		f.complete(pub, id, rid, text)
 		return nil, map[string]any{"request_id": rid}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: "append"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+		f.mu.Lock()
+		f.appends = append(f.appends, in)
+		id, _ := in["session_id"].(string)
+		rid, _ := in["request_id"].(string)
+		text, open := f.growing[rid]
+		if !open || f.playing[id] != rid {
+			f.mu.Unlock()
+			return nil, nil, fmt.Errorf("not_open: %s is not open for more text", rid)
+		}
+		piece, _ := in["text"].(string)
+		text += piece
+		f.growing[rid] = text
+		more, _ := in["more"].(bool)
+		if !more {
+			delete(f.growing, rid)
+		}
+		f.mu.Unlock()
+		if !more {
+			f.complete(pub, id, rid, text)
+		}
+		return nil, map[string]any{"ok": true}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "barge_in_occurred"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		f.mu.Lock()
@@ -314,6 +333,34 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		return nil, map[string]any{"ok": true}, nil
 	})
 	return serve(srv)
+}
+
+// complete plays a request's text for speakFor, then reports it spoken
+// whole, unless it was cut meanwhile.
+func (f *fakeSpeaking) complete(pub events.Redis, id, rid, text string) {
+	f.mu.Lock()
+	wait := f.speakFor
+	f.mu.Unlock()
+	if wait == 0 {
+		wait = 50 * time.Millisecond
+	}
+	go func() {
+		time.Sleep(wait)
+		f.mu.Lock()
+		still := f.playing[id] == rid
+		delete(f.playing, id)
+		f.mu.Unlock()
+		if still {
+			_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
+				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "normal", "spoken": text}})
+		}
+	}()
+}
+
+func (f *fakeSpeaking) appended() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]map[string]any(nil), f.appends...)
 }
 
 // forget is a session closed by speaking on its own (idle), unannounced.

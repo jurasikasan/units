@@ -30,6 +30,7 @@ func main() {
 		SpeakingURL:  envStr("SPEAKING_MCP_URL", ""),
 		Group:        envStr("BODY_GROUP", body.DefaultHostGroup),
 		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
+		PhraseIdle:   envDur("BODY_PHRASE_IDLE", body.DefaultPhraseIdle),
 		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
 		ThingCheck:   envDur("BODY_THING_CHECK", body.DefaultThingCheck),
 		OrganHost:    envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
