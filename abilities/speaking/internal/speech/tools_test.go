@@ -378,3 +378,55 @@ func TestSpeak_MalformedVoiceName_UnknownVoice(t *testing.T) {
 	assert.Empty(t, pub.list())
 	assert.Empty(t, g.askedFor())
 }
+
+// UNIT-241, through the tools: a phrase opened with speak more, fed by append
+// in pieces, closed by an append without more, has one request_id and one
+// speak-complete with all of it spoken; an append after that is not_open, and
+// a speak with more still needs something to say.
+func TestSpeak_MoreAndAppend_OnePhrase(t *testing.T) {
+	g := newFakeGateway(t, "piper_denis")
+	pub := &fakePub{}
+	sp := newSpeech(t, speech.Config{}, g, pub)
+	tap := startTap(t)
+	cs := connectTools(t, sp)
+
+	out, errText := callTool(t, cs, "open", map[string]any{"to": tap.addr(), "voice_name": "piper_denis"}, nil)
+	require.Empty(t, errText)
+	sid := out["session_id"]
+
+	_, errText = callTool(t, cs, "speak", map[string]any{"session_id": sid, "text": " ", "more": true}, nil)
+	assert.Equal(t, "nothing_to_say: nothing to say aloud", errText)
+
+	res, errText := callTool(t, cs, "speak", map[string]any{"session_id": sid, "text": "Добрый д", "more": true}, nil)
+	require.Empty(t, errText)
+	rid := res["request_id"]
+	for _, p := range []string{"ень. Ва", "ш заказ", " готов."} {
+		_, errText = callTool(t, cs, "append", map[string]any{"session_id": sid, "request_id": rid, "text": p, "more": true}, nil)
+		require.Empty(t, errText)
+	}
+	_, errText = callTool(t, cs, "append", map[string]any{"session_id": sid, "request_id": rid, "text": ""}, nil)
+	require.Empty(t, errText)
+
+	waitFor(t, 15*time.Second, "the speak-complete", func() bool {
+		for _, e := range pub.list() {
+			if e.Type == events.SpeakComplete {
+				return true
+			}
+		}
+		return false
+	})
+	var completes []events.Event
+	for _, e := range pub.list() {
+		if e.Type == events.SpeakComplete {
+			completes = append(completes, e)
+		}
+	}
+	require.Len(t, completes, 1)
+	assert.Equal(t, rid, completes[0].Data["request_id"])
+	assert.Equal(t, "Добрый день. Ваш заказ готов.", completes[0].Data["spoken"])
+
+	_, errText = callTool(t, cs, "append", map[string]any{"session_id": sid, "request_id": rid, "text": " Ещё."}, nil)
+	assert.True(t, strings.HasPrefix(errText, "not_open: "), errText)
+	_, errText = callTool(t, cs, "append", map[string]any{"session_id": "spk-00000000", "request_id": rid, "text": " Ещё."}, nil)
+	assert.True(t, strings.HasPrefix(errText, "unknown_session: "), errText)
+}

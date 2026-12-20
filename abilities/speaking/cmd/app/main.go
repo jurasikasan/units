@@ -44,6 +44,10 @@ func main() {
 	if err != nil || synthesisTimeout <= 0 {
 		log.Fatalf("speech: bad SPEECH_SYNTHESIS_TIMEOUT %q", os.Getenv("SPEECH_SYNTHESIS_TIMEOUT"))
 	}
+	appendTimeout, err := time.ParseDuration(envOr("SPEECH_APPEND_TIMEOUT", speech.DefaultAppendTimeout.String()))
+	if err != nil || appendTimeout <= 0 {
+		log.Fatalf("speech: bad SPEECH_APPEND_TIMEOUT %q", os.Getenv("SPEECH_APPEND_TIMEOUT"))
+	}
 
 	// REDIS_ADDR is read by shared/redis; it waits for the broker before we
 	// start serving, because every event has to land somewhere.
@@ -51,7 +55,7 @@ func main() {
 	pub := events.Redis(client)
 
 	sp := speech.New(speech.Config{
-		MaxSessions: maxSessions, IdleTimeout: idleTimeout, SynthesisTimeout: synthesisTimeout,
+		MaxSessions: maxSessions, IdleTimeout: idleTimeout, SynthesisTimeout: synthesisTimeout, AppendTimeout: appendTimeout,
 	},
 		tts.New(ttsURL, ttsKey), pub)
 

@@ -39,7 +39,14 @@ type Config struct {
 	// piece of its audio, when its speak names no timeout of its own
 	// (SPEECH_SYNTHESIS_TIMEOUT, C4 §2.2).
 	SynthesisTimeout time.Duration
+	// AppendTimeout is how long an utterance that grows (speak with more) may
+	// wait for its next append before it is closed as if its last text had
+	// come (SPEECH_APPEND_TIMEOUT, C4 §2.2).
+	AppendTimeout time.Duration
 }
+
+// DefaultAppendTimeout is Config.AppendTimeout when none is set.
+const DefaultAppendTimeout = 10 * time.Second
 
 // DefaultSynthesisTimeout is Config.SynthesisTimeout when none is set.
 const DefaultSynthesisTimeout = 10 * time.Second
@@ -56,6 +63,9 @@ type SpeakOptions struct {
 	// Voice-Name per request, RFC 6787 §8.4.6); empty keeps the session's. It
 	// is this phrase's only: the next speak without one is in the session's.
 	Voice string
+	// More leaves the utterance open: more of its text comes by Append, the
+	// last with more false (speak's more, C4 §2.2).
+	More bool
 }
 
 // SynthClient is the TTS side the mouth needs. *tts.Client satisfies it; tests
@@ -85,6 +95,9 @@ func New(cfg Config, tts SynthClient, pub events.Publisher) *Speech {
 	}
 	if cfg.SynthesisTimeout <= 0 {
 		cfg.SynthesisTimeout = DefaultSynthesisTimeout
+	}
+	if cfg.AppendTimeout <= 0 {
+		cfg.AppendTimeout = DefaultAppendTimeout
 	}
 	return &Speech{
 		cfg:      cfg,
@@ -201,6 +214,8 @@ func (sp *Speech) SpeakWith(sessionID, text string, opt SpeakOptions) (string, e
 		Voice:            voice,
 		SynthesisTimeout: opt.SynthesisTimeout,
 		KeepOnBargeIn:    opt.KeepOnBargeIn,
+		More:             opt.More,
+		AppendTimeout:    sp.cfg.AppendTimeout,
 	})
 	if err != nil {
 		if errors.Is(err, mouth.ErrClosed) {
@@ -209,6 +224,28 @@ func (sp *Speech) SpeakWith(sessionID, text string, opt SpeakOptions) (string, e
 		return "", err
 	}
 	return uid, nil
+}
+
+// Append adds text to an utterance a speak with more left open; more false
+// closes it (C4 §2.2). Any text is taken, whitespace and half a word too: the
+// utterance as a whole had something to say when it was opened. An utterance
+// closed, cut or over is not_open: nothing of the text is played.
+func (sp *Speech) Append(sessionID, requestID, text string, more bool) error {
+	sess := sp.get(sessionID)
+	if sess == nil || sess.closed() {
+		return fmt.Errorf("unknown_session: %s", sessionID)
+	}
+	sess.touch()
+	switch err := sess.mouth.Append(requestID, text, more); {
+	case err == nil:
+		return nil
+	case errors.Is(err, mouth.ErrClosed):
+		return fmt.Errorf("unknown_session: %s has closed", sessionID)
+	case errors.Is(err, mouth.ErrNotOpen):
+		return fmt.Errorf("not_open: %s is not open for more text: closed, cut, over or not of this session", requestID)
+	default:
+		return err
+	}
 }
 
 // Stop cuts what the session is playing and drops its queue at the driver's

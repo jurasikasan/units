@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: speech    # the prefix mcp-hub gives its tools: speech.open, …
     port: 8080
-    tools: [open, speak, stop, barge_in_occurred, close]   # MRCPv2 synthesizer verbs (RFC 6787 §8)
+    tools: [open, speak, append, stop, barge_in_occurred, close]   # MRCPv2 synthesizer verbs (RFC 6787 §8); append feeds a phrase that grows
   events:
     stream: speech_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -44,7 +44,8 @@ config:
     SPEECH_MAX_SESSIONS: "4"
     SPEECH_IDLE_TIMEOUT: 2m
     SPEECH_SYNTHESIS_TIMEOUT: 10s   # a phrase's deadline when its speak names none
+    SPEECH_APPEND_TIMEOUT: 10s      # a growing phrase's wait for its next append
     PORT: "8080"
   secrets: {}
 
-# Not speech's yet: streaming text, Opus — this step sends whole texts as L16.
+# Not speech's yet: Opus — this step sends L16.

@@ -13,7 +13,8 @@ synthesizer verbs (RFC 6787 §8; CONTRACT.md §7):
 | tool                | args                          | returns            | error codes                                                    |
 |---------------------|-------------------------------|--------------------|----------------------------------------------------------------|
 | `open`              | `to`, `voice_name`, `codec?`  | `{"session_id"}`   | `unsupported_codec`, `unknown_voice`, `capacity`, `bad_target` |
-| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?`, `voice_name?` | `{"request_id"}` | `unknown_session`, `bad_argument`, `nothing_to_say` (no letter or digit in `text`: "?", "...", ""), `unknown_voice` |
+| `speak`             | `session_id`, `text`, `synthesis_timeout_ms?`, `kill_on_barge_in?`, `voice_name?`, `more?` | `{"request_id"}` | `unknown_session`, `bad_argument`, `nothing_to_say` (no letter or digit in `text`: "?", "...", ""), `unknown_voice` |
+| `append`            | `session_id`, `request_id`, `text`, `more?` | `{"ok": true}` | `unknown_session`, `not_open` (closed, cut, over, or not of this session) |
 | `stop`              | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `barge_in_occurred` | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
 | `close`             | `session_id`                  | `{"ok": true}`     | `unknown_session`                                              |
@@ -23,6 +24,12 @@ code. `open` fails at once (no queue); there is no default or substitute
 voice; the only codec this step sends is `L16`. A `speak` may name its own
 `voice_name` (MRCP Voice-Name per SPEAK), another engine's too: that phrase only is
 in it, the session's voice stays for the next, and the RTP stream goes on unbroken.
+
+A phrase may grow: `speak` with `more: true` leaves it open, each `append` adds
+text (any, half a word too), the `append` without `more` closes it. Each sentence
+plays once its end and the space after it have come; one `speak-complete` for
+the whole. A phrase nobody feeds for `SPEECH_APPEND_TIMEOUT` is closed by
+itself; one cut by a barge-in refuses more text, `not_open`.
 
 A session id is `spk-` + 8 hex, a request id is `utt-` + 8 hex.
 
@@ -72,6 +79,7 @@ On the Redis stream `speech_events`, CloudEvents envelope (C0 §5),
 | `SPEECH_MAX_SESSIONS` | `4`                        | how many sessions at once                     |
 | `SPEECH_IDLE_TIMEOUT` | `2m`                       | quiet time that ends a session by itself      |
 | `SPEECH_SYNTHESIS_TIMEOUT` | `10s`                 | a phrase's wait for its audio when `speak` names none |
+| `SPEECH_APPEND_TIMEOUT` | `10s`                   | a growing phrase's wait for its next `append` |
 | `PORT`                | `8080`                     | MCP and `/health` (`{"status":"ok"}`)         |
 
 ## Run
@@ -94,11 +102,14 @@ utterance while the session goes on, a stalled engine failing the phrase
 within its `synthesis_timeout_ms`, a `kill_on_barge_in: false` phrase finishing
 after `barge_in_occurred` while the one behind it is cut, each sentence naming the
 model that said it (the door answering `x-litellm-model-id` and `X-Cache`), every
-error code, and the idle timeout.
+error code, the idle timeout, and a phrase that grows: fed in pieces, its first
+sentence plays before the close, a tail with no end at the close, one
+`speak-complete`; cut by a barge-in it refuses more; left open it ends at the
+append timeout; one queued behind it waits.
 
 ## Not this step
 
-Streaming text input, Opus.
+Opus. Cutting a long first sentence earlier (at a comma).
 
 ## Showcase
 
@@ -117,7 +128,9 @@ second `barge-in` with nothing spoken. Last, a phrase in `piper_denis` named by 
 `speak`, then one in the session's `piper_ljspeech` again, both `normal` on the same
 stream, and a `voice_name` of `denis` refused, `unknown_voice`. Every
 `speech-marker` carries `model: line-piper` and every `speak-complete` the
-`models` of its sentences, in order; the demo fails otherwise.
+`models` of its sentences, in order; the demo fails otherwise. And a phrase fed
+in pieces a few characters at a time, as a model writes it: its first audio
+comes before the last `append`, and it ends in one `speak-complete`, whole.
 
 ## Check
 

@@ -11,12 +11,15 @@ type sentence struct {
 	start, end int
 }
 
-// splitSentences cuts after . ! ? … when whitespace follows, keeping each
-// sentence's place in the original text so spoken can be cut from it.
-func splitSentences(text string) []sentence {
-	r := []rune(text)
+// sentencesFrom cuts r from rune from on after . ! ? … when whitespace
+// follows, keeping each sentence's place in the text so spoken can be cut from
+// it, and returns the sentences it found and where the uncut rest starts. Text that may still
+// grow (final false) is cut only where an end is followed by whitespace: an end
+// at the very end of the text so far may be "3." of "3.14" or the first dot of
+// "...". With final true the rest is a sentence too.
+func sentencesFrom(r []rune, from int, final bool) ([]sentence, int) {
 	var out []sentence
-	start := 0
+	start := from
 	flush := func(end int) {
 		s := strings.TrimSpace(string(r[start:end]))
 		if s != "" {
@@ -29,13 +32,18 @@ func splitSentences(text string) []sentence {
 		}
 		start = end
 	}
-	for i, c := range r {
-		if strings.ContainsRune(".!?…", c) && (i+1 == len(r) || unicode.IsSpace(r[i+1])) {
+	for i := from; i < len(r); i++ {
+		if !strings.ContainsRune(".!?…", r[i]) {
+			continue
+		}
+		if i+1 < len(r) && unicode.IsSpace(r[i+1]) || final && i+1 == len(r) {
 			flush(i + 1)
 		}
 	}
-	flush(len(r))
-	return out
+	if final {
+		flush(len(r))
+	}
+	return out, start
 }
 
 // credited tracks how far into the text the audio went.
