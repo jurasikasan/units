@@ -164,6 +164,22 @@ docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcas
 docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcase/hosts.yaml -f showcase/seat.yaml down -v
 ```
 
+A thought said while the model writes it (UNIT-240), `showcase/streaming.yaml` on top of
+`compose.yaml`: a body `c` with `barge_in` on A's host, a brain behind it whose policy
+streams, and a scripted model (`streaming_model.py`) that writes `speak_aloud`'s text in
+small fragments, slowly. `streaming.sh` speaks to it as B and checks that the answer's
+first sentence sounds before the model's last chunk, that its sentences follow with no
+gap beyond the voice's (the RTP clock between two speech-markers against piper's length
+of the sentence before), that it is one act and one speak-complete, and that the
+passport carries `first_token_ms` and `first_spoken_ms`; then B cuts in during the next
+answer's second sentence: the phrase is cut, the model's stream let go before its end,
+and the next thought is told `cut after`:
+
+```bash
+docker compose -f showcase/compose.yaml -f showcase/streaming.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/compose.yaml -f showcase/streaming.yaml down -v
+```
+
 Hands on their own, `showcase/hands.yaml` (no hearing, speaking or models): one body with
 an eye and real sight, and `showcase/phone/` — a small MCP server standing in for a third
 party's thing (tools `dial`, `hang_up`; a subscribable `screen://main`; it takes only
