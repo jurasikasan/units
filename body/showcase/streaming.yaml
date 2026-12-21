@@ -1,0 +1,62 @@
+# A thought said while the model writes it (UNIT-240), on top of compose.yaml:
+# a body c on body_a's host, cut off when its ear hears another (barge_in),
+# and a brain behind it whose policy streams (stream: true). Its mind is a
+# scripted model (streaming_model.py) that writes speak_aloud's text slowly,
+# in small fragments. B, the env's body on body_b, is the demo's voice.
+#   docker compose -f body/showcase/compose.yaml -f body/showcase/streaming.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f body/showcase/compose.yaml -f body/showcase/streaming.yaml down -v
+services:
+  threads_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: threads
+      POSTGRES_PASSWORD: threads
+      POSTGRES_DB: threads
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "threads"]
+      interval: 1s
+      retries: 30
+
+  threads:
+    build: ../../threads
+    image: units-threads:${UNITS_TAG:-local}
+    depends_on:
+      threads_db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://threads:threads@threads_db:5432/threads?sslmode=disable
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8085/ready"]
+      interval: 1s
+      retries: 30
+
+  fake_model:
+    image: python:3.12-alpine
+    volumes: [./streaming_model.py:/streaming_model.py:ro]
+    command: [python3, -u, /streaming_model.py]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 1s
+      retries: 30
+
+  brains:
+    build: ../../brain
+    image: units-brain:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      THREADS_URL: http://threads:8085
+    depends_on:
+      redis: {condition: service_healthy}
+      threads: {condition: service_healthy}
+      fake_model: {condition: service_healthy}
+      body_a: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    depends_on:
+      body_b: {condition: service_healthy}
+      brains: {condition: service_healthy}
+    volumes: [./lib.py:/lib.py:ro, ./streaming.sh:/streaming.sh:ro]
+    entrypoint: ["sh", "/streaming.sh"]

@@ -51,7 +51,9 @@ services:
   # session's voice again, both on the same stream; a malformed voice_name is
   # refused, unknown_voice. Last, every speech-marker names the model that
   # said its sentence, the door's line-piper, and every speak-complete the
-  # models of its sentences in order (UNIT-205).
+  # models of its sentences in order (UNIT-205). Fifth act (UNIT-241): a
+  # phrase that grows, fed four characters at a time by append, is heard
+  # before its last append and ends in one speak-complete, whole.
   demo:
     image: python:3.12-alpine
     depends_on: [speaking]
@@ -132,6 +134,41 @@ services:
         except RuntimeError as e:
             assert str(e).startswith("unknown_voice"), e
             print(f"ok: voice_name 'denis' refused: {e}")
+
+        # Fifth act (UNIT-241): a phrase that grows, fed a few characters at a
+        # time as a model writes it. Its first sentence must be heard before
+        # the last append; it ends in one speak-complete, whole.
+        grown = "Good afternoon. Your order is ready for pickup at the front desk, and we are open until nine tonight."
+        bits = [grown[i:i + 4] for i in range(0, len(grown), 4)]
+        t0 = time.monotonic()
+        rid = tool("speak", {"session_id": s, "text": bits[0], "more": True})["request_id"]
+        first_audio = None
+        def listen(seconds):
+            global packets, first_audio
+            t = time.monotonic()
+            while time.monotonic() - t < seconds:
+                try:
+                    ear.recv(4096); packets += 1
+                    if first_audio is None:
+                        first_audio = time.monotonic() - t0
+                except socket.timeout:
+                    pass
+        for b in bits[1:]:
+            listen(0.15)
+            tool("append", {"session_id": s, "request_id": rid, "text": b, "more": True})
+        last_append = time.monotonic() - t0
+        tool("append", {"session_id": s, "request_id": rid, "text": ""})
+        listen(8)
+        if first_audio is None or first_audio >= last_append:
+            raise SystemExit(f"FAIL: first audio of the growing phrase at {first_audio}s, the last append at {last_append:.2f}s")
+        print(f"ok: a growing phrase: first audio at {first_audio:.2f}s, the last append at {last_append:.2f}s")
+        try:
+            tool("append", {"session_id": s, "request_id": rid, "text": " More."})
+            raise SystemExit("FAIL: an append to a finished phrase was taken")
+        except RuntimeError as e:
+            assert str(e).startswith("not_open"), e
+            print(f"ok: an append after it refused: {e}")
+
         tool("close", {"session_id": s})
         time.sleep(0.5)
 
@@ -143,6 +180,9 @@ services:
             if k == b"*": return [read() for _ in range(int(rest))]
             if k == b"$": return r.read(int(rest) + 2)[:-2].decode()
             return rest.decode()
+        def read_again():
+            r.write(b"*%d\r\n" % len(args) + b"".join(b"$%d\r\n%s\r\n" % (len(a), a) for a in args)); r.flush()
+            return read()
         print(f"the demo got {packets} RTP packets ({packets * 0.02:.1f} s of audio)")
         marked = {}
         for _, f in read():
@@ -158,4 +198,9 @@ services:
                     raise SystemExit(f"FAIL: models {d.get('models')} are not its markers' {marked.get(d['request_id'], [])}")
         if not marked:
             raise SystemExit("FAIL: no speech-marker")
+        grew = [json.loads(dict(zip(f[::2], f[1::2]))["data"]) for _, f in read_again()]
+        grew = [d for d in grew if d.get("request_id") == rid and "completion_cause" in d]
+        if len(grew) != 1 or grew[0]["completion_cause"] != "normal" or grew[0]["spoken"] != grown:
+            raise SystemExit(f"FAIL: the growing phrase's speak-complete: {grew}")
+        print(f"ok: the growing phrase: one speak-complete, normal, all of it spoken, {len(marked.get(rid, []))} sentences")
         print(f"ok: {sum(map(len, marked.values()))} sentences, each named line-piper, the door's deployment")

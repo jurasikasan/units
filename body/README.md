@@ -49,7 +49,13 @@ working inside it.
   (`endOfInput`), and `speak_aloud` begins no phrase while one is (`othersTalking`).
   A `speak_aloud` its caller cancels calls speaking's `stop` on the phrase's session
   (`stopPhrase`) and answers its `speak-complete` (`cancelled`, spoken so far); the MCP
-  handler propagates the request's cancel to the call (`server.go`).
+  handler propagates the request's cancel to the call (`server.go`). A phrase whose text
+  may still be coming is one path (`sayPhrase`): one call's text is a phrase already
+  closed.
+- `phrase.go` — a phrase that grows (UNIT-242): `speak_aloud` calls under one
+  `_meta.phrase` id are one act, opened at speaking with `more` and fed by `append`;
+  pieces answered at once, the closing call once it is spoken, a stop or a cancel stops
+  it, `BODY_PHRASE_IDLE` closes one left open.
 - `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
@@ -87,6 +93,10 @@ recognition-complete plays, the mouth's own onset holds nothing back, a body wit
 Cancelled (`cancel_test.go`): a head cancels its `speak_aloud` mid-phrase; speaking's fake
 gets `stop` on the phrase's session, the act says `cancelled` and the part spoken; a phrase
 nobody cancels plays out.
+A phrase that grows (`phrase_test.go`): three calls are one `speak` with `more` and
+`append`s, one answer for the whole and one act; another act waits for it; a barge-in
+answers the next piece at once and takes no more; one opened over another's speech says
+nothing; a cancelled closing call or a `stop` stops it; one left open is closed by the body.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
@@ -152,6 +162,22 @@ B's memory holds the model's line, the page's, its body's act and the MCP answer
 ```bash
 docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcase/hosts.yaml -f showcase/seat.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/compose.yaml -f showcase/conversation.yaml -f showcase/hosts.yaml -f showcase/seat.yaml down -v
+```
+
+A thought said while the model writes it (UNIT-240), `showcase/streaming.yaml` on top of
+`compose.yaml`: a body `c` with `barge_in` on A's host, a brain behind it whose policy
+streams, and a scripted model (`streaming_model.py`) that writes `speak_aloud`'s text in
+small fragments, slowly. `streaming.sh` speaks to it as B and checks that the answer's
+first sentence sounds before the model's last chunk, that its sentences follow with no
+gap beyond the voice's (the RTP clock between two speech-markers against piper's length
+of the sentence before), that it is one act and one speak-complete, and that the
+passport carries `first_token_ms` and `first_spoken_ms`; then B cuts in during the next
+answer's second sentence: the phrase is cut, the model's stream let go before its end,
+and the next thought is told `cut after`:
+
+```bash
+docker compose -f showcase/compose.yaml -f showcase/streaming.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/compose.yaml -f showcase/streaming.yaml down -v
 ```
 
 Hands on their own, `showcase/hands.yaml` (no hearing, speaking or models): one body with

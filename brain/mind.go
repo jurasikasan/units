@@ -98,6 +98,9 @@ type Policy struct {
 	// Seat: the policy is a person at a seat — reframe is next for it, and
 	// interrupt stops acts only, never a turn under their fingers (UNIT-163).
 	Seat bool
+	// Stream: the completion is streamed and speak_aloud's text handed to
+	// the body as it is written (UNIT-243); never at a seat.
+	Stream bool
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -660,9 +663,33 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 	}
 	mctx, cancel := context.WithTimeout(thought, timeout)
 	asked = m.now()
-	answer, err := pol.Model.Think(mctx, msgs, tools)
+	var answer Answer
+	var sp *streamed
+	modelFailed := false
+	if pol.Stream && !pol.Seat {
+		// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
+		// written, and the thought may be acting before the answer is in.
+		sp = m.newStreamed(ctx, cancel, tools, ticked)
+		answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
+		// cancelled by the brain (cut, withdrawn) is not the model failing
+		modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
+	} else {
+		answer, err = pol.Model.Think(mctx, msgs, tools)
+		modelFailed = err != nil
+	}
 	cancel()
-	if err != nil && withdrawn() {
+	var streamedAct *Act
+	if sp != nil {
+		streamedAct = sp.end(answer)
+		if sp.withdrawn {
+			if ctx.Err() != nil { // the brain let go
+				return nil
+			}
+			reframed(answer.Usage)
+			return ps
+		}
+	}
+	if streamedAct == nil && err != nil && withdrawn() {
 		return ps
 	}
 	answered := m.now()
@@ -673,8 +700,34 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		"percepts", len(ps), "moments", len(moments), "images", images, "images_withheld", withheld, "channels", channels(ps),
 		"ce_time_first", sentFirst, "ce_time_last", sentLast, "tools", len(tools), "calls", len(answer.Calls),
 	}
+	if sp != nil {
+		if !sp.firstToken.IsZero() {
+			attrs = append(attrs, "first_token_ms", sp.firstToken.Sub(ticked).Milliseconds())
+		}
+		if sp.started {
+			attrs = append(attrs, "first_spoken_ms", sp.firstSpoken.Sub(ticked).Milliseconds())
+		}
+	}
 	var act *Act
-	if err != nil {
+	if streamedAct != nil {
+		// Its words are already out: whatever became of the stream, the
+		// thought is what was written and the act what was said. A stream
+		// that failed midway is not asked again — it would say it twice.
+		if modelFailed {
+			m.Counts.ModelErrors.Add(1)
+			m.Log.Warn("the model failed midway; what was handed on stands", append(attrs, "err", err.Error())...)
+		}
+		err = nil
+		stripped := 0
+		answer.Text, stripped = StripStamps(answer.Text)
+		m.Counts.Thoughts.Add(1)
+		m.lastThought.start, m.lastThought.end = ticked, answered
+		if m.att.wasHeld() {
+			attrs = append(attrs, "held_ms", m.att.heldMs())
+		}
+		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
+		act = streamedAct
+	} else if err != nil {
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 		noThought("model_error", answer.Usage)
@@ -717,6 +770,16 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		}
 		if m.att.wasHeld() {
 			data["held_ms"] = m.att.heldMs()
+		}
+		if sp != nil {
+			// When the first token came and the first words went to the
+			// body, from the tick (UNIT-243).
+			if !sp.firstToken.IsZero() {
+				data["first_token_ms"] = sp.firstToken.Sub(ticked).Milliseconds()
+			}
+			if sp.started {
+				data["first_spoken_ms"] = sp.firstSpoken.Sub(ticked).Milliseconds()
+			}
 		}
 		tp := ""
 		if act != nil {

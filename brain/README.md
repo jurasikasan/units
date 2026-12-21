@@ -10,7 +10,9 @@ own stream. With a body (`BRAIN_BODY`,
 [`body/`](../body/)) it acts: the body's tools are offered to the model, and the first call
 of each answer is done on the body — words with no call are said aloud through its
 `speak_aloud` — one act per thought, its result remembered, never fed back within the
-thought. Turn-based on purpose: no agent loop. One process carries
+thought. A policy that streams (`stream: true`) hands `speak_aloud`'s text to the body
+while the model is still writing it, as a phrase that grows: the first sentence plays
+before the answer is in. Turn-based on purpose: no agent loop. One process carries
 many brains, made, changed and let go through `PUT /brains/{name}`; who answers a thought —
 the brain's policy — is changed on its own, buffers and memory kept; a person or Claude
 plays it through [`seat/`](../seat/). Its own acts carry its traceparent; an act someone
@@ -43,8 +45,16 @@ working inside it.
   loop and the thought in flight: an answer kept until judged, an act cancelled at
   interrupt (`attention_test.go`, with a fake body that sees MCP's cancel).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
-  tools, one call, its answer in words.
-- `doors.go` — the model (`POST /chat/completions`, through openai-go; `Vision`, LiteLLM's
+  tools, one call, its answer in words; `ActWith` adds to a call's `_meta` (a phrase's id).
+- `streamed.go` — a thought under a policy that streams (UNIT-243): the chunks watched as
+  they come, the first call's `speak_aloud` text handed to the body as a phrase that grows
+  (pieces with `more`, the close, a `stop` on interrupt), the thought acting from its first
+  word handed on; `argscan.go`, the small reader that gives a call's top-level `text` from
+  its arguments as they are written (`argscan_test.go`: every cut of every input reads as
+  a JSON decoder does). `streamed_test.go`: a fake door that streams a script, a fake body
+  that takes a phrase in pieces — the eight cases of CONTRACT §2.3.
+- `doors.go` — the model (`POST /chat/completions`, through openai-go, whole or streamed —
+  `ThinkStream`, which also reads a door that answers a stream request whole; `Vision`, LiteLLM's
   `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.

@@ -37,7 +37,10 @@ const (
 const (
 	DefaultPort         = 8080
 	DefaultSpeakTimeout = 60 * time.Second
-	DefaultRetry        = 2 * time.Second
+	// DefaultPhraseIdle is how long a phrase that grows waits for its next
+	// piece before the body closes it (UNIT-242).
+	DefaultPhraseIdle = 10 * time.Second
+	DefaultRetry      = 2 * time.Second
 	// The organs' ports and the host they are given out with.
 	DefaultOrganHost    = "body"
 	DefaultOrganPortMin = 46000
@@ -84,6 +87,9 @@ type Config struct {
 	pool *portPool
 	// SpeakTimeout bounds how long speak_aloud waits for its phrase to be spoken.
 	SpeakTimeout time.Duration
+	// PhraseIdle is how long a phrase that grows waits for its next piece
+	// before the body closes it, as if its last piece had come (UNIT-242).
+	PhraseIdle time.Duration
 	// Retry is the pause before a sense that would not open is asked again,
 	// and a held thing that does not answer.
 	Retry time.Duration

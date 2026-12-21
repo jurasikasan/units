@@ -30,6 +30,17 @@ type speakArgs struct {
 	// VoiceName is this phrase's voice, overriding the session's for this
 	// request only (MRCP Voice-Name per SPEAK, RFC 6787 §8.4.6; C4 §2.2).
 	VoiceName *string `json:"voice_name,omitempty"`
+	// More leaves the utterance open for append (C4 §2.2); absent, false.
+	More bool `json:"more,omitempty"`
+}
+
+type appendArgs struct {
+	SessionID string `json:"session_id"`
+	RequestID string `json:"request_id"`
+	Text      string `json:"text"`
+	// More keeps the utterance open for another append; absent or false
+	// closes it.
+	More bool `json:"more,omitempty"`
 }
 
 type speakResult struct {
@@ -44,8 +55,8 @@ type okResult struct {
 	OK bool `json:"ok"`
 }
 
-// Server builds the mcp.Server with the open / speak / stop / barge_in_occurred /
-// close tools (C4 §1–2; MRCPv2's synthesizer verbs, RFC 6787 §8).
+// Server builds the mcp.Server with the open / speak / append / stop /
+// barge_in_occurred / close tools (C4 §1–2; MRCPv2's synthesizer verbs, RFC 6787 §8).
 // A tool error is an MCP tool error (isError: true) whose text starts with
 // the code from C4 §2.5.
 func Server(sp *Speech) *mcp.Server {
@@ -77,7 +88,8 @@ func Server(sp *Speech) *mcp.Server {
 			"Text with no letter or digit (\"?\", \"...\", \"\") is refused, nothing_to_say: there is nothing to say aloud. " +
 			"synthesis_timeout_ms (optional) is how long the line may wait for a piece of this phrase's audio: past it the phrase ends, cause error, and the next one plays. " +
 			"kill_on_barge_in (optional, default true): false keeps this phrase playing through barge_in_occurred. " +
-			"voice_name (optional, <engine>_<voice>, MRCP Voice-Name) is this phrase's voice only: the session's voice stays for the next speak without one, and the audio goes on in the same RTP stream; not that shape is unknown_voice.",
+			"voice_name (optional, <engine>_<voice>, MRCP Voice-Name) is this phrase's voice only: the session's voice stays for the next speak without one, and the audio goes on in the same RTP stream; not that shape is unknown_voice. " +
+			"more (optional, default false): the phrase stays open and grows by append; its sentences play as each is complete, the rest at the close; one speak-complete for the whole.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in speakArgs) (*mcp.CallToolResult, speakResult, error) {
 		var opt SpeakOptions
 		if in.SynthesisTimeoutMS != nil {
@@ -93,11 +105,23 @@ func Server(sp *Speech) *mcp.Server {
 			}
 			opt.Voice = *in.VoiceName
 		}
+		opt.More = in.More
 		rid, err := sp.SpeakWith(in.SessionID, in.Text, opt)
 		if err != nil {
 			return nil, speakResult{}, err
 		}
 		return nil, speakResult{RequestID: rid}, nil
+	})
+
+	mcp.AddTool[appendArgs, okResult](srv, &mcp.Tool{
+		Name: "append",
+		Description: "Add text to a phrase a speak with more left open: any text, half a word too; a sentence plays once its end and the space after it have come. " +
+			"more true keeps it open; absent or false closes it, and the rest plays. A phrase closed, cut (barge_in_occurred, stop), over, or left without an append past the append timeout is not_open: nothing of this text is played.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in appendArgs) (*mcp.CallToolResult, okResult, error) {
+		if err := sp.Append(in.SessionID, in.RequestID, in.Text, in.More); err != nil {
+			return nil, okResult{}, err
+		}
+		return nil, okResult{OK: true}, nil
 	})
 
 	mcp.AddTool[sessionArgs, okResult](srv, &mcp.Tool{

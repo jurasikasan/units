@@ -48,6 +48,10 @@ type PolicySpec struct {
 	// Seat: the policy is a person at a seat: reframe is next for it, and
 	// interrupt stops acts only (CONTRACT §3, Attention).
 	Seat bool `json:"seat,omitempty"`
+	// Stream: the completion is streamed, and speak_aloud's words are handed
+	// to the body while the model writes them (CONTRACT §2.3, UNIT-243). A
+	// seat never streams.
+	Stream bool `json:"stream,omitempty"`
 }
 
 // PolicyView is a policy as the host answers it: its key left out, images
@@ -219,7 +223,7 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe, Seat: p.Seat}
+	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe, Seat: p.Seat, Stream: p.Stream && !p.Seat}
 	if p.Images != nil {
 		pol.Images, pol.ImagesBy = *p.Images, "policy"
 	}

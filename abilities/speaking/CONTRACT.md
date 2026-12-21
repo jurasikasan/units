@@ -1,6 +1,8 @@
 # abilities/speaking — contract (C4)
 
-Revision 9. Revision 9 names who said each sentence: `model` (and `cached`) on
+Revision 10. Revision 10 lets a phrase grow (UNIT-241): `speak` with `more` leaves it open,
+`append` feeds it (§2.2), its sentences playing as each is complete — for text a model is
+still writing. Revision 9 names who said each sentence: `model` (and `cached`) on
 `speech-marker`, `models` on `speak-complete` (§3), so behind a router with providers in
 order the evidence shows which one spoke a line. Revision 8 lets a `speak` name its own voice: `voice_name` (§2.2), MRCPv2's
 Voice-Name per SPEAK, for that phrase only, the session's stream going on. Revision 7 marks where each sentence starts in the stream:
@@ -19,8 +21,9 @@ audio — and feeds it text; speech assembles the text into speakable pieces, ha
 synthesised, plays them out at the pace of speech and reports what went out.
 
 - **Tools** over MCP, through mcp-hub under the server name `speech`: `open`, `speak`,
-  `stop`, `barge_in_occurred`, `close` — the synthesizer verbs of MRCPv2 (RFC 6787 §8, §7
-  here). Each returns at once; what follows comes as events.
+  `append`, `stop`, `barge_in_occurred`, `close` — the synthesizer verbs of MRCPv2 (RFC
+  6787 §8, §7 here), and `append` for a phrase that grows. Each returns at once; what
+  follows comes as events.
 - **Audio** goes out as RTP to the address given at `open` (§4). speech does not know
   what is behind it — a phone line, a browser line, a recorder.
 - **Events** on the Redis stream `speech_events`, in the envelope of
@@ -116,10 +119,39 @@ does not notice — the same SSRC, the sequence and the timestamp going on (§4)
 how one call changes language without a second session, which a device taking its
 `audio_in` from the first SSRC only could not hear.
 
-**Text that arrives in pieces** — tokens from a model, half a letter at a time — is the
-same utterance fed by deltas over a stream instead of one `speak`. Its transport (a
-WebSocket per session) is the next step, not this one; the model above already is
-"an utterance is text that may still be growing", so it changes no event.
+**A phrase that grows** — text a model is still writing, a few characters at a time.
+`more: true` on `speak` leaves the utterance open after its text; `append` (below) feeds it,
+and the `append` without `more` closes it. It is one utterance: one `request_id`, its
+`speech-marker`s, one `speak-complete` with `spoken` over all of its text. While it is
+open:
+
+- a sentence is cut, synthesised and played as soon as its end and the whitespace after
+  it have come (an end at the very end of the text so far may still go on: `3.` of `3.14`,
+  the first dot of `...`); the rest waits for more text or the close, which cuts it as a
+  whole `speak`'s text is cut. Synthesis runs one sentence ahead, as for any;
+- the text `speak` opens it with must have something a voice says, as any `speak`'s
+  (`nothing_to_say` otherwise); what `append` brings may be anything — a space, half a
+  word;
+- a sentence whose text has not come is not due: `synthesis_timeout_ms` counts from
+  when a sentence is complete and its turn has come, not while the line waits for text;
+- an utterance nobody feeds is closed after `SPEECH_APPEND_TIMEOUT` (§5) without an
+  `append`, as if its last text had come, and plays to its tail;
+- utterances stay in `speak` order: one queued behind an open one waits for it to be
+  closed and played out;
+- `stop`, `barge_in_occurred` and `close` cut it as any (§2.4): its `speak-complete` comes
+  then, with `spoken` so far, not at the close. An `append` to it after that is
+  `not_open`, and nothing of its text is played: the feeder learns there to stop.
+
+#### `append(session_id, request_id, text, more?)` → `{"ok": true}`
+
+```json
+{"session_id": "spk-3e9a10c4", "request_id": "utt-5c21d0e7", "text": "ень. Ва", "more": true}
+```
+
+`more: true` keeps the utterance open; absent or `false` closes it. A `request_id` that is
+not open for more — closed by its last `append` or by its append timeout, cut, over, or
+not of this session — is `not_open`. No WebSocket is needed for this pace: a model's
+stream is tens of characters a second, and a call each is a few milliseconds.
 
 ### 2.3 `close(session_id)`
 
@@ -164,6 +196,7 @@ from the first SSRC only.
 | `unsupported_codec` | `codec` is not one this speech sends |
 | `bad_argument` | an argument is out of range (`synthesis_timeout_ms` ≤ 0) |
 | `nothing_to_say` | `speak`'s text has no letter or digit: nothing a voice says (§2.2) |
+| `not_open` | `append` to an utterance not open for more: closed, cut, over, or not of this session (§2.2) |
 
 ## 3. Events
 
@@ -256,6 +289,7 @@ when that matters.
 | `SPEECH_MAX_SESSIONS` | sessions at once; default 4 |
 | `SPEECH_IDLE_TIMEOUT` | an idle session closes by itself; default `2m` |
 | `SPEECH_SYNTHESIS_TIMEOUT` | a phrase's deadline when its `speak` names none (§2.2); default `10s` |
+| `SPEECH_APPEND_TIMEOUT` | how long a phrase that grows waits for its next `append` before it is closed (§2.2); default `10s` |
 | `REDIS_ADDR` | where `speech_events` goes |
 | `PORT` | MCP and `GET /health`; default 8080 |
 
@@ -263,8 +297,6 @@ speech opens no inbound port for audio: it only sends.
 
 ## 6. Open
 
-- **The streaming text input** (§2.2): a WebSocket per session, deltas with
-  `request_id`, `text`, `final`.
 - **Prosody assembly** moves to the engine once it streams (OpenAI's `stream_format`): then
   speech passes text deltas through and the gateway decides where pieces end. Until
   then speech cuts at sentence ends itself.
@@ -284,5 +316,7 @@ and `ce_source` carries that name. Where this contract leaves MRCP, on purpose:
   queued behind a kept one is cut too, a kept phrase queued behind a cut one still plays.
 - `spoken` is text, cut at a word boundary. MRCP's own report of how far playback got is
   SPEECH-MARKER at SSML `<mark>`s (§8.13), which a driver would have to plant first.
+- `append` and `speak`'s `more` have no MRCP verb behind them: a SPEAK carries its whole
+  text. A phrase that grows is one request still, so it keeps one SPEAK-COMPLETE.
 - Sessions are opened and closed over MCP (`open`, `close`), not as MRCP channels set up
   over SIP/SDP; `session-closed` has no MRCP event behind it.

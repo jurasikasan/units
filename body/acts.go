@@ -29,6 +29,10 @@ type Spoken struct {
 	CompletionCause string `json:"completion_cause,omitempty"`
 	// Listeners is how many targets the mouth sent it to.
 	Listeners int `json:"listeners"`
+	// Open is true, and present only then, in the answer to a call of a
+	// phrase that grows (UNIT-242) while the phrase still takes text: it is
+	// not over yet, and nothing else of it is known.
+	Open bool `json:"open,omitempty"`
 }
 
 // Skipped is skip_turn's answer.
@@ -127,6 +131,16 @@ func (b *Body) closeVoice() {
 // cancels stops the phrase through speaking's stop and answers what
 // speaking says of it: cancelled, spoken so far (UNIT-232).
 func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken, error) {
+	return b.sayPhrase(ctx, wholePhrase(text), traceparent)
+}
+
+// sayPhrase says a phrase whose text may still be coming (UNIT-242): it is
+// opened at speaking once it has a word (or is closed), with speak's more
+// while it is open; what comes after is handed on by append as it comes, the
+// close by the append without more. Answered as SpeakAloud is, once the
+// phrase is spoken. A phrase with no piece for PhraseIdle is closed by the
+// body, as if its last piece had come.
+func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Spoken, error) {
 	n := b.listeners()
 	if n == 0 {
 		b.Log.Info("mouth: paired with nobody, nothing said")
@@ -144,6 +158,26 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		b.Log.Info("mouth: another is speaking, the phrase is not said")
 		return Spoken{CompletionCause: "barge-in", Listeners: n}, nil
 	}
+	// A phrase still open waits for a word before it is opened at speaking.
+	idle := time.NewTimer(b.Cfg.PhraseIdle)
+	defer idle.Stop()
+	for {
+		text, closed, changed := p.peek()
+		if closed || sayable(text) {
+			break
+		}
+		select {
+		case <-changed:
+			idle.Reset(b.Cfg.PhraseIdle)
+		case <-ctx.Done():
+			b.Log.Info("mouth: the phrase was cancelled before it began")
+			return Spoken{CompletionCause: "cancelled", Listeners: n}, nil
+		case <-idle.C:
+			b.Log.Info("mouth: no piece of the phrase within the idle bound, closed", "idle", b.Cfg.PhraseIdle)
+			p.add("", false)
+		}
+	}
+	text, closed, changed := p.take()
 	var done chan map[string]any
 	var session, requestID string
 	defer func() {
@@ -172,7 +206,11 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 		var out struct {
 			RequestID string `json:"request_id"`
 		}
-		err = b.speaking.Call(sctx, "speak", map[string]any{"session_id": session, "text": text}, traceparent, &out)
+		args := map[string]any{"session_id": session, "text": text}
+		if !closed {
+			args["more"] = true
+		}
+		err = b.speaking.Call(sctx, "speak", args, traceparent, &out)
 		if err == nil {
 			requestID = out.RequestID
 			b.mu.Lock()
@@ -201,7 +239,14 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 	}
 	deadline := time.NewTimer(b.Cfg.SpeakTimeout)
 	defer deadline.Stop()
+	idle.Reset(b.Cfg.PhraseIdle)
 	cancelled := ctx.Done()
+	// feeding is what to wait on for more text; nil once the phrase is closed
+	// at speaking, or speaking took no more of it.
+	var feeding <-chan struct{}
+	if !closed {
+		feeding = changed
+	}
 	for {
 		select {
 		case d := <-done:
@@ -213,6 +258,40 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			b.Log.Info("mouth: spoken", "session", session, "request_id", requestID, "spoken", spoken,
 				"completion_cause", cause, "targets", b.organs.mouth.targetIDs())
 			return Spoken{Spoken: spoken, CompletionCause: cause, Listeners: n}, nil
+		case <-feeding:
+			var more string
+			more, closed, feeding = p.take()
+			if closed {
+				feeding = nil
+			}
+			deadline.Reset(b.Cfg.SpeakTimeout)
+			idle.Reset(b.Cfg.PhraseIdle)
+			if more == "" && !closed {
+				continue
+			}
+			args := map[string]any{"session_id": session, "request_id": requestID, "text": more}
+			if !closed {
+				args["more"] = true
+			}
+			actx, acancel := context.WithTimeout(context.Background(), b.Cfg.SpeakTimeout)
+			err := b.speaking.Call(actx, "append", args, traceparent, nil)
+			acancel()
+			if err != nil {
+				// not_open: speaking cut it or ended it; its speak-complete
+				// says how. Anything else: the phrase is left to end as it
+				// does, its speak-complete awaited all the same.
+				feeding = nil
+				if !IsCode(err, "not_open") {
+					b.Counts.Errors.Add(1)
+					b.Log.Warn("mouth: append failed", "session", session, "request_id", requestID, "err", err.Error())
+				}
+			}
+		case <-idleC(feeding, idle):
+			// Nobody brought more: the body closes the phrase, and what came
+			// of it plays to its end.
+			b.Log.Info("mouth: no piece of the phrase within the idle bound, closed", "idle", b.Cfg.PhraseIdle,
+				"session", session, "request_id", requestID)
+			p.add("", false)
 		case <-deadline.C:
 			return Spoken{Listeners: n}, fmt.Errorf("timeout: the phrase was not reported spoken within %s", b.Cfg.SpeakTimeout)
 		case <-cancelled:
@@ -222,9 +301,18 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 			// spoken so far — is still waited for and answered, so the
 			// act on the stream says what was said.
 			cancelled = nil
+			feeding = nil
 			b.stopPhrase(session)
 		}
 	}
+}
+
+// idleC is the idle timer's channel while a phrase is being fed, else none.
+func idleC(feeding <-chan struct{}, idle *time.Timer) <-chan time.Time {
+	if feeding == nil {
+		return nil
+	}
+	return idle.C
 }
 
 // act runs one act under the body's one lock and reports it on its stream.
@@ -235,6 +323,20 @@ func (b *Body) act(ctx context.Context, tool string, args any, traceparent strin
 // actOn is an act; through a held thing when thing is not empty, recorded
 // with the thing beside the tool's own name.
 func (b *Body) actOn(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
+	return b.actCore(ctx, thing, tool, args, traceparent, func() (any, any, error) {
+		res, err := do()
+		return res, args, err
+	})
+}
+
+// actGrowing is an act whose arguments grow while it is done (a phrase that
+// grows): its start carries them as they are then, its completion as do
+// gives them at its end.
+func (b *Body) actGrowing(ctx context.Context, tool string, args any, traceparent string, do func() (any, any, error)) (any, error) {
+	return b.actCore(ctx, "", tool, args, traceparent, do)
+}
+
+func (b *Body) actCore(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
 	actID := uuid.NewString()
@@ -250,7 +352,7 @@ func (b *Body) actOn(ctx context.Context, thing, tool string, args any, tracepar
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("act: its start not recorded on the stream", "tool", tool, "err", perr.Error())
 	}
-	result, err := do()
+	result, args, err := do()
 	ended := time.Now()
 	b.Counts.Acts.Add(1)
 	data := map[string]any{
