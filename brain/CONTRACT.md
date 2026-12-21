@@ -1,5 +1,14 @@
 # brain — contract
 
+Revision 20 (UNIT-243): a policy may stream (`stream: true`; the env's brain
+`BRAIN_MODEL_STREAM`). The completion is streamed, and when its first tool call is
+`speak_aloud` its `text` goes to the body while the model is still writing it — a phrase
+that grows, under one `_meta.phrase` id (body CONTRACT §2.3). The thought becomes an act at
+its first word handed on: before it, attention holds and withdraws it as ever; after it, it
+is an act in flight, cut by the body's barge-in, cancelled by an interrupt (§2.3, §3.1). A
+stream that fails after words went out is not asked again. The passport gains
+`first_token_ms` and `first_spoken_ms` (§2.8). A policy that does not stream, and a seat,
+are as before.
 Revision 19 (UNIT-229): a percept perceived while the brain's last act was in flight is told
 as it reached the brain, in arrival order, with what it overlapped in words before its line:
 `(while you were saying "…")`, `(while you were saying "…", cut after "…")`,
@@ -332,6 +341,46 @@ Read from the answer: `choices[0].message.content`, trimmed — the thought — 
 (the policy's `timeout`, else `BRAIN_MODEL_TIMEOUT`) makes no thought and no act: logged and counted; the percepts are
 still remembered.
 
+**A policy that streams** (`stream: true`, §2.7; UNIT-243). On a phone what the far end
+judges is how long after they stop a voice starts; a whole completion first, then its
+words, costs the whole answer's writing. So the request carries `stream: true` (and
+`stream_options.include_usage`), read through openai-go's streaming, and the answer is the
+chunks put together — the same `content` and `tool_calls` as above. What the brain does
+while it comes:
+
+- the **first tool call**, by its `index`, decides, as ever; calls after it are ignored and
+  counted when the answer is in. When it is `speak_aloud` and the body lists it, its
+  `arguments` are read as the model writes them: a small reader of the JSON object (not a
+  general parser) gives the top-level `text` string as it grows — escapes, `\uXXXX` and
+  surrogate pairs and UTF-8 split across chunks put back together. Keys before `text` are
+  the call's as written; keys after it (`late_args` in the log) cannot change what is
+  already said. Arguments that are not an object, or a `text` that is not a string, are not
+  read early: the call is done whole when the answer is in, as above (`bad_arguments` when
+  it is bad);
+- that text goes to the body as a **phrase that grows** (body CONTRACT §2.3): the first
+  piece, once the text has a letter or a digit, opens it (`_meta.phrase`: `{"id": <the
+  call's id>, "more": true}`, with the act's traceparent), pieces follow as they are read,
+  and when the stream is over a call without `more` closes it and is answered for the
+  whole phrase — the act's result. A piece the body answers as over (not `open`: a barge-in,
+  nobody to hear) ends the feeding, and the brain stops reading the completion;
+- the thought **becomes an act at its first word handed on** (§3.1): from then on it is
+  not withdrawn; an `interrupt` cancels it — a piece with `"stop": true` stops the phrase —
+  and the act is what the body answered (`cancelled`, spoken so far);
+- **any other first call**, and words with no call, are acted when the answer is in, as
+  above: words beside a call are the thought, never said (§2.5), and words with no call are
+  said whole;
+- **memory** (§2.4) keeps its shape: the call is what the model wrote — its arguments when
+  they are a whole object, else `{"text": <what was read of it>}` when the stream was cut —
+  and its result what the body said (`spoken`, `completion_cause`);
+- **a stream that fails midway**: before a word was handed on, a failed thought as above;
+  after, the phrase is closed with what was handed on and the thought and its act stand
+  (counted `model_errors`, logged `msg: "the model failed midway; what was handed on
+  stands"`). It is never asked again: it would be said twice. For whoever runs the router:
+  a mid-stream fallback (LiteLLM's) starts the answer anew in another model, which would
+  say it twice too — a policy that streams should not have one;
+- a door that answers a streamed request with a whole JSON completion is read as one: no
+  words go early, and the act is as above.
+
 ### 2.4 Memory: threads (CONTRACT v0.3.0)
 
 One thread per brain:
@@ -426,7 +475,9 @@ thought, §2.4), `held_ms` (a thought that was held, §3.1).
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5),
-`interrupted` (cancelled by an input at `interrupt`, §3.1). Attention (§3.1):
+`interrupted` (cancelled by an input at `interrupt`, §3.1); for a phrase handed on while
+the model wrote it (§2.3), `streamed: true` and `late_args` (keys written after `text`). A
+thought under a policy that streams also has `first_token_ms` and `first_spoken_ms` (§2.8). Attention (§3.1):
 `msg: "thought held: …"` with `level`; `msg: "thought released: …"` and
 `msg: "thought judged: they took a turn"`, each with `backchannels`;
 `msg: "act interrupted: …"`.
@@ -454,7 +505,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "stream": false},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "attention": "hearing.speech:reframe, door:interrupt",
@@ -467,7 +518,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below) | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below); `stream` true: the completion is streamed and `speak_aloud`'s text handed to the body as it is written (§2.3) — not at a seat | nobody: it perceives and does not think |
 | `attention` | each channel's level, `<channel>[.<input_type>]:next\|reframe\|interrupt`, comma-separated (§3.1) | every channel `next` (or `reframe` under a policy that reframes) |
 | `backchannel` | what the judge takes for a backchannel (§3.1): `max` a duration, `words` a count, `list` words by language (`*` for any) | `700ms`, `2`, no list: nothing is one |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
@@ -585,6 +636,8 @@ lines, the thought, the call and its result); its act stays the body's
 | `percepts`, `moments` | how many of each (§3) |
 | `span_start`, `span_end` | the perception time the thought is about |
 | `held_ms` | how long the thought was held by onsets (§3.1); absent when it was not held |
+| `first_token_ms` | under a policy that streams (§2.3): from the tick to the model's first word or call; absent otherwise |
+| `first_spoken_ms` | from the tick to the first words handed to the body while the model wrote them (§2.3); absent when none were |
 | `model` | the policy's `model` |
 | `model_ms` | from asking the model to its answer |
 | `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, each only when given; absent when none was |
@@ -695,6 +748,13 @@ or the policy's: a phone call would be held every second.
 act, a `door` event), its recognition, which is at once its end. A start still open when a
 thought starts (max wait fired past it, §3) holds that thought from its start.
 
+**Under a policy that streams** (§2.3) the thought is acting from its first word handed to
+the body, not from when its answer is in: an onset before that holds it as below (the first
+word waits for the judge; withdrawn, the stream is cancelled and nothing of it is said);
+after it, the act is in flight, and what was said is not taken back — the body's
+`barge_in` cuts the phrase, and the next thought sees `(while you were saying "…", cut
+after "…")` (§2.3).
+
 **A hold.** While a thought is in flight — the model asked, or its answer in and not yet
 acted — an onset holds it: the model call goes on, and an answer that comes is kept, not
 acted (counted `held`; logged `msg: "thought held: …"`). When every input open at
@@ -771,6 +831,7 @@ grows).
 | `BRAIN_MODEL_IMAGES` | `true` / `false`: whether the env's model takes pictures (§2.3) | — (asked of the router; unknown is `false`) |
 | `BRAIN_REFRAME` | `true`: every channel not named in `BRAIN_ATTENTION` is at `reframe` (§2.7, §3.1) | `false` |
 | `BRAIN_SEAT` | `true`: the env's policy is a person at a seat: no `reframe`, `interrupt` stops acts only (§2.7) | `false` |
+| `BRAIN_MODEL_STREAM` | `true`: the env's policy streams, `speak_aloud`'s text handed to the body as it is written (§2.3); never at a seat | `false` |
 | `THREADS_URL` | threads' base | `http://threads:8085` |
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |
 | `PORT` | `/brains`, `GET /health` | `8080` |

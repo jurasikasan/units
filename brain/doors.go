@@ -42,6 +42,66 @@ type Answer struct {
 // words without a call are read by the brain instead (CONTRACT §2.5). The
 // SDK does not retry: a thought that failed is the tick's to report.
 func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolUnionParam) (Answer, error) {
+	client := openai.NewClient(m.options()...)
+	resp, err := client.Chat.Completions.New(ctx, m.params(msgs, tools))
+	if err != nil {
+		return Answer{}, fmt.Errorf("model %s: %w", m.Name, err)
+	}
+	return m.answerOf(resp, resp.JSON.Usage.Valid())
+}
+
+// ThinkStream is Think with the completion streamed (UNIT-243): each chunk
+// goes to on as it comes, and the answer is the chunks put together. A door
+// that answers a streamed request with a whole JSON completion is read as
+// Think reads one, and on sees nothing. A stream that fails midway gives the
+// answer as far as it came, with the error.
+func (m Model) ThinkStream(ctx context.Context, msgs []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolUnionParam,
+	on func(openai.ChatCompletionChunk)) (Answer, error) {
+	var plain []byte
+	opts := append(m.options(), option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		resp, err := next(req)
+		if err != nil || resp == nil || resp.StatusCode >= 300 {
+			return resp, err
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+			body, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+			_ = resp.Body.Close()
+			if rerr != nil {
+				return nil, rerr
+			}
+			plain = body
+			resp.Body = io.NopCloser(strings.NewReader(""))
+		}
+		return resp, nil
+	}))
+	client := openai.NewClient(opts...)
+	params := m.params(msgs, tools)
+	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}
+	stream := client.Chat.Completions.NewStreaming(ctx, params)
+	defer func() { _ = stream.Close() }()
+	acc := openai.ChatCompletionAccumulator{}
+	chunks := 0
+	for stream.Next() {
+		ch := stream.Current()
+		acc.AddChunk(ch)
+		chunks++
+		on(ch)
+	}
+	if err := stream.Err(); err != nil {
+		a, _ := m.answerOf(&acc.ChatCompletion, acc.Usage.TotalTokens > 0)
+		return a, fmt.Errorf("model %s: %w", m.Name, err)
+	}
+	if chunks == 0 && plain != nil {
+		var resp openai.ChatCompletion
+		if err := json.Unmarshal(plain, &resp); err != nil {
+			return Answer{}, fmt.Errorf("model %s: neither a stream nor a completion: %s", m.Name, truncate(string(plain), 200))
+		}
+		return m.answerOf(&resp, resp.JSON.Usage.Valid())
+	}
+	return m.answerOf(&acc.ChatCompletion, acc.Usage.TotalTokens > 0)
+}
+
+func (m Model) options() []option.RequestOption {
 	opts := []option.RequestOption{option.WithBaseURL(strings.TrimRight(m.URL, "/") + "/"), option.WithMaxRetries(0)}
 	if m.Key != "" {
 		opts = append(opts, option.WithAPIKey(m.Key))
@@ -51,7 +111,10 @@ func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessagePar
 	if m.Client != nil {
 		opts = append(opts, option.WithHTTPClient(m.Client))
 	}
-	client := openai.NewClient(opts...)
+	return opts
+}
+
+func (m Model) params(msgs []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolUnionParam) openai.ChatCompletionNewParams {
 	params := openai.ChatCompletionNewParams{
 		Model:    openai.ChatModel(m.Name),
 		Messages: msgs,
@@ -59,24 +122,25 @@ func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessagePar
 	if len(tools) > 0 {
 		params.Tools = tools
 	}
-	resp, err := client.Chat.Completions.New(ctx, params)
-	if err != nil {
-		return Answer{}, fmt.Errorf("model %s: %w", m.Name, err)
-	}
+	return params
+}
+
+// answerOf is a completion's first choice as the brain reads it.
+func (m Model) answerOf(resp *openai.ChatCompletion, usage bool) (Answer, error) {
 	if len(resp.Choices) == 0 {
 		return Answer{}, fmt.Errorf("model %s: no choices", m.Name)
 	}
 	msg := resp.Choices[0].Message
 	a := Answer{Text: strings.TrimSpace(msg.Content), Calls: msg.ToolCalls}
-	if u := resp.Usage; resp.JSON.Usage.Valid() {
+	if u := resp.Usage; usage {
 		a.Usage = map[string]int64{}
-		if u.JSON.PromptTokens.Valid() {
+		if u.PromptTokens > 0 || u.JSON.PromptTokens.Valid() {
 			a.Usage["prompt_tokens"] = u.PromptTokens
 		}
-		if u.JSON.CompletionTokens.Valid() {
+		if u.CompletionTokens > 0 || u.JSON.CompletionTokens.Valid() {
 			a.Usage["completion_tokens"] = u.CompletionTokens
 		}
-		if u.JSON.TotalTokens.Valid() {
+		if u.TotalTokens > 0 || u.JSON.TotalTokens.Valid() {
 			a.Usage["total_tokens"] = u.TotalTokens
 		}
 		if len(a.Usage) == 0 {
