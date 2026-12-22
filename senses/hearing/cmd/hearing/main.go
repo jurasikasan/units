@@ -58,6 +58,7 @@ func main() {
 	cfg.VoiceKey = envStr("VOICE_KEY", "")
 	cfg.VoiceModel = envStr("VOICE_MODEL", hearing.DefaultVoiceModel)
 	cfg.VoiceMin = envDur("HEARING_VOICE_MIN", hearing.DefaultVoiceMin)
+	cfg.VoiceJoinedMin = envDur("HEARING_VOICE_JOINED_MIN", hearing.DefaultVoiceJoinedMin)
 	cfg.SoundURL = envStr("SOUND_URL", hearing.DefaultSoundURL)
 	cfg.SoundKey = envStr("SOUND_KEY", "")
 	cfg.SoundModel = envStr("SOUND_MODEL", hearing.DefaultSoundModel)

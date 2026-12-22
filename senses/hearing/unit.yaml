@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: hearing   # the prefix mcp-hub gives its tools: hearing.open, …
     port: 8080
-    tools: [open, close]
+    tools: [open, set_params, close]   # set_params: MRCP's SET-PARAMS, speech_language of a live session
     recognize: [speech, dtmf, tones, level, quality, voice, sound]   # open's recognize values; default [speech]; voice only beside speech
   events:
     stream: hearing_events
@@ -28,7 +28,7 @@ provides:
       - levelrecog.start-of-input        # a silence began
       - levelrecog.recognition-complete  # a silence ended, or a level window passed (finding)
       - qualityrecog.recognition-complete  # RTP loss and jitter per source, periodic and final
-      - voicerecog.recognition-complete    # a speaker embedding per utterance, under its request_id
+      - voicerecog.recognition-complete    # a speaker embedding per utterance, under its request_id; or of short ones together (joined)
       - soundrecog.start-of-input          # a sound class's span began
       - soundrecog.recognition-complete    # ... and ended, with its mean and peak score
   health: GET :8080/health
@@ -93,6 +93,7 @@ config:
     VOICE_KEY: ""                      # its bearer; empty for an engine
     VOICE_MODEL: voice                 # the model named to it
     HEARING_VOICE_MIN: 1s              # an utterance shorter than this is not measured
+    HEARING_VOICE_JOINED_MIN: 2s       # ... but such ones together are, once their speech is this long
     SOUND_URL: http://sound:8098/v1    # the sound engine (engines/sound/sherpa)
     SOUND_KEY: ""                      # its bearer; empty for an engine
     SOUND_MODEL: sound                 # the model named to it

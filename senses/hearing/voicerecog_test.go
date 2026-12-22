@@ -23,6 +23,8 @@ type voiceFake struct {
 	mu    sync.Mutex
 	asked int
 	fail  bool
+
+	samples []int // the length of each clip it answered
 }
 
 var voiceFakeHz = []float64{300, 400, 600, 800, 1000, 1500, 2000}
@@ -49,6 +51,9 @@ func newVoiceFake(t *testing.T) *voiceFake {
 			return
 		}
 		pcm := make([]float64, (len(raw)-44)/2)
+		f.mu.Lock()
+		f.samples = append(f.samples, len(pcm))
+		f.mu.Unlock()
 		for i := range pcm {
 			pcm[i] = float64(int16(binary.LittleEndian.Uint16(raw[44+2*i:])))
 		}
@@ -291,5 +296,124 @@ func TestVoiceNeedsSpeech(t *testing.T) {
 	_, _, err = h.svc.OpenWith(context.Background(), Options{Recognize: []string{"dtmf", "voice"}}, "")
 	if err == nil || !strings.HasPrefix(err.Error(), "bad_argument") {
 		t.Fatalf("dtmf and voice: %v, want bad_argument", err)
+	}
+}
+
+// joinedOf splits a session's voice events into the per-utterance ones and
+// the joined ones.
+func joinedOf(evs []Event) (single, joined []Event) {
+	for _, ev := range evs {
+		if ev.Type != TypeVoiceRecognitionComplete {
+			continue
+		}
+		if _, ok := ev.Data["joined"]; ok {
+			joined = append(joined, ev)
+		} else {
+			single = append(single, ev)
+		}
+	}
+	return single, joined
+}
+
+// Utterances each too short to measure are measured once together, as soon as
+// they make the joined minimum, per source.
+func TestShortUtterancesTogetherGiveOneVoice(t *testing.T) {
+	h, vf := voiceHarness(t, func(c *Config) { c.VoiceJoinedMin = 1500 * time.Millisecond })
+	id, addr := h.openWith(t, Options{Recognize: []string{"speech", "voice"}})
+	s, other := newSender(t, addr, 0x7A1CE), newSender(t, addr, 0xB0B)
+	other.toneHz(400, 8000, 0.6) // another source: not in the first one's voice, nor enough for its own
+	other.silence(0, 0, 0.6)
+	for range 5 {
+		s.toneHz(1000, 8000, 0.6)
+		s.silence(0, 0, 0.6)
+	}
+	h.waitType(t, TypeRecognitionComplete, 6, 10*time.Second)
+	single, joined := joinedOf(h.closeAndWait(t, id))
+	if len(single) != 6 || len(joined) != 1 {
+		t.Fatalf("%d voices of utterances and %d joined, want 6 and 1", len(single), len(joined))
+	}
+	var of []Event
+	for _, ev := range single {
+		if ev.Data["completion_cause"] != CauseNoMatch {
+			t.Fatalf("a short utterance alone: %+v", ev.Data)
+		}
+		if ev.Data["source"] == "0007a1ce" {
+			of = append(of, ev)
+		}
+	}
+	j := joined[0].Data
+	ids := j["joined"].([]string)
+	if len(ids) != 3 || ids[0] != of[0].Data["request_id"] || ids[2] != of[2].Data["request_id"] {
+		t.Fatalf("joined %v, want the first three of %+v", ids, of)
+	}
+	if j["source"] != "0007a1ce" || j["completion_cause"] != CauseSuccess || j["dim"] != len(voiceFakeHz) ||
+		j["started_at"] != of[0].Data["started_at"] || j["ended_at"] != of[2].Data["ended_at"] {
+		t.Fatalf("joined voice %+v", j)
+	}
+	for _, ev := range single {
+		if ev.Data["request_id"] == j["request_id"] {
+			t.Fatal("a joined voice under an utterance's request_id")
+		}
+	}
+	if ms := j["speech_ms"].(int64); ms < 1500 || ms > 2200 {
+		t.Fatalf("speech_ms %d, want about 1800", ms)
+	}
+	// The engine heard the speech alone: a pause or a pre-roll in it would
+	// make it longer than speech_ms says.
+	vf.mu.Lock()
+	samples := vf.samples
+	vf.mu.Unlock()
+	if len(samples) != 1 || int64(samples[0]/16) > j["speech_ms"].(int64)+1 {
+		t.Fatalf("engine heard %v samples for %v ms of speech", samples, j["speech_ms"])
+	}
+	want := make([]float64, len(voiceFakeHz))
+	want[4] = 1 // 1000 Hz
+	if c := cosine(vectorOf(t, joined[0]), want); c < 0.95 {
+		t.Fatalf("joined voice is not the source's: cosine %.3f", c)
+	}
+}
+
+// A source measured on one utterance gets no joined voice.
+func TestAMeasuredVoiceIsNotJoined(t *testing.T) {
+	h, vf := voiceHarness(t, func(c *Config) { c.VoiceJoinedMin = time.Second })
+	id, addr := h.openWith(t, Options{Recognize: []string{"speech", "voice"}})
+	s := newSender(t, addr, 0x7A1CE)
+	for _, sec := range []float64{0.6, 1.2, 0.6, 0.6} {
+		s.toneHz(1000, 8000, sec)
+		s.silence(0, 0, 0.6)
+	}
+	h.waitType(t, TypeRecognitionComplete, 4, 10*time.Second)
+	single, joined := joinedOf(h.closeAndWait(t, id))
+	if len(single) != 4 || len(joined) != 0 || vf.count() != 1 {
+		t.Fatalf("%d voices, %d joined, engine asked %d times; want 4, 0, 1", len(single), len(joined), vf.count())
+	}
+}
+
+// A failed engine is reported on the joined voice and asked again with the
+// next short utterance, with no more than is needed.
+func TestJoinedVoiceIsAskedAgainAfterAFailure(t *testing.T) {
+	h, vf := voiceHarness(t, func(c *Config) { c.VoiceJoinedMin = time.Second })
+	vf.fail = true
+	id, addr := h.openWith(t, Options{Recognize: []string{"speech", "voice"}})
+	s := newSender(t, addr, 0x7A1CE)
+	say := func() {
+		s.toneHz(1000, 8000, 0.6)
+		s.silence(0, 0, 0.6)
+	}
+	say()
+	say()
+	h.waitType(t, TypeVoiceRecognitionComplete, 3, 10*time.Second)
+	vf.mu.Lock()
+	vf.fail = false
+	vf.mu.Unlock()
+	say()
+	h.waitType(t, TypeVoiceRecognitionComplete, 5, 10*time.Second)
+	_, joined := joinedOf(h.closeAndWait(t, id))
+	if len(joined) != 2 || joined[0].Data["completion_cause"] != CauseRecognizerError ||
+		joined[1].Data["completion_cause"] != CauseSuccess {
+		t.Fatalf("joined voices %+v, want a failure and then a voice", joined)
+	}
+	if ids := joined[1].Data["joined"].([]string); len(ids) != 2 {
+		t.Fatalf("joined %v after a failure, want the last two", ids)
 	}
 }

@@ -127,8 +127,31 @@ services:
         time.sleep(3)
         call("close", {"session_id": s["session_id"]})
 
+        # A caller who says only short phrases, none long enough to measure a
+        # voice by: together they are (joined). The line was opened for ru and
+        # is told en before the first of them: set_params.
+        short = ["Hello?", "Yes.", "Who is it?", "What?", "Who?", "Not now.", "Why?", "Goodbye."]
+        q = call("open", {"recognize": ["speech", "voice"], "speech_language": "ru"})
+        print("set_params en:", call("set_params", {"session_id": q["session_id"], "speech_language": "en"}))
+        line = b""
+        for text in short:
+            req = u.Request("http://piper:8000/v1/audio/speech", headers={"Content-Type": "application/json"},
+                            data=json.dumps({"model": "piper", "input": text, "voice": "ljspeech"}).encode())
+            w = wave.open(io.BytesIO(u.urlopen(req).read()))
+            line += audioop.ratecv(w.readframes(w.getnframes()), 2, 1, w.getframerate(), 8000, None)[0] + b"\0" * 12800
+        ulaw = audioop.lin2ulaw(line, 2)
+        host, port = q["audio_in"].rsplit(":", 1)
+        ssrc, seq, ts, t0 = random.getrandbits(32), 0, 0, time.monotonic()
+        for i in range(0, len(ulaw), 160):
+            sock.sendto(struct.pack("!BBHII", 0x80, 0, seq & 0xFFFF, ts, ssrc) + ulaw[i:i + 160], (host, int(port)))
+            seq, ts = seq + 1, ts + 160
+            time.sleep(max(0, t0 + seq * 0.02 - time.monotonic()))
+        time.sleep(3)
+        call("close", {"session_id": q["session_id"]})
+        time.sleep(1)
+
         r = socket.create_connection(("redis", 6379)).makefile("rwb")
-        r.write(b"*6\r\n$6\r\nXRANGE\r\n$14\r\nhearing_events\r\n$1\r\n-\r\n$1\r\n+\r\n$5\r\nCOUNT\r\n$3\r\n100\r\n"); r.flush()
+        r.write(b"*6\r\n$6\r\nXRANGE\r\n$14\r\nhearing_events\r\n$1\r\n-\r\n$1\r\n+\r\n$5\r\nCOUNT\r\n$3\r\n500\r\n"); r.flush()
         def read():
             line = r.readline().rstrip(b"\r\n"); k, rest = line[:1], line[1:]
             if k == b"*": return [read() for _ in range(int(rest))]
@@ -137,12 +160,26 @@ services:
         print(f"said:  {said}")
         print(f"keyed: {keys}")
         print("toned: busy (eu)")
+        voices, langs = {}, set()
         for _, f in read():
             e = dict(zip(f[::2], f[1::2]))
             d = json.loads(e["data"])
+            if d["session_id"] == q["session_id"] and e["ce_type"] == "speechrecog.recognition-complete":
+                langs.add(d["language"])
             if "embedding" in d:
+                voices.setdefault((d["session_id"], "joined" in d), []).append(d["embedding"])
                 d["embedding"] = [round(x, 3) for x in d["embedding"][:4]] + ["…"]
             print(f"event: {e['ce_type']:36} {json.dumps(d, ensure_ascii=False)}")
+        whole, joined = voices.get((s["session_id"], False)), voices.get((q["session_id"], True))
+        if voices.get((q["session_id"], False)):
+            raise SystemExit("FAIL: a short phrase was long enough to measure alone; nothing to join")
+        if not joined or len(joined) != 1:
+            raise SystemExit(f"FAIL: {len(joined or [])} joined voices of the short phrases, want 1")
+        if langs != {"en"}:
+            raise SystemExit(f"FAIL: the short phrases were heard as {langs}, want en")
+        print("ok: short phrases gave one joined voice, heard as en after set_params")
+        if whole:
+            print(f"the same voice in a whole sentence: cosine {sum(a * b for a, b in zip(whole[0], joined[0])):.2f}")
 
   # --- the onset probe (UNIT-5, UNIT-6), not part of the demo:
   #   WHISPER_MODEL=large-v3 docker compose --profile probe run --rm --use-aliases probe
