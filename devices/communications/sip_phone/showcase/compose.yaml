@@ -100,7 +100,7 @@ services:
         call("bob", "answer", {"call_id": incoming["call_id"]})
         answered = wait("redis-alice", "phone.call.answered")
 
-        ear = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); ear.bind(("0.0.0.0", 47000)); ear.settimeout(0.05)
+        ear = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); ear.bind(("0.0.0.0", 47000))
         call("bob", "listen", {"call_id": incoming["call_id"], "to": f"{socket.gethostbyname(socket.gethostname())}:47000"})
 
         host, port = answered["audio_in"].rsplit(":", 1)
@@ -109,12 +109,16 @@ services:
         for n in range(100):  # 2 s of L16 48 kHz, 20 ms packets
             pcm = struct.pack("!960h", *(int(8000 * math.sin(2 * math.pi * 440 * (n * 960 + i) / 48000)) for i in range(960)))
             mouth.sendto(struct.pack("!BBHII", 0x80, 96, n, n * 960, 0x5EED) + pcm, (host, int(port)))
-            while True:
+            # Hear until the next packet is due, no longer: the line is never
+            # quiet (phone fills it), so waiting for a pause may never end.
+            while (left := t0 + (n + 1) * 0.02 - time.monotonic()) > 0:
+                ear.settimeout(left)
                 try:
                     ear.recv(2048); got += 1
                 except socket.timeout:
                     break
-            time.sleep(max(0, t0 + (n + 1) * 0.02 - time.monotonic()))
+        if got < 90:
+            raise SystemExit(f"bob's listen sent {got} packets for 100 put into alice's audio_in")
         # alice presses two keys; bob answered with telephone-event, so they go as RFC 4733.
         call("alice", "press", {"call_id": dialled["call_id"], "digits": "1#"})
         end = time.time() + 5
