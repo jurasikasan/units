@@ -4,7 +4,9 @@ check.sh can test it without fastapi in the executor's image.
 A voice id is `<lang>_<preset>` (`ru_wyatt`, `en_savannah`): the preset is one
 of upstream's 27 default voices (gguf/voices/ at the pinned revision), the
 language is one the model card declares. The voice decides the language, as in
-silero: there is no detection and no language field in the request.
+silero: there is no language field in the request. One thing is read from the
+text, its script: English given to a voice of a language not written in Latin
+is read as English, in the same voice (reading, UNIT-246).
 
 ZONOS3 is a cloning model: any preset can read any declared language. Upstream
 ships presets for ten languages; ours (voices/ in this unit) add ru, uk and
@@ -21,6 +23,7 @@ have no line and take UPSTREAM_SOURCE.
 import hashlib
 import os
 import re
+import unicodedata
 
 # The model card's `language:` list (README.md at the pinned revision), BCP 47.
 DECLARED = (
@@ -31,6 +34,10 @@ DECLARED = (
 # Our tag -> upstream's `language` code (registries/languages.json, `server`).
 # It only picks the text normalizer; the model reads the language from the text.
 _UPSTREAM_CODE = {"en": "en_us", "fr": "fr_fr", "pt": "pt_br", "zh": "cmn"}
+
+# The declared languages not written in Latin letters. Their normalizers spell a
+# Latin text letter by letter ("S, O, R, R, Y"), so such a text is never theirs.
+NOT_LATIN = frozenset("ru uk bg el zh ja ko ar he hi th ka bn ta te mr gu kn ml pa or ur".split())
 
 # The directory names of gguf/voices/ -> the language its clips speak.
 _DIR_LANG = {
@@ -60,6 +67,23 @@ _STEM = re.compile(r"^(?P<name>[A-Za-z]+)_.*_(?P<g>[MF])_\d+$")
 
 def upstream_code(lang: str) -> str:
     return _UPSTREAM_CODE.get(lang, lang)
+
+
+def latin_only(text: str) -> bool:
+    """Whether text has letters and all of them are Latin."""
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and all(unicodedata.name(c, "").startswith("LATIN") for c in letters)
+
+
+def reading(voice, text: str):
+    """(upstream's language code, whether the clip's codes go in front) for a
+    voice reading text. A Latin-only text in a voice whose language is not
+    written in Latin is taken for English; one letter of another script and it
+    is the voice's own language. Read so, a preset keeps its codes in front:
+    ru_vera with only its embedding garbled the English words (UNIT-246)."""
+    if voice.lang in NOT_LATIN and latin_only(text):
+        return upstream_code("en"), True
+    return upstream_code(voice.lang), voice.native
 
 
 def upstream_id(rel_path: str) -> str:

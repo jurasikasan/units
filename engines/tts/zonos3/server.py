@@ -10,7 +10,8 @@ the only thing exposed. Upstream already answers an OpenAI-shaped
 /v1/audio/speech, but not the contract the engines share: its voice is a
 `default_<sha1>` id, it has no voice list with languages, its default output
 is float32 PCM, and it reads every text as US English unless told otherwise.
-Here the voice id names the language (voices.py), a language the model does
+Here the voice id names the language (voices.py; English in a voice of a
+language not written in Latin is told by its letters), a language the model does
 not declare is a 400 rather than a guess, and the answer is always WAV, 16-bit
 mono at 44.1 kHz, the model's own rate (the caller resamples).
 """
@@ -120,9 +121,10 @@ def speech(body: dict):
     if voice is None:
         raise HTTPException(400, err)
 
+    language, with_codes = vx.reading(voice, text)
     req = {"model": "zonos3", "input": text, "voice": voice.preset.upstream_id,
-           "response_format": "wav", "language": vx.upstream_code(voice.lang),
-           "speaker_mode": NATIVE_MODE if voice.native else STAND_IN_MODE}
+           "response_format": "wav", "language": language,
+           "speaker_mode": NATIVE_MODE if with_codes else STAND_IN_MODE}
     t0 = time.perf_counter()
     try:
         r = urllib.request.urlopen(urllib.request.Request(
@@ -141,7 +143,7 @@ def speech(body: dict):
     dur = frames / rate if rate else 0.0
     # The same "TTS |" line as the other engines, so they compare without
     # reading four log formats.
-    print(f"TTS | voice={voice_id} generate={gen:.3f}s audio={dur:.2f}s "
+    print(f"TTS | voice={voice_id} language={language} generate={gen:.3f}s audio={dur:.2f}s "
           f"RTF={gen / dur if dur else 0.0:.2f} | text={text[:50]!r}")
     return Response(content=data, media_type="audio/wav")
 

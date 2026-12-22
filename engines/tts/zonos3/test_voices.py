@@ -134,6 +134,36 @@ class Build(unittest.TestCase):
         self.assertIn("unknown voice", err)
 
 
+class Reading(unittest.TestCase):
+    """What goes upstream for a voice and a text (UNIT-246)."""
+
+    def setUp(self):
+        self.voices = voices.build(voices.scan(tree(listed() + ours(), os.path.join(OURS, "SOURCES"))))
+
+    def read(self, vid, text):
+        return voices.reading(self.voices[vid], text)
+
+    def test_english_in_a_voice_not_written_in_latin(self):
+        for vid in ("ru_vera", "uk_oksana", "bg_boyan", "ar_karim", "zh_haoran", "ur_wyatt"):
+            self.assertEqual(self.read(vid, "Sorry, I only speak Russian."), ("en_us", True), vid)
+        self.assertEqual(self.read("ru_vera", "OK, 42!"), ("en_us", True))
+
+    def test_a_voice_in_its_own_language_is_as_it_was(self):
+        for vid, text, want in (
+            ("ru_vera", "Здравствуйте, это короткий тестовый звонок.", ("ru", True)),
+            ("ru_vera", "Откройте WhatsApp.", ("ru", True)),
+            ("ru_vera", "42", ("ru", True)),
+            ("ur_wyatt", "یہ ٹیسٹ کال ہے۔", ("ur", False)),
+            ("en_savannah", "Hello.", ("en_us", True)),
+            ("pl_jan", "Sorry, I only speak Polish.", ("pl", True)),
+            ("tr_wyatt", "Merhaba, nasılsınız?", ("tr", False)),
+        ):
+            self.assertEqual(self.read(vid, text), want, (vid, text))
+
+    def test_not_latin_languages_are_declared(self):
+        self.assertLessEqual(voices.NOT_LATIN, set(voices.DECLARED))
+
+
 class Codes(unittest.TestCase):
     def test_upstream_codes(self):
         self.assertEqual(voices.upstream_code("en"), "en_us")
