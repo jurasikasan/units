@@ -120,9 +120,11 @@ offer's default before anything is agreed.
 ## listen (contract revision 3, §2.3; its timestamp revision 11)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to
-`to` (`host:port`, UDP) as RTP: the G.711 the call carries (PCMU 0 or PCMA 8),
-**as it arrives from the trunk, no transcoding**, packet for packet with
-phone's own sequence (+1) and one SSRC per call. The timestamp keeps the far
+`to` (`host:port`, UDP) as RTP: the G.711 the far end sends (PCMU 0 or PCMA 8,
+each packet under its own payload type, whichever the SDP agreed — revision
+19), **as it arrives from the trunk, no transcoding**, packet for packet with
+phone's own sequence (+1) and one SSRC per call. `Session.ReadLoop` drops
+everything else: telephone-event, comfort noise. The timestamp keeps the far
 end's media time: it moves by the far end's own step, so a far end that
 suppresses silence (no RTP while a ringback is off, its timestamp jumping)
 is heard with the gap, not as a continuous tone. Where the step means

@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 18. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 19. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -44,7 +44,10 @@ naming a route it would have set is `unknown_route`, nothing dialled; one that d
 sees no difference. 18 puts `first_response` on an outbound call's `ended` (§3.5): the
 code and time of the first SIP response of any kind to its INVITE, absent when none came —
 whether the trunk answered the INVITE at all. A new field: a driver of revision 17 sees no
-difference.
+difference. 19 mirrors either G.711 to `listen`, each packet under its own payload type
+(§2.3), where 18 dropped every packet that was not of the codec agreed: a far end that
+answers PCMA and sends PCMU is heard. A driver sees no difference; a listener has to go by
+each packet's payload type, as it had to across the answer.
 
 ## 1. What it is
 
@@ -157,10 +160,14 @@ Starts sending the far end's audio of a call as RTP to `to` (`host:port`, UDP) �
 hearing session's `audio_in`. The call must have media: answered, or early media up
 (§2.3.1).
 
-- **What it sends:** the G.711 the call carries (PCMU payload type 0 or PCMA 8), as it
-  arrives from the trunk, packet for packet, with phone's own sequence, timestamp and one
-  SSRC per call; the far end's marker bit goes on as it came. No transcoding, no
-  widening of the band.
+- **What it sends:** the G.711 the far end sends, as it arrives from the trunk, packet for
+  packet, with phone's own sequence, timestamp and one SSRC per call; the far end's marker
+  bit goes on as it came. No transcoding, no widening of the band.
+- **Payload types:** 0 (PCMU) and 8 (PCMA), each packet under its own, whichever of the two
+  the SDP agreed (`codec`, §3.4) and on calls of either direction. A far end may answer with
+  one and send the other, or change between them mid-call with no SDP: all of it is sent
+  on, one stream. Nothing else reaches `to`: `telephone-event`, comfort noise and any other
+  payload type are dropped. What phone sends to the far end is the agreed codec always.
 - **The timestamp is the far end's media time** (8 kHz). Between two packets it advances
   by the far end's own timestamp step: a far end that sends nothing through a silence,
   its timestamp jumping by it, is sent on with the same jump — the sequence stays
@@ -198,8 +205,8 @@ that carries SDP. phone brings the media up on the first such response:
 - **One stream across the answer:** what was set with `listen` goes on through the
   `200 OK` to the same `to`, with the same SSRC, sequence and timestamp continuing — no
   gap and no second `listen`. A later 18x with SDP, or the 200 OK's SDP, that moves the
-  far end's RTP address or changes the codec is followed; the payload type of the packets
-  sent to `to` follows the codec (PCMA early, PCMU answered is possible).
+  far end's RTP address or changes the codec is followed. The packets sent to `to` carry the
+  payload type the far end sent them in (PCMA early, PCMU answered is possible).
 - **Nothing is sent to the far end** before `answered`: `audio_in` and the silence that
   holds the line (§2.2) begin with the answer, as before.
 - **Before and after the answer** are told apart by the events, not by the stream:
@@ -439,8 +446,9 @@ have none.
 
 ### 3.4 `codec`
 
-Which G.711 phone and the far end agreed in SDP: `"PCMA"` or `"PCMU"`. It is what the
-audio of the call was carried in, both ways — what a measurement of the call was taken on.
+Which G.711 phone and the far end agreed in SDP: `"PCMA"` or `"PCMU"`. It is what phone
+sends, and what a far end that keeps to its answer sends; one that does not is still heard,
+and the payload type of what `listen` sends says so (§2.3).
 
 - On `ringing` or `progress` when early media is up (`early_media: true`): what that
   provisional's SDP agreed. A `ringing` without early media has none.

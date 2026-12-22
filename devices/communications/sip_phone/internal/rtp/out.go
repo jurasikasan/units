@@ -16,7 +16,7 @@ const stepSlack = sampleRate8kHz
 
 // Out is one call's far-end audio egress (CONTRACT.md §2.3): it re-sends the
 // G.711 the call receives, as it arrives and as the trunk sent it — no
-// transcoding — with the call's own sequence, timestamp and SSRC. One
+// transcoding, its own payload type — with the call's own sequence, timestamp and SSRC. One
 // destination at a time; SetDest moves it, nil stops it.
 //
 // The timestamp is the far end's media time (revision 11): between two
@@ -54,10 +54,10 @@ func (o *Out) SetDest(addr *net.UDPAddr) {
 }
 
 // Send emits one received G.711 packet, arrived at at, as one RTP packet to
-// the current destination with payload type pt, its payload and marker as
-// they came; only the clock moves while stopped. Send errors are logged, not
+// the current destination, its payload type, payload and marker as they
+// came; only the clock moves while stopped. Send errors are logged, not
 // returned: one dead listener must not take the call down.
-func (o *Out) Send(pt PayloadType, in *pionrtp.Packet, at time.Time) {
+func (o *Out) Send(in *pionrtp.Packet, at time.Time) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.heard {
@@ -73,7 +73,7 @@ func (o *Out) Send(pt PayloadType, in *pionrtp.Packet, at time.Time) {
 		Header: pionrtp.Header{
 			Version:        2,
 			Marker:         in.Marker,
-			PayloadType:    uint8(pt),
+			PayloadType:    in.PayloadType,
 			SequenceNumber: o.seq,
 			Timestamp:      o.ts,
 			SSRC:           o.ssrc,

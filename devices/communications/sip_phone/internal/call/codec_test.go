@@ -17,17 +17,24 @@ import (
 )
 
 func TestCodecEarlyPCMAThenAnswerPCMU(t *testing.T) {
-	m, rec := newPhone(t, farend.Start(t), nil)
-	id, err := m.Dial(DialRequest{To: farend.EarlyMediaThenAnswer})
-	require.NoError(t, err)
+	for name, to := range map[string]string{
+		"the media moves too": farend.EarlyMediaThenAnswer,
+		"the media stays":     farend.EarlyMediaThenCodec, // UNIT-249
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, rec := newPhone(t, farend.Start(t), nil)
+			id, err := m.Dial(DialRequest{To: to})
+			require.NoError(t, err)
 
-	ringing := nextOf(t, rec, id)
-	require.Equal(t, events.CallRinging, ringing.Type)
-	assert.Equal(t, "PCMA", ringing.Data["codec"], "the 183's SDP agreed PCMA")
-	answered := nextOf(t, rec, id)
-	require.Equal(t, events.CallAnswered, answered.Type)
-	assert.Equal(t, "PCMU", answered.Data["codec"], "the 200's SDP agreed PCMU")
-	assert.Equal(t, "PCMU", ended(t, rec.until(t, id))["codec"], "ended: the last one agreed")
+			ringing := nextOf(t, rec, id)
+			require.Equal(t, events.CallRinging, ringing.Type)
+			assert.Equal(t, "PCMA", ringing.Data["codec"], "the 183's SDP agreed PCMA")
+			answered := nextOf(t, rec, id)
+			require.Equal(t, events.CallAnswered, answered.Type)
+			assert.Equal(t, "PCMU", answered.Data["codec"], "the 200's SDP agreed PCMU")
+			assert.Equal(t, "PCMU", ended(t, rec.until(t, id))["codec"], "ended: the last one agreed")
+		})
+	}
 }
 
 func TestCodecOnProgressNotOnPlainRinging(t *testing.T) {

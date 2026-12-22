@@ -27,9 +27,9 @@ const (
 // Session owns one UDP socket for one call's RTP media.
 type Session struct {
 	conn *net.UDPConn
-	// payloadType is the codec agreed in the SDP answer. Outbound packets are
-	// stamped with it; inbound packets carrying anything else (RFC 2833 DTMF,
-	// comfort noise) are dropped rather than fed to the decoder as audio.
+	// payloadType is the codec agreed in the SDP answer; outbound packets are
+	// stamped with it. Inbound ones say their own: either G.711 is audio
+	// (ReadLoop), whichever the answer named.
 	// Atomic: early media (a 183 with SDP) starts ReadLoop before the 200 OK
 	// may change the codec.
 	payloadType atomic.Uint32
@@ -44,6 +44,7 @@ type Session struct {
 	lastInbound  atomic.Int64 // UnixNano of the last inbound RTP packet, or the answer time
 	sentFirst    atomic.Bool
 	unexpectedPT atomic.Bool // log unknown inbound payload types once, not per packet
+	otherG711    atomic.Bool // log a far end sending the G.711 not agreed once
 	ssrc         uint32
 	writeMu      sync.Mutex // seq and timestamp: audio_in, the silence fill and a press all write
 	seq          uint16
@@ -233,8 +234,8 @@ func (s *Session) writeLocked(pt PayloadType, marker bool, ts uint32, payload []
 	return nil
 }
 
-// ReadLoop reads RTP packets and forwards each G.711 one, with the moment it
-// arrived, to onPacket until ctx is cancelled or the socket errors (which
+// ReadLoop reads RTP packets and forwards each G.711 one, PCMU or PCMA
+// whichever was agreed, with the moment it arrived, to onPacket until ctx is cancelled or the socket errors (which
 // Close triggers). The packet is only valid during the call.
 func (s *Session) ReadLoop(ctx context.Context, onPacket func(pkt *pionrtp.Packet, at time.Time)) {
 	buf := make([]byte, 1500)
@@ -271,13 +272,21 @@ func (s *Session) ReadLoop(ctx context.Context, onPacket func(pkt *pionrtp.Packe
 		}
 		// Trunks multiplex RFC 2833 DTMF and comfort noise onto the same
 		// stream. Feeding those to the G.711 decoder produces noise bursts
-		// that trip the VAD, so drop anything that isn't the agreed codec.
-		if pt := s.PayloadType(); PayloadType(pkt.PayloadType) != pt {
+		// that trip the VAD, so drop anything that isn't G.711. Either G.711
+		// is audio, not only the agreed one: far ends answer with one and
+		// send the other (UNIT-249), and an offerer has to be ready for any
+		// codec it offered (RFC 3264 §5.1).
+		pt := s.PayloadType()
+		got := PayloadType(pkt.PayloadType)
+		if got != PayloadTypePCMU && got != PayloadTypePCMA {
 			if s.unexpectedPT.CompareAndSwap(false, true) {
 				log.Printf("[rtp] dropping non-audio payload type %d (call is %s/%d)",
-					pkt.PayloadType, pt.Name(), pt)
+					got, pt.Name(), pt)
 			}
 			continue
+		}
+		if got != pt && s.otherG711.CompareAndSwap(false, true) {
+			log.Printf("[rtp] the far end sends %s, the call agreed %s: heard all the same", got.Name(), pt.Name())
 		}
 		onPacket(&pkt, at)
 	}
