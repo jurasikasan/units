@@ -58,6 +58,10 @@ const (
 	// TryingOnly sends 100 Trying and then nothing at all until cancelled:
 	// the trunk took the INVITE, the far end never said a word (UNIT-212).
 	TryingOnly = "+380000000016"
+	// EarlyMediaThenCodec is EarlyMediaThenAnswer with the media staying where
+	// the 183 put it: only the codec changes at the 200, PCMA to PCMU
+	// (UNIT-249).
+	EarlyMediaThenCodec = "+380000000017"
 
 	User     = "trunkuser"
 	Password = "trunkpass"
@@ -66,7 +70,7 @@ const (
 // scripts are the numbers whose script the far end plays.
 var scripts = []string{AnswerThenBye, Busy, RingForever, Decline, Auth, AnswerAndHold, NotFound,
 	EarlyMediaThenAnswer, RingThenAnswer, RingThenEarlyMedia, AnswerWithDTMF, AnswerInband, EarlyMediaRefreshed,
-	EarlySDPNoMedia, NotAcceptable, TryingOnly}
+	EarlySDPNoMedia, NotAcceptable, TryingOnly, EarlyMediaThenCodec}
 
 // scriptUser is the script number (without +) that user ends with, or user
 // itself when none.
@@ -248,8 +252,8 @@ func StartAt(t *testing.T, addr string) *FarEnd {
 		if port := offerPort(req.Body()); port > 0 {
 			fe.Media.Store(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		}
-		if "+"+user == EarlyMediaThenAnswer {
-			fe.earlyMediaThenAnswer(t, dlg, tx)
+		if "+"+user == EarlyMediaThenAnswer || "+"+user == EarlyMediaThenCodec {
+			fe.earlyMediaThenAnswer(t, dlg, tx, "+"+user == EarlyMediaThenAnswer)
 			return
 		}
 		_ = dlg.Respond(sip.StatusRinging, "Ringing", nil)
@@ -343,16 +347,20 @@ func StartSilent(t *testing.T) *Silent {
 	return s
 }
 
-// earlyMediaThenAnswer is the EarlyMediaThenAnswer script.
-func (fe *FarEnd) earlyMediaThenAnswer(t *testing.T, dlg *sipgo.DialogServerSession, tx sip.ServerTransaction) {
+// earlyMediaThenAnswer is the EarlyMediaThenAnswer script; without moves, the
+// EarlyMediaThenCodec one.
+func (fe *FarEnd) earlyMediaThenAnswer(t *testing.T, dlg *sipgo.DialogServerSession, tx sip.ServerTransaction, moves bool) {
 	dst := fe.Media.Load()
 	if dst == nil {
 		return
 	}
 	early, earlyPort := ListenUDP(t)
 	defer early.Close() //nolint:errcheck
-	answer, answerPort := ListenUDP(t)
-	defer answer.Close() //nolint:errcheck
+	answer, answerPort := early, earlyPort
+	if moves {
+		answer, answerPort = ListenUDP(t)
+		defer answer.Close() //nolint:errcheck
+	}
 
 	_ = dlg.Respond(sip.StatusSessionInProgress, "Session Progress", []byte(AnswerSDP(earlyPort)),
 		sip.NewHeader("Content-Type", "application/sdp"))
@@ -465,6 +473,13 @@ func (fe *FarEnd) SendRTP(t *testing.T, n int, payload []byte) {
 // silence the far end sent nothing in.
 func (fe *FarEnd) SendRTPFrom(t *testing.T, seq uint16, ts uint32, n int, payload []byte) {
 	t.Helper()
+	fe.SendRTPType(t, AnswerPayloadType, seq, ts, n, payload)
+}
+
+// SendRTPType is SendRTPFrom in the payload type given, whatever the far end
+// answered with.
+func (fe *FarEnd) SendRTPType(t *testing.T, pt uint8, seq uint16, ts uint32, n int, payload []byte) {
+	t.Helper()
 	dst := fe.Media.Load()
 	require.NotNil(t, dst, "the far end must have seen an offer before it can send media")
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
@@ -473,7 +488,7 @@ func (fe *FarEnd) SendRTPFrom(t *testing.T, seq uint16, ts uint32, n int, payloa
 	for i := 0; i < n; i++ {
 		pkt := pionrtp.Packet{
 			Header: pionrtp.Header{
-				Version: 2, PayloadType: AnswerPayloadType,
+				Version: 2, PayloadType: pt,
 				SequenceNumber: seq + uint16(i), Timestamp: ts + uint32(i)*160, SSRC: 0xF00D5EED,
 			},
 			Payload: payload,

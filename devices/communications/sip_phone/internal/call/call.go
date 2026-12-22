@@ -903,7 +903,7 @@ func (c *Call) noteResponse(r *sip.Response) {
 func (m *Manager) startReading(ctx context.Context, c *Call) {
 	c.readOnce.Do(func() {
 		go c.media.ReadLoop(ctx, func(pkt *pionrtp.Packet, at time.Time) {
-			c.listener.Send(c.media.PayloadType(), pkt, at)
+			c.listener.Send(pkt, at)
 		})
 	})
 }

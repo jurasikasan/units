@@ -48,7 +48,7 @@ func (e *egress) feed(wait time.Duration, ssrc, ts uint32, marker bool) pionrtp.
 		Header:  pionrtp.Header{Version: 2, PayloadType: 8, SSRC: ssrc, Timestamp: ts, Marker: marker},
 		Payload: make([]byte, 160),
 	}
-	e.out.Send(PayloadTypePCMA, in, e.at)
+	e.out.Send(in, e.at)
 	require.NoError(e.t, e.conn.SetReadDeadline(time.Now().Add(time.Second)))
 	buf := make([]byte, 1500)
 	n, _, err := e.conn.ReadFrom(buf)
@@ -145,7 +145,7 @@ func TestOutClockRunsWhileStopped(t *testing.T) {
 	before := e.tone(10, 1, 0)
 	e.out.SetDest(nil)
 	for i := 10; i < 60; i++ {
-		e.out.Send(PayloadTypePCMA, &pionrtp.Packet{
+		e.out.Send(&pionrtp.Packet{
 			Header:  pionrtp.Header{Version: 2, PayloadType: 8, SSRC: 1, Timestamp: uint32(i) * 160},
 			Payload: make([]byte, 160),
 		}, e.at.Add(time.Duration(i-9)*20*time.Millisecond))
