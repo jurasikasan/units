@@ -91,6 +91,21 @@ for lang, voice, said, must in PHRASES:
         r = similar(said, heard)
         check(r >= CLOSE, f"{voice}: whisper heard the text ({r:.2f} >= {CLOSE})")
 
+# English in a Russian voice (UNIT-246): words, not letters spelled out, in
+# about the time an English voice takes. The length is what tells: spelled,
+# five words took 9-11 s.
+EN = "Sorry, could you tell me what number you see on your screen?"
+length = {}
+for voice in ("en_savannah", "ru_vera"):
+    wav = speak(voice, EN).read()
+    with wave.open(io.BytesIO(wav)) as w:
+        length[voice] = w.getnframes() / w.getframerate()
+    heard = hear(wav, "en")
+    print(f"   said:  {EN}\n   heard: {heard}", flush=True)
+    r = similar(EN, heard)
+    check(r >= CLOSE, f"{voice}: whisper heard the English ({r:.2f} >= {CLOSE}), {length[voice]:.2f} s")
+check(length["ru_vera"] <= 1.5 * length["en_savannah"], "ru_vera takes about as long as en_savannah")
+
 try:
     speak("lv_wyatt", "Labdien, šis ir īss testa zvans.")
     check(False, "lv_wyatt refused")

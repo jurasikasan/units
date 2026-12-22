@@ -41,9 +41,18 @@ GET  /health → {"status","engine","voices","upstream"}
 
 A voice id is `<lang>_<preset>`: one of 31 presets (upstream's 27 default
 voices and our four) reading one declared language. **The voice decides the language**, as in silero: no
-detection, no language field. The language picks upstream's text normalizer
+language field. The language picks upstream's text normalizer
 (`language`: `en_us`, `fr_fr`, `pt_br`, `cmn` for en, fr, pt, zh, else the
 tag itself); the model reads the rest from the text.
+
+**English in a voice not written in Latin** (`ru_vera`, `ar_karim`, `zh_haoran`,
+`ur_wyatt`…): a text whose letters are all Latin goes upstream as `en_us`, the
+clip's codes in front, so the same voice says the words, with its accent. The
+voice's own normalizer would spell them letter by letter. One letter of another
+script and the text is the voice's own language, Latin words in it included.
+Any such text is taken for English, German too; and a voice of a Latin-script
+language (`pl_jan`) reads English by its own rules, since the letters do not
+tell the two apart.
 
 **Declared**: the 43 languages of the model card — en fr es de it pt nl pl ru sv
 tr uk cs da fi el hu no ro sk bg zh ja ko ar he vi id th tl ms ka hi bn ta te
