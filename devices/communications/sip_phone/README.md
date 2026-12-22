@@ -19,7 +19,7 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
 - `internal/rtp` — the per-call
   `Session` owns the socket, symmetric RTP and the inbound loop; `Out` is the
   `listen` egress — one destination, its own sequence, its SSRC, the timestamp
-  on the far end's media time;
+  on the far end's media time, packets held briefly when it falls behind the call;
   `dtmf.go` holds a key on the line, RFC 4733 events or in-band tones.
 - `internal/farend` — the far end of the tests: an in-process sipgo UA whose
   script is picked by the number dialled, and `Caller`, which calls phone as a
@@ -129,7 +129,14 @@ end's media time: it moves by the far end's own step, so a far end that
 suppresses silence (no RTP while a ringback is off, its timestamp jumping)
 is heard with the gap, not as a continuous tone. Where the step means
 nothing — a new SSRC, a step backwards, more than a second ahead of the
-arrivals — it moves by the arrival time instead (`Out.step`). One destination per call: a second `listen` moves the stream
+arrivals — it moves by the arrival time instead (`Out.step`). A far end that
+pauses with its timestamp standing still leaves the clock behind the call
+(revision 20): a packet that comes with it over 60 ms behind is held
+(`Out.hold`), since a stall's first packet looks the same and what is sent
+cannot be taken back. The backlog of a stall wins the lag back within the
+40 ms window; when nothing does, it was a pause and the clock moves on by what
+is missing. The lag is counted from the call's first packet, not step by step,
+so short pauses do not add up. One destination per call: a second `listen` moves the stream
 to the new address and the old one gets nothing more; `to: ""` stops it.
 Sending stops with the call. Refusals: `unknown_call`, `not_answered`
 (before answered, unless early media is up — revision 6), `bad_target` (`to` not a resolvable `host:port`). On

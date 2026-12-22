@@ -1,6 +1,6 @@
 # sip_phone — contract (C1)
 
-Revision 19. Revision 2 took the mouth out of the line (speaking is a unit of its own,
+Revision 20. Revision 2 took the mouth out of the line (speaking is a unit of its own,
 `abilities/speaking`); 3 added the call's audio out, for a listener such as
 [`senses/hearing`](../../../senses/hearing/CONTRACT.md) (`listen`, §2.3); 4 added inbound
 calls (`incoming`, `answer`, §2.6, §6.1); 5 has the line hold silence while `audio_in` is
@@ -47,7 +47,10 @@ whether the trunk answered the INVITE at all. A new field: a driver of revision 
 difference. 19 mirrors either G.711 to `listen`, each packet under its own payload type
 (§2.3), where 18 dropped every packet that was not of the codec agreed: a far end that
 answers PCMA and sends PCMU is heard. A driver sees no difference; a listener has to go by
-each packet's payload type, as it had to across the answer.
+each packet's payload type, as it had to across the answer. 20 keeps `listen`'s timestamp
+on the call's time across a pause the far end's timestamp does not say (§2.3), where 19 fell
+behind by every such pause; what comes after one is sent up to 40 ms late, 200 at most. A
+driver sees no difference.
 
 ## 1. What it is
 
@@ -176,6 +179,20 @@ hearing session's `audio_in`. The call must have media: answered, or early media
   the time that passed — it advances by the time that passed between the packets'
   arrivals, in whole 20 ms frames, never backwards. It runs while nothing is listening,
   so a `listen` that starts or moves later carries on in the far end's time.
+- **A pause the timestamp does not say.** Some far ends send nothing through a pause and
+  leave their timestamp standing: the next packet is one frame on, seconds later. The
+  timestamp sent to `to` does not fall behind the call by it. When a packet comes with it
+  more than 60 ms behind the time passed since the call's first packet, phone holds that
+  packet and those after it until it is clear why, for 40 ms as a rule:
+  - nothing more comes, or comes at the pace of speech: a pause. The timestamp moves on by
+    what is missing, before the first held packet, so the sound is placed when it came.
+  - packets come faster than they play: a network stall, and this is its backlog. They are
+    sent on with the far end's own steps, once they have caught up or after 200 ms at most,
+    and the timestamp is at the call's time after them.
+
+  A backlog that comes nearly as slowly as speech (a packet every 14 ms or more) is taken
+  for a pause; the timestamp is then ahead of the call until the far end's next pause. A far
+  end whose timestamp says its pauses is not held.
 - **One destination per call:** a second `listen` moves the stream to the new `to`;
   `to: ""` stops it.
 - Sending stops with the call.

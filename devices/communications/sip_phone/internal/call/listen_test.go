@@ -149,6 +149,36 @@ func TestListenKeepsFarEndSilence(t *testing.T) {
 	rec.until(t, id)
 }
 
+// A far end that sends nothing through a pause and whose timestamp stands
+// still meanwhile (UNIT-250): what it says after it is placed when it came.
+func TestListenPlacesSoundAfterAnUnsaidPause(t *testing.T) {
+	fe := farend.Start(t)
+	m, rec := newPhone(t, fe, nil)
+
+	id, err := m.Dial(DialRequest{To: farend.AnswerAndHold})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Hangup(id) })
+	waitAnswered(t, rec, id)
+	ln, port := farend.ListenUDP(t)
+	require.NoError(t, m.Listen(id, fmt.Sprintf("127.0.0.1:%d", port)))
+
+	payload := make([]byte, 160)
+	start := time.Now()
+	fe.SendRTPFrom(t, 0, 0, 1, payload)
+	first := readRTP(t, ln, 1, time.Second)[0]
+	time.Sleep(800 * time.Millisecond)
+	paused := time.Since(start)
+	fe.SendRTPFrom(t, 1, 160, 2, payload)
+	after := readRTP(t, ln, 2, time.Second)
+
+	placed := time.Duration(after[0].Timestamp-first.Timestamp) * time.Second / 8000
+	assert.InDelta(t, paused.Seconds(), placed.Seconds(), 0.1, "the pause keeps its length")
+	assert.Equal(t, after[0].Timestamp+160, after[1].Timestamp, "then the far end's own step")
+	assert.Equal(t, first.SequenceNumber+1, after[0].SequenceNumber, "seq stays contiguous")
+	m.Hangup(id)
+	rec.until(t, id)
+}
+
 func TestListenRefusals(t *testing.T) {
 	fe := farend.Start(t)
 	m, rec := newPhone(t, fe, nil)
