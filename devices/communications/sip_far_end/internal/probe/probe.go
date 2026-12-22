@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,8 +33,9 @@ type Observed struct {
 
 // Seen is one response.
 type Seen struct {
-	Status int   `json:"status"`
-	AtMs   int64 `json:"at_ms"`
+	Status  int      `json:"status"`
+	AtMs    int64    `json:"at_ms"`
+	Formats []string `json:"formats,omitempty"` // its SDP's payload types; none without SDP
 }
 
 func token() string {
@@ -167,17 +169,17 @@ func Call(to string, rec *record.Record) (*Observed, error) {
 			if m.Status == 100 {
 				continue
 			}
-			noteSDP(obs, &mu, m)
+			formats := noteSDP(obs, &mu, m)
 			if m.Status < 200 {
 				if obs.Final == nil {
 					mu.Lock()
-					obs.Provisional = append(obs.Provisional, Seen{m.Status, at})
+					obs.Provisional = append(obs.Provisional, Seen{m.Status, at, formats})
 					mu.Unlock()
 				}
 				continue
 			}
 			if obs.Final == nil {
-				obs.Final = &Seen{m.Status, at}
+				obs.Final = &Seen{m.Status, at, formats}
 				farTo = m.Header("to")
 			}
 			ackBranch := branch
@@ -210,17 +212,23 @@ func Call(to string, rec *record.Record) (*Observed, error) {
 	return &cp, nil
 }
 
-func noteSDP(obs *Observed, mu *sync.Mutex, m sip.Message) {
+// noteSDP is the payload types of m's SDP, its first address noted.
+func noteSDP(obs *Observed, mu *sync.Mutex, m sip.Message) []string {
 	if !m.HasSDP() {
-		return
+		return nil
 	}
-	if d, ok := sip.ParseSDP(m.Body); ok && d.Addr.IsValid() {
+	d, ok := sip.ParseSDP(m.Body)
+	if !ok {
+		return nil
+	}
+	if d.Addr.IsValid() {
 		mu.Lock()
 		if obs.SDPMedia == "" {
 			obs.SDPMedia = d.Addr.String()
 		}
 		mu.Unlock()
 	}
+	return d.Formats
 }
 
 // rtpPayload is an RTP packet past its header, CSRCs and extension.
@@ -253,7 +261,7 @@ type Comparison struct {
 }
 
 // Compare holds what the probe saw to the record: the same responses in the
-// same order, each within tol, the far end's hangup within tol, the audio's
+// same order, each within tol and with the codecs its SDP had, the far end's hangup within tol, the audio's
 // start within tol and at least minAudio of its packets.
 func Compare(rec *record.Record, obs *Observed, tol time.Duration, minAudio float64) Comparison {
 	var c Comparison
@@ -270,6 +278,11 @@ func Compare(rec *record.Record, obs *Observed, tol time.Duration, minAudio floa
 			c.Problems = append(c.Problems, fmt.Sprintf("%s at %d ms, recorded at %d ms", what, got, want))
 		}
 	}
+	codecs := func(what string, want *record.Media, got []string) {
+		if want != nil && !slices.Equal(got, want.Formats) {
+			c.Problems = append(c.Problems, fmt.Sprintf("%s offers %v, recorded %v", what, got, want.Formats))
+		}
+	}
 	for _, p := range rec.Provisional {
 		c.Record = append(c.Record, fmt.Sprintf("%d@%d", p.Status, p.AtMs))
 	}
@@ -284,6 +297,7 @@ func Compare(rec *record.Record, obs *Observed, tol time.Duration, minAudio floa
 				c.Problems = append(c.Problems, fmt.Sprintf("provisional %d is %d, recorded %d", i, obs.Provisional[i].Status, p.Status))
 			}
 			check(fmt.Sprintf("%d", p.Status), p.AtMs, obs.Provisional[i].AtMs)
+			codecs(fmt.Sprintf("%d", p.Status), p.Media, obs.Provisional[i].Formats)
 		}
 	}
 	wantFinal, wantAt := 0, int64(0)
@@ -309,6 +323,9 @@ func Compare(rec *record.Record, obs *Observed, tol time.Duration, minAudio floa
 		c.Problems = append(c.Problems, fmt.Sprintf("final %d, recorded %d", obs.Final.Status, wantFinal))
 	default:
 		check(fmt.Sprintf("final %d", wantFinal), wantAt, obs.Final.AtMs)
+		if rec.Answered() {
+			codecs("the answer", rec.Media, obs.Final.Formats)
+		}
 	}
 	end := wantAt
 	if rec.Answered() && rec.HangupMs != nil {

@@ -30,12 +30,13 @@ far_end serve                                  # with RECORD: generate from it, 
                                                # without: resident, MCP on PORT, a leg loaded per call
 far_end load -pcap /rec/leg.pcap               # ask a resident far end (-mcp URL) to load a leg
 far_end probe -record leg.pcap -to host:5060   # call it as the record's caller did; compare
-far_end fixture -kind early_answer -out x.pcap # a synthetic leg (early_answer, refused_503, cancelled,
-                                               # moved, moved_codec, far_moved)
+far_end fixture -kind early_answer -out x.pcap # a synthetic leg (early_answer, codec_at_answer,
+                                               # refused_503, cancelled, moved, moved_codec, far_moved)
 ```
 
-`record.json` is what was read from the leg: the responses with their times,
-the final code or the caller's CANCEL, who hung up and when, the far end's codec,
+`record.json` is what was read from the leg: the responses with their times and
+each one's own SDP (`media`: `formats`, `attrs`),
+the final code or the caller's CANCEL, who hung up and when, what the answer offers (`media`),
 when its audio began and how many packets it sent, and each move of the
 call's media (`media_moves`: `at_ms`, the re-INVITE's time; `by`, `caller` or
 `far_end`, who sent it; `to`, the caller's media address after it; and
@@ -71,8 +72,11 @@ captured.
   in it too. Packets go out as recorded, payload type and bytes: nothing is
   transcoded, and a packet of a payload type no SDP named is played as it
   came.
-- **The codec** offered back is the far end's first SDP — its payload types,
-  `rtpmap`, `fmtp` and `ptime` — then every payload type that first appears in
+- **The codec** of each response is its own SDP's — payload types, `rtpmap`,
+  `fmtp` and `ptime`: a far end whose 183 says PCMA and whose 200 says PCMU is
+  replayed so, the `o=` version one up where the SDP changes. An answer without
+  an SDP takes the last one sent before it. The media address is always the
+  simulator's. The answer's SDP, and only it, then adds every payload type that first appears in
   the answer of a later exchange (the far end's 2xx to the caller's
   re-INVITE, or the caller's 2xx to the far end's), with its `rtpmap` and
   `fmtp` from the answer, or else from the offer. So a far end that went from
@@ -190,7 +194,7 @@ caller's media move with a codec switch among them, one by each side, the far
 end's shaped like the real legs that move) and
 `far_end probe`, in the same container, calls it as the leg's caller did. It
 passes when the same responses come in the same order, each within 200 ms of
-the record, the far end hangs up within 200 ms, and at least 90% of the
+the record and with the codecs its SDP had, the far end hangs up within 200 ms, and at least 90% of the
 recorded audio packets arrive with their payload byte for byte. Then the
 resident replay: one container without `RECORD` loads each synthetic leg
 through MCP and the probe calls it, three legs one after the other, and a load
@@ -200,9 +204,10 @@ refusals.
 
 `showcase/`: one resident far end; before each call the demo loads its leg
 through `far_end.load`, and a `sip_phone` dials it — early media then answer
-then the far end's BYE, then a 503 at once — and passes the first call's audio
+then the far end's BYE, then a call whose 183 names PCMA and whose 200
+PCMU, which the phone must report so, then a 503 at once — and passes the first call's audio
 through `listen` to `hearing`, which hears the ringback in the early media and
-the answered tone's level. `demo.sh` holds both calls to their records within
+the answered tone's level. `demo.sh` holds the first and the last to their records within
 200 ms.
 
 ```

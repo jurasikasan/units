@@ -200,3 +200,20 @@ func TestFarEndMoves(t *testing.T) {
 		t.Fatalf("payload types in turn %v: want %v", pts, want)
 	}
 }
+
+// Each response keeps the SDP it had; the record's offer is the answer's.
+func TestEachResponseKeepsItsSDP(t *testing.T) {
+	rec := read(t, "codec_at_answer")
+	if len(rec.Provisional) != 1 || rec.Provisional[0].Media == nil || rec.Final == nil || rec.Final.Media == nil {
+		t.Fatalf("%+v, final %+v: want a 183 and a 200, each with its SDP", rec.Provisional, rec.Final)
+	}
+	for what, got := range map[string][2]string{
+		"183":   {strings.Join(rec.Provisional[0].Media.Formats, " "), "8 101"},
+		"200":   {strings.Join(rec.Final.Media.Formats, " "), "0 101"},
+		"offer": {strings.Join(rec.Media.Formats, " "), "0 101"},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s names %q, want %q", what, got[0], got[1])
+		}
+	}
+}

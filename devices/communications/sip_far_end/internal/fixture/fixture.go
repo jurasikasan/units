@@ -25,11 +25,13 @@ var (
 )
 
 // Kinds are the legs Leg writes.
-var Kinds = []string{"early_answer", "refused_503", "cancelled", "moved", "moved_codec", "far_moved"}
+var Kinds = []string{"early_answer", "codec_at_answer", "refused_503", "cancelled", "moved", "moved_codec", "far_moved"}
 
 // Times of the early_answer leg, ms since the INVITE: 183 with SDP and early
 // media (European ringback, 425 Hz 1 s on 4 s off), the answer, then a
-// 1 kHz tone at -12 dBFS until the far end hangs up.
+// 1 kHz tone at -12 dBFS until the far end hangs up. codec_at_answer has the
+// same times: its 183 names PCMA and its early media is PCMA, its 200 names
+// PCMU and the tone is PCMU.
 const (
 	EarlyAt  = 1200
 	AnswerAt = 8000
@@ -85,6 +87,16 @@ func Leg(kind string) ([]byte, error) {
 		l.respond(AnswerAt, 200, "OK", "", true)
 		l.request(AnswerAt+40, nearSIP, farSIP, "ACK", 1, true)
 		l.audio(AnswerAt, HangupAt, steady)
+		l.request(HangupAt, farSIP, nearSIP, "BYE", 7, true)
+		l.respondTo(HangupAt+30, nearSIP, farSIP, 200, "OK", 7, "BYE")
+	case "codec_at_answer":
+		l.invite(0)
+		l.respond(50, 100, "Trying", "", false)
+		l.reply(EarlyAt, 183, "Session Progress", 1, sdpOf(farMedia, "8 101", "rtpmap:8 PCMA/8000", "rtpmap:101 telephone-event/8000", "fmtp:101 0-15"))
+		l.rtp(EarlyAt, AnswerAt, ringback, 8, nearMedia)
+		l.answer(AnswerAt, 1, sdpOf(farMedia, "0 101", "rtpmap:0 PCMU/8000", "rtpmap:101 telephone-event/8000", "fmtp:101 0-15"))
+		l.request(AnswerAt+40, nearSIP, farSIP, "ACK", 1, true)
+		l.rtp(AnswerAt, HangupAt, steady, 0, nearMedia)
 		l.request(HangupAt, farSIP, nearSIP, "BYE", 7, true)
 		l.respondTo(HangupAt+30, nearSIP, farSIP, 200, "OK", 7, "BYE")
 	case "refused_503":
@@ -200,9 +212,12 @@ func (l *leg) farRequest(ms int, method string, cseq int) {
 }
 
 // answer is the far end's 200 with body to the caller's INVITE cseq.
-func (l *leg) answer(ms, cseq int, body string) {
-	l.add(ms, farSIP, nearSIP, fmt.Sprintf("SIP/2.0 200 OK\r\nVia: %s\r\nFrom: %s\r\nTo: %s;tag=%s\r\nCall-ID: %s\r\nCSeq: %d INVITE\r\nContact: <sip:15550199@203.0.113.20:5060>\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s",
-		via, fromHdr, toHdr, farTag, callID, cseq, len(body), body))
+func (l *leg) answer(ms, cseq int, body string) { l.reply(ms, 200, "OK", cseq, body) }
+
+// reply is the far end's response with body to the caller's INVITE cseq.
+func (l *leg) reply(ms, status int, phrase string, cseq int, body string) {
+	l.add(ms, farSIP, nearSIP, fmt.Sprintf("SIP/2.0 %d %s\r\nVia: %s\r\nFrom: %s\r\nTo: %s;tag=%s\r\nCall-ID: %s\r\nCSeq: %d INVITE\r\nContact: <sip:15550199@203.0.113.20:5060>\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s",
+		status, phrase, via, fromHdr, toHdr, farTag, callID, cseq, len(body), body))
 }
 
 func (l *leg) respond(ms, status int, phrase, reason string, withSDP bool) {

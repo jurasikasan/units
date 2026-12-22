@@ -1,9 +1,10 @@
 #!/bin/sh
 # One resident far end, told through MCP which leg to play before each call;
-# sip_phone dials it twice. The early-media call: ringing with early media at
+# sip_phone dials it three times. The early-media call: ringing with early media at
 # 1.2 s, answered at 8 s, ended by the far end at 12 s, each within 200 ms;
 # hearing hears the ringback before the answer and the 1 kHz tone's level
-# (-15 dBFS RMS) after it. The refused call: 503 at once, no ringing. Each
+# (-15 dBFS RMS) after it. A call whose 183 names PCMA and whose 200 names PCMU:
+# the phone rings in the one and is answered in the other. The refused call: 503 at once, no ringing. Each
 # load returns the record it read. Exits non-zero on any miss.
 #
 #   docker compose up --build --abort-on-container-exit --exit-code-from demo
@@ -116,6 +117,17 @@ print("  levels after the answer (dBFS):", [round(v, 1) for v in after])
 if len(after) < 2 or any(abs(v + 15) > 1.5 for v in after):
     problems.append("the answered tone's level is not -15 dBFS")
 
+print("== PCMA in the 183, PCMU in the 200")
+load("codec_at_answer", 200)
+t0 = time.time()
+call("phone", "dial", {"to": "+15550199"})
+codecs = {}
+for what in ("ringing", "answered", "ended"):
+    codecs[what] = json.loads(wait("redis", "phone_events", f"phone.call.{what}", t0)["data"]).get("codec")
+print("  codec:", codecs)
+if codecs != {"ringing": "PCMA", "answered": "PCMU", "ended": "PCMU"}:
+    problems.append(f"the phone's codecs {codecs}, not PCMA until the answer and PCMU from it")
+
 print("== refused: 503 at once, the next leg through the same far end")
 load("refused_503", 503)
 t0 = time.time()
@@ -131,5 +143,5 @@ if "phone.call.ringing" in kinds or "phone.call.progress" in kinds:
 
 if problems:
     raise SystemExit("FAIL: " + "; ".join(problems))
-print("OK: one far end replayed two loaded legs as their records did")
+print("OK: one far end replayed three loaded legs as their records did")
 PY

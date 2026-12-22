@@ -1,10 +1,10 @@
 name: sip-far-end-showcase
 
 # One resident far end, no RECORD: before each call the demo loads the leg it
-# is to play through MCP (far_end.load), as a bench would. Two synthetic
+# is to play through MCP (far_end.load), as a bench would. Three synthetic
 # recorded legs (`far_end fixture`), one after the other: early media
 # (European ringback) from a 183, the answer at 8 s, a 1 kHz tone, the far
-# end's BYE at 12 s; then a 503 at once. A sip_phone dials each; the first
+# end's BYE at 12 s; one whose 200 changes the codec; then a 503 at once. A sip_phone dials each; the first
 # call's audio goes through `listen` to hearing, which says what it heard.
 # demo.sh holds it all to the record.
 services:
@@ -14,7 +14,7 @@ services:
   far-end:
     build: ..
     image: sip-far-end-showcase
-    command: ["sh", "-c", "for k in early_answer refused_503; do far_end fixture -kind $$k -out /tmp/$$k.pcap; done && exec far_end serve"]
+    command: ["sh", "-c", "for k in early_answer codec_at_answer refused_503; do far_end fixture -kind $$k -out /tmp/$$k.pcap; done && exec far_end serve"]
 
   phone:
     build: ../../sip_phone
