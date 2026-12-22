@@ -156,6 +156,9 @@ type Config struct {
 	VoiceKey   string
 	VoiceModel string
 	VoiceMin   time.Duration
+	// VoiceJoinedMin is how much speech the shorter ones must make together
+	// to be measured as one.
+	VoiceJoinedMin time.Duration
 	// The sound recognizer's engine (C5 §3, Sound), and its windows and
 	// threshold.
 	SoundURL      string
@@ -257,6 +260,9 @@ func NewService(cfg Config) *Service {
 	}
 	if cfg.VoiceMin <= 0 {
 		cfg.VoiceMin = DefaultVoiceMin
+	}
+	if cfg.VoiceJoinedMin <= 0 {
+		cfg.VoiceJoinedMin = DefaultVoiceJoinedMin
 	}
 	if cfg.SoundURL == "" {
 		cfg.SoundURL = DefaultSoundURL
@@ -684,7 +690,15 @@ type utterance struct {
 	start         time.Time
 	lastSpeechEnd time.Time
 	audio         []int16
+	preroll       int            // the samples of audio before start
 	guess         *transcription // started in a pause; nil once speech resumed
+}
+
+// speech is the audio from the utterance's start to its last speech, without
+// the pre-roll and the pause that ended it.
+func (u *utterance) speech() []int16 {
+	n := int(u.lastSpeechEnd.Sub(u.start) / (time.Second / 16000))
+	return u.audio[u.preroll:min(u.preroll+n, len(u.audio))]
 }
 
 // transcription is one STT call running beside the worker.
@@ -958,8 +972,9 @@ func (src *speechRecog) processWindow(ctx context.Context, win []int16, winStart
 			src.cand.guess = nil
 		}
 		if src.cand == nil {
+			preroll := src.takePreroll()
 			src.cand = &utterance{id: newID("utt"), language: se.speechLanguage(), start: winStart, lastSpeechEnd: winEnd,
-				audio: src.takePreroll()}
+				audio: preroll, preroll: len(preroll)}
 		} else {
 			src.cand.lastSpeechEnd = winEnd
 		}

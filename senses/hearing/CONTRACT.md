@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 16 (UNIT-245): a source that speaks only in utterances too short to measure gets one
+voice from them together, marked `joined` (§3, Voice).
 Revision 15 (UNIT-247): the `speech_language` of a live session can be changed or cleared,
 `set_params` (§2.4), from the next utterance on.
 Revision 14 (UNIT-210): how long one transcription may take is `HEARING_STT_TIMEOUT` (§5),
@@ -227,7 +229,7 @@ Stream `hearing_events`. `data` is JSON; every event carries `session_id`.
 | `levelrecog.start-of-input` | with `level`: a silence has lasted `HEARING_LEVEL_SILENCE` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | with `level`: the silence is over (`finding: silence`, the start's `request_id`); or a level window has passed (`finding: level`, a `request_id` of its own and no start) | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`level`), `finding`, `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | with `quality`: `HEARING_QUALITY_INTERVAL` of arrivals has passed since the source's last report; or the source left the session, or the session ended (`final: true`). No `start-of-input` | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`quality`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at`, `ended_at` |
-| `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice). No `start-of-input` | `request_id` (the utterance's), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `error` (on `recognizer-error`), `started_at`, `ended_at` (the utterance's) |
+| `voicerecog.recognition-complete` | with `voice`: speech reported an utterance (§3, Voice); or its short utterances together were enough to measure (`joined`). No `start-of-input` | `request_id` (the utterance's; its own with `joined`), `source`, `completion_cause` (`success` / `no-match` / `recognizer-error`), `input_type` (`voice`), `model`, `dim`, `embedding`, `error` (on `recognizer-error`), `joined`, `speech_ms` (only on a joined one), `started_at`, `ended_at` (the utterance's; the first one's start and the last one's end with `joined`) |
 | `soundrecog.start-of-input` | with `sound`: a window classified with a class at or over the threshold that the window before did not have (§3, Sound) | `request_id`, `source`, `input_type` (`sound`), `sound`, `score`, `started_at` |
 | `soundrecog.recognition-complete` | the class's span is over: a window came without it, or after a gap, or the sender went quiet for a window, or its source left, or the session ended | `request_id`, `source`, `completion_cause` (`success`), `input_type` (`sound`), `sound`, `score`, `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | the session is over, whatever it recognised | `reason`: `closed` / `idle` / `failed` |
@@ -491,6 +493,20 @@ recogniser reports, and nothing else: it hears no samples of its own, and speech
   `started_at`; default 1 s) is not sent: `completion_cause: no-match`, no `embedding`,
   `model` or `dim`. A second is about what a speaker embedding needs to say anything of a
   voice.
+- **Joined.** A caller may say nothing but short phrases ("Ало?", "Да.", "Кой е?"), and no
+  one of them can be measured. So a source's utterances under `HEARING_VOICE_MIN` that speech
+  reported are kept, their speech alone (no pre-roll, no pause after), and once they make
+  `HEARING_VOICE_JOINED_MIN` together (default 2 s) they are measured as one: a
+  `voicerecog.recognition-complete` more, right after the last one's own `no-match`, with a
+  `request_id` of its own, `joined` — the `request_id`s of the utterances in it, in order —
+  and `speech_ms`, how much speech they made. **Once per source**, and only while no
+  utterance of it was long enough to be measured on its own; what is short after that stays
+  `no-match`. A failed engine is a `recognizer-error` with `joined`, asked again with the
+  source's next short utterance. A source that leaves before it said enough gets none.
+  Two people who spoke on one source are in one joined voice: `joined` is there so a
+  consumer can weigh it. The 2 s are measured (2026-12-22, eight of zonos3's voices, short
+  phrases at 8 kHz, other phrases on each side, `engines/voice/sherpa`): telling one voice
+  from two went wrong in about 7% of pairs at 1 s joined, 2% at 1.5–2 s, none at 3 s.
 - **A short word** (§3, Short) is measured when speech reports it — words came back — and
   not otherwise; under `HEARING_VOICE_MIN` it is a `no-match` like any short utterance.
 - **The engine failed** (unreachable, 5xx, no vector): `completion_cause: recognizer-error`,
@@ -498,8 +514,8 @@ recogniser reports, and nothing else: it hears no samples of its own, and speech
   `error` in §3, `recognition-complete`) and `model` is the model asked for (`VOICE_MODEL`). The utterance happened either way, and its words are reported as usual.
 - **Words that came on `hearing_in`** (§4.2) have no audio, so no voice.
 - **Facts only.** What distance means "the same person", what a voice is remembered as,
-  across calls or not, is the consumer's: hearing keeps no voice from one utterance to the
-  next.
+  across calls or not, is the consumer's: hearing keeps no voice, only the sound of short
+  utterances until they are measured together or their source leaves.
 
 ### Sound
 
@@ -690,6 +706,7 @@ a name, a time and a string is what they are.
 | `VOICE_KEY` | its bearer; empty for an engine | — |
 | `VOICE_MODEL` | the `model` named to it | `voice` |
 | `HEARING_VOICE_MIN` | an utterance shorter than this is not measured (`no-match`) | `1s` |
+| `HEARING_VOICE_JOINED_MIN` | how much speech a source's shorter utterances must make together to be measured as one (§3, Voice, Joined) | `2s` |
 | `SOUND_URL` | the sound engine's base: `POST {SOUND_URL}/audio/classifications` (§3, Sound) | `http://sound:8098/v1` |
 | `SOUND_KEY` | its bearer; empty for an engine | — |
 | `SOUND_MODEL` | the `model` named to it | `sound` |
@@ -798,7 +815,7 @@ it and are built the same way:
   takes them as well as (or instead of) `hear`ing; a session that did not ask pays
   nothing for it. A recogniser that measures another's findings taps that recogniser:
   `voice` is made by its source's `speech` recogniser and given each utterance it
-  reports, with its audio; it reports under the utterance's `request_id`, and is asked for
+  reports, with its audio; it reports under the utterance's `request_id` (one of its own for several joined), and is asked for
   only beside the one it taps.
 - **In the code.** What finds things is a package of its own, `internal/<name>`, that
   knows samples and times only — no session, no events, no I/O — and is tested on

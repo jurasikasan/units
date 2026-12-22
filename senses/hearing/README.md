@@ -135,7 +135,9 @@ words is someone else's job.
   [`engines/voice/sherpa`](../../engines/voice/sherpa/)), and comes back as
   `voicerecog.recognition-complete` under the utterance's `request_id` and
   times: `embedding`, its `dim` and the `model` that made it. An utterance under
-  `HEARING_VOICE_MIN` (default 1 s) is `no-match`, unmeasured; a failed engine
+  `HEARING_VOICE_MIN` (default 1 s) is `no-match`, unmeasured; when a source has said only such ones, they are
+  measured together once their speech makes `HEARING_VOICE_JOINED_MIN` (default
+  2 s), one more event with `joined` and `speech_ms`; a failed engine
   is `recognizer-error` with an `error` and the `model` asked for. Comparing voices, and remembering them, is the
   consumer's.
 - With `sound`, each source's sound is cut into windows of
@@ -177,7 +179,7 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `levelrecog.start-of-input` | `request_id`, `source`, `input_type` (`level`), `finding` (`silence`), `started_at` |
 | `levelrecog.recognition-complete` | `request_id`, `source`, `input_type` (`level`), `completion_cause` (`success`), `finding` (`silence` — its start's `request_id` — or `level`, a window, no start), `level_dbfs`, `peak_dbfs`, `started_at`, `ended_at` |
 | `qualityrecog.recognition-complete` | `request_id`, `source`, `input_type` (`quality`), `completion_cause` (`success`), `final`, `received`, `expected`, `lost`, `late`, `reordered`, `duplicated`, `jitter_ms`, `started_at` and `ended_at` (first and latest arrival) — no start-of-input |
-| `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats), `error` (on `recognizer-error`: what failed, one line; `model` then the one asked for) — no start-of-input |
+| `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats), `error` (on `recognizer-error`: what failed, one line; `model` then the one asked for), `joined` (the `request_id`s of the short utterances measured together; the event's own `request_id` is then new) and `speech_ms` — no start-of-input |
 | `soundrecog.start-of-input` | `request_id`, `source`, `input_type` (`sound`), `sound` (`"Music"`), `score`, `started_at` |
 | `soundrecog.recognition-complete` | `request_id`, `source`, `input_type` (`sound`), `completion_cause` (`success`), `sound`, `score` (mean), `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
@@ -236,6 +238,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `VOICE_KEY` | — | its bearer; empty for an engine |
 | `VOICE_MODEL` | `voice` | the `model` named to it |
 | `HEARING_VOICE_MIN` | `1s` | an utterance shorter than this is not measured |
+| `HEARING_VOICE_JOINED_MIN` | `2s` | how much speech such utterances must make together to be measured as one |
 | `SOUND_URL` | `http://sound:8098/v1` | the sound engine: `POST /audio/classifications` (multipart `file`, WAV, `model`, `top_k`) → `{"data": [{"label", "score"}]}` |
 | `SOUND_KEY` | — | its bearer; empty for an engine |
 | `SOUND_MODEL` | `sound` | the `model` named to it |
