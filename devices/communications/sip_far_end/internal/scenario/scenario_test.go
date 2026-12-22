@@ -246,3 +246,31 @@ func TestFarMovedPlaysStray(t *testing.T) {
 		t.Fatalf("%d packets written of %d, %d stray: want all, one stray", len(dgs), len(r.Audio), stray)
 	}
 }
+
+// sdps is each SDP the scenario sends, in order, as its o= version and its
+// payload types.
+func sdps(x string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`(?s)o=far_end 1 (\d+) .*?RTP/AVP ([\d ]+)\n`).FindAllStringSubmatch(x, -1) {
+		out = append(out, m[1]+": "+m[2])
+	}
+	return out
+}
+
+func TestEachResponseSendsItsOwnSDP(t *testing.T) {
+	noneInAnswer := rec(t, "early_answer")
+	noneInAnswer.Final.SDP, noneInAnswer.Final.Media = false, nil
+	for name, c := range map[string]struct {
+		r    *record.Record
+		want string
+	}{
+		"another codec at the answer": {rec(t, "codec_at_answer"), "1: 8 101|2: 0 101"},
+		"one throughout":              {rec(t, "early_answer"), "1: 8 101|1: 8 101"},
+		"none in the answer":          {noneInAnswer, "1: 8 101|1: 8 101"},
+		"moved after the answer":      {rec(t, "moved_codec"), "1: 0 101 8"},
+	} {
+		if got := strings.Join(sdps(Render(c.r, "a.pcap")), "|"); got != c.want {
+			t.Errorf("%s: SDPs %q, want %q", name, got, c.want)
+		}
+	}
+}

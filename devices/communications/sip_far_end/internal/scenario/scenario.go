@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,7 +105,19 @@ func RenderMarking(rec *record.Record, audioPath, startedPath string) string {
 		fmt.Fprintf(&b, "      <exec command=\"touch %s\"/>\n", xmlAttr(shellQuote(startedPath)))
 	}
 	b.WriteString("    </action>\n  </recv>\n")
-	b.WriteString(response(100, "Trying", "", false, media))
+	b.WriteString(response(100, "Trying", "", nil, 0))
+
+	// sdp is a response's SDP and its version: it goes up when the audio is
+	// not what the response before said, so that a caller reads it as new.
+	var sent *record.Media
+	version := 0
+	sdp := func(m *record.Media) (*record.Media, int) {
+		if sent == nil || !slices.Equal(sent.Formats, m.Formats) || !slices.Equal(sent.Attrs, m.Attrs) {
+			version++
+		}
+		sent = m
+		return m, version
+	}
 
 	answered, ended := false, false
 	var cursor int64
@@ -123,13 +136,30 @@ func RenderMarking(rec *record.Record, audioPath, startedPath string) string {
 		switch s.kind {
 		case stepProvisional:
 			fmt.Fprintf(&b, "  <!-- %d ms: %d -->\n", s.at, s.resp.Status)
-			b.WriteString(response(s.resp.Status, s.resp.Phrase, s.resp.Reason, s.resp.SDP, media))
+			var own *record.Media
+			var v int
+			if s.resp.SDP {
+				switch own = s.resp.Media; {
+				case own != nil:
+				case sent != nil:
+					own = sent
+				default:
+					own = &media
+				}
+				own, v = sdp(own)
+			}
+			b.WriteString(response(s.resp.Status, s.resp.Phrase, s.resp.Reason, own, v))
 		case stepPlay:
 			fmt.Fprintf(&b, "  <!-- %d ms: the far end's audio -->\n", s.at)
 			fmt.Fprintf(&b, "  <nop>\n    <action>\n      <exec play_pcap_audio=\"%s\"/>\n    </action>\n  </nop>\n", xmlAttr(audioPath))
 		case stepFinal:
 			fmt.Fprintf(&b, "  <!-- %d ms: %d -->\n", s.at, s.resp.Status)
-			b.WriteString(response(s.resp.Status, s.resp.Phrase, s.resp.Reason, s.resp.Status < 300, media))
+			var own *record.Media
+			var v int
+			if s.resp.Status < 300 {
+				own, v = sdp(&media)
+			}
+			b.WriteString(response(s.resp.Status, s.resp.Phrase, s.resp.Reason, own, v))
 			if s.resp.Status < 300 {
 				b.WriteString("  <recv request=\"ACK\"/>\n")
 				answered = true
@@ -207,7 +237,8 @@ func RenderMarking(rec *record.Record, audioPath, startedPath string) string {
 	return b.String()
 }
 
-func response(status int, phrase, reason string, withSDP bool, media record.Media) string {
+// response is one response of the far end; media nil sends it without SDP.
+func response(status int, phrase, reason string, media *record.Media, version int) string {
 	if phrase = clean(phrase); phrase == "" {
 		phrase = defaultPhrase(status)
 	}
@@ -228,9 +259,9 @@ func response(status int, phrase, reason string, withSDP bool, media record.Medi
 	if reason = clean(reason); reason != "" {
 		fmt.Fprintf(&b, "      Reason: %s\n", reason)
 	}
-	if withSDP {
+	if media != nil {
 		b.WriteString("      Content-Type: application/sdp\n      Content-Length: [len]\n\n")
-		b.WriteString("      v=0\n      o=far_end 1 1 IN IP[media_ip_type] [media_ip]\n      s=far_end\n")
+		fmt.Fprintf(&b, "      v=0\n      o=far_end 1 %d IN IP[media_ip_type] [media_ip]\n      s=far_end\n", version)
 		b.WriteString("      c=IN IP[media_ip_type] [media_ip]\n      t=0 0\n")
 		fmt.Fprintf(&b, "      m=audio [media_port] RTP/AVP %s\n", strings.Join(media.Formats, " "))
 		for _, a := range media.Attrs {

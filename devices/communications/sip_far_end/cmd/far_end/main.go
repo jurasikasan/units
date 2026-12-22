@@ -178,7 +178,7 @@ func probeCmd(args []string) error {
 
 func fixtureCmd(args []string) error {
 	fs := flag.NewFlagSet("fixture", flag.ExitOnError)
-	kind := fs.String("kind", "", "early_answer | refused_503 | cancelled | moved | moved_codec | far_moved")
+	kind := fs.String("kind", "", "early_answer | codec_at_answer | refused_503 | cancelled | moved | moved_codec | far_moved")
 	out := fs.String("out", "", "the pcap to write")
 	_ = fs.Parse(args)
 	if *out == "" {

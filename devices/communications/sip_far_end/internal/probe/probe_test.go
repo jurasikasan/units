@@ -25,9 +25,9 @@ func early(t *testing.T) *record.Record {
 func replayOf(r *record.Record, shift int64) *Observed {
 	o := &Observed{payloads: map[string]int{}}
 	for _, p := range r.Provisional {
-		o.Provisional = append(o.Provisional, Seen{p.Status, p.AtMs + shift})
+		o.Provisional = append(o.Provisional, Seen{p.Status, p.AtMs + shift, p.Media.Formats})
 	}
-	o.Final = &Seen{r.Final.Status, r.Final.AtMs + shift}
+	o.Final = &Seen{r.Final.Status, r.Final.AtMs + shift, r.Media.Formats}
 	bye := *r.HangupMs + shift
 	o.FarByeMs = &bye
 	a := *r.AudioMs + shift
@@ -54,6 +54,27 @@ func TestLate(t *testing.T) {
 	}
 }
 
+// A 200 that offers the 183's codec where the record's had its own is no
+// replay of it (UNIT-251).
+func TestOtherCodecAtTheAnswer(t *testing.T) {
+	data, err := fixture.Leg("codec_at_answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := record.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := replayOf(r, 0)
+	if c := Compare(r, o, 200*time.Millisecond, 0.9); !c.OK {
+		t.Fatalf("%+v: the record's own codecs did not pass", c)
+	}
+	o.Final.Formats = o.Provisional[0].Formats
+	if c := Compare(r, o, 200*time.Millisecond, 0.9); c.OK {
+		t.Fatalf("%+v: the 183's codec in the 200 passed", c)
+	}
+}
+
 func TestOtherAudio(t *testing.T) {
 	r := early(t)
 	o := replayOf(r, 0)
@@ -69,7 +90,7 @@ func TestProgressWhereNoneWas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &Observed{Provisional: []Seen{{183, 10}}, Final: &Seen{503, 30}}
+	o := &Observed{Provisional: []Seen{{Status: 183, AtMs: 10}}, Final: &Seen{Status: 503, AtMs: 30}}
 	if c := Compare(r, o, 200*time.Millisecond, 0.9); c.OK {
 		t.Fatalf("%+v: a 183 before a recorded bare 503 passed", c)
 	}
