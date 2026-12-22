@@ -14,7 +14,7 @@ words is someone else's job.
 
 ## What it does
 
-- Serves two MCP tools over streamable HTTP on `PORT` (default **8080**):
+- Serves three MCP tools over streamable HTTP on `PORT` (default **8080**):
   - `open(recognize?, speech_language?, stt_model?, stt_prompt?, stt_timeout_ms?, onset_ms?, merge_window_ms?, preroll_ms?, idle_timeout_ms?, dtmf_interdigit_ms?, dtmf_term_char?, tones_plan?, level_silence_dbfs?, level_silence_ms?, level_interval_ms?, quality_interval_ms?, sound_window_ms?, sound_min_score?)` → `{"session_id": "hr-…", "audio_in": "host:port", "hearing_in": "http://hearing:8080/in/hr-…"}`; the ear and the timings default to the deployment's, a session may have its own (CONTRACT §2.1). `idle_timeout_ms: 0` opens an ear that silence never closes.
     `audio_in` is a **string** `host:port` the caller sends RTP/UDP to.
     `recognize` is a list of `"speech"` (the default), `"dtmf"`, `"tones"`, `"level"`, `"quality"`, `"voice"` (only beside `"speech"`) and `"sound"`, e.g.
@@ -28,6 +28,9 @@ words is someone else's job.
     `HEARING_TONES_PLAN` names one; without either, or with a plan that is none,
     `bad_argument…`. Over the session limit → tool error `capacity…`; an
     unknown value → `unsupported_recognizer…`.
+  - `set_params(session_id, speech_language)` → `{"ok": true}`: a live session's
+    language changed, or cleared with `""`, from the next utterance on; the
+    session, its addresses and its events stay (CONTRACT §2.4).
   - `close(session_id)` → `{"ok": true}`. A session that no longer exists is
     the error `unknown_session…`. Closing twice is `{"ok": true}` and does
     not repeat events.
@@ -70,7 +73,7 @@ words is someone else's job.
   at all for that long, when a sender stops sending — or
   `HEARING_MAX_UTTERANCE` (default 25 s) ends the utterance and it is
   transcribed by `POST /v1/audio/transcriptions` (multipart `file`, WAV, 16 kHz
-  PCM, `language` = the session's `speech_language`) on `STT_URL` (LiteLLM).
+  PCM, `language` = the session's `speech_language` when the utterance began) on `STT_URL` (LiteLLM).
   STT failure yields `speechrecog.recognition-complete` with
   `"completion_cause": "recognizer-error", "text": ""`, an `error` saying what
   failed (one line, ≤200 characters: the transport error, or the HTTP status and the

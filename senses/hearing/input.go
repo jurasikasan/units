@@ -138,7 +138,7 @@ func (se *session) takeHeard(ctx context.Context, items []heard) error {
 		emit(TypeRecognitionComplete, map[string]any{
 			"completion_cause": CauseSuccess,
 			"text":             it.words,
-			"language":         se.language,
+			"language":         se.speechLanguage(),
 			"ended_at":         stamp(it.at),
 		})
 	}

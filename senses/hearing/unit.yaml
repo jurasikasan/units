@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: hearing   # the prefix mcp-hub gives its tools: hearing.open, …
     port: 8080
-    tools: [open, close]
+    tools: [open, set_params, close]   # set_params: MRCP's SET-PARAMS, speech_language of a live session
     recognize: [speech, dtmf, tones, level, quality, voice, sound]   # open's recognize values; default [speech]; voice only beside speech
   events:
     stream: hearing_events

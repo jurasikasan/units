@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 15 (UNIT-247): the `speech_language` of a live session can be changed or cleared,
+`set_params` (§2.4), from the next utterance on.
 Revision 14 (UNIT-210): how long one transcription may take is `HEARING_STT_TIMEOUT` (§5),
 or the session's own `stt_timeout_ms` (§2.1): one hearing may serve a line that cannot wait
 and a bench that can; past it the utterance is heard with `recognizer-error`.
@@ -124,7 +126,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 | Argument | Required | Meaning |
 |---|---|---|
 | `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality`, `voice` and `sound`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
-| `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
+| `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. `set_params` (§2.4) changes it while the session lives. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
 | `stt_timeout_ms` | no | this session's `HEARING_STT_TIMEOUT`: how long one transcription may take before the utterance is heard with `recognizer-error`; above zero; default the deployment's |
@@ -185,8 +187,30 @@ Its sources still leave it after `HEARING_IDLE_TIMEOUT` of silence each (§4).
 |---|---|
 | `capacity` | the session limit is reached, or no port in the `audio_in` range is free |
 | `unsupported_recognizer` | `recognize` names something hearing cannot recognise |
-| `unknown_session` | no such session (`close` of an id hearing never gave) |
-| `bad_argument` | a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero; `voice` without `speech`; a `sound_window_ms` outside 500–30000 or a `sound_min_score` outside 0–1 |
+| `unknown_session` | no such session (`close` of an id hearing never gave; `set_params` of one that is not open) |
+| `bad_argument` | `set_params` without `speech_language`; a timing below zero; a recogniser's argument without the recogniser; a `dtmf_term_char` that is not one key; `tones` without a plan, or a `tones_plan` that is none; a `level_silence_dbfs` above zero; `voice` without `speech`; a `sound_window_ms` outside 500–30000 or a `sound_min_score` outside 0–1 |
+
+### 2.4 `set_params(session_id, speech_language)` → `{"ok": true}`
+
+Changes a live session (MRCP's SET-PARAMS, RFC 6787 §6.1.1). One parameter today:
+
+- `speech_language` — as `open`'s; `""` clears it, and STT guesses. Required: a call that
+  changes nothing is `bad_argument`.
+
+It holds **from the next utterance on**. An utterance that has begun, reported or not, goes
+to STT in the language the session had when it began; one that reaches
+`HEARING_MAX_UTTERANCE` ends there, and what follows is the next. Words that come on
+`hearing_in` carry the language the session has when they come. The `session_id`,
+`audio_in`, `hearing_in`, the sources and the events stay as they were; no event says it
+changed, since the caller knows. A session that is not open is `unknown_session`.
+
+```json
+{"session_id": "hr-7d02c1aa", "speech_language": "en"}
+```
+
+When the speaker changed language is the caller's to decide, and `language` in
+`recognition-complete` will not tell it: an STT given a hint answers with the hint, and
+may translate into it.
 
 ## 3. Events
 
@@ -683,7 +707,7 @@ The defaults for onset and merge were paid for in real calls
   `recognize`, built as §8 says.
 - **Keys out of band** (RFC 4733): a line that gets them could pass them on as a pack on
   `hearing_in`, reported as `dtmfrecog`, as words already heard are as `speechrecog`.
-- **Attention at runtime** — a tool to change `recognize` of a live session (start or
+- **Attention at runtime** — `recognize` in `set_params`, to change it on a live session (start or
   stop transcribing without reopening), when a driver needs it.
 - **Partial transcripts** (MRCP has none; a `speechrecog.partial` of our own) while someone is still talking —
   needs a streaming STT (OpenAI's `stream`), which our engines do not have.

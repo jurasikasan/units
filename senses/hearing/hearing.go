@@ -466,6 +466,34 @@ func (s *Service) Close(sessionID string) error {
 	return nil
 }
 
+// SetLanguage changes the Speech-Language of a live session, "" to let STT
+// guess (C5 §2.4). It holds from the next utterance: one that has begun keeps
+// the language it began with. The session, its audio_in and its events are as
+// they were.
+func (s *Service) SetLanguage(sessionID, language string) error {
+	s.mu.Lock()
+	se, ok := s.sessions[sessionID]
+	s.mu.Unlock()
+	if ok {
+		se.closeMu.Lock()
+		ok = !se.closing
+		se.closeMu.Unlock()
+	}
+	if !ok {
+		return fmt.Errorf("unknown_session: no open session %q", sessionID)
+	}
+	se.langMu.Lock()
+	se.language = language
+	se.langMu.Unlock()
+	return nil
+}
+
+func (se *session) speechLanguage() string {
+	se.langMu.Lock()
+	defer se.langMu.Unlock()
+	return se.language
+}
+
 // allocateIn binds the first free UDP port of the audio_in range
 // (or an ephemeral port when PortMin is negative, as in the tests).
 func (s *Service) allocateIn() (*rtpin.In, error) {
@@ -517,6 +545,9 @@ type session struct {
 	traceparent string
 
 	// language is the session's Speech-Language, passed to STT; "" = guess.
+	// SetLanguage changes it while the worker hears, so it is read once per
+	// utterance, when the utterance begins.
+	langMu   sync.Mutex
 	language string
 	// cfg is the service's config with what the open asked for: the ear
 	// and the turn timings are the session's own.
@@ -648,6 +679,7 @@ type speechRecog struct {
 
 type utterance struct {
 	id            string
+	language      string // the session's when it began (C5 §2.4)
 	started       bool
 	start         time.Time
 	lastSpeechEnd time.Time
@@ -663,7 +695,7 @@ type transcription struct {
 	err    error
 }
 
-func (se *session) transcribe(ctx context.Context, audio []int16) *transcription {
+func (se *session) transcribe(ctx context.Context, audio []int16, language string) *transcription {
 	// Each call has the session's own deadline: one hearing may serve a
 	// line that cannot wait and a bench that can (C5 §2.1, stt_timeout_ms).
 	ctx, cancel := context.WithTimeout(ctx, se.cfg.STTTimeout)
@@ -672,7 +704,7 @@ func (se *session) transcribe(ctx context.Context, audio []int16) *transcription
 		defer close(tr.done)
 		defer cancel()
 		tr.res, tr.err = stt.Transcribe(ctx, stt.Door{URL: se.cfg.STTURL, Key: se.cfg.STTKey,
-			Model: se.cfg.STTModel, Prompt: se.prompt}, se.svc.sttClient, audio, se.language)
+			Model: se.cfg.STTModel, Prompt: se.prompt}, se.svc.sttClient, audio, language)
 	}()
 	return tr
 }
@@ -926,7 +958,7 @@ func (src *speechRecog) processWindow(ctx context.Context, win []int16, winStart
 			src.cand.guess = nil
 		}
 		if src.cand == nil {
-			src.cand = &utterance{id: newID("utt"), start: winStart, lastSpeechEnd: winEnd,
+			src.cand = &utterance{id: newID("utt"), language: se.speechLanguage(), start: winStart, lastSpeechEnd: winEnd,
 				audio: src.takePreroll()}
 		} else {
 			src.cand.lastSpeechEnd = winEnd
@@ -980,7 +1012,7 @@ func (src *speechRecog) processWindow(ctx context.Context, win []int16, winStart
 			// record the trailing silence
 			src.cand.audio = append(src.cand.audio, win...)
 			if src.cand.guess == nil && !winEnd.Before(src.cand.lastSpeechEnd.Add(guessAfter)) {
-				src.cand.guess = se.transcribe(ctx, slices.Clone(src.cand.audio))
+				src.cand.guess = se.transcribe(ctx, slices.Clone(src.cand.audio), src.cand.language)
 			}
 		}
 	}
@@ -999,7 +1031,7 @@ func (src *speechRecog) closeShort(ctx context.Context, u *utterance) {
 		src.keepPreroll(u.audio)
 		return
 	}
-	tr := se.transcribe(ctx, u.audio)
+	tr := se.transcribe(ctx, u.audio, u.language)
 	heard := func() bool {
 		<-tr.done
 		return tr.err == nil && strings.TrimSpace(tr.res.Text) != "" && plausibleShort(tr.res.Text, se.cfg.Onset)
@@ -1078,6 +1110,7 @@ func (src *speechRecog) cutAt(ctx context.Context, cut time.Time, win []int16, w
 	copy(tail, win[idx:])
 	src.cand = &utterance{
 		id:            newID("utt"),
+		language:      se.speechLanguage(),
 		started:       true,
 		start:         cut,
 		lastSpeechEnd: winEnd,
@@ -1102,7 +1135,7 @@ func (src *speechRecog) emitHeard(ctx context.Context, u *utterance, maxtime boo
 	se := src.se
 	tr := u.guess
 	if tr == nil {
-		tr = se.transcribe(ctx, u.audio)
+		tr = se.transcribe(ctx, u.audio, u.language)
 	}
 	if src.voice != nil {
 		src.voice.measure(ctx, u, nil)
