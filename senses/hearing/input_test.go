@@ -66,7 +66,7 @@ func TestHearingInReportsWordsHeard(t *testing.T) {
 	before := time.Now().UTC().Truncate(time.Millisecond)
 	status, out := post(t, srv.URL+"/in/"+id, "application/senml+json",
 		`[{"bn":"urn:dev:line7:","bt":1795813200,"n":"speech","t":14.25,"vs":"Is anyone there?"},
-		  {"bn":"urn:dev:door:","bt":0,"n":"speech","t":-0.5,"vs":"Come in."}]`)
+		  {"bn":"urn:dev:door:","bt":0,"n":"speech","t":-0.5,"vs":"Come in.","is_state":true}]`)
 	after := time.Now().UTC()
 	if status != http.StatusAccepted || out["accepted"] != float64(2) {
 		t.Fatalf("answer %d %v", status, out)
@@ -99,6 +99,10 @@ func TestHearingInReportsWordsHeard(t *testing.T) {
 	}
 	if evs[3].Data["source"] != "urn:dev:door:" {
 		t.Errorf("second source: %v", evs[3].Data["source"])
+	}
+	// UNIT-258: is_state is the record's own word, passed on; absent, nothing is said.
+	if _, said := rc["is_state"]; said || evs[3].Data["is_state"] != true {
+		t.Errorf("is_state: %v, %v", rc["is_state"], evs[3].Data["is_state"])
 	}
 	at, err := time.Parse(time.RFC3339Nano, evs[3].Data["started_at"].(string))
 	if err != nil {

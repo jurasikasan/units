@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 17 (UNIT-258): a record on `hearing_in` may say it tells a state, `is_state`, passed
+on in its recognition (§4.2).
 Revision 16 (UNIT-245): a source that speaks only in utterances too short to measure gets one
 voice from them together, marked `joined` (§3, Voice).
 Revision 15 (UNIT-247): the `speech_language` of a live session can be changed or cleared,
@@ -665,6 +667,10 @@ Packs of one session are reported whole and do not interleave. The events are th
   pack's arrival (RFC 8428 §4.5.3) — read once when the request comes. No time is the
   arrival. Base fields carry on to the records after them, as SenML says. Times are kept
   to the millisecond.
+- **`is_state`** (UNIT-258) — `true` on a record, a boolean beside SenML's own fields, says
+  the sender tells what is there and not what happened (a room's scenery, sent on every
+  look around); its `recognition-complete` carries `is_state: true`. The record's own: no
+  base field sets it for those after. Absent, the event says nothing of it: an occurrence.
 - The whole pack is checked before any of it is taken: a record of another name, a
   record with no sender, missing or blank words, a must-understand field (`…_`) is `400`
   and nothing of the pack is heard.
