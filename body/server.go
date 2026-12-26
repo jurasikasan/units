@@ -35,8 +35,10 @@ type lookIn struct {
 // the body's to declare, so a head lists them — and itself as a resource.
 // speak_aloud is offered only by a body with a mouth, look_around by one
 // with an ear or an eye. A held thing's tools come and go on it (hands.go).
+// What of all these the head sees and may call is the filter's (tools.go).
 func (b *Body) MCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Title: "Body " + b.Cfg.Name, Version: Version}, nil)
+	srv.AddReceivingMiddleware(b.filterTools)
 	if b.speaking != nil {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name: "speak_aloud",

@@ -84,10 +84,10 @@ class Redis:
         return out
 
 
-def send(method, url, body=None):
+def send(method, url, body=None, headers=None):
     """One HTTP call with a JSON body; (status, the answer parsed or None)."""
     raw = None if body is None else json.dumps(body).encode()
-    req = u.Request(url, data=raw, method=method, headers={"Content-Type": "application/json"})
+    req = u.Request(url, data=raw, method=method, headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with u.urlopen(req, timeout=30) as res:
             text = res.read()

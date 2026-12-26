@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 16 (UNIT-255): which acts a body has, of those it could have, is its application's
+to say: a spec's `tools`, an allow list and a deny list (§2.3, §2.6), and while the body
+lives `PUT /bodies/{name}/tools`, which touches nothing else. A body with neither is as before.
 Revision 15 (UNIT-242): a phrase that grows. `speak_aloud` calls that carry the same
 `_meta.phrase` id are one phrase and one act: the first opens it, those with `more` feed it
 and are answered at once, the one without `more` closes it and is answered when it is
@@ -224,6 +227,28 @@ whose text starts with a code (`bad_argument`, `speaking`, `timeout`). One act r
 time: a second call waits for the first (one body, one mouth). A call's `_meta.traceparent`
 is passed on to speaking and onto the act's event.
 
+**Which acts it has** (`tools`): of all it could have — its own below and its held things'
+(§2.8) — the ones its application leaves it. `{"allow": [...], "deny": [...]}`:
+
+- `allow`: only these; absent, all; `[]`, none. `deny`: not these; it wins over `allow`.
+- Names as the head sees them, `speak_aloud` or `phone__dial`; `*` stands for any run of
+  characters, so `phone__*` is all of a thing's tools, whenever it comes into the hands. A
+  name nothing has now is no error; one no tool could have (not 1–64 of `[a-zA-Z0-9_-]`
+  and `*`) is refused.
+- An act left out is not in `tools/list`, and called all the same is answered as a tool the
+  body does not know (JSON-RPC error `-32602`, `unknown tool "…"`): not done, not recorded.
+- Said in the spec (§2.6) for a body when it is made, and by
+  **`PUT /bodies/{name}/tools`** while it lives: the filter replaced whole (`{}`: all), `200`
+  with it; not such a filter: `400`, the one before stays; no such body: `404`.
+  `GET /bodies/{name}/tools` tells the one in force. Its sessions, organs and hands are not
+  touched. The next list and the next call are under it; an act already taken is done, and
+  a phrase that grows (below), once begun, is finished.
+- It is about acts only: what the body perceives, a held thing's screen too, is the same.
+
+A head that lists before each thought offers its model the new list at the next one. Tools
+stand at the head of a model's prompt, so a changed list likely costs that request its
+prompt cache.
+
 **`speak_aloud(text)`** → `{spoken, completion_cause?, listeners}` — only on a body with a
 mouth (a voice). The body says it through its mouth (§2.7):
 
@@ -440,8 +465,10 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `language` | the senses' session language, ISO 639-1 | they guess |
 | `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak, and not begun while another is speaking (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
+| `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["pick_up", "drop", "give", "look_around"]}` where nobody plays space | all it could have |
 
-`201` with the body when it is new. The same spec again: `200`, nothing changes. Another
+`201` with the body when it is new. The same spec again: `200`, nothing changes, a `tools` set since through its own door (§2.3)
+included. Another
 spec: the body is let go and made anew, `200` — its sessions closed and opened again, its
 organs too (new addresses, the mouth paired with nobody), its stream the same. A spec refused: `400`, `bad_spec: …`;
 a body already there under that name is left as it was.

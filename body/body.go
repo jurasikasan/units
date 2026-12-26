@@ -101,7 +101,8 @@ type Body struct {
 	phrases map[string]*phrase             // phrases that grow, by their _meta.phrase id, while open and a while after (UNIT-242)
 	ready   chan struct{}
 
-	srv     *mcp.Server // what a head sees; a held thing's tools come and go on it
+	tools   atomic.Pointer[ToolFilter] // which acts it has now (UNIT-255)
+	srv     *mcp.Server                // what a head sees; a held thing's tools come and go on it
 	lifeCtx context.Context
 	handsMu sync.Mutex
 	held    map[string]*thing // what is in its hands, by id
@@ -127,6 +128,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	b := &Body{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, Counts: &Counts{},
 		mine: map[string]*sense{}, spoken: map[string]chan map[string]any{},
 		ready: make(chan struct{}), held: map[string]*thing{}}
+	b.tools.Store(&cfg.Tools)
 	// A sense's session may wait on a door for as long as an act does.
 	doorClient := &http.Client{Timeout: cfg.SpeakTimeout + 10*time.Second}
 	if cfg.HearingURL != "" {
