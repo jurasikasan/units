@@ -562,6 +562,11 @@ func (b *Body) shown(ctx context.Context, t *thing, cs *mcp.ClientSession, uri s
 		return
 	}
 	recs[0]["bn"], recs[0]["bt"] = ThingURN(t.id), at
+	for _, r := range recs {
+		// What a resource holds when read is what is there: an update that
+		// changed nothing on the screen shows nothing new (UNIT-258).
+		r["is_state"] = true
+	}
 	raw, _ := json.Marshal(recs)
 	code, out, err := b.ReadyIn(ctx, "eye", "application/senml+json", raw)
 	if err != nil || code >= 300 {

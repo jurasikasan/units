@@ -1,5 +1,7 @@
 # body — contract
 
+Revision 17 (UNIT-258): what a held thing shows goes to the eye marked `is_state: true`
+(§2.8): an update that changed nothing on its screen is nothing new to a mind.
 Revision 16 (UNIT-255): which acts a body has, of those it could have, is its application's
 to say: a spec's `tools`, an allow list and a deny list (§2.3, §2.6), and while the body
 lives `PUT /bodies/{name}/tools`, which touches nothing else. A body with neither is as before.
@@ -571,7 +573,8 @@ back (`connects`). A call to it while it does not answer is `thing: <id> does no
 (`resources/subscribe`, or the newer protocol's `subscriptions/listen`); on
 `notifications/resources/updated` it reads the resource and posts each content to the
 eye's ready bus (§2.7) as one SenML pack named for the thing, `bn` `urn:thing:<id>:` — the
-same identity space uses for the thing lying in a location — `bt` when it was read:
+same identity space uses for the thing lying in a location — `bt` when it was read, every
+record `is_state: true` (sight CONTRACT §4.2): a resource read is what is there now:
 
 | Content | Record |
 |---|---|

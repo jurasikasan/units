@@ -211,7 +211,7 @@ func TestHandsCarryAThing(t *testing.T) {
 	eventually(t, "the screen at the eye", func() bool { return len(sight.posted()) == 1 })
 	got := sight.posted()[0]
 	if !strings.Contains(got, `"bn":"urn:thing:phone:"`) || !strings.Contains(got, `"n":"description"`) ||
-		!strings.Contains(got, `"vs":"incoming call: Bob"`) || !strings.HasPrefix(got, "/in/sg-1 application/senml+json ") {
+		!strings.Contains(got, `"is_state":true`) || !strings.Contains(got, `"vs":"incoming call: Bob"`) || !strings.HasPrefix(got, "/in/sg-1 application/senml+json ") {
 		t.Fatalf("sight_in got %s", got)
 	}
 	_ = phone.srv.ResourceUpdated(context.Background(), &mcp.ResourceUpdatedNotificationParams{URI: "camera://last"})
