@@ -27,6 +27,9 @@ type Record struct {
 	// String is vs; HasString says it was there (an empty string is a value).
 	String    string
 	HasString bool
+	// IsState is is_state, a field beside SenML's: the record tells what is
+	// there, not what happened. The record's own; no base field carries it.
+	IsState bool
 	// Data is vd decoded from base64url; nil when the record had none.
 	Data []byte
 }
@@ -38,6 +41,7 @@ type raw struct {
 	Name        *string  `json:"n"`
 	Time        *float64 `json:"t"`
 	StringValue *string  `json:"vs"`
+	IsState     bool     `json:"is_state"`
 	DataValue   *string  `json:"vd"`
 }
 
@@ -76,7 +80,7 @@ func Parse(body []byte, now time.Time) ([]Record, error) {
 		if r.BaseTime != nil {
 			baseTime = *r.BaseTime
 		}
-		rec := Record{Name: baseName}
+		rec := Record{Name: baseName, IsState: r.IsState}
 		if r.Name != nil {
 			rec.Name += *r.Name
 		}

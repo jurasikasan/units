@@ -133,8 +133,8 @@ type Mind struct {
 	carried []Percept
 	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
 	seen    *recent
-	// last is, per channel and source, what the last percept from it held:
-	// one equal to it is a repeat (CONTRACT §3). In the process only.
+	// last is, per channel and source, the last state it told: a state equal
+	// to it is a repeat (CONTRACT §3). In the process only.
 	last map[string]string
 	// Since the last tick, of the events that start thoughts (startsThought):
 	// a recognition came; when the last event came; when the oldest
@@ -536,15 +536,14 @@ func (m *Mind) judge() {
 	m.Log.Info("thought released: a backchannel, the answer goes on", "backchannels", backchannels)
 }
 
-// repeat: p holds what the last percept from its source on its channel
-// held — the same text, read and frame, times aside — however long ago.
-// Otherwise p is the last from its source now. Only a named sender (a base
-// name: a scene, a location's thing re-sent on a look around) describes a
-// state that is there; a sender with no name (an SSRC) is a live voice whose
-// words are events — the same words twice are two utterances. So a percept
-// with no source, or a source with no name, is never a repeat.
+// repeat: p tells a state (its sender's word, is_state) equal to the last one
+// its source told on its channel — the same text, read and frame, times
+// aside — however long ago. Otherwise p, a state, is the last from its source
+// now. An event that says nothing of it is an occurrence: a drum beaten twice
+// is two, whoever beats it. A state with no source has nobody to be compared
+// with, and is never a repeat.
 func (m *Mind) repeat(p Percept) bool {
-	if senderName(p.From) == "" {
+	if !p.IsState || p.From == "" {
 		return false
 	}
 	key := p.Channel + "\x00" + p.From

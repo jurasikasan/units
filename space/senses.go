@@ -11,11 +11,15 @@ import (
 
 // Record is one SenML record (RFC 8428) on an organ's ready bus: a sender
 // named in bn, the record in n, words in vs or bytes (base64url) in vd.
+// IsState, a field of ours beside SenML's (a reader that does not know it
+// passes it over, RFC 8428 §4.4), says the record tells what is there, not
+// what happened: sent again unchanged, it is nothing new to a mind.
 type Record struct {
 	BaseName string `json:"bn,omitempty"`
 	Name     string `json:"n"`
 	String   string `json:"vs,omitempty"`
 	Data     string `json:"vd,omitempty"`
+	IsState  bool   `json:"is_state,omitempty"`
 }
 
 // Sense is one row of the table: the body organ that takes it, and what each
@@ -90,7 +94,7 @@ func isJPEG(b []byte) bool { return len(b) > 3 && b[0] == 0xFF && b[1] == 0xD8 &
 func isPNG(b []byte) bool  { return len(b) > 8 && string(b[:8]) == "\x89PNG\r\n\x1a\n" }
 
 // Records is what a source sends to its sense's organ, in its parts' order,
-// each named urn:space:<location>:<source>:. A sense the table does not know,
+// each named urn:space:<location>:<source>: and told as a state. A sense the table does not know,
 // content that is no content parts, or a part the sense does not take is an
 // error.
 func Records(location string, src Source) ([]Record, error) {
@@ -112,14 +116,14 @@ func Records(location string, src Source) ([]Record, error) {
 		if err != nil {
 			return nil, fmt.Errorf("part %d: %w", i, err)
 		}
-		r.BaseName = sender(location, src.Name)
+		r.BaseName, r.IsState = sender(location, src.Name), true
 		out = append(out, r)
 	}
 	return out, nil
 }
 
 // Observed is what one organ takes of an appearance (OpenAI content parts),
-// each record named bn, in the parts' order: the parts its row takes, as a
+// each record named bn and told as a state, in the parts' order: the parts its row takes, as a
 // source's would be. A part no organ takes, one it cannot make a record of
 // (an image by link), or an appearance that is no parts is skipped; an
 // organ that observes nothing gets nothing.
@@ -142,7 +146,7 @@ func Observed(organ, bn string, appearance json.RawMessage) []Record {
 		if err != nil {
 			continue
 		}
-		r.BaseName = bn
+		r.BaseName, r.IsState = bn, true
 		out = append(out, r)
 	}
 	return out

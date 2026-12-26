@@ -93,8 +93,8 @@ func TestAppearanceShownAsASourceIs(t *testing.T) {
 
 	r.put("olaf", "tavern")
 	olaf := []Record{
-		{BaseName: "urn:space:tavern:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard"},
-		{BaseName: "urn:space:tavern:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg)},
+		{BaseName: "urn:space:tavern:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard", IsState: true},
+		{BaseName: "urn:space:tavern:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg), IsState: true},
 	}
 	var toA []Record
 	for _, p := range r.bodies.taken() {

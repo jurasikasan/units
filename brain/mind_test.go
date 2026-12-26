@@ -590,7 +590,7 @@ func TestRepeatsDropped(t *testing.T) {
 	sha := r.store.put([]byte("the shop"))
 	seen := func(id, from, text, frame string, at time.Time) {
 		data := map[string]any{"request_id": id, "completion_cause": "success", "text": text, "input_type": "video",
-			"source": from, "started_at": stamp(at), "ended_at": stamp(at)}
+			"source": from, "started_at": stamp(at), "ended_at": stamp(at), "is_state": true}
 		if frame != "" {
 			data["frame"] = map[string]any{"sha256": frame, "space": "sight", "name": id + ".jpg", "content_type": "image/jpeg", "at": stamp(at)}
 		}
@@ -646,6 +646,39 @@ func TestRepeatsDropped(t *testing.T) {
 	eventually(t, "a sourceless percept thought about", func() bool { return len(r.model.got()) == 5 })
 	r.see("n2", "a draft", t0.Add(2600*time.Millisecond), "")
 	eventually(t, "the same again thought about", func() bool { return len(r.model.got()) == 6 })
+}
+
+// UNIT-258: an event that does not say it is a state is an occurrence: a
+// named clock that says the same line after each pause is heard each time.
+// An occurrence between two equal states does not make the second new.
+func TestOccurrencesAreNeverRepeats(t *testing.T) {
+	r := newRig(t, nil)
+	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
+	n := 0
+	tell := func(text string, state any) {
+		n++
+		at := t0.Add(time.Duration(n) * 100 * time.Millisecond)
+		data := map[string]any{"request_id": fmt.Sprint("c", n), "completion_cause": "success", "text": text,
+			"input_type": "sound", "source": "urn:hall:clock:", "started_at": stamp(at), "ended_at": stamp(at)}
+		if state != nil {
+			data["is_state"] = state
+		}
+		r.send("/senses/hearing", "soundrecog.recognition-complete", data)
+	}
+	for i, state := range []any{nil, nil, false, "yes"} {
+		tell("3 seconds since they stopped speaking", state)
+		eventually(t, "heard again", func() bool { return len(r.model.got()) == i+1 })
+	}
+	tell("it stands at nine", true)
+	eventually(t, "a state, new", func() bool { return len(r.model.got()) == 5 })
+	tell("it strikes", nil)
+	eventually(t, "an occurrence", func() bool { return len(r.model.got()) == 6 })
+	tell("it stands at nine", true)
+	eventually(t, "the same state, a repeat", func() bool { return r.mind.Counts.Repeats.Load() == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if got := len(r.model.got()); got != 6 {
+		t.Fatalf("a repeat ticked: %d", got)
+	}
 }
 
 // Keys, a tone and a silence reach the model and memory as lines (UNIT-219);

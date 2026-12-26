@@ -27,6 +27,7 @@ type heard struct {
 	sender string
 	words  string
 	at     time.Time
+	state  bool // the sender tells what is there, not what happened
 }
 
 // HearingIn is the URL a session's hearing_in is at: {HEARING_IN_URL}/in/{session_id}.
@@ -98,7 +99,7 @@ func heardOf(body []byte, arrived time.Time) ([]heard, error) {
 		if rec.Sender() == "" {
 			return nil, fmt.Errorf("record %d (%s): no sender: name it in bn (urn:dev:line7:)", i, rec.Name)
 		}
-		out = append(out, heard{sender: rec.Sender(), words: rec.String, at: rec.Time})
+		out = append(out, heard{sender: rec.Sender(), words: rec.String, at: rec.Time, state: rec.IsState})
 	}
 	return out, nil
 }
@@ -135,12 +136,16 @@ func (se *session) takeHeard(ctx context.Context, items []heard) error {
 			se.cfg.Sink.Emit(ctx, Event{Type: typ, Subject: se.id, Data: data, Traceparent: se.traceparent})
 		}
 		emit(TypeStartOfInput, map[string]any{})
-		emit(TypeRecognitionComplete, map[string]any{
+		heard := map[string]any{
 			"completion_cause": CauseSuccess,
 			"text":             it.words,
 			"language":         se.speechLanguage(),
 			"ended_at":         stamp(it.at),
-		})
+		}
+		if it.state {
+			heard["is_state"] = true
+		}
+		emit(TypeRecognitionComplete, heard)
 	}
 	return nil
 }

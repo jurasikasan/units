@@ -349,6 +349,31 @@ func TestWordsWithTheirPictureAreItsDescription(t *testing.T) {
 	}
 }
 
+// UNIT-258: a record's is_state is passed on in its recognition, words and
+// pictures alike; one that says nothing has none.
+func TestAStateIsPassedOn(t *testing.T) {
+	h := newHarness(t, nil)
+	id := h.open(t, Options{Language: "en"})
+	pic := frameRec(t, 3*time.Second, true)
+	pic["bn"], pic["is_state"] = "urn:dev:shop:wall:", true
+	if code := h.send(t, id, []map[string]any{
+		{"bn": "urn:dev:shop:", "n": "description", "t": at(time.Second), "vs": "a shop", "is_state": true},
+		{"n": "description", "t": at(2 * time.Second), "vs": "the door slams"},
+		pic,
+	}); code != http.StatusAccepted {
+		t.Fatalf("send: %d", code)
+	}
+	var seen []map[string]any
+	for _, e := range h.close(t, id) {
+		if e.Type == TypeRecognitionComplete {
+			seen = append(seen, data(e))
+		}
+	}
+	if len(seen) != 3 || seen[0]["is_state"] != true || seen[1]["is_state"] != nil || seen[2]["is_state"] != true {
+		t.Fatalf("seen: %v", seen)
+	}
+}
+
 // A picture that came with words alone is not remembered as described: the
 // same bytes sent later without words are asked of the model.
 func TestGivenWordsAreNotRemembered(t *testing.T) {
