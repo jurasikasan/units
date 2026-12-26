@@ -325,6 +325,7 @@ type item struct {
 	kind   string // "video", "frame", "description", "read"
 	at     time.Time
 	source string // who sent it on sight_in: its base name; empty for the video stream
+	state  bool   // the sender tells what is there, not what happened (is_state)
 	words  string
 	pic    *picture
 	given  *vision.Result // a frame's words from its sender, paired in the pack: its description
@@ -340,6 +341,7 @@ type picture struct {
 	at     time.Time
 	clock  string // what placed it in time: rtcp-sr, first-packet, senml
 	source string // the sender of a single frame (its base name); empty for the stream
+	state  bool   // that sender tells what is there (is_state); never the stream's
 
 	jpg    []byte
 	ref    map[string]any // the reference once put
@@ -673,6 +675,7 @@ func (se *session) complete(ctx context.Context, o *observation, sd said) {
 		"clock":            o.last.clock,
 	}
 	withSource(data, o.last.source)
+	withState(data, o.last.state)
 	se.attach(ctx, data, o.last, o.id+".described.jpg")
 	se.emit(ctx, TypeRecognitionComplete, data)
 }
@@ -695,6 +698,7 @@ func (se *session) worded(ctx context.Context, it item) {
 		"ended_at":         stamp(it.at),
 	}
 	withSource(data, it.source)
+	withState(data, it.state)
 	se.emit(ctx, TypeRecognitionComplete, data)
 }
 
@@ -703,6 +707,14 @@ func (se *session) worded(ctx context.Context, it item) {
 func withSource(data map[string]any, source string) {
 	if source != "" {
 		data["source"] = source
+	}
+}
+
+// withState passes on that the sender tells what is there, not what happened
+// (CONTRACT §4.2); an event says nothing of it otherwise.
+func withState(data map[string]any, state bool) {
+	if state {
+		data["is_state"] = true
 	}
 }
 

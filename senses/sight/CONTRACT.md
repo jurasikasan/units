@@ -1,5 +1,8 @@
 # sight — contract
 
+Revision 5 (UNIT-258): a record on `sight_in` may say it tells a state, `is_state`, passed on
+in its recognition (§4.2).
+
 Revision 4 (UNIT-158): in one pack on `sight_in`, a source's words and its one picture are
 one observation: the words are the picture's description, and the vision model is not
 asked (§4.2). A picture without words of its source is described as before.
@@ -291,6 +294,11 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
   again without asking the vision model twice. A description that failed
   (`recognizer-error`) is not remembered: the frame sent again is asked again. A sender
   that wants change detection streams over `video_in`.
+- **`is_state`** (UNIT-258) — `true` on a record, a boolean beside SenML's own fields, says
+  the sender tells what is there and not what happened (a room's scenery, sent on every
+  look around); its `recognition-complete` carries `is_state: true`. The record's own: no
+  base field sets it for those after. Absent, the event says nothing of it: an occurrence.
+  Words paired with their picture take the picture's.
 - **Time** is SenML's: `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time);
   below, relative to the pack's arrival (RFC 8428 §4.5.3) — read once when the request
   comes, never when the record is processed. No time is the arrival. Times are kept to

@@ -76,7 +76,7 @@ func itemsOf(body []byte, arrived time.Time) ([]item, int, error) {
 	}
 	items := make([]item, 0, len(recs))
 	for i, rec := range recs {
-		it := item{kind: rec.Kind(), at: rec.Time, source: rec.Source()}
+		it := item{kind: rec.Kind(), at: rec.Time, source: rec.Source(), state: rec.IsState}
 		switch it.kind {
 		case "frame":
 			mt := change.MediaType(rec.Data)
@@ -91,7 +91,7 @@ func itemsOf(body []byte, arrived time.Time) ([]item, int, error) {
 			if err != nil {
 				return nil, 0, fmt.Errorf("record %d (%s): %w", i, rec.Name, err)
 			}
-			it.pic = &picture{img: img, grid: grid, at: rec.Time, clock: ClockSenML, source: it.source}
+			it.pic = &picture{img: img, grid: grid, at: rec.Time, clock: ClockSenML, source: it.source, state: it.state}
 			if mt == "image/jpeg" {
 				it.pic.raw = rec.Data // kept as it came; a PNG is kept as a JPEG
 			}
