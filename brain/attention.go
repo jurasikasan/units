@@ -299,6 +299,23 @@ func (a *attention) decide(now time.Time, withdraw bool) {
 	close(a.judged)
 }
 
+// overtake withdraws the thought in flight, held or not, without a judge;
+// false when it is acting, already withdrawn, or there is none.
+func (a *attention) overtake(now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.phase != phaseThinking || a.withdraw {
+		return false
+	}
+	a.withdraw = true
+	if a.held {
+		a.held = false
+		a.heldFor += now.Sub(a.heldSince)
+		close(a.judged)
+	}
+	return true
+}
+
 // interrupt cancels the act in flight; true when there was one.
 func (a *attention) interrupt() bool {
 	a.mu.Lock()

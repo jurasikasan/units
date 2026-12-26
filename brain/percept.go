@@ -93,6 +93,9 @@ type Percept struct {
 	// and its data's scalar fields: "tones: busy, 3 cycles" (Told, CONTRACT
 	// §2.3). Empty when it has words or a frame.
 	Told string
+	// Urgency is how soon it calls for a reaction, as its sender claimed it
+	// on it or on its start (CONTRACT §3.2); never told to the model.
+	Urgency Urgency
 }
 
 // Empty is a recognition with nothing in it to think about: no words, no
@@ -112,6 +115,9 @@ type Event struct {
 	// InputType is a start's or a recognition's input_type: what attention
 	// it takes is keyed by it (hearing.speech).
 	InputType string
+	// Urgency is what data.urgency claims, UrgencySaid whether it did.
+	Urgency     Urgency
+	UrgencySaid bool
 	// Traceparent is the entry's ce_traceparent: whose act a BodyAct is.
 	Traceparent string
 	// Percept is set for a Recognition and a BodyAct.
@@ -134,7 +140,7 @@ func ChannelOf(source string) string {
 // ParseEvent reads a stream entry in the envelope of contracts/events.md.
 // Only ce_source, ce_id, ce_type, ce_time, ce_traceparent and, for the types
 // it reads, data's request_id, started_at, ended_at, text, read, input_type,
-// completion_cause, source, frame and frame_error — with no words, the scalar
+// completion_cause, source, urgency, frame and frame_error — with no words, the scalar
 // fields its input_type tells (Told) — and a body's act's tool, args,
 // is_error, error, started_at, ended_at — are looked at.
 func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
@@ -170,11 +176,13 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 		EndedAt    time.Time       `json:"ended_at"`
 		Frame      json.RawMessage `json:"frame"`
 		FrameError string          `json:"frame_error"`
+		Urgency    json.RawMessage `json:"urgency"`
 	}
 	if err := json.Unmarshal([]byte(str("data")), &data); err != nil {
 		return e, fmt.Errorf("%w: data: %v", ErrMalformed, err)
 	}
 	e.RequestID, e.InputType = data.RequestID, data.InputType
+	e.Urgency, e.UrgencySaid = parseUrgency(data.Urgency)
 	if e.Kind == Start {
 		return e, nil
 	}

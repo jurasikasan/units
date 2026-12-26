@@ -9,19 +9,27 @@ as bytes, not as a reference into our stores.
 
 Under /slow it is a seat-like door (UNIT-136): each request is held for
 SLOW seconds before the answer, and one whose caller goes away meanwhile
-is recorded as withdrawn (GET /slow/requests)."""
+is recorded as withdrawn (GET /slow/requests).
+
+Under /body it is a body's MCP door (UNIT-257) with one tool, speak_aloud,
+that goes on speaking for SPEAK seconds or until it is cancelled; what it
+was told to say and whether it was cut short is on GET /body/acts."""
 
 import base64
 import hashlib
 import json
 import select
 import socket
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REQUESTS = []
 SLOW_REQUESTS = []
 SLOW = 6
+ACTS = []       # {"id", "text", "done", "cancelled"}
+CANCELS = {}    # an act's JSON-RPC id -> the event that stops it
+SPEAK = 30
 
 
 def summary(body):
@@ -51,6 +59,10 @@ class Door(BaseHTTPRequestHandler):
             self._json(200, REQUESTS)
         elif self.path == "/slow/requests":
             self._json(200, SLOW_REQUESTS)
+        elif self.path == "/body/acts":
+            self._json(200, ACTS)
+        elif self.path == "/body/mcp":
+            self._json(405, {"error": "no stream of its own"})
         elif self.path == "/v1/model/info":
             # As LiteLLM answers it: one item per deployment; the group brain
             # takes pictures, so the brain sends it frames (CONTRACT §2.3).
@@ -59,7 +71,43 @@ class Door(BaseHTTPRequestHandler):
         else:
             self._json(404, {"error": "not found"})
 
+    def _mcp(self):
+        """MCP over streamable HTTP, as little of it as one tool needs."""
+        call = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        method, params = call["method"], call.get("params") or {}
+        if method == "notifications/cancelled":
+            if params["requestId"] in CANCELS:
+                CANCELS[params["requestId"]].set()
+        if "id" not in call:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if method == "initialize":
+            result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "fake_body", "version": "0"}}
+        elif method == "tools/list":
+            result = {"tools": [{"name": "speak_aloud", "description": "Say it aloud.",
+                                 "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}},
+                                                 "required": ["text"]}}]}
+        elif method == "tools/call":
+            act = {"id": call["id"], "text": params["arguments"]["text"], "done": False, "cancelled": False}
+            stop = CANCELS[call["id"]] = threading.Event()
+            ACTS.append(act)
+            act["cancelled"] = stop.wait(SPEAK)
+            act["done"] = True
+            if act["cancelled"]:
+                print("body: cut short", flush=True)
+                return
+            result = {"content": [{"type": "text", "text": "said"}]}
+        else:
+            result = {}
+        self._json(200, {"jsonrpc": "2.0", "id": call["id"], "result": result})
+
     def do_POST(self):
+        if self.path == "/body/mcp":
+            self._mcp()
+            return
         if self.path not in ("/v1/chat/completions", "/slow/v1/chat/completions"):
             self._json(404, {"error": "not found"})
             return

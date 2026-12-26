@@ -136,7 +136,7 @@ type Mind struct {
 	// last is, per channel and source, what the last percept from it held:
 	// one equal to it is a repeat (CONTRACT §3). In the process only.
 	last map[string]string
-	// Since the last tick, of the channels that start thoughts (not Quiet):
+	// Since the last tick, of the events that start thoughts (startsThought):
 	// a recognition came; when the last event came; when the oldest
 	// buffered percept came.
 	recognized bool
@@ -149,6 +149,11 @@ type Mind struct {
 	// triggers are the inputs open at reframe or interrupt: channel +
 	// request_id of a start → when it came and its level.
 	triggers map[string]trigger
+	// begun are the inputs whose start came and whose recognition has not,
+	// by channel + request_id; passed the triggers a thought started by an
+	// event at critical does not wait for (§3.2).
+	begun  map[string]*begun
+	passed map[string]trigger
 	// heard is what ended while the thought was held, for the judge; nil
 	// is a start forgotten with nothing heard.
 	heard []*Percept
@@ -228,6 +233,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.seen = newRecent(4096)
 	m.last = map[string]string{}
 	m.triggers = map[string]trigger{}
+	m.begun = map[string]*begun{}
 
 	poll := m.Cfg.Settle / 5
 	if poll < 5*time.Millisecond {
@@ -264,6 +270,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			thinking = false
 			m.att.end()
 			m.heard = nil
+			m.unpass()
 			if e.reframed {
 				m.carry(e.back)
 			} else {
@@ -302,7 +309,11 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.att.begin()
 			m.heard = nil
 			// An input at reframe still open as the thought starts (max
-			// wait fired past it) holds it from the start.
+			// wait fired past it) holds it from the start — but not a
+			// thought an event at critical started.
+			if anyOf(ps, critical) {
+				m.passOpen()
+			}
 			for _, tr := range m.triggers {
 				m.onset(tr.level, p)
 			}
@@ -389,18 +400,24 @@ func (m *Mind) take(ev Event) {
 		return
 	}
 	now := m.now()
-	starts := m.starts(ev.Channel)
+	key := ev.Channel + "\x00" + ev.RequestID
+	b := m.begun[key]
+	urgency := ev.Urgency
+	if ev.Kind != Start {
+		urgency = urgencyOf(ev, b)
+	}
+	starts := m.startsThought(ev.Channel, urgency)
 	if starts {
-		// A quiet channel's events neither hold nor settle the tick.
+		// An event that starts no thought neither holds nor settles the tick.
 		m.lastEvent = now
 	}
-	key := ev.Channel + "\x00" + ev.RequestID
 	pol := m.Policy()
 	if ev.Kind == Start {
+		m.begin(key, ev, now)
 		if starts {
 			m.opens[key] = now
 		}
-		if l := levelOf(m.Cfg.Attention, ev.Channel, ev.InputType, pol); l > Next {
+		if l := m.attentionOf(ev.Channel, ev.InputType, urgency, pol); l > Next {
 			m.triggers[key] = trigger{at: now, level: l}
 			m.onset(l, pol)
 		}
@@ -409,10 +426,14 @@ func (m *Mind) take(ev Event) {
 	delete(m.opens, key)
 	_, opened := m.triggers[key]
 	delete(m.triggers, key)
+	delete(m.passed, key)
+	delete(m.begun, key)
 	p := *ev.Percept
+	p.Urgency = urgency
 	m.Log.Info("percept", "channel", p.Channel, "source", p.From, "type", p.Type, "request_id", p.RequestID,
 		"started_at", p.Started, "ended_at", p.Ended, "ce_time", p.Sent, "received", p.Received,
-		"lag_ms", p.Received.Sub(p.Ended).Milliseconds(), "frame", p.Frame != nil, "empty", p.Empty())
+		"lag_ms", p.Received.Sub(p.Ended).Milliseconds(), "frame", p.Frame != nil, "empty", p.Empty(),
+		"urgency", p.Urgency.String())
 	if p.Empty() {
 		m.Counts.Empty.Add(1)
 		return
@@ -422,9 +443,16 @@ func (m *Mind) take(ev Event) {
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
 		return
 	}
-	if l := levelOf(m.Cfg.Attention, p.Channel, p.InputType, pol); opened || l > Next {
+	if b != nil && b.passed && p.Urgency < High {
+		// Open before the thought an event at critical started: its end does
+		// not hold that thought; it goes with the next.
+		m.Log.Debug("percept: open before a thought at critical, holds nothing", "request_id", p.RequestID)
+	} else if l := m.attentionOf(p.Channel, p.InputType, p.Urgency, pol); opened || l > Next {
 		// What ends an input at reframe or interrupt — or is one, when it
 		// came with no start (a one-shot) — goes to the judge.
+		if p.Urgency == Critical && (pol == nil || !pol.Seat) {
+			m.overtake()
+		}
 		if !opened {
 			m.onset(l, pol)
 		}
@@ -485,7 +513,7 @@ func (m *Mind) judge() {
 	doing := m.att.doing()
 	turn, backchannels := false, 0
 	for _, p := range m.heard {
-		if p == nil || m.Cfg.Backchannel.Judge(*p, doing) == Turn {
+		if p == nil || p.Urgency >= High || m.Cfg.Backchannel.Judge(*p, doing) == Turn {
 			turn = true
 			continue
 		}
@@ -507,10 +535,6 @@ func (m *Mind) judge() {
 	m.Counts.Released.Add(1)
 	m.Log.Info("thought released: a backchannel, the answer goes on", "backchannels", backchannels)
 }
-
-// starts: a percept of this channel starts a thought (BRAIN_TICK yes, the
-// default); a quiet channel's wait for the next.
-func (m *Mind) starts(channel string) bool { return !m.Cfg.Quiet[channel] }
 
 // repeat: p holds what the last percept from its source on its channel
 // held — the same text, read and frame, times aside — however long ago.
@@ -535,10 +559,10 @@ func (m *Mind) repeat(p Percept) bool {
 	return false
 }
 
-// due: a percept of a channel that starts thoughts is buffered, and either
-// those channels have settled after a recognition, or the oldest of their
-// percepts has waited BRAIN_MAX_WAIT. Percepts of quiet channels alone are
-// never due: they go with the next thought.
+// due: a percept that starts thoughts is buffered, and either it is at
+// critical, or such events have settled after a recognition, or the oldest
+// such percept has waited BRAIN_MAX_WAIT. Percepts that start none (low, a
+// quiet channel's) alone are never due: they go with the next thought.
 func (m *Mind) due() bool {
 	now := m.now()
 	for k, at := range m.opens { // a start whose recognition never came holds nothing for ever
@@ -549,7 +573,7 @@ func (m *Mind) due() bool {
 	if !m.bufs.Any(m.starts) && len(m.carried) == 0 {
 		return false
 	}
-	if now.Sub(m.waiting) >= m.Cfg.MaxWait {
+	if now.Sub(m.waiting) >= m.Cfg.MaxWait || m.anyCritical() {
 		return true
 	}
 	return m.recognized && len(m.opens) == 0 && now.Sub(m.lastEvent) >= m.Cfg.Settle
