@@ -13,7 +13,9 @@ holder's hands. What it promises is
 - `senses.go` — the sense table: a sense → its organ, a content part → a SenML
   record (`hearing`: text → `speech`; `sight`: text → `description`, a `data:`
   image → `frame`), and `Observed`: what an organ takes of a body's or a
-  thing's appearance by the same rows. A new sense is a row here.
+  thing's appearance by the same rows. All of it is told as a state
+  (`is_state`), so an unchanged room is nothing new to a mind. A new sense is a
+  row here.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
   (what is there for one organ of one body, things lying there included).
 - `thing.go` — a thing and its rules: `server` is the MCP Registry's

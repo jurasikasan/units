@@ -166,7 +166,8 @@ check(not heard(entries_after("c", marks["c"]), SAID), "c in the square did not"
 before = last_id("body_b_events")
 out = tool(f"{H}/bodies/b/mcp", "look_around", {"organs": ["ear"]})
 check(out["asked"] == ["ear"], "b's look_around(ear) asks its ear")
-wait("the bard again on b's ear", lambda: speech_from(entries_after("b", before), "urn:space:tavern:bard:", BARD), seconds=30)
+es = wait("the bard again on b's ear", lambda: speech_from(entries_after("b", before), "urn:space:tavern:bard:", BARD), seconds=30)
+check(es[0]["data"].get("is_state") is True, "told as a state (is_state, UNIT-258): a mind takes it, unchanged, for nothing new")
 time.sleep(2)
 check(not seen(entries_after("b", before), PAINTING), "the look_around is answered on the ear only: nothing on the eye")
 
@@ -228,6 +229,7 @@ es = wait("a to see olaf come in: his picture described by his words", lambda: (
           if described_frame(es, OLAF_SRC, OLAF_WORDS) and frame_from(es, OLAF_SRC) else None)(entries_after("a", before["a"])),
           seconds=60)
 print("olaf on a's sight:", {k: v for k, v in described_frame(es, OLAF_SRC, OLAF_WORDS)[0]["data"].items() if k != "clock"})
+check(described_frame(es, OLAF_SRC, OLAF_WORDS)[0]["data"].get("is_state") is True, "what he looks like is a state too (UNIT-258)")
 check(True, "a, there before, sees olaf as one observation: his picture (input_type frame) with his words as its "
       "description, from urn:space:tavern:body:olaf: (frame_error expected: no artifact_store here)")
 check(not [e for e in seen(es, OLAF_WORDS) if e["data"].get("source") == OLAF_SRC],

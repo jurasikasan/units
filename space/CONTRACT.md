@@ -1,5 +1,8 @@
 # space — contract
 
+Revision 3 (UNIT-258): every record of what is there carries `is_state: true` (§3), so that
+a mind takes a look around an unchanged room for nothing new. Release it, with the senses
+that pass the mark on, before a brain that asks for it (brain CONTRACT, revision 22).
 Revision 2 (UNIT-149): things (§6). A thing lies in a location, seen there, or is held by
 an occupant; space answers a body's `pick_up`, `drop`, `give` and puts a held thing's MCP
 into its holder's hands. Told on `space_events` as `space.thing-*`.
@@ -96,7 +99,14 @@ its sense does not take, is refused (`400`). Adding a sense is one row.
 | `sight` | eye, `POST {body}/eye/in` | `{"type": "text", "text"}` | `{n: "description", vs: text}` (sight CONTRACT §4.2) |
 | `sight` | | `{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,…"}}` — a `data:` URL, JPEG or PNG | `{n: "frame", vd: the bytes, base64url}` |
 
-Each record carries its source in `bn`. **Other bodies are sources too**: each occupant's
+Each record of what is there — a source's, a thing's, a body's appearance — carries its
+source in `bn` and **`is_state: true`**: it tells a state, not an occurrence, and sent again
+unchanged it is nothing new. `is_state` is a field beside SenML's own (a reader that does
+not know it passes it over, RFC 8428 §4.4); hearing and sight pass it on in their events.
+What space says of an act refused (§6.2) is an occurrence and carries none: refused twice
+is told twice.
+
+**Other bodies are sources too**: each occupant's
 `appearance` (from its `body.made` or `GET {body}`, body CONTRACT §2.4) — OpenAI content
 parts, as a source's content — is shown to the others in its location by the same table,
 under `bn` `urn:space:<location>:body:<name>:`: a text part as `{n: "description", vs}`, an

@@ -78,18 +78,18 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 		{ID: "ring", Appearance: Words("a ring"), HeldBy: "bob"},
 	}
 	ear := Scene(tavern(), "ear", "ann", here, things)
-	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red"}) ||
+	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red", IsState: true}) ||
 		ear[1].String != "sailed west" {
 		t.Fatalf("the ear hears the bard, each part a record, the source in bn; no one's appearance as speech: %+v", ear)
 	}
 	eye := Scene(tavern(), "eye", "ann", here, things)
 	want := []Record{
-		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils."},
-		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table"},
-		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat"},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame},
-		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern"},
+		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils.", IsState: true},
+		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table", IsState: true},
+		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame, IsState: true},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat", IsState: true},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame, IsState: true},
+		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern", IsState: true},
 	}
 	if !reflect.DeepEqual(eye, want) {
 		t.Fatalf("the eye sees the painting, the phone lying there, bob's words and picture (not its sound) and eve's description; "+
@@ -106,7 +106,7 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 func TestObserved(t *testing.T) {
 	bn := "urn:space:tavern:body:olaf:"
 	if got := Observed("eye", bn, json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://example.org/a.jpg"}},{"type":"text","text":"a red beard"}]`)); !reflect.DeepEqual(got,
-		[]Record{{BaseName: bn, Name: "description", String: "a red beard"}}) {
+		[]Record{{BaseName: bn, Name: "description", String: "a red beard", IsState: true}}) {
 		t.Fatalf("an image by link is no frame, skipped; the words go: %+v", got)
 	}
 	for what, a := range map[string]json.RawMessage{"none": nil, "no parts": json.RawMessage(`"a red beard"`), "an empty text": json.RawMessage(`[{"type":"text","text":" "}]`)} {
@@ -128,7 +128,7 @@ func TestSenseTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recs) != 2 || recs[0] != (Record{BaseName: "urn:space:tavern:window:", Name: "description", String: "Rain on the glass."}) {
+	if len(recs) != 2 || recs[0] != (Record{BaseName: "urn:space:tavern:window:", Name: "description", String: "Rain on the glass.", IsState: true}) {
 		t.Fatalf("sight: text → description: %+v", recs)
 	}
 	if recs[1].Name != "frame" || recs[1].Data != base64.RawURLEncoding.EncodeToString(jpeg) || recs[1].String != "" ||
@@ -140,7 +140,7 @@ func TestSenseTable(t *testing.T) {
 		t.Fatalf("a frame is SenML's data value: %s", b)
 	}
 	recs, err = Records("tavern", Source{Name: "bard", Sense: "hearing", Content: json.RawMessage(`[{"type":"text","text":"la la"}]`)})
-	if err != nil || len(recs) != 1 || recs[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "la la"}) {
+	if err != nil || len(recs) != 1 || recs[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "la la", IsState: true}) {
 		t.Fatalf("hearing: text → speech: %+v %v", recs, err)
 	}
 	if name, s, ok := SenseOf("eye"); !ok || name != "sight" || s.Organ != "eye" {
