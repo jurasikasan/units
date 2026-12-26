@@ -122,10 +122,10 @@ func (b *Buffers) Len() int {
 	return n
 }
 
-// Any: a percept waits on a channel for which is true.
-func (b *Buffers) Any(which func(channel string) bool) bool {
-	for ch, buf := range b.bufs {
-		if len(buf) > 0 && which(ch) {
+// Any: a percept waits for which it is true.
+func (b *Buffers) Any(which func(Percept) bool) bool {
+	for _, buf := range b.bufs {
+		if anyOf(buf, which) {
 			return true
 		}
 	}

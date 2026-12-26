@@ -44,6 +44,10 @@ working inside it.
   from a turn (`BRAIN_BACKCHANNEL`; the seam where System 1 goes), and the hold between the
   loop and the thought in flight: an answer kept until judged, an act cancelled at
   interrupt (`attention_test.go`, with a fake body that sees MCP's cancel).
+- `urgency.go` — an event's own urgency (`data.urgency`) over its channel's tick and
+  attention: what a start and its recognition make together, what starts a thought, and
+  `critical`, which overtakes the thought in flight and passes the phrases open before it
+  (`urgency_test.go`: each row of CONTRACT §3.2's table, one channel, one source).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words; `ActWith` adds to a call's `_meta` (a phrase's id).
 - `streamed.go` — a thought under a policy that streams (UNIT-243): the chunks watched as

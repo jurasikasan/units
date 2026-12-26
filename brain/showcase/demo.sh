@@ -20,6 +20,10 @@
 #   - attention: a brain with hearing.speech at reframe holds its thought
 #     when speech begins; a short «угу» releases it, «Кто это?» withdraws
 #     it and the next request carries their words;
+#   - urgency: an orchestra on plain hearing and sight, no channel set to
+#     anything: while the brain thinks of a violin, foil rustles (low) and
+#     waits, the conductor waves (high) and the thought starts over, a shot
+#     (critical) cuts what the brain is saying, over a phrase still open;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
@@ -338,6 +342,54 @@ check([t for m in reqs[2]["messages"][1:] for t in m["texts"]] == [f'(while you 
 c = acounts()
 print("attentive brain counts:", c)
 check(c["held"] == 2 and c["released"] == 1 and c["reframed"] == 1, "counted: held twice, released once, reframed once")
+
+# Urgency (UNIT-257): an orchestra. Every signal comes through plain hearing
+# or sight, named by its source; no channel is set to anything, the events
+# say how soon they call for a reaction. The brain thinks at the slow door
+# and speaks through a body that goes on speaking until it is cut.
+put(BRAIN + "/brains/listener", {"senses": ["hall_events"], "recall": 0, "body": MODEL + "/body", "keep": "60s",
+                                 "policy": {"model_url": MODEL + "/slow/v1", "model": "listener", "timeout": "30s"}})
+listener = lambda: [r for r in get(MODEL + "/slow/requests") if r["model"] == "listener"]
+told = lambda r: " | ".join(t for m in r["messages"][1:] for t in m["texts"])
+acts = lambda: get(MODEL + "/body/acts")
+
+
+def signal(sense, resource, source, text, urgency=None):
+    at = iso(datetime.now(timezone.utc))
+    data = {"request_id": str(uuid.uuid4()), "completion_cause": "success", "text": text, "input_type": "sound",
+            "source": f"urn:hall:{source}:", "started_at": at, "ended_at": at}
+    if urgency:
+        data["urgency"] = urgency
+    publish("hall_events", "/senses/" + sense, resource + ".recognition-complete", "hall", data)
+
+
+signal("hearing", "soundrecog", "violin", "a violin begins")
+check(wait(lambda: len(listener()) == 1), "the violin is thought about")
+signal("hearing", "soundrecog", "foil", "foil rustles on the left", "low")
+time.sleep(1.5)
+check(len(listener()) == 1 and not listener()[0]["withdrawn"], "the foil (low) waits: the thought goes on")
+signal("sight", "sightrecog", "conductor", "the conductor waves", "high")
+check(wait(lambda: len(listener()) == 2, 12) and wait(lambda: listener()[0]["withdrawn"], 12),
+      "the conductor (high) starts the thought over")
+check(all(w in told(listener()[1]) for w in ("violin", "foil", "conductor")),
+      "framed anew with the violin, the foil that waited and the conductor")
+check(wait(lambda: len(acts()) == 1), "the brain speaks")
+publish("hall_events", "/senses/hearing", "speechrecog.start-of-input", "hall",
+        {"request_id": "neighbour-1", "input_type": "speech", "started_at": iso(datetime.now(timezone.utc))})
+signal("sight", "sightrecog", "conductor", "the conductor waves again", "high")
+time.sleep(1)
+check(not acts()[0]["done"], "the conductor again (high): what is being said goes on")
+shot = time.time()
+signal("hearing", "soundrecog", "back", "shots behind you", "critical")
+check(wait(lambda: acts()[0]["cancelled"], 12), "the shot (critical) cuts it short")
+check(wait(lambda: len(listener()) == 3, 12), "and is thought about at once, a neighbour's phrase still open")
+print(f"from the shot to the next thought asked: {time.time() - shot:.2f}s")
+check("shots behind you" in told(listener()[2]) and "waves again" in told(listener()[2]),
+      "that thought has the shot, and the conductor who waited")
+c = get(BRAIN + "/brains/listener")["counts"]
+print("listener brain counts:", c)
+check(c["reframed"] == 1 and c["interrupted"] == 1, "counted: one thought started over, one act interrupted")
+u.urlopen(u.Request(BRAIN + "/brains/listener", method="DELETE"))
 
 # Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
 # hears accumulates, kept for minutes; a cue on a stream of its own (a

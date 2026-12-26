@@ -28,7 +28,7 @@ var wordTypes = map[string]bool{
 var notTold = map[string]bool{
 	"request_id": true, "source": true, "completion_cause": true, "input_type": true,
 	"started_at": true, "ended_at": true, "text": true, "read": true, "frame": true,
-	"frame_error": true, "language": true, "clock": true,
+	"frame_error": true, "language": true, "clock": true, "urgency": true,
 }
 
 // Told is what a recognition with no words tells, after `<input_type>: `,

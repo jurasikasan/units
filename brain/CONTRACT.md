@@ -1,5 +1,11 @@
 # brain — contract
 
+Revision 21 (UNIT-257): an event may carry its urgency (`data.urgency`: `low`, `normal`,
+`high`, `critical`), how soon it calls for a reaction as its sender claims it. `low` waits
+for the next thought and starts none; `high` starts a thought and starts one in flight
+over; `critical` does so without waiting for an open phrase or for settling, and cancels an
+act in flight. An event that names none is as before: its channel's `tick` and `attention`
+say (§3.2).
 Revision 20 (UNIT-243): a policy may stream (`stream: true`; the env's brain
 `BRAIN_MODEL_STREAM`). The completion is streamed, and when its first tool call is
 `speak_aloud` its `text` goes to the body while the model is still writing it — a phrase
@@ -143,8 +149,8 @@ sense keeps):
 
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
-| `*.start-of-input` | `request_id`, `input_type` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
+| `*.start-of-input` | `request_id`, `input_type`, `urgency` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -794,6 +800,50 @@ needs no round trip through the brain. For a phone the recommended setting is
 on the ear (`door:interrupt`) and for a body without `barge_in`. Set both on speech and
 nothing is cut twice: one phrase gets one speak-complete, and the brain's cancel of a call
 the body already answered is nothing.
+
+### 3.2 Urgency
+
+`tick` and `attention` are settings of a channel. An event may say more: **`data.urgency`**,
+how soon it calls for a reaction — not how loud or bright it is. The sender claims it,
+because the sender knows a siren from a rustle and "a mailbox" from "a wrong number"; one
+source may send at any urgency. A word, on a `*.start-of-input` or a
+`*.recognition-complete`:
+
+| `urgency` | nothing in flight | a thought in flight | an act in flight |
+|---|---|---|---|
+| `low` | waits, starts no thought | waits | waits |
+| `normal`, or absent | as `tick` and `attention` say | same | same |
+| `high` | starts a thought | starts it over | waits |
+| `critical` | starts a thought | starts it over | cancels it |
+
+*Waits* is: goes with the next thought, whatever starts it. *Starts it over* is a turn at
+`reframe` (§3.1): the thought withdrawn, framed anew with the old percepts and the new.
+A word that is none of these, or no string, is as absent.
+
+- **Against the channel's setting.** `low` puts `tick` and `attention` aside: it holds,
+  settles and starts nothing. `high` and `critical` start a thought on a channel at
+  `tick: no`, and take at least `reframe` and `interrupt`; a channel set higher
+  (`door:interrupt`) keeps its own under `high`.
+- **While somebody is still speaking** (an open start-of-input): `high` waits for it to
+  end, or for `BRAIN_MAX_WAIT`, as any percept that starts thoughts; with a thought in
+  flight, that thought is held and withdrawn at the end. `critical` waits for neither the
+  phrase nor `BRAIN_SETTLE`: a thought is framed at once from what is there, and one in
+  flight is withdrawn at once (logged `msg: "thought overtaken: …"`, counted `reframed`).
+  Inputs already open when that thought starts do not hold it, neither while they are open
+  nor by their end: they go with the next thought. An onset after its start holds it as
+  any, and so does the end of an open input that is itself recognised at `high` or
+  `critical`.
+- **The judge.** A percept at `high` or `critical` is a turn, whatever its words.
+- **A start and its recognition.** A start takes its own urgency, or its channel's
+  setting. The recognition may raise it and does not lower it: one that names none keeps
+  its start's; `low` after a start that named none is `normal`.
+- **At a seat** (§2.7): `high` waits for the next thought when a turn is open; `critical`
+  stops an act and never touches the turn.
+
+Urgency is never told to the model; the percept's log line has it (`urgency`). A body's
+acts (`body.act-complete`) carry none. What is urgent to this mind and its sender cannot
+know (its own name in others' talk, a noise it did not expect) is not here: that is for the
+judge (§3.1).
 
 Bounded everywhere: buffers by lifetime and count, one thought in flight, recall by count,
 the read from Redis by a channel of 64 events (a brain behind slows its reading; no queue

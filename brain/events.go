@@ -74,12 +74,12 @@ func (m *Mind) publish(ctx context.Context, typ, traceparent string, data map[st
 }
 
 // takenRefs are the percepts a thought took, as brain.thought names them:
-// fired is true for a percept of a channel that starts thoughts (what made
-// the tick fire, §3), false for a quiet channel's, which came along.
+// fired is true for a percept that starts thoughts, by its urgency or its
+// channel (what made the tick fire, §3), false for one that came along.
 func (m *Mind) takenRefs(ps []Percept) []map[string]any {
 	out := make([]map[string]any, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, map[string]any{"ce_id": p.ID, "ce_source": p.Source, "channel": p.Channel, "type": p.Type, "fired": m.starts(p.Channel)})
+		out = append(out, map[string]any{"ce_id": p.ID, "ce_source": p.Source, "channel": p.Channel, "type": p.Type, "fired": m.starts(p)})
 	}
 	return out
 }
