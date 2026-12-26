@@ -11,7 +11,8 @@ OpenAI content parts (words, pictures), carried for whoever plays space and read
 here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
 tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give` and
-`skip_turn`, and the tools of the things in its hands; each act is recorded on the same stream, beside the
+`skip_turn`, and the tools of the things in its hands — of all these, the ones its application leaves it
+(the spec's `tools`, `PUT /bodies/{name}/tools`); each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
 whoever plays space read over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
@@ -66,6 +67,8 @@ working inside it.
   about `BODY_STREAM_MAXLEN` entries (`MAXLEN ~`; `0` no cap).
 - `server.go` — the MCP tools (`pick_up`, `drop`, `give` among them) and `body://self`
   (official Go SDK, streamable HTTP, stateless), `GET /body`.
+- `tools.go` — the filter of the acts (UNIT-255): allow and deny, kept as a middleware of the
+  MCP server at `tools/list` and `tools/call`, so whatever is put on the server later is under it.
 - `events.go` — `GET /bodies/<name>/events`: the body's stream as server-sent events, each
   entry a CloudEvent in JSON, from now, from an id, or after `Last-Event-ID`.
 - `door.go` — an MCP client to a unit, one session kept, dropped on a failure below the tool.
@@ -97,6 +100,9 @@ A phrase that grows (`phrase_test.go`): three calls are one `speak` with `more` 
 `append`s, one answer for the whole and one act; another act waits for it; a barge-in
 answers the next piece at once and takes no more; one opened over another's speech says
 nothing; a cancelled closing call or a `stop` stops it; one left open is closed by the body.
+The filter (`tools_test.go`): what is left out is neither listed nor done nor recorded, a
+thing held later included; changed on a living body, its ear's session and its hold stay; a
+phrase begun is finished.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
@@ -142,7 +148,8 @@ brains made through the hosts' APIs — one body host, one brain host, the env's
 left out. `hosts.sh` is the application: it `PUT`s both bodies, pairs each mouth with the
 other's ear, and both brains (by the body's URL, the scripted model as
 policy), speaks once as A, hands B to another model after B's first line
-(`PUT /brains/b/policy`) and checks that B's next line came from B's memory under the new
+(`PUT /brains/b/policy`) and leaves B only its voice and `skip_turn` (`PUT /bodies/b/tools`; A was
+made with its hands and `look_around` denied), checks each model was offered just those, and checks that B's next line came from B's memory under the new
 policy, then lets everything go and checks the hosts carry nothing:
 
 ```bash

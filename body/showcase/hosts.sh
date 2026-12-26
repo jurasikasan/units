@@ -15,6 +15,10 @@
 #   - after B's first line, PUT /brains/b/policy hands B to another model,
 #     b2: B's next thought goes to b2, which recalls B's first line as its
 #     act and so says the second — memory kept across the change;
+#   - A, made with its hands and look_around denied, has its model offered
+#     only speak_aloud and skip_turn, and a denied act called is refused; B's
+#     model is offered all, and only the two once PUT /bodies/b/tools says so
+#     on the living body (UNIT-255);
 #   - DELETE lets every brain and body go; the lists are empty; each body's
 #     stream tells it was made once and let go (UNIT-145).
 set -eu
@@ -35,7 +39,8 @@ PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 A_LOOKS = [{"type": "text", "text": "a tall woman in a grey coat, holding an umbrella"},
            {"type": "image_url", "image_url": {"url": PNG}}]
 bodies = {
-    "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_ljspeech", "language": "en"},
+    "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_ljspeech", "language": "en",
+          "tools": {"deny": ["pick_up", "drop", "give", "look_around"]}},
     "b": {"description": "a small man in a yellow raincoat", "senses": ["hearing"],
           "voice": "piper_ljspeech", "language": "en"},
 }
@@ -73,6 +78,9 @@ wait("B's first line", lambda: acts(r.entries("body_b_events"), "speak_aloud"), 
 code, out = send("PUT", f"{BRAINS}/brains/b/policy", dict(POLICY, model="b2"))
 print("PUT /brains/b/policy:", code, out)
 check(code == 200 and out["policy"]["model"] == "b2", "B's policy is now the model b2")
+code, out = send("PUT", f"{BODIES}/bodies/b/tools", {"allow": ["speak_aloud", "skip_turn"]})
+print("PUT /bodies/b/tools:", code, out)
+check(code == 200 and out == {"allow": ["speak_aloud", "skip_turn"]}, "B is left its voice and skip_turn, its body the same")
 
 
 def ended():
@@ -102,6 +110,16 @@ print("b's requests:", len(by_b), "b2's:", [(q["said"], q["last"]) for q in by_b
 check(len(by_b) == 1, "the model b thought once, before the change")
 check(by_b2 and by_b2[0]["said"] == 1 and by_b2[0]["tool_messages"],
       "b2's first thought recalled B's first line as its act: memory kept, only the policy changed")
+
+TWO = ["skip_turn", "speak_aloud"]
+check(all(q["tools"] == TWO for q in by_a), f"A's model was offered only what its body was left: {by_a[0]['tools']}")
+check({"pick_up", "drop", "give", "look_around"} <= set(by_b[0]["tools"]), f"B's was offered all at first: {by_b[0]['tools']}")
+check(all(q["tools"] == TWO for q in by_b2), f"and only the two since: {by_b2[0]['tools']}")
+code, out = send("POST", f"{BODIES}/bodies/a/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "pick_up", "arguments": {"thing": "phone"}}},
+                 {"Accept": "application/json, text/event-stream"})
+print("A's pick_up called all the same:", code, out)
+check("unknown tool" in str(out) and not acts(r.entries("body_a_events"), "pick_up"), "a denied act is refused, and is no act")
 
 thread = get(f"{THREADS}/threads?member={BRAIN_B}")
 check(len(thread) == 1, "B has one thread, the same before and after the change")

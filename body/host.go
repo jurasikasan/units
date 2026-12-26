@@ -73,6 +73,9 @@ type Spec struct {
 	// BargeIn: while a phrase plays, its ear hearing another start speaking
 	// cuts it (UNIT-218); off by default.
 	BargeIn bool `json:"barge_in,omitempty"`
+	// Tools is which acts it has, of those it could have, when it is made
+	// (UNIT-255); absent: all. PUT /bodies/{name}/tools changes it after.
+	Tools *ToolFilter `json:"tools,omitempty"`
 }
 
 // firstOpenWait bounds how long a PUT waits for a sense to open with the
@@ -254,6 +257,12 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 			return Config{}, spec, fmt.Errorf("%w: barge_in: a phrase is cut by what its ear hears, so a body with a voice and hearing", ErrSpec)
 		}
 		cfg.BargeIn = true
+	}
+	if spec.Tools != nil {
+		if err := spec.Tools.check(); err != nil {
+			return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
+		}
+		cfg.Tools = *spec.Tools
 	}
 	if h.Overrides != nil && name == h.Default {
 		h.Overrides(&cfg)
@@ -528,6 +537,32 @@ func (h *Host) Handler() *http.ServeMux {
 			return
 		}
 		notHere(w)
+	})
+	mux.HandleFunc("GET /bodies/{name}/tools", func(w http.ResponseWriter, r *http.Request) {
+		if b := h.Body(r.PathValue("name")); b != nil {
+			writeJSON(w, http.StatusOK, b.Tools())
+			return
+		}
+		notHere(w)
+	})
+	mux.HandleFunc("PUT /bodies/{name}/tools", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in ToolFilter
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := b.SetTools(in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, in)
 	})
 	for _, kind := range []string{"ear", "eye", "mouth"} {
 		mux.HandleFunc("PUT /bodies/{name}/"+kind, func(w http.ResponseWriter, r *http.Request) {
