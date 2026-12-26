@@ -29,7 +29,7 @@ type Counts struct {
 	OwnActs      atomic.Int64 // the body's records of the brain's own acts, passed over
 	Withdrawn    atomic.Int64 // thoughts ended by a policy change before the answer came
 	Reframed     atomic.Int64 // thoughts withdrawn to be framed anew with new percepts
-	Repeats      atomic.Int64 // percepts equal to the last from their source, dropped
+	Repeats      atomic.Int64 // states equal to the last from their source, dropped
 	EventErrors  atomic.Int64 // the brain's own events not published (§2.8)
 	Held         atomic.Int64 // thoughts held by an input at reframe or interrupt
 	Released     atomic.Int64 // holds the judge released: only backchannels came

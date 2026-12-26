@@ -201,11 +201,11 @@ check(lines == [f'[{t2:%H:%M:%S}.000 hearing, bard] "Once there lived Ragnar the
       "three sources told apart: two by the names they gave, a voice by a number")
 
 # Repeats (UNIT-161): a look around in an unchanged room sees the same scene
-# again; the brain drops it — no tick, nothing remembered.
+# again, told as a state (is_state, UNIT-258); the brain drops it — no tick, nothing remembered.
 def look(n, at):
     publish("sight_events", "/senses/sight", "sightrecog.recognition-complete", "sg-demo",
             {"session_id": "sg-demo", "request_id": f"look-{n}", "completion_cause": "success",
-             "input_type": "video", "text": "a shop, shelves and a clock", "source": "urn:space:shop:interier:",
+             "input_type": "video", "text": "a shop, shelves and a clock", "source": "urn:space:shop:interier:", "is_state": True,
              "started_at": iso(at), "ended_at": iso(at),
              "frame": {"sha256": sha, "space": "sight", "name": "sg-demo.obs-1.change.jpg",
                        "content_type": "image/jpeg", "at": iso(at)}})
@@ -376,7 +376,7 @@ check(all(w in told(listener()[1]) for w in ("violin", "foil", "conductor")),
 check(wait(lambda: len(acts()) == 1), "the brain speaks")
 publish("hall_events", "/senses/hearing", "speechrecog.start-of-input", "hall",
         {"request_id": "neighbour-1", "input_type": "speech", "started_at": iso(datetime.now(timezone.utc))})
-signal("sight", "sightrecog", "conductor", "the conductor waves again", "high")
+signal("sight", "sightrecog", "conductor", "the conductor waves", "high")
 time.sleep(1)
 check(not acts()[0]["done"], "the conductor again (high): what is being said goes on")
 shot = time.time()
@@ -384,10 +384,12 @@ signal("hearing", "soundrecog", "back", "shots behind you", "critical")
 check(wait(lambda: acts()[0]["cancelled"], 12), "the shot (critical) cuts it short")
 check(wait(lambda: len(listener()) == 3, 12), "and is thought about at once, a neighbour's phrase still open")
 print(f"from the shot to the next thought asked: {time.time() - shot:.2f}s")
-check("shots behind you" in told(listener()[2]) and "waves again" in told(listener()[2]),
-      "that thought has the shot, and the conductor who waited")
+check("shots behind you" in told(listener()[2]) and "the conductor waves" in told(listener()[2]),
+      "that thought has the shot, and the conductor who waited: the same words twice from a named source, "
+      "no repeat (UNIT-258)")
 c = get(BRAIN + "/brains/listener")["counts"]
 print("listener brain counts:", c)
+check(c["repeats"] == 0, "an occurrence is never a repeat")
 check(c["reframed"] == 1 and c["interrupted"] == 1, "counted: one thought started over, one act interrupted")
 u.urlopen(u.Request(BRAIN + "/brains/listener", method="DELETE"))
 

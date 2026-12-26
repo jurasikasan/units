@@ -1,5 +1,12 @@
 # brain — contract
 
+Revision 22 (UNIT-258): an event is an **occurrence** unless its sender says it tells a
+**state** (`data.is_state: true`). Only a state equal to the last its source told on its
+channel is a repeat, dropped; an occurrence never is, whoever sent it — a named clock may
+say the same line twice. This takes the place of revision 12's "a named sender's equal
+percept". **Order of release**: space, hearing, sight and body that mark states go first; a
+brain of this revision with ones that do not takes an unchanged room for new at every look
+around (§3).
 Revision 21 (UNIT-257): an event may carry its urgency (`data.urgency`: `low`, `normal`,
 `high`, `critical`), how soon it calls for a reaction as its sender claims it. `low` waits
 for the next thought and starts none; `high` starts a thought and starts one in flight
@@ -150,7 +157,7 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id`, `input_type`, `urgency` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `is_state` (§3), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -303,15 +310,15 @@ not interpret. A fixed renderer per `input_type` that hearing documents (hearing
 | `sound` | `sound: music 0.82` | `sound`, `score` to two places |
 | `quality` | `quality: lost 3/150, jitter 12 ms` | `lost`/`expected`, `jitter_ms` rounded; then `late`, `reordered`, `duplicated` when not 0; `final` when true |
 | `voice` | — empty, counted (`empty`): an embedding and nothing to say | |
-| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock` |
+| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock`, `urgency`, `is_state` |
 
 Arrays and objects (a tone's `cadence`, a voice's `embedding`) are never rendered. A
 renderer with no field to tell (a `dtmf` with no `digits`), a recognition with no
 `input_type`, or one whose `input_type` is of words or pictures (`speech`; sight's
 `video`, `frame`, `description`, `read`) is empty, as ever. The sender is labelled as any
 (an SSRC is `source N`): `[21:00:12.500 hearing, source 1] tones: busy, 3 cycles`. A
-`start-of-input` of these holds the tick as speech's does (§3); repeats are as for any
-percept — an SSRC never repeats.
+`start-of-input` of these holds the tick as speech's does (§3); they are occurrences: none is
+a repeat.
 
 **What it overlapped.** A thought is made of what reached the brain since the last one, in
 perception order within it, as ever: no percept is placed back in time. But a percept may
@@ -494,7 +501,7 @@ nothing told), `expired`,
 `overflow`, `thoughts`, `model_errors`, `frame_errors`, `memory_errors`, `acts`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
-be framed anew with new percepts, §2.7), `repeats` (percepts equal to the last from their
+be framed anew with new percepts, §2.7), `repeats` (states equal to the last from their
 source, dropped, §3), `event_errors` (the brain's own events not published, §2.8),
 `held` (thoughts held by an onset, §3.1), `released` (holds released: only backchannels
 came), `backchannels` (inputs the judge took for one), `interrupted` (acts cancelled). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
@@ -666,22 +673,24 @@ publish that fails is logged (`msg: "events: not published"`) and counted
 1. **Gate.** Per channel, open (default) or closed (`BRAIN_GATE`). A closed channel's
    events — starts too — are dropped before the buffer and counted. What is let in takes
    the attention its channel is set to (§3.1).
-2. **Repeats.** What is perceived again unchanged is not new. The brain keeps, per
-   channel and source (`data.source`), what the last percept from it held: its `text`,
-   `read` and frame `sha256`. A percept equal to it — times, ids and `request_id` aside —
-   is a **repeat**: not buffered, it does not tick, it is not remembered; counted
-   (`repeats`). "The last" is the last from that source however long ago: back in a room
-   an hour later and nothing changed, nothing is new. A percept that differs becomes the
-   last. Only a **named** sender (a base name with colons, §2.3) can repeat: it describes
-   a state that is there — a scene, a location's thing re-sent on a look around. A sender
-   **with no name** (an RTP SSRC) is a live voice whose words are events: "yes?" said
-   twice is two utterances, never a repeat. Nor is a percept with **no source** (nobody
-   to compare it with), an empty one (it is dropped as empty) or a body's act. So a look around an
-   unchanged room sees the whole room (the senses send it all) and makes no tick; only
-   what changed is thought about — a look around each turn has nothing to feed on, and
-   no cap on self-caused ticks is needed. Nothing says "nothing new" to the model now.
-   What was last is kept in the process only: after a restart (or a brain made anew) the
-   first sighting of each source is new again; seeding it from recall is not needed now.
+2. **Repeats.** What is there and has not changed is not new. An event tells one of two
+   things, and its sender says which: an **occurrence**, what happened — the default — or,
+   with `data.is_state: true` (the boolean; anything else is as absent), a **state**, what
+   is there: a room looked around, a thing lying in it, what a screen shows. The brain
+   keeps, per channel and source (`data.source`), the last state told: its `text`, `read`
+   and frame `sha256`. A state equal to it — times, ids and `request_id` aside — is a
+   **repeat**: not buffered, it does not tick, it is not remembered; counted (`repeats`).
+   "The last" is the last state from that source however long ago: back in a room an hour
+   later and nothing changed, nothing is new. A state that differs becomes the last; an
+   occurrence between two changes nothing. An occurrence is **never** a repeat, named
+   source or not: a drum beaten twice is two, a clock that says "3 seconds since they
+   stopped" after each pause is heard each time. A state with **no source** has nobody to
+   be compared with, and is new each time. So a look around an unchanged room sees the
+   whole room (space sends it all, each record a state) and makes no tick; only what
+   changed is thought about — a look around each turn has nothing to feed on, and no cap
+   on self-caused ticks is needed. Nothing says "nothing new" to the model now. What was
+   last is kept in the process only: after a restart (or a brain made anew) the first
+   sighting of each source is new again; seeding it from recall is not needed now.
 3. **Buffers** (sensory memory). One per channel, ordered by `started_at`. A percept lives
    `BRAIN_KEEP` for its channel, measured on **that channel's own clock**: the latest
    `ended_at` it has reported. When a newer percept of the channel ends more than the
