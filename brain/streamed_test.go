@@ -413,8 +413,9 @@ func TestStreamedHoldAndCut(t *testing.T) {
 		eventually(t, "a piece said", func() bool { return len(body.got()) == 1 })
 		r.speechStart("utt-2", now)
 		r.said("utt-2", "Кто это?", "ru", now, now.Add(300*time.Millisecond))
-		eventually(t, "the phrase closed", func() bool { return joined(body.got()) == "Добрый день. Как дела?" })
-		eventually(t, "the act", func() bool { return len(r.log.lines("act")) == 1 })
+		// The next thought says it again at once: more may be there already.
+		eventually(t, "the phrase closed", func() bool { return strings.HasPrefix(joined(body.got()), "Добрый день. Как дела?") })
+		eventually(t, "the act", func() bool { return len(r.log.lines("act")) >= 1 })
 		if c := r.mind.Counts.Snapshot(); c["reframed"] != 0 || c["held"] != 0 || c["acts"] < 1 {
 			t.Fatalf("counts: %v", c)
 		}
@@ -476,7 +477,7 @@ func TestStreamedInterrupt(t *testing.T) {
 	r.send("/senses/door", "doorrecog.recognition-complete", map[string]any{
 		"request_id": "d-1", "completion_cause": "success", "text": "the door breaks in",
 		"started_at": stamp(now), "ended_at": stamp(now)})
-	eventually(t, "the act", func() bool { return len(r.log.lines("act")) == 1 })
+	eventually(t, "the act", func() bool { return len(r.log.lines("act")) >= 1 }) // the next thought acts too
 	act := r.log.lines("act")[0]
 	got := body.got()
 	stopped := false
