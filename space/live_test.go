@@ -137,6 +137,28 @@ func TestPGStore(t *testing.T) {
 	kept = nil
 	_ = json.Unmarshal(rock.Appearance, &kept)
 	same(t, "a description kept as one text part", []any{len(kept), kept[0].Type, kept[0].Text, err}, []any{1, "text", "a grey rock", error(nil)})
+
+	// UNIT-261: a location made before the zone has none; one written keeps it.
+	if _, err := pool.Exec(ctx, `ALTER TABLE locations DROP COLUMN timezone`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPGStore(ctx, pool); err != nil {
+		t.Fatalf("migrating a table with no zone: %v", err)
+	}
+	sq, err := st.Location(ctx, "square")
+	same(t, "a location made before has no zone", []any{sq.Timezone, err}, []any{"", error(nil)})
+	sq.Timezone = "Europe/Kyiv"
+	if _, err := st.PutLocation(ctx, sq, false); err != nil {
+		t.Fatal(err)
+	}
+	sq, _ = st.Location(ctx, "square")
+	ls, _ = st.Locations(ctx)
+	same(t, "the zone kept, in both reads", []any{sq.Timezone, ls[0].Timezone, ls[1].Timezone}, []any{"Europe/Kyiv", "Europe/Kyiv", ""})
+	if _, err := Seed(ctx, st, []Location{{Name: "cellar", Title: "Cellar", Timezone: "Asia/Tokyo"}}); err != nil {
+		t.Fatal(err)
+	}
+	cellar, _ := st.Location(ctx, "cellar")
+	same(t, "seeded with its zone", cellar.Timezone, "Asia/Tokyo")
 }
 
 // A body's stream read with space's group on a real Redis

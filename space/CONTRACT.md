@@ -1,5 +1,8 @@
 # space — contract
 
+Revision 4 (UNIT-261): a location may have a time zone (`timezone`, §1), kept for whoever
+plays the world. Release it before one that writes it: an earlier space drops the field and
+answers as if it had taken it.
 Revision 3 (UNIT-258): every record of what is there carries `is_state: true` (§3), so that
 a mind takes a look around an unchanged room for nothing new. Release it, with the senses
 that pass the mark on, before a brain that asks for it (brain CONTRACT, revision 22).
@@ -25,8 +28,13 @@ only by their URL and their stream; it knows nothing of heads, games or players.
 
 ## 1. Locations
 
-A location is `{name, title, sources}`, kept on space's own Postgres (`DATABASE_URL`,
+A location is `{name, title, timezone, sources}`, kept on space's own Postgres (`DATABASE_URL`,
 migrated on boot). `name`: 2 to 32 of `a-z`, `0-9`, `_`, `-`, starting with a letter.
+
+`timezone` is optional: the local time the place lives by, an IANA name (`Europe/Kyiv`).
+Space keeps it and gives it back, and converts nothing by it: its events and SenML stay in
+absolute time. Not set, it is absent, and whoever plays the world has a default of its own.
+No event tells that it changed.
 
 A **source** is fixed scenery with content that a sense takes in, each on its own: a bard
 singing, a fire in the hearth, a painting on the wall. It never moves and nobody holds it;
@@ -45,14 +53,15 @@ what moves, is held and may be an MCP server is a thing (§6).
 | `content` | OpenAI's content parts, in order; each a kind the sense takes (§3) |
 
 `SEED_FILE`, a JSON array of locations, is read at start: a location not there is made
-from it, one there is left as it is, whatever was changed in it since. A seed the contract
+from it, one there is left as it is, whatever was changed in it since — and whatever was
+added to the seed since, a `timezone` too: that takes a PUT. A seed the contract
 refuses stops the start.
 
 | Call | |
 |---|---|
 | `GET /locations` | every location by name, with its sources and `occupants` (body names) |
 | `GET /locations/{name}` | one, with who is there; `404` |
-| `PUT /locations/{name}` | `{title, sources}`, written whole: `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name or a source against §1/§3, no title. At most 8 MiB |
+| `PUT /locations/{name}` | `{title, timezone, sources}`, written whole (one without `timezone` clears it): `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name or a source against §1/§3, no title, a `timezone` that is not an IANA name (`Local` is not one). At most 8 MiB |
 
 A source written anew is taken in by whoever comes in, is made anew or looks around next,
 not by who is there already. There is no taking a location away.

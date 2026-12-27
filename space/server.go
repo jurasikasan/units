@@ -96,7 +96,7 @@ func (s *Server) location(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putLocation(w http.ResponseWriter, r *http.Request) {
 	var l Location
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxLocation)).Decode(&l); err != nil {
-		writeErr(w, http.StatusBadRequest, "a JSON body: title, sources")
+		writeErr(w, http.StatusBadRequest, "a JSON body: title, timezone, sources")
 		return
 	}
 	l.Name = r.PathValue("name")
