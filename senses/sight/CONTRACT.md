@@ -1,5 +1,7 @@
 # sight — contract
 
+Revision 6 (UNIT-263): so may the mark of the visit a state is told on, `visit` (§4.2).
+
 Revision 5 (UNIT-258): a record on `sight_in` may say it tells a state, `is_state`, passed on
 in its recognition (§4.2).
 
@@ -299,6 +301,9 @@ name (`bn` + `n`, after `:`, `/` or `.`), so a sender names itself in `bn`
   look around); its `recognition-complete` carries `is_state: true`. The record's own: no
   base field sets it for those after. Absent, the event says nothing of it: an occurrence.
   Words paired with their picture take the picture's.
+- **`visit`** (UNIT-263) — a string on a record, its sender's mark of the visit a state is
+  told on, is passed on in its `recognition-complete` as it came, and means nothing here;
+  absent, the event has none. Words paired with their picture take the picture's.
 - **Time** is SenML's: `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time);
   below, relative to the pack's arrival (RFC 8428 §4.5.3) — read once when the request
   comes, never when the record is processed. No time is the arrival. Times are kept to

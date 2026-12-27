@@ -355,9 +355,9 @@ func TestAStateIsPassedOn(t *testing.T) {
 	h := newHarness(t, nil)
 	id := h.open(t, Options{Language: "en"})
 	pic := frameRec(t, 3*time.Second, true)
-	pic["bn"], pic["is_state"] = "urn:dev:shop:wall:", true
+	pic["bn"], pic["is_state"], pic["visit"] = "urn:dev:shop:wall:", true, "k1"
 	if code := h.send(t, id, []map[string]any{
-		{"bn": "urn:dev:shop:", "n": "description", "t": at(time.Second), "vs": "a shop", "is_state": true},
+		{"bn": "urn:dev:shop:", "n": "description", "t": at(time.Second), "vs": "a shop", "is_state": true, "visit": "k1.k2"},
 		{"n": "description", "t": at(2 * time.Second), "vs": "the door slams"},
 		pic,
 	}); code != http.StatusAccepted {
@@ -371,6 +371,10 @@ func TestAStateIsPassedOn(t *testing.T) {
 	}
 	if len(seen) != 3 || seen[0]["is_state"] != true || seen[1]["is_state"] != nil || seen[2]["is_state"] != true {
 		t.Fatalf("seen: %v", seen)
+	}
+	// UNIT-263: and the mark of the visit, as it came.
+	if seen[0]["visit"] != "k1.k2" || seen[1]["visit"] != nil || seen[2]["visit"] != "k1" {
+		t.Fatalf("visits: %v", seen)
 	}
 }
 
