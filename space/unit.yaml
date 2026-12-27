@@ -13,7 +13,7 @@ provides:
     calls:
       - GET /locations
       - GET /locations/{name}          # with who is there
-      - PUT /locations/{name}          # {title, sources}; If-None-Match: * only makes
+      - PUT /locations/{name}          # {title, timezone, sources}; If-None-Match: * only makes
       - GET /occupants
       - GET /occupants/{body}
       - PUT /occupants/{body}          # {location, body: the body's URL}: came in, or moved

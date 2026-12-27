@@ -18,13 +18,17 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	_ "time/tzdata" // the image has no zone files of its own
 )
 
-// Location is a place, made before anybody comes into it.
+// Location is a place, made before anybody comes into it. Timezone is the
+// clock it lives by, an IANA name, or "" when nobody said: space keeps it for
+// whoever plays the world, and converts nothing by it.
 type Location struct {
-	Name    string   `json:"name"`
-	Title   string   `json:"title"`
-	Sources []Source `json:"sources"`
+	Name     string   `json:"name"`
+	Title    string   `json:"title"`
+	Timezone string   `json:"timezone,omitempty"`
+	Sources  []Source `json:"sources"`
 }
 
 // Source is a thing in a location that a sense takes in. Name addresses it
@@ -73,7 +77,7 @@ var (
 // (urn:space:<location>:body:<name>:); no source may take it.
 const bodySource = "body"
 
-// Check holds a location to the contract: names, a title, each source of a
+// Check holds a location to the contract: names, a title, a zone that is one, each source of a
 // sense the table knows with parts that sense takes. It answers the location
 // as it is kept: title trimmed, sources never null.
 func (l Location) Check() (Location, error) {
@@ -83,6 +87,12 @@ func (l Location) Check() (Location, error) {
 	}
 	if l.Title == "" {
 		return l, fmt.Errorf("%w: a location has a title", ErrInvalid)
+	}
+	if l.Timezone != "" {
+		// "Local" is the zone of the machine space runs on, not of a place.
+		if _, err := time.LoadLocation(l.Timezone); err != nil || l.Timezone == "Local" {
+			return l, fmt.Errorf("%w: timezone %q is not an IANA name, like Europe/Kyiv", ErrInvalid, l.Timezone)
+		}
 	}
 	seen := map[string]bool{}
 	for i, src := range l.Sources {

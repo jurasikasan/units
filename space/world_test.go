@@ -316,6 +316,24 @@ func TestLocationsAPI(t *testing.T) {
 	code, _ = r.do(http.MethodGet, "/locations/cellar", nil)
 	same(t, "and not made: 404", code, http.StatusNotFound)
 
+	_, out = r.do(http.MethodGet, "/locations/attic", nil)
+	same(t, "no timezone said: absent", bytes.Contains(out, []byte("timezone")), false)
+	attic["timezone"] = "Europe/Kyiv"
+	code, _ = r.do(http.MethodPut, "/locations/attic", attic)
+	same(t, "a timezone taken", code, http.StatusOK)
+	_, out = r.do(http.MethodGet, "/locations/attic", nil)
+	_ = json.Unmarshal(out, &l)
+	same(t, "and given back", l.Timezone, "Europe/Kyiv")
+	for _, bad := range []string{"Europe/Atlantis", "Local", "UTC+2"} {
+		attic["timezone"] = bad
+		code, _ = r.do(http.MethodPut, "/locations/attic", attic)
+		same(t, "no IANA name: "+bad, code, http.StatusBadRequest)
+	}
+	delete(attic, "timezone")
+	_, _ = r.do(http.MethodPut, "/locations/attic", attic)
+	_, out = r.do(http.MethodGet, "/locations/attic", nil)
+	same(t, "written whole: a PUT without it clears it", bytes.Contains(out, []byte("timezone")), false)
+
 	code, out = r.do(http.MethodGet, "/locations", nil)
 	var ls []view
 	_ = json.Unmarshal(out, &ls)

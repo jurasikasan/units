@@ -85,6 +85,8 @@ DO $$ BEGIN
     ALTER TABLE things DROP COLUMN description;
   END IF;
 END $$;
+-- UNIT-261: the time zone a location lives by, an IANA name; '' when not said.
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS things_location ON things (location);
 CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
@@ -101,13 +103,13 @@ func NewPGStore(ctx context.Context, pool *pgxpool.Pool) (*PGStore, error) {
 }
 
 func (p *PGStore) Locations(ctx context.Context) ([]Location, error) {
-	rows, err := p.pool.Query(ctx, `SELECT name, title FROM locations ORDER BY name`)
+	rows, err := p.pool.Query(ctx, `SELECT name, title, timezone FROM locations ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	ls, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Location, error) {
 		var l Location
-		return l, r.Scan(&l.Name, &l.Title)
+		return l, r.Scan(&l.Name, &l.Title, &l.Timezone)
 	})
 	if err != nil {
 		return nil, err
@@ -127,7 +129,7 @@ func (p *PGStore) Locations(ctx context.Context) ([]Location, error) {
 
 func (p *PGStore) Location(ctx context.Context, name string) (Location, error) {
 	l := Location{Name: name}
-	err := p.pool.QueryRow(ctx, `SELECT title FROM locations WHERE name = $1`, name).Scan(&l.Title)
+	err := p.pool.QueryRow(ctx, `SELECT title, timezone FROM locations WHERE name = $1`, name).Scan(&l.Title, &l.Timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Location{}, ErrNotFound
 	}
@@ -172,15 +174,15 @@ func (p *PGStore) PutLocation(ctx context.Context, l Location, fresh bool) (bool
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a committed tx rolls back to nothing
 	var created bool
-	q := `INSERT INTO locations (name, title) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET title = $2
+	q := `INSERT INTO locations (name, title, timezone) VALUES ($1, $2, $3)
+		ON CONFLICT (name) DO UPDATE SET title = $2, timezone = $3
 		RETURNING (xmax = 0)`
 	if fresh {
-		q = `INSERT INTO locations (name, title) VALUES ($1, $2)
+		q = `INSERT INTO locations (name, title, timezone) VALUES ($1, $2, $3)
 		ON CONFLICT (name) DO NOTHING
 		RETURNING true`
 	}
-	err = tx.QueryRow(ctx, q, l.Name, l.Title).Scan(&created)
+	err = tx.QueryRow(ctx, q, l.Name, l.Title, l.Timezone).Scan(&created)
 	if fresh && errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrExists
 	}
