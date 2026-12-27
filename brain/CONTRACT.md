@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 23 (UNIT-260): how a percept is written to the model belongs to whoever makes the
+brain: a spec's `timezone`, an IANA name, changed on a living brain as its policy is (§2.7),
+and its `form`, a line's template by channel with a time format, a day possible (§2.3).
+With neither, lines are as before. Memory keeps a sender's label beside the line, in a
+`data` block (§2.4): **threads must be v0.4.0 or later**, an earlier one refuses the entry.
 Revision 22 (UNIT-258): an event is an **occurrence** unless its sender says it tells a
 **state** (`data.is_state: true`). Only a state equal to the last its source told on its
 channel is a repeat, dropped; an occurrence never is, whoever sent it — a named clock may
@@ -284,7 +289,8 @@ A body heard and then seen is one label on both.
 - a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
   voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
   (anything else), numbered from 1 in the order first heard; the same source again is the
-  same number. Numbering goes on past the highest `voice N` / `source N` in recall, so a
+  same number. Numbering goes on past the highest `voice N` / `source N` that sent a
+  recalled percept (§2.4; the same words in what somebody said are not one), so a
   brain made anew (a restart, another spec) never gives another sender a number its
   memory holds; a source heard before and again after is a new number then — the brain
   does not pretend to know it is the same.
@@ -320,6 +326,39 @@ renderer with no field to tell (a `dtmf` with no `digits`), a recognition with n
 `start-of-input` of these holds the tick as speech's does (§3); they are occurrences: none is
 a repeat.
 
+**The form of a line.** Whoever makes the brain may say how a percept is written (§2.7):
+
+- **`timezone`**: the zone its time is written in, an IANA name; none, UTC. With no `form`
+  the line is as above with that zone's time: `[23:00:12.500 hearing] "stop"`. The unit's own
+  prompt then names the zone where it says UTC; a prompt somebody brought is left as it is.
+- **`form`**: a template by channel, and how a time is written:
+
+```json
+{"time": "%a %d %b %H:%M",
+ "channels": {"hearing": {"with_sender": "at {time} you hear {sender}: {what}",
+                          "without_sender": "at {time} you hear: {what}"},
+              "body": {"without_sender": "at {time} you {what}"},
+              "*": {"with_sender": "at {time} by {sense}, {sender}: {what}",
+                    "without_sender": "at {time} by {sense}: {what}"}}}
+```
+
+`{time}` is `started_at`; `{sense}` the channel; `{sender}` the label below; `{what}` all that
+was perceived, as in the line above: quoted speech, `read: "…"`, a recognition with no words,
+`(no words)`, a body's `did …`. A channel's template left out is `*`'s, and without that the
+line is the one without a form. A template is refused (`400`) unless `{what}` stands in it
+once and last and `{time}` before it; two placeholders stand side by side nowhere; there is
+no other placeholder and no brace that is not one's, no `{sender}` in `without_sender`, no
+line break. So the head can be told from the words, and taken off a thought (§2.4).
+Placeholders are filled in one pass: `{time}` in somebody's words is their words.
+
+`time` is strftime's: `%Y %y %m %d %e %j %B %b %A %a %u %V` for a day (names in English),
+`%H %I %k %l %M %S %L %p %P` for a time, `%F %T %R`, `%-m %-d %-j %-H %-I %-M %-S` without
+the zero, `%z %:z %Z` for the zone, `%%`; any other is refused, and so is a format with none.
+The day is in every line or in none, as the format says: nothing is said once "when the day
+changes", for that could fall out of the recall.
+
+A form of one's own wants a prompt of one's own: the unit's explains the line without one.
+
 **What it overlapped.** A thought is made of what reached the brain since the last one, in
 perception order within it, as ever: no percept is placed back in time. But a percept may
 have happened while the brain was busy — their «Алло, кто это?» said while our 9 s question
@@ -342,7 +381,7 @@ arguments) has no span; an act cancelled with no answer (§3.1) is told as said,
 since how far it got is not known. So:
 `(while you were saying "Hello, I'm calling from the phone company…") [12:00:07.000 hearing, voice 1] "Алло, кто это?"`.
 The act's and the thought's spans are the brain's clock, a percept's the sense's: one host
-(or synchronised clocks) is assumed. The line heads stay as they are.
+(or synchronised clocks) is assumed. The line heads stay as they are, whatever the form.
 
 So `[06:21:38.862 hearing, bard] "Once there lived Ragnar the Red"`,
 `[06:21:38.862 hearing, fire] "The fire crackles in the hearth."`,
@@ -394,7 +433,7 @@ while it comes:
 - a door that answers a streamed request with a whole JSON completion is read as one: no
   words go early, and the act is as above.
 
-### 2.4 Memory: threads (CONTRACT v0.3.0)
+### 2.4 Memory: threads (CONTRACT v0.4.0)
 
 One thread per brain:
 
@@ -408,19 +447,28 @@ its act's call, then what the act answered.
 
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
-| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
+| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); when its sender has a label, a `data` block, schema `urn:units:brain:percept:1`, `{"sender": "voice 1"}`; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
 | the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 
 The answer is written by the brain, which made the call (threads §1: whoever made the call
 writes what it returned).
 
+**A line stays as it was written**: the one the model was shown, in the zone and the form
+the brain had then. A brain that moved to another zone recalls what it perceived before in
+the time of the place it was in, so lines may seem to go back in time; a form with `%Z`
+says which zone each is in. The entry's `occurred` is the instant, whatever the writing.
+The `data` block is the brain's own note of whom a line names, read back to go on numbering;
+the model never sees it. An entry without one (written before revision 23) is read by the
+head of its line.
+
 **A thought cannot pass for a percept.** A model copies the shape of the lines it is
 shown, and writes `[19:58:43.100 sight, eye] Taking in the shop…` in its thought;
 recalled, that reads as perception it never had. So before the thought is acted on and
 remembered, a percept's line head — `[HH:MM:SS.mmm <anything but ]>]` — is taken off the
 start of each of its lines (after any spaces; several in a row, all of them), and the
-thought is trimmed. A head inside a line stays. The thought is never refused for it; the
+thought is trimmed. Under a `form` its heads are taken off too, in any case of letters
+(`At 20:30 you hear tom: …`). A head inside a line stays. The thought is never refused for it; the
 thought's log counts `stamps_stripped` (§2.6). The words said aloud (§2.5) are the
 cleaned ones: a head is not spoken either.
 
@@ -519,6 +567,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
  "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "stream": false},
+ "timezone": "Europe/Kyiv", "form": {"time": "%a %H:%M", "channels": {…}},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "attention": "hearing.speech:reframe, door:interrupt",
@@ -536,10 +585,12 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `backchannel` | what the judge takes for a backchannel (§3.1): `max` a duration, `words` a count, `list` words by language (`*` for any) | `700ms`, `2`, no list: nothing is one |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
+| `timezone` | the zone times are written in, an IANA name (`Europe/Kyiv`); `Local` is not one (§2.3) | UTC |
+| `form` | how a percept is written: `time`, a strftime format, and `channels`, templates by channel (§2.3) | `[HH:MM:SS.mmm channel, sender] what` |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
 
-`201` with the brain when it is new. A spec that differs from the brain's only in `policy`
-changes the policy and nothing else (`200`); the same spec, `200`, nothing changes; another
+`201` with the brain when it is new. A spec that differs from the brain's only in `policy`,
+in `timezone` or in both changes those and nothing else (`200`); the same spec, `200`, nothing changes; another
 spec lets the brain go and makes it anew (`200`). A spec refused: `400`, `bad_spec: …`.
 
 The answer, and each item of `GET /brains`:
@@ -554,6 +605,11 @@ only when the policy changes; the same spec put again keeps the answer.
 
 - **`PUT /brains/{name}/policy`** — a policy, or `null`: who answers from now on. Memory
   and the group are not touched. `404` for no such brain.
+- **`PUT /brains/{name}/timezone`** — a JSON string, `"Europe/Kyiv"`, or `null` for UTC: the
+  zone from now on. Buffers, attention and memory are not touched, and the thought in
+  flight goes on: what it was framed with is remembered as it was shown, the next is framed
+  in the new zone. `400` for a name that is no zone, `404` for no such brain. The `spec`
+  answered has the zone in place, not the one the brain was made in.
 
 **A policy change ends the thought in flight**, whatever the old policy was — through
 either `PUT`, to another policy or to `null`: a seat can hold a thought for minutes, and
@@ -877,6 +933,7 @@ grows).
 | `BRAIN_BIND` | how close in perception time two channels are one moment | `200ms` |
 | `BRAIN_RECALL` | entries read back as context, 0–1000 | `20` |
 | `BRAIN_PROMPT_FILE` | the system prompt | the unit's `prompt.txt` |
+| `BRAIN_TIMEZONE` | the zone percepts are written in, an IANA name (§2.3); a `form` comes by a spec only | UTC |
 | `BRAIN_THREAD` | the memory thread's id | found or opened (§2.4) |
 | `BRAIN_SUBJECT` | the brain's subject id | derived: uuid v5 (URL namespace) of `urn:units:brain:self` |
 | `BRAIN_SENDERS` | `channel:subject-id`, comma-separated | derived per channel: uuid v5 of `urn:units:brain:channel:<channel>` |

@@ -17,6 +17,7 @@ provides:
       - DELETE /brains/{name}         # let go: its groups destroyed, its own stream expiring after BRAIN_STREAM_RETENTION
       - PUT /brains/{name}/policy   # who answers: {model_url, model, key?, timeout?, reframe?, images?, seat?, stream?} or null
       - GET /brains/{name}/policy
+      - PUT /brains/{name}/timezone # the zone percepts are written in: an IANA name, a JSON string, or null (UTC)
   events:
     stream: brain_{name}_events   # {name} is the brain's; the env's brain: brain_<BRAIN_NAME>_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -72,7 +73,7 @@ consumes:
       via: http
       env: ARTIFACT_URL
       calls: ["GET /v1/_sha256/{hex}"]
-    - unit: threads           # memory: one thread per brain, percepts and thoughts with occurred (v0.3.0)
+    - unit: threads           # memory: one thread per brain, percepts and thoughts with occurred, a sender's label in a data block (v0.4.0)
       via: http
       env: THREADS_URL
       calls: ["GET /threads", "POST /threads", "POST /threads/{id}/entries", "GET /threads/{id}/entries"]
@@ -102,6 +103,7 @@ config:
     BRAIN_BIND: 200ms             # percepts of different channels this close in perception time are one moment
     BRAIN_RECALL: "20"            # entries of the thread read back as context; 0 none, 1000 at most
     BRAIN_PROMPT_FILE: ""         # the system prompt; empty: the unit's own (prompt.txt)
+    BRAIN_TIMEZONE: ""            # the zone percepts are written in, an IANA name; empty: UTC
     BRAIN_THREAD: ""              # the thread id; empty: found by BRAIN_SUBJECT's membership, or opened and joined
     BRAIN_SUBJECT: ""             # the brain's subject id; empty: one derived, the same on every start
     BRAIN_SENDERS: ""             # channel:subject-id, comma-separated, what each sense writes as; a channel not named: one derived from its name

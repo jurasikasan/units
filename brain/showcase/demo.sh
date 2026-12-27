@@ -28,6 +28,9 @@
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
 #     go, it leaves no group on its streams and its own stream expiring;
+#   - form: a brain with a form of its own and a time zone gets its lines
+#     written so, moves to another zone alive, recalls old lines as written,
+#     and made anew gives a new voice a number its memory does not hold;
 #   - its stream: a brain.thought per thought on brain_self_events, and for
 #     the slow brain a brain.no-thought (reframed) beside its brain.thought;
 #   - the log: a thought line with the thought, its perception span, the
@@ -427,6 +430,62 @@ print("the cue's thought was sent:", texts)
 check(texts == heard + [f"[{cue_at:%H:%M:%S}.000 cue] decide now: the reflexes cannot tell"],
       "the thought carries what was heard, in perception order, then the cue")
 check(get(BRAIN + "/brains/quiet")["buffered"] == 0, "nothing left waiting")
+
+# The form of a line (UNIT-260): a brain that writes what it perceives its own
+# way, in the time of the place it is in. It moves from Tokyo to Kolkata alive,
+# is made anew by another prompt, and a voice new to it gets a new number.
+traveller = {"senses": ["road_events"], "timezone": "Asia/Tokyo", "prompt": "be a traveller", "max_wait": "1s",
+             "form": {"time": "%a %H:%M", "channels": {"hearing": {"with_sender": "at {time} you hear {sender}: {what}"}}},
+             "policy": {"model_url": MODEL + "/v1", "model": "traveller", "images": False}}
+put(BRAIN + "/brains/traveller", traveller)
+road = lambda: [r for r in get(MODEL + "/requests") if r["model"] == "traveller"]
+sent = lambda r: [t for m in r["messages"][1:] for t in m["texts"]]
+
+
+def said_on_the_road(n, ssrc, text):
+    """Five seconds back, clear of the last thought; the moment it was said."""
+    at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    publish("road_events", "/bodies/t/hearing", "speechrecog.recognition-complete", "t",
+            {"request_id": f"road-{n}", "completion_cause": "success", "text": text, "input_type": "speech",
+             "source": ssrc, "started_at": iso(at), "ended_at": iso(at)})
+    check(wait(lambda: len(road()) == n), f"thought {n} on the road")
+    return at
+
+
+def remembered_by(name, want):
+    """Until the brain's thread holds want percepts: memory follows the thought."""
+    who = get(f"{BRAIN}/brains/{name}")["subject"]
+    def percepts():
+        ts = get(f"{THREADS}/threads?member={who}")
+        return [e for e in get(f"{THREADS}/threads/{ts[0]['id']}/entries")
+                if e["sender"] != who and e["kind"] == "create"] if ts else []
+    check(wait(lambda: len(percepts()) == want), f"{name} remembers {want} percept(s)")
+    return percepts()
+
+
+local = lambda at, **off: f"{at + timedelta(**off):%a %H:%M}"
+at1 = said_on_the_road(1, "1111", "is it voice 9 again?")
+tokyo = f'at {local(at1, hours=9)} you hear voice 1: "is it voice 9 again?"'
+check(sent(road()[0]) == [tokyo], f"in Tokyo's time, in its own form: {tokyo}")
+kept = remembered_by("traveller", 1)[0]["content"]
+print("remembered:", json.dumps(kept))
+check(kept[0]["text"] == tokyo and kept[1]["type"] == "data" and kept[1]["data"] == {"sender": "voice 1"},
+      "memory holds the line as shown, and beside it whom it names")
+put(BRAIN + "/brains/traveller/timezone", "Asia/Kolkata")
+check(get(BRAIN + "/brains/traveller")["spec"]["timezone"] == "Asia/Kolkata"
+      and get(BRAIN + "/brains/traveller")["counts"]["thoughts"] == 1, "moved to Kolkata, the same brain")
+at2 = said_on_the_road(2, "1111", "namaste")
+second = sent(road()[1])
+print("the second thought was sent:", second)
+check(second[0] == tokyo and second[-1] == f'at {local(at2, hours=5, minutes=30)} you hear voice 1: "namaste"',
+      "the new line in Kolkata's time, the recalled one in Tokyo's, as written")
+check(not any("urn:units" in t for t in second), "the note in memory is not told to the model")
+remembered_by("traveller", 2)
+put(BRAIN + "/brains/traveller", {**traveller, "prompt": "be another traveller"})
+at3 = said_on_the_road(3, "2222", "hello")
+check(sent(road()[2])[-1] == f'at {local(at3, hours=9)} you hear voice 2: "hello"',
+      "made anew, a new voice is voice 2: not 1, which memory holds, nor 10, which somebody only said")
+u.urlopen(u.Request(BRAIN + "/brains/traveller", method="DELETE"))
 
 # Letting go (UNIT-220): the quiet brain's groups are destroyed on both its
 # streams; its own stream, with its passport, expires after the retention.

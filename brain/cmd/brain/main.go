@@ -53,6 +53,7 @@ func main() {
 		spec := brain.Spec{
 			Subject: envStr("BRAIN_SUBJECT", ""), Senses: senses, Thread: envStr("BRAIN_THREAD", ""),
 			Gate: envStr("BRAIN_GATE", ""), Tick: envStr("BRAIN_TICK", ""), Attention: envStr("BRAIN_ATTENTION", ""), Keep: envStr("BRAIN_KEEP", ""), Senders: envStr("BRAIN_SENDERS", ""),
+			Timezone:  envStr("BRAIN_TIMEZONE", ""),
 			BufferMax: envInt("BRAIN_BUFFER_MAX", brain.DefaultBufferMax),
 			Settle:    envStr("BRAIN_SETTLE", ""), MaxWait: envStr("BRAIN_MAX_WAIT", ""), Bind: envStr("BRAIN_BIND", ""),
 			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""),

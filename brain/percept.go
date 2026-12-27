@@ -89,6 +89,9 @@ type Percept struct {
 	// perceived — `(while you were saying "…")` — set when a thought is
 	// framed (Overlap), told before its line (CONTRACT §2.3).
 	While string
+	// Line is the percept in words as the thought it is in was framed: what
+	// the model is shown and memory keeps.
+	Line string
 	// Told is what a recognition with no words tells, from its input_type
 	// and its data's scalar fields: "tones: busy, 3 cycles" (Told, CONTRACT
 	// §2.3). Empty when it has words or a frame.
@@ -289,16 +292,16 @@ type Sources struct {
 	next   map[string]int    // noun → its next number
 }
 
-var numbered = regexp.MustCompile(`, (voice|source) (\d+)\]`)
+var numbered = regexp.MustCompile(`^(voice|source) (\d+)$`)
 
-// Floor raises the numbering past every "voice N" and "source N" in these
-// lines (recalled ones).
-func (s *Sources) Floor(lines []string) {
+// Floor raises the numbering past every "voice N" and "source N" among these
+// labels (recalled ones).
+func (s *Sources) Floor(labels []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
-	for _, l := range lines {
-		for _, m := range numbered.FindAllStringSubmatch(l, -1) {
+	for _, l := range labels {
+		if m := numbered.FindStringSubmatch(l); m != nil {
 			if n, err := strconv.Atoi(m[2]); err == nil && n >= s.next[m[1]] {
 				s.next[m[1]] = n + 1
 			}
@@ -327,7 +330,7 @@ func (s *Sources) Label(p Percept) string {
 	var l string
 	if name := senderName(p.From); name != "" {
 		l = name
-		if s.taken[l] || numbered.MatchString(", "+l+"]") {
+		if s.taken[l] || numbered.MatchString(l) {
 			l = p.From
 		}
 	} else {

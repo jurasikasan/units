@@ -33,12 +33,17 @@ working inside it.
   `BRAIN_TICK` `no`, never starts one), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `overlap`, what a percept overlapped of the last act or thought, told before
-  its line (`overlap_test.go`); `Line` is a percept in words, its sender (`Sources`: a named sender by its
-  name, an SSRC as `voice N`, one label per source across channels, in `percept.go`)
-  beside its channel; `SetPolicy`, which
+  its line (`overlap_test.go`); a sender's label (`Sources`: a named sender by its
+  name, an SSRC as `voice N`, one label per source across channels, in `percept.go`),
+  noted in memory beside the line (`noteOf`, `sendersOf`); `SetZone`; `SetPolicy`, which
   withdraws the thought in flight and gives its percepts back to the buffers; a reframe,
   which withdraws it and carries its percepts into the next (`policy_test.go`); `onset`
   and `judge`, attention's part of the loop.
+- `form.go` — a percept in words: `Line`, in the brain's zone and its form (a spec's
+  `timezone` and `form`; none: `[21:00:12.500 hearing, bard] …` in UTC), a form's rules
+  (`BuildForm`), and `StripStamps`, which takes a line's head off a thought that copied it.
+  strftime is `ncruces/go-strftime`'s; `directives` is what is taken of it, each with the
+  pattern of what it writes (`form_test.go` holds the two together).
 - `attention.go` — attention per channel and input type (`BRAIN_ATTENTION`: next,
   reframe, interrupt; a policy's `reframe` and `seat`), the judge that tells a backchannel
   from a turn (`BRAIN_BACKCHANNEL`; the seam where System 1 goes), and the hold between the
@@ -103,7 +108,9 @@ withdraws it and the next request carries their words, the «угу» told as sa
 first thought was made; and a brain whose hearing does not start thoughts
 (`tick: "hearing:no"`): five utterances buffered and no thought, then a cue on a stream of
 its own starting the thought that carries them, in perception order; let go, it leaves no
-group on the streams it read and its own stream expiring in 24 hours:
+group on the streams it read and its own stream expiring in 24 hours; and a brain with a
+`form` and a `timezone` of its own, its lines written so, moved to another zone alive, made
+anew with a new voice numbered past those its memory names:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo

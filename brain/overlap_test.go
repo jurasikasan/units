@@ -141,12 +141,12 @@ func TestOverlapWhichSpan(t *testing.T) {
 		}
 	}
 	q := p(-2*time.Second, -time.Second)
-	if Line(q) != `[09:59:58.000 hearing] "x"` {
-		t.Fatalf("unchanged: %q", Line(q))
+	if today.Line(q, nil) != `[09:59:58.000 hearing] "x"` {
+		t.Fatalf("unchanged: %q", today.Line(q, nil))
 	}
 	q.While = "(while you were deciding what to do)"
-	if Line(q) != `(while you were deciding what to do) [09:59:58.000 hearing] "x"` {
-		t.Fatalf("told: %q", Line(q))
+	if today.Line(q, nil) != `(while you were deciding what to do) [09:59:58.000 hearing] "x"` {
+		t.Fatalf("told: %q", today.Line(q, nil))
 	}
 	long := strings.Repeat("ab ", 40)
 	if c := clipEnd(long); !strings.HasPrefix(c, "…") || len([]rune(c)) > overlapChars+1 {

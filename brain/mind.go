@@ -48,6 +48,8 @@ type Config struct {
 	Recall int
 	// Prompt is the system prompt.
 	Prompt string
+	// Form is how a percept is written to the model; nil: Line's own form.
+	Form *Form
 	// Self is the brain's subject id; Senders the senses', by channel.
 	Self    uuid.UUID
 	Senders map[string]uuid.UUID
@@ -119,6 +121,7 @@ type Mind struct {
 	Now func() time.Time
 
 	policy atomic.Pointer[Policy]
+	zone   atomic.Pointer[time.Location] // nil: UTC
 	// thoughtMu orders a policy change against a thought being started:
 	// withdraw ends the thought in flight, nil when there is none.
 	thoughtMu sync.Mutex
@@ -212,6 +215,11 @@ func samePolicy(a, b *Policy) bool {
 	}
 	return a.Model.URL == b.Model.URL && a.Model.Key == b.Model.Key && a.Model.Name == b.Model.Name && a.Timeout == b.Timeout
 }
+
+// SetZone changes the time zone percepts are written in; nil: UTC. It
+// applies from the next thought framed: the one in flight goes on, and
+// memory keeps every line as it was written.
+func (m *Mind) SetZone(loc *time.Location) { m.zone.Store(loc) }
 
 // Policy is who answers now, or nil.
 func (m *Mind) Policy() *Policy { return m.policy.Load() }
@@ -623,7 +631,8 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		return true
 	}
 
-	msgs := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(m.Cfg.Prompt)}
+	zone := m.zone.Load() // one for the whole thought
+	msgs := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(promptIn(m.Cfg.Prompt, zone))}
 	recall, err := m.Memory.Recall(thought, m.Cfg.Recall)
 	if err != nil {
 		if withdrawn() {
@@ -633,19 +642,21 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		m.Log.Warn("memory: recall failed, thinking without it", "err", err.Error())
 	}
 	msgs = append(msgs, m.recallMessages(recall)...)
-	m.sources.Floor(entryTexts(recall))
+	m.sources.Floor(sendersOf(recall, m.Cfg.Self.String()))
 	for i := range ps {
 		ps[i].Label = m.sources.Label(ps[i])
 	}
 	for i := range ps {
 		ps[i].While = m.overlap(ps[i])
+		// Written once: memory keeps the line the model was shown.
+		ps[i].Line = m.Cfg.Form.Line(ps[i], zone)
 	}
 	moments := Bind(ps, m.Cfg.Bind)
 	images, withheld := 0, 0
 	for _, moment := range moments {
 		var parts []openai.ChatCompletionContentPartUnionParam
 		for _, p := range moment {
-			line := Line(p)
+			line := p.Line
 			if p.Frame != nil && !pol.Images {
 				// A model that takes no pictures gets the percept in words:
 				// a worded picture's words are its description; a picture
@@ -742,7 +753,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		}
 		err = nil
 		stripped := 0
-		answer.Text, stripped = StripStamps(answer.Text)
+		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text)
 		m.Counts.Thoughts.Add(1)
 		m.lastThought.start, m.lastThought.end = ticked, answered
 		if m.att.wasHeld() {
@@ -756,7 +767,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		noThought("model_error", answer.Usage)
 	} else {
 		stripped := 0
-		answer.Text, stripped = StripStamps(answer.Text)
+		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text)
 		// The answer is in; held, it waits for the judge: a turn withdraws
 		// it, and nothing of it is acted or remembered (§3, Attention).
 		if !m.att.mayAct(ctx, answer.Text) {
@@ -858,33 +869,6 @@ type Act struct {
 	// Traceparent is the brain's own, sent with the act (§2.5); empty when
 	// the act was not called (bad arguments).
 	Traceparent string
-}
-
-// stamp is a percept's line head at the start of a line: [21:00:12.500 sight, bard].
-var stampHead = regexp.MustCompile(`^[ \t]*\[\d{2}:\d{2}:\d{2}\.\d{3} [^\]\n]*\][ \t]*`)
-
-// StripStamps takes a percept's line head off the start of each line of a
-// thought, as many as there are, and says how many: a model copies the
-// shape of the lines it is shown, and its thought must not pass for a
-// percept when it is recalled (CONTRACT §2.4).
-func StripStamps(thought string) (string, int) {
-	n := 0
-	lines := strings.Split(thought, "\n")
-	for i, l := range lines {
-		for {
-			loc := stampHead.FindStringIndex(l)
-			if loc == nil {
-				break
-			}
-			l = l[loc[1]:]
-			n++
-		}
-		lines[i] = l
-	}
-	if n == 0 {
-		return thought, 0
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n")), n
 }
 
 // PictureUnseen follows the line of a percept whose frame is not sent and
@@ -1072,7 +1056,10 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 	}
 	var entries []Entry
 	for _, p := range ps {
-		content := []Block{{Type: "text", Text: Line(p)}}
+		content := []Block{{Type: "text", Text: p.Line}}
+		if note, ok := noteOf(p); ok {
+			content = append(content, note)
+		}
 		if p.Frame != nil {
 			content = append(content, Block{Type: "image", URL: m.Store.RefURL(p.Frame.SHA256),
 				MediaType: p.Frame.ContentType, SHA256: p.Frame.SHA256})
@@ -1184,14 +1171,56 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 	return nil
 }
 
-// entryTexts is the text blocks of entries.
-func entryTexts(es []Entry) []string {
+// Memory's note of a percept for the brain itself, beside its line: a data
+// block (threads CONTRACT §1) with the sender as the line names it. It is
+// never told to the model.
+const perceptSchema = "urn:units:brain:percept:1"
+
+type perceptNote struct {
+	Sender string `json:"sender"`
+}
+
+// noteOf is a percept's note, for one whose sender is labelled.
+func noteOf(p Percept) (Block, bool) {
+	if p.Label == "" {
+		return Block{}, false
+	}
+	raw, err := json.Marshal(perceptNote{Sender: p.Label})
+	return Block{Type: "data", Schema: perceptSchema, Data: raw}, err == nil
+}
+
+// lineHead is the head of a line written without a form, wherever it stands
+// (what a percept overlapped goes before it); its group is what follows the time.
+var lineHead = regexp.MustCompile(`\[\d{2}:\d{2}:\d{2}\.\d{3} ([^\]\n]*)\]`)
+
+// sendersOf is the labels of the senders of recalled percepts: from their
+// notes, and, for those written before there were notes, from the head of
+// their line. What somebody said is never read for one.
+func sendersOf(es []Entry, self string) []string {
 	var out []string
 	for _, e := range es {
+		if e.Sender == self {
+			continue
+		}
+		var line, sender string
 		for _, b := range e.Content {
-			if b.Type == "text" {
-				out = append(out, b.Text)
+			switch {
+			case b.Type == "data" && b.Schema == perceptSchema:
+				var note perceptNote
+				if json.Unmarshal(b.Data, &note) == nil {
+					sender = note.Sender
+				}
+			case b.Type == "text" && line == "":
+				line = b.Text
 			}
+		}
+		if sender == "" {
+			if m := lineHead.FindStringSubmatch(line); m != nil {
+				_, sender, _ = strings.Cut(m[1], ", ")
+			}
+		}
+		if sender != "" {
+			out = append(out, sender)
 		}
 	}
 	return out
@@ -1202,46 +1231,6 @@ func argsText(raw json.RawMessage) string {
 		return "{}"
 	}
 	return string(raw)
-}
-
-// Line is a percept in words for the model and for memory:
-// [21:00:12.500 sight] a person in the corridor — perception time in UTC,
-// the channel, the sender within it when the sense names one (its Label:
-// [21:00:12.500 hearing, voice 1], [21:00:12.500 hearing, bard]), what was
-// perceived. Words that came as speech (MRCP's
-// input_type) are quoted, as said; text read in a scene follows as read: "…";
-// a recognition with no words is what it tells (Told: "dtmf: 12#").
-func Line(p Percept) string {
-	var what []string
-	if p.Text != "" {
-		if p.InputType == "speech" {
-			what = append(what, `"`+p.Text+`"`)
-		} else {
-			what = append(what, p.Text)
-		}
-	}
-	if p.Read != "" {
-		what = append(what, `read: "`+p.Read+`"`)
-	}
-	if len(what) == 0 && p.Told != "" {
-		what = append(what, p.Told)
-	}
-	if len(what) == 0 {
-		w := "(no words"
-		if p.Cause != "" && p.Cause != "success" {
-			w += ": " + p.Cause
-		}
-		what = append(what, w+")")
-	}
-	from := ""
-	if p.Label != "" {
-		from = ", " + p.Label
-	}
-	while := ""
-	if p.While != "" {
-		while = p.While + " "
-	}
-	return while + "[" + p.Started.UTC().Format("15:04:05.000") + " " + p.Channel + from + "] " + strings.Join(what, "; ")
 }
 
 func channels(ps []Percept) []string {
