@@ -287,7 +287,7 @@ A body heard and then seen is one label on both.
 - a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
   gave itself, its last segment: `bard`. A **different** source whose short name is
   already given — on any channel: `urn:zone:hall:bard:`, or a location's thing
-  `urn:space:shop:bolvan:` and a body `urn:space:shop:body:bolvan:` — goes by its whole
+  `urn:space:shop:bolvan:` and a body `urn:body:bolvan:` — goes by its whole
   name, and the first keeps the short one; so does a name that would read as a number
   below. Which one is first is the order the brain perceived them in;
 - a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
