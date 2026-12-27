@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -157,11 +158,17 @@ func TestSources(t *testing.T) {
 		{"hearing", "urn:zone:tavern:fire:", "speech", "fire"},
 		{"hearing", "85705989", "speech", "voice 1"},
 		{"hearing", "0000abcd", "speech", "voice 2"},
-		{"hearing", "urn:zone:hall:bard:", "speech", "urn:zone:hall:bard:"}, // a second bard: by its whole name
+		{"hearing", "urn:zone:hall:bard:", "speech", "bard 2"},
 		{"hearing", "urn:zone:tavern:bard:", "speech", "bard"},
 		{"sight", "urn:dev:cam:", "frame", "cam"},
 		{"sight", "1234", "video", "source 1"},
-		{"hearing", "urn:x:voice 9:", "speech", "urn:x:voice 9:"}, // a name that would pass for a number
+		{"hearing", "urn:x:voice 9:", "speech", "voice #9"}, // a name that would pass for a nameless voice
+		{"hearing", "urn:zone:inn:bard:", "speech", "bard 3"},
+		{"hearing", "urn:zone:hall:bard:", "speech", "bard 2"},
+		{"hearing", "urn:x:fire 2:", "speech", "fire 2"},
+		{"hearing", "urn:zone:hall:fire:", "speech", "fire 3"}, // fire 2 is somebody's own name
+		{"hearing", "urn:a:voice:", "speech", "voice"},
+		{"hearing", "urn:b:voice:", "speech", "voice #2"}, // not the nameless voice 2
 	}
 	for _, c := range cases {
 		if got := at(c.ch, c.from, c.input); got != c.want {
@@ -181,8 +188,8 @@ func TestSources(t *testing.T) {
 		// A body appearing in the location already seen keeps its short name…
 		{"sight", "urn:body:cyril-figgis:", "video", "cyril-figgis"},
 		// …unless a different source has it: the first keeps it, stably.
-		{"sight", "urn:body:bolvan:", "video", "urn:body:bolvan:"},
-		{"hearing", "urn:body:bolvan:", "speech", "urn:body:bolvan:"},
+		{"sight", "urn:body:bolvan:", "video", "bolvan 2"},
+		{"hearing", "urn:body:bolvan:", "speech", "bolvan 2"},
 		{"hearing", "urn:space:shop:bolvan:", "speech", "bolvan"},
 		{"sight", "urn:body:lana-kane:", "video", "lana-kane"},
 		// A voice with no name is one number across channels too.
@@ -196,10 +203,51 @@ func TestSources(t *testing.T) {
 
 	// A restarted brain numbers on after what its memory holds.
 	var r Sources
-	r.Floor(sendersOf([]Entry{{Content: []Block{{Type: "text", Text: `[21:00:12.500 hearing, voice 3] "hi"`}}},
+	r.Recalled(sendersOf([]Entry{{Content: []Block{{Type: "text", Text: `[21:00:12.500 hearing, voice 3] "hi"`}}},
 		{Content: []Block{{Type: "text", Text: `[21:00:13.000 hearing, bard] "x"`}}}}, "me"))
 	if got := r.Label(Percept{Channel: "hearing", From: "abcd0001", InputType: "speech"}); got != "voice 4" {
 		t.Fatalf("after recall of voice 3: %q", got)
+	}
+}
+
+// UNIT-262: whom a label names is remembered: a brain made anew calls a named
+// sender as its memory does, whichever it perceives first, and nobody else so.
+func TestLabelsOutliveTheBrain(t *testing.T) {
+	const sofia, tokyo, kyiv = "urn:space:sofia:sign:", "urn:space:tokyo:sign:", "urn:space:kyiv:sign:"
+	var s Sources
+	var memory []Entry
+	perceive := func(s *Sources, from string) string {
+		p := Percept{Channel: "sight", From: from, InputType: "description"}
+		p.Label = s.Label(p)
+		note, _ := noteOf(p)
+		memory = append(memory, Entry{Content: []Block{{Type: "text", Text: "x"}, note}})
+		return p.Label
+	}
+	for _, c := range [][2]string{{sofia, "sign"}, {tokyo, "sign 2"}, {"85705989", "source 1"}} {
+		if got := perceive(&s, c[0]); got != c[1] {
+			t.Fatalf("%s: %q, want %q", c[0], got, c[1])
+		}
+	}
+	if strings.Contains(string(memory[2].Content[1].Data), "85705989") {
+		t.Fatalf("a sender with no name is not known again: %s", memory[2].Content[1].Data)
+	}
+	// Written before sources were noted: a label of nobody known.
+	old, _ := json.Marshal(perceptNote{Sender: "door"})
+	memory = append(memory, Entry{Content: []Block{{Type: "text", Text: "x"}, {Type: "data", Schema: perceptSchema, Data: old}}})
+
+	var anew Sources
+	anew.Recalled(sendersOf(memory, "me"))
+	for _, c := range [][2]string{{kyiv, "sign 3"}, {tokyo, "sign 2"}, {sofia, "sign"}, {"85705989", "source 2"}, {"urn:space:sofia:door:", "door"}} {
+		if got := perceive(&anew, c[0]); got != c[1] {
+			t.Fatalf("made anew, %s: %q, want %q", c[0], got, c[1])
+		}
+	}
+	anew.Recalled([]perceptNote{{Sender: "sign", Source: "urn:x:sign:"}, {Sender: "gate", Source: sofia}})
+	if got := perceive(&anew, sofia); got != "sign" {
+		t.Fatalf("recall changed a label given: %q", got)
+	}
+	if got := perceive(&anew, "urn:x:sign:"); got != "sign 4" {
+		t.Fatalf("a label given twice: %q", got)
 	}
 }
 

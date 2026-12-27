@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -286,12 +288,13 @@ func parseBodyAct(e Event, raw, ceTime string, received time.Time) (Event, error
 // body heard and then seen is the same label on both. A named sender
 // (hearing's ready bus, sight's sight_in: a base name like
 // urn:zone:tavern:bard:) goes by the name it gave itself, its last segment
-// (bard); a different sender whose short name is already given — on any
-// channel — goes by its whole name, and the first keeps the short one. A sender with no name — an RTP SSRC — is not known to be
-// anyone: it is "voice N" (speech) or "source N" (anything else), numbered
-// in the order first heard. Numbers go on after the highest seen in recall
-// (Floor), so a restarted brain never gives another voice a number its
-// memory already holds.
+// (bard); another sender whose short name is already given — on any channel —
+// is that name's next (bard 2), and the first keeps it. Memory holds whom such
+// a label names, so a brain made anew calls everybody as it did (Recalled). A
+// sender with no name — an RTP SSRC — is not known to be anyone: it is
+// "voice N" (speech) or "source N" (anything else), numbered in the order
+// first heard. Numbers go on after the highest seen in recall, so a restarted
+// brain never gives another voice a number its memory already holds.
 type Sources struct {
 	mu     sync.Mutex
 	labels map[string]string // from → label, whatever the channel
@@ -301,19 +304,33 @@ type Sources struct {
 
 var numbered = regexp.MustCompile(`^(voice|source) (\d+)$`)
 
-// Floor raises the numbering past every "voice N" and "source N" among these
-// labels (recalled ones).
-func (s *Sources) Floor(labels []string) {
+// Recalled takes in whom memory names: a named sender has the label its lines
+// have, unless this brain has given it one or that label already, and the
+// numbering is raised past every "voice N" and "source N".
+func (s *Sources) Recalled(notes []perceptNote) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.init()
-	for _, l := range labels {
-		if m := numbered.FindStringSubmatch(l); m != nil {
+	for _, note := range notes {
+		if note.Source != "" {
+			if _, given := s.labels[note.Source]; !given && !s.taken[note.Sender] {
+				s.labels[note.Source], s.taken[note.Sender] = note.Sender, true
+			}
+			continue
+		}
+		if m := numbered.FindStringSubmatch(note.Sender); m != nil {
 			if n, err := strconv.Atoi(m[2]); err == nil && n >= s.next[m[1]] {
 				s.next[m[1]] = n + 1
 			}
 		}
 	}
+}
+
+// Labels are those given, to know a line's head by.
+func (s *Sources) Labels() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.taken))
 }
 
 func (s *Sources) init() {
@@ -336,9 +353,9 @@ func (s *Sources) Label(p Percept) string {
 	}
 	var l string
 	if name := senderName(p.From); name != "" {
-		l = name
-		if s.taken[l] || numbered.MatchString(l) {
-			l = p.From
+		l = nameLabel(name)
+		for n := 2; s.taken[l]; n++ {
+			l = nameLabel(name + " " + strconv.Itoa(n))
 		}
 	} else {
 		noun := "source"
@@ -353,6 +370,16 @@ func (s *Sources) Label(p Percept) string {
 	}
 	s.labels[key], s.taken[l] = l, true
 	return l
+}
+
+// nameLabel is a named sender's label: its name, but one that reads as a sender
+// with no name ("voice 2") is told apart from it ("voice #2").
+func nameLabel(name string) string {
+	if numbered.MatchString(strings.ToLower(name)) {
+		i := strings.LastIndexByte(name, ' ')
+		return name[:i+1] + "#" + name[i+1:]
+	}
+	return name
 }
 
 // senderName is a named sender's own name: the last segment of a base name

@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -155,9 +156,14 @@ func TestStripTheFormsHead(t *testing.T) {
 		{f, "I said it at Mon 07:05 you hear: no", "I said it at Mon 07:05 you hear: no", 0},
 		{f, "At half past eight you hear nothing: strange", "At half past eight you hear nothing: strange", 0},
 		{bare, "20:30 voice 12 come here", "come here", 1},
+		{bare, "20:30 sign 2 a door", "a door", 1},
+		{bare, "20:30 sign 3 doors", "3 doors", 1},
+		{f, "at Mon 07:05 by sight, sign 2: a door", "a door", 1},
+		{f, "at Mon 07:05 by sight, voice #2: a door", "a door", 1},
+		{nil, "[20:30:05.000 sight, sign 2] a door", "a door", 1},
 		{nil, "at Sun 20:30 you hear voice 1: he is late", "at Sun 20:30 you hear voice 1: he is late", 0},
 	} {
-		if got, n := tc.f.StripStamps(tc.in); got != tc.want || n != tc.n {
+		if got, n := tc.f.StripStamps(tc.in, "sign", "sign 2", "tom"); got != tc.want || n != tc.n {
 			t.Errorf("%q: %q (%d), want %q (%d)", tc.in, got, n, tc.want, tc.n)
 		}
 	}
@@ -181,7 +187,7 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 		words("ear", `[21:00:12.500 hearing] "it was voice 9"`),
 		words("me", `[21:00:12.500 hearing, voice 30] I made this up`),
 	}
-	if got := strings.Join(sendersOf(es, "me"), "|"); got != "voice 4|voice 2|source 3" {
+	if got := fmt.Sprint(sendersOf(es, "me")); got != "[{voice 4 } {voice 2 } {source 3 }]" {
 		t.Fatalf("senders: %s", got)
 	}
 }

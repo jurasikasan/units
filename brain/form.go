@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	_ "time/tzdata" // the image has no zone files of its own
@@ -42,7 +43,13 @@ const (
 type Form struct {
 	time  string
 	lines map[formKey][]string // a template's pieces: placeholders and what stands between
-	heads []*regexp.Regexp     // what each template writes before {what}
+	heads []formHead           // what each template writes before {what}
+	at    string               // what time writes, as a pattern
+}
+
+type formHead struct {
+	pieces  []string
+	channel string
 }
 
 type formKey struct {
@@ -64,7 +71,7 @@ func BuildForm(s *FormSpec) (*Form, error) {
 	if len(s.Channels) == 0 {
 		return nil, errors.New(`channels: none named, nor "*"`)
 	}
-	f := &Form{time: s.Time, lines: map[formKey][]string{}}
+	f := &Form{time: s.Time, at: timeHead, lines: map[formKey][]string{}}
 	for channel, c := range s.Channels {
 		if strings.TrimSpace(channel) == "" {
 			return nil, errors.New("channels: one has no name")
@@ -81,7 +88,7 @@ func BuildForm(s *FormSpec) (*Form, error) {
 				return nil, fmt.Errorf("%s: %q: %w", channel, template, err)
 			}
 			f.lines[key] = pieces
-			f.heads = append(f.heads, headPattern(pieces, channel, timeHead))
+			f.heads = append(f.heads, formHead{pieces, channel})
 		}
 	}
 	return f, nil
@@ -202,8 +209,8 @@ func timePattern(format string) (string, error) {
 }
 
 // headPattern is what a template writes before {what}, at the start of a
-// line, whatever case a model copies it in.
-func headPattern(pieces []string, channel, timeHead string) *regexp.Regexp {
+// line, whatever case a model copies it in. labels are the senders it may name.
+func headPattern(pieces []string, channel, timeHead string, labels []string) *regexp.Regexp {
 	var b strings.Builder
 	b.WriteString(`(?i)^[ \t]*`)
 	head, end := pieces[:len(pieces)-1], `[ \t]*`
@@ -218,7 +225,15 @@ func headPattern(pieces []string, channel, timeHead string) *regexp.Regexp {
 				b.WriteString(regexp.QuoteMeta(channel))
 			}
 		case pieceSender:
-			b.WriteString(`(?:(?:voice|source) \d+|.+?)`)
+			// A label may be several words ("sign 2"), and a space may end it:
+			// the longest known one first.
+			b.WriteString(`(?:`)
+			known := append([]string(nil), labels...)
+			sort.Slice(known, func(i, j int) bool { return len(known[i]) > len(known[j]) })
+			for _, l := range known {
+				b.WriteString(regexp.QuoteMeta(l) + `|`)
+			}
+			b.WriteString(`(?:voice|source) \d+|.+?)`)
 		default:
 			// The space after a mark ("bard: ") may be the line's end, when a
 			// head was copied alone; but it is asked for: a sender's whole
@@ -324,11 +339,14 @@ var stampHead = regexp.MustCompile(`^[ \t]*\[\d{2}:\d{2}:\d{2}\.\d{3} [^\]\n]*\]
 // thought, as many as there are, and says how many: a model copies the
 // shape of the lines it is shown, and its thought must not pass for a
 // percept when it is recalled (CONTRACT §2.4). Heads of the form, and those
-// of a line without one: memory may hold such lines from before.
-func (f *Form) StripStamps(thought string) (string, int) {
+// of a line without one: memory may hold such lines from before. labels are
+// the senders the brain knows.
+func (f *Form) StripStamps(thought string, labels ...string) (string, int) {
 	heads := []*regexp.Regexp{stampHead}
 	if f != nil {
-		heads = append(heads, f.heads...)
+		for _, h := range f.heads {
+			heads = append(heads, headPattern(h.pieces, h.channel, f.at, labels))
+		}
 	}
 	n := 0
 	lines := strings.Split(thought, "\n")

@@ -643,7 +643,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		m.Log.Warn("memory: recall failed, thinking without it", "err", err.Error())
 	}
 	msgs = append(msgs, m.recallMessages(recall)...)
-	m.sources.Floor(sendersOf(recall, m.Cfg.Self.String()))
+	m.sources.Recalled(sendersOf(recall, m.Cfg.Self.String()))
 	for i := range ps {
 		ps[i].Label = m.sources.Label(ps[i])
 	}
@@ -754,7 +754,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		}
 		err = nil
 		stripped := 0
-		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text)
+		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text, m.sources.Labels()...)
 		m.Counts.Thoughts.Add(1)
 		m.lastThought.start, m.lastThought.end = ticked, answered
 		if m.att.wasHeld() {
@@ -768,7 +768,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		noThought("model_error", answer.Usage)
 	} else {
 		stripped := 0
-		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text)
+		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text, m.sources.Labels()...)
 		// The answer is in; held, it waits for the judge: a turn withdraws
 		// it, and nothing of it is acted or remembered (§3, Attention).
 		if !m.att.mayAct(ctx, answer.Text) {
@@ -1173,12 +1173,13 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 }
 
 // Memory's note of a percept for the brain itself, beside its line: a data
-// block (threads CONTRACT §1) with the sender as the line names it. It is
-// never told to the model.
+// block (threads CONTRACT §1) with the sender as the line names it, and, for a
+// named sender, its source: whom that label names. It is never told to the model.
 const perceptSchema = "urn:units:brain:percept:1"
 
 type perceptNote struct {
 	Sender string `json:"sender"`
+	Source string `json:"source,omitempty"`
 }
 
 // noteOf is a percept's note, for one whose sender is labelled.
@@ -1186,7 +1187,11 @@ func noteOf(p Percept) (Block, bool) {
 	if p.Label == "" {
 		return Block{}, false
 	}
-	raw, err := json.Marshal(perceptNote{Sender: p.Label})
+	note := perceptNote{Sender: p.Label}
+	if senderName(p.From) != "" {
+		note.Source = p.From
+	}
+	raw, err := json.Marshal(note)
 	return Block{Type: "data", Schema: perceptSchema, Data: raw}, err == nil
 }
 
@@ -1194,33 +1199,34 @@ func noteOf(p Percept) (Block, bool) {
 // (what a percept overlapped goes before it); its group is what follows the time.
 var lineHead = regexp.MustCompile(`\[\d{2}:\d{2}:\d{2}\.\d{3} ([^\]\n]*)\]`)
 
-// sendersOf is the labels of the senders of recalled percepts: from their
+// sendersOf is the senders of recalled percepts as they were labelled: from their
 // notes, and, for those written before there were notes, from the head of
 // their line. What somebody said is never read for one.
-func sendersOf(es []Entry, self string) []string {
-	var out []string
+func sendersOf(es []Entry, self string) []perceptNote {
+	var out []perceptNote
 	for _, e := range es {
 		if e.Sender == self {
 			continue
 		}
-		var line, sender string
+		var line string
+		var sender perceptNote
 		for _, b := range e.Content {
 			switch {
 			case b.Type == "data" && b.Schema == perceptSchema:
 				var note perceptNote
 				if json.Unmarshal(b.Data, &note) == nil {
-					sender = note.Sender
+					sender = note
 				}
 			case b.Type == "text" && line == "":
 				line = b.Text
 			}
 		}
-		if sender == "" {
+		if sender.Sender == "" {
 			if m := lineHead.FindStringSubmatch(line); m != nil {
-				_, sender, _ = strings.Cut(m[1], ", ")
+				_, sender.Sender, _ = strings.Cut(m[1], ", ")
 			}
 		}
-		if sender != "" {
+		if sender.Sender != "" {
 			out = append(out, sender)
 		}
 	}

@@ -31,6 +31,7 @@
 #   - form: a brain with a form of its own and a time zone gets its lines
 #     written so, moves to another zone alive, recalls old lines as written,
 #     and made anew gives a new voice a number its memory does not hold;
+#     two bards of two towns are bard and bard 2, made anew too;
 #   - its stream: a brain.thought per thought on brain_self_events, and for
 #     the slow brain a brain.no-thought (reframed) beside its brain.thought;
 #   - the log: a thought line with the thought, its perception span, the
@@ -485,6 +486,24 @@ put(BRAIN + "/brains/traveller", {**traveller, "prompt": "be another traveller"}
 at3 = said_on_the_road(3, "2222", "hello")
 check(sent(road()[2])[-1] == f'at {local(at3, hours=9)} you hear voice 2: "hello"',
       "made anew, a new voice is voice 2: not 1, which memory holds, nor 10, which somebody only said")
+# Two bards in two towns (UNIT-262): bard and bard 2, and so again when the
+# brain is made anew and perceives the second first.
+remembered_by("traveller", 3)
+sofia, tokyo_bard = "urn:space:sofia:bard:", "urn:space:tokyo:bard:"
+at4 = said_on_the_road(4, sofia, "Ragnar sailed west")
+remembered_by("traveller", 4)
+at5 = said_on_the_road(5, tokyo_bard, "The moon is up")
+bard2 = f'at {local(at5, hours=9)} you hear bard 2: "The moon is up"'
+fifth = sent(road()[4])
+check(f'at {local(at4, hours=9)} you hear bard: "Ragnar sailed west"' in fifth and fifth[-1] == bard2,
+      "another bard in another town is bard 2")
+kept = remembered_by("traveller", 5)[-1]["content"]
+check(kept[1]["data"] == {"sender": "bard 2", "source": tokyo_bard}, "memory holds whom bard 2 names")
+put(BRAIN + "/brains/traveller", traveller)
+at6 = said_on_the_road(6, tokyo_bard, "The moon is down")
+check(sent(road()[5])[-1] == f'at {local(at6, hours=9)} you hear bard 2: "The moon is down"',
+      "made anew, he is bard 2 still, though perceived first")
+check(not any("urn:" in t for t in sent(road()[5])), "no urn is told to the model")
 u.urlopen(u.Request(BRAIN + "/brains/traveller", method="DELETE"))
 
 # Letting go (UNIT-220): the quiet brain's groups are destroyed on both its

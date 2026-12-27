@@ -34,7 +34,7 @@ working inside it.
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `overlap`, what a percept overlapped of the last act or thought, told before
   its line (`overlap_test.go`); a sender's label (`Sources`: a named sender by its
-  name, an SSRC as `voice N`, one label per source across channels, in `percept.go`),
+  name, a second of that name as `sign 2`, an SSRC as `voice N`, one label per source across channels, in `percept.go`),
   noted in memory beside the line (`noteOf`, `sendersOf`); `SetZone`; `SetPolicy`, which
   withdraws the thought in flight and gives its percepts back to the buffers; a reframe,
   which withdraws it and carries its percepts into the next (`policy_test.go`); `onset`
@@ -110,7 +110,8 @@ first thought was made; and a brain whose hearing does not start thoughts
 its own starting the thought that carries them, in perception order; let go, it leaves no
 group on the streams it read and its own stream expiring in 24 hours; and a brain with a
 `form` and a `timezone` of its own, its lines written so, moved to another zone alive, made
-anew with a new voice numbered past those its memory names:
+anew with a new voice numbered past those its memory names, and two bards of two towns told
+as `bard` and `bard 2`, before and after it is made anew:
 
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo
