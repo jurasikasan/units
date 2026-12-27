@@ -102,6 +102,9 @@ type Percept struct {
 	// IsState: the sender tells what is there, not what happened; only such
 	// a percept can be a repeat (CONTRACT §3).
 	IsState bool
+	// Visit is the mark of the visit a state is told on, as its sender made
+	// it: only compared, never told to the model.
+	Visit string
 }
 
 // Empty is a recognition with nothing in it to think about: no words, no
@@ -146,7 +149,7 @@ func ChannelOf(source string) string {
 // ParseEvent reads a stream entry in the envelope of contracts/events.md.
 // Only ce_source, ce_id, ce_type, ce_time, ce_traceparent and, for the types
 // it reads, data's request_id, started_at, ended_at, text, read, input_type,
-// completion_cause, source, urgency, is_state, frame and frame_error — with no words, the scalar
+// completion_cause, source, urgency, is_state, visit, frame and frame_error — with no words, the scalar
 // fields its input_type tells (Told) — and a body's act's tool, args,
 // is_error, error, started_at, ended_at — are looked at.
 func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
@@ -184,6 +187,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 		FrameError string          `json:"frame_error"`
 		Urgency    json.RawMessage `json:"urgency"`
 		IsState    json.RawMessage `json:"is_state"`
+		Visit      json.RawMessage `json:"visit"`
 	}
 	if err := json.Unmarshal([]byte(str("data")), &data); err != nil {
 		return e, fmt.Errorf("%w: data: %v", ErrMalformed, err)
@@ -202,6 +206,9 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 		InputType: data.InputType, Language: strings.TrimSpace(data.Language), Cause: data.Cause, From: strings.TrimSpace(data.Source),
 		Started: data.StartedAt.UTC(), Ended: data.EndedAt.UTC(),
 		Received: received, FrameError: data.FrameError, IsState: string(data.IsState) == "true",
+	}
+	if v := string(data.Visit); v != "null" {
+		p.Visit = v
 	}
 	if p.Ended.IsZero() || p.Ended.Before(p.Started) {
 		p.Ended = p.Started

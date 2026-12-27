@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 24 (UNIT-263): a state is a repeat only on the same visit. An event may carry its
+sender's mark of the visit, `data.visit`; the same state with another mark is new: the room
+one came back into, somebody who left and came back (§3). With no mark on either, as before.
+It is compared, never told to the model.
 Revision 23 (UNIT-260): how a percept is written to the model belongs to whoever makes the
 brain: a spec's `timezone`, an IANA name, changed on a living brain as its policy is (§2.7),
 and its `form`, a line's template by channel with a time format, a day possible (§2.3).
@@ -162,7 +166,7 @@ sense keeps):
 | `ce_type` | Fields of `data` relied on | What it is to the brain |
 |---|---|---|
 | `*.start-of-input` | `request_id`, `input_type`, `urgency` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
-| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `is_state` (§3), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
+| `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `is_state`, `visit` (§3), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
 Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
@@ -316,7 +320,7 @@ not interpret. A fixed renderer per `input_type` that hearing documents (hearing
 | `sound` | `sound: music 0.82` | `sound`, `score` to two places |
 | `quality` | `quality: lost 3/150, jitter 12 ms` | `lost`/`expected`, `jitter_ms` rounded; then `late`, `reordered`, `duplicated` when not 0; `final` when true |
 | `voice` | — empty, counted (`empty`): an embedding and nothing to say | |
-| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock`, `urgency`, `is_state` |
+| any other | `smell: odour=smoke, ppm=40` | every scalar field (string, number, boolean) of `data` as `key=value`, sorted by key — but `request_id`, `source`, `completion_cause`, `input_type`, `started_at`, `ended_at`, `text`, `read`, `frame`, `frame_error`, `language`, `clock`, `urgency`, `is_state`, `visit` |
 
 Arrays and objects (a tone's `cadence`, a voice's `embedding`) are never rendered. A
 renderer with no field to tell (a `dtmf` with no `digits`), a recognition with no
@@ -733,11 +737,15 @@ publish that fails is logged (`msg: "events: not published"`) and counted
    things, and its sender says which: an **occurrence**, what happened — the default — or,
    with `data.is_state: true` (the boolean; anything else is as absent), a **state**, what
    is there: a room looked around, a thing lying in it, what a screen shows. The brain
-   keeps, per channel and source (`data.source`), the last state told: its `text`, `read`
-   and frame `sha256`. A state equal to it — times, ids and `request_id` aside — is a
+   keeps, per channel and source (`data.source`), the last state told: its `text`, `read`,
+   frame `sha256`, and `data.visit`, its sender's mark of the visit it is told on (absent
+   equals absent). A state equal to it — times, ids and `request_id` aside — is a
    **repeat**: not buffered, it does not tick, it is not remembered; counted (`repeats`).
-   "The last" is the last state from that source however long ago: back in a room an hour
-   later and nothing changed, nothing is new. A state that differs becomes the last; an
+   "The last" is the last state from that source however long ago. **A visit** is what keeps
+   that from hiding a return: space marks a state anew when the brain's body came into the
+   place again, or what is seen did (space CONTRACT §3), so a room one comes back to an hour
+   later, or a friend who went out and came back in the same coat, is new though nothing in
+   it changed; looking around on the same visit is not. A state that differs becomes the last; an
    occurrence between two changes nothing. An occurrence is **never** a repeat, named
    source or not: a drum beaten twice is two, a clock that says "3 seconds since they
    stopped" after each pause is heard each time. A state with **no source** has nobody to

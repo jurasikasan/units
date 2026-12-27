@@ -681,6 +681,45 @@ func TestOccurrencesAreNeverRepeats(t *testing.T) {
 	}
 }
 
+// UNIT-263: the same state on another visit — the brain went and came back, or
+// what it sees did — is no repeat; on the same visit it is, marked or not.
+// The mark is never told, for an input type with no renderer either.
+func TestAnotherVisitIsNoRepeat(t *testing.T) {
+	r := newRig(t, nil)
+	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
+	n := 0
+	tell := func(visit any) {
+		n++
+		at := t0.Add(time.Duration(n) * 100 * time.Millisecond)
+		data := map[string]any{"request_id": fmt.Sprint("s", n), "completion_cause": "success", "input_type": "smell",
+			"odour": "smoke", "source": "urn:space:hall:hearth:", "started_at": stamp(at), "ended_at": stamp(at), "is_state": true}
+		if visit != nil {
+			data["visit"] = visit
+		}
+		r.send("/senses/smell", "smellrecog.recognition-complete", data)
+	}
+	thoughts, repeats := 0, int64(0)
+	for _, c := range []struct {
+		visit  any
+		repeat bool
+	}{{nil, false}, {nil, true}, {"v1", false}, {"v1", true}, {"v2", false}, {"v2", true}, {"v1", false}} {
+		tell(c.visit)
+		if c.repeat {
+			repeats++
+			eventually(t, "a repeat", func() bool { return r.mind.Counts.Repeats.Load() == repeats })
+			continue
+		}
+		thoughts++
+		eventually(t, "thought about", func() bool { return len(r.model.got()) == thoughts })
+	}
+	if got := r.mind.Counts.Repeats.Load(); got != repeats {
+		t.Fatalf("%d repeats, want %d", got, repeats)
+	}
+	if text := fmt.Sprint(r.model.got()); strings.Contains(text, "visit") || !strings.Contains(text, "odour=smoke") {
+		t.Fatalf("the mark told: %s", text)
+	}
+}
+
 // Keys, a tone and a silence reach the model and memory as lines (UNIT-219);
 // a tone's start holds the tick as speech's does; a voice's embedding is
 // empty, counted.
