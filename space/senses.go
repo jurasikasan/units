@@ -206,9 +206,9 @@ func checkAppearance(appearance json.RawMessage) (json.RawMessage, error) {
 
 func sender(location, name string) string { return "urn:space:" + location + ":" + name + ":" }
 
-func bodySender(location, body string) string {
-	return "urn:space:" + location + ":" + bodySource + ":" + body + ":"
-}
+// bodySender is the SenML bn a body is perceived from: one identity wherever
+// it is, as a thing's is, so whoever meets it again knows it for the same.
+func bodySender(body string) string { return "urn:body:" + body + ":" }
 
 func known() string {
 	names := make([]string, 0, len(Senses))

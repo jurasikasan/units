@@ -1,5 +1,10 @@
 # space — contract
 
+Revision 6 (UNIT-264): a body is told under `urn:body:<name>:` wherever it is, as a thing is
+under `urn:thing:<id>:`, not `urn:space:<location>:body:<name>:`: somebody met in another
+place is the same source to a mind. Whoever read the old form reads this one. A source may
+now be named `body`. Release it with a brain that knows a visit (its revision 24): an
+earlier one drops somebody met in another place, looking the same, as a repeat.
 Revision 5 (UNIT-263): every record of what is there carries a mark of the visit it is seen
 on, `visit` (§3): the same room seen on coming back into it is no repeat to a mind, nor is
 somebody who left and came back. No order of release: a unit that does not know the mark
@@ -51,7 +56,7 @@ what moves, is held and may be an MCP server is a thing (§6).
 
 | Field | Meaning |
 |---|---|
-| `name` | for addressing, named as a location is, not `body`; unique in its location. SenML `bn` = `urn:space:<location>:<source>:` |
+| `name` | for addressing, named as a location is; unique in its location. SenML `bn` = `urn:space:<location>:<source>:` |
 | `sense` | a row of the sense table (§3); another is refused |
 | `description` | what a perceiver may call it ("the fire in the hearth"); stored and served, not delivered to bodies yet |
 | `content` | OpenAI's content parts, in order; each a kind the sense takes (§3) |
@@ -129,7 +134,7 @@ is told twice.
 **Other bodies are sources too**: each occupant's
 `appearance` (from its `body.made` or `GET {body}`, body CONTRACT §2.4) — OpenAI content
 parts, as a source's content — is shown to the others in its location by the same table,
-under `bn` `urn:space:<location>:body:<name>:`: a text part as `{n: "description", vs}`, an
+under `bn` `urn:body:<name>:`, the same in every location: a text part as `{n: "description", vs}`, an
 image as `{n: "frame", vd}`. A row takes an appearance only where it says so: today sight
 (a body's words are not speech to the ear). A part no organ there takes, or one its row
 cannot make a record of (an image by link, not a JPEG or PNG), is skipped, not refused —

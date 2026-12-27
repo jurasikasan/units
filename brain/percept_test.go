@@ -176,15 +176,15 @@ func TestSources(t *testing.T) {
 		{"sight", "urn:space:shop:interier:", "video", "interier"},
 		{"sight", "urn:space:shop:bolvan:", "video", "bolvan"},
 		// A body heard first, then seen: one label on both channels.
-		{"hearing", "urn:space:shop:body:lana-kane:", "speech", "lana-kane"},
-		{"sight", "urn:space:shop:body:lana-kane:", "video", "lana-kane"},
+		{"hearing", "urn:body:lana-kane:", "speech", "lana-kane"},
+		{"sight", "urn:body:lana-kane:", "video", "lana-kane"},
 		// A body appearing in the location already seen keeps its short name…
-		{"sight", "urn:space:shop:body:cyril-figgis:", "video", "cyril-figgis"},
+		{"sight", "urn:body:cyril-figgis:", "video", "cyril-figgis"},
 		// …unless a different source has it: the first keeps it, stably.
-		{"sight", "urn:space:shop:body:bolvan:", "video", "urn:space:shop:body:bolvan:"},
-		{"hearing", "urn:space:shop:body:bolvan:", "speech", "urn:space:shop:body:bolvan:"},
+		{"sight", "urn:body:bolvan:", "video", "urn:body:bolvan:"},
+		{"hearing", "urn:body:bolvan:", "speech", "urn:body:bolvan:"},
 		{"hearing", "urn:space:shop:bolvan:", "speech", "bolvan"},
-		{"sight", "urn:space:shop:body:lana-kane:", "video", "lana-kane"},
+		{"sight", "urn:body:lana-kane:", "video", "lana-kane"},
 		// A voice with no name is one number across channels too.
 		{"hearing", "85705989", "speech", "voice 1"},
 		{"sight", "85705989", "video", "voice 1"},

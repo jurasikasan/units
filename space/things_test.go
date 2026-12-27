@@ -51,7 +51,7 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
 	same(t, "a looks around: the painting, the phone lying there, b", got(r.bodies.taken()), []string{
 		"a eye: urn:space:tavern:painting:description", "a eye: urn:thing:phone:description",
-		"a eye: urn:space:tavern:body:b:description"})
+		"a eye: urn:body:b:description"})
 
 	r.act("c", "pick_up", map[string]string{"thing": "phone"})
 	same(t, "c in the square cannot pick up the phone in the tavern: refused to its eye", r.bodies.taken(), []packet{
@@ -66,7 +66,7 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	same(t, "GET /things?held_by=a", []any{code, len(ts), ts[0].HeldBy, ts[0].Location}, []any{200, 1, "a", ""})
 	r.event("b", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
 	same(t, "held, it lies there no more", got(r.bodies.taken()), []string{
-		"b eye: urn:space:tavern:painting:description", "b eye: urn:space:tavern:body:a:description"})
+		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
 
 	r.act("a", "give", map[string]string{"thing": "phone", "to": "c"})
 	same(t, "giving to one not here is refused", got(r.bodies.taken()), []string{"a eye: urn:space:tavern:description"})
