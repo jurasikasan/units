@@ -351,14 +351,19 @@ func (f *Form) StripStamps(thought string, labels ...string) (string, int) {
 	n := 0
 	lines := strings.Split(thought, "\n")
 	for i, l := range lines {
-		for again := true; again; {
-			again = false
+		for {
+			// The longest: "at {time} you " also begins "at {time} you hear tom: ".
+			end := -1
 			for _, head := range heads {
 				if loc := head.FindStringIndex(l); loc != nil {
-					l, again = l[loc[1]:], true
-					n++
+					end = max(end, loc[1])
 				}
 			}
+			if end < 0 {
+				break
+			}
+			l = l[end:]
+			n++
 		}
 		lines[i] = l
 	}
