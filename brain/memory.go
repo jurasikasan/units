@@ -33,7 +33,7 @@ type Memory struct {
 }
 
 // Entry is a thread entry as the brain writes and reads it (threads CONTRACT
-// v0.3.0): create entries with text and image blocks, and occurred.
+// v0.4.0): create entries with text, image and data blocks, and occurred.
 type Entry struct {
 	Sender   string    `json:"sender"`
 	Kind     string    `json:"kind"`
@@ -41,9 +41,9 @@ type Entry struct {
 	Occurred *Occurred `json:"occurred,omitempty"`
 }
 
-// Block is a text, an image, a tool_call or a tool_result block (threads
-// CONTRACT §1): a tool_call is id, name, args; a tool_result is call_id,
-// text, is_error.
+// Block is a text, an image, a tool_call, a tool_result or a data block
+// (threads CONTRACT §1): a tool_call is id, name, args; a tool_result is
+// call_id, text, is_error; a data block, for machines, is schema and data.
 type Block struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
@@ -55,6 +55,8 @@ type Block struct {
 	Args      json.RawMessage `json:"args,omitempty"`
 	CallID    string          `json:"call_id,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
+	Schema    string          `json:"schema,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
 }
 
 // Occurred is perception time on an entry.

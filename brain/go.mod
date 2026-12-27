@@ -7,6 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jurasikasan/units/shared v0.1.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/ncruces/go-strftime v1.0.0
 	github.com/openai/openai-go/v3 v3.108.0
 )
 

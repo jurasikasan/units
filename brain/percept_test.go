@@ -124,6 +124,9 @@ func TestParseMalformed(t *testing.T) {
 	}
 }
 
+// today is the line of a brain with no form.
+var today *Form
+
 func TestLine(t *testing.T) {
 	cases := []struct {
 		p    Percept
@@ -136,7 +139,7 @@ func TestLine(t *testing.T) {
 		{Percept{Channel: "sight", Started: ms(0), Cause: "recognizer-error", Frame: &Frame{}}, `[21:00:12.500 sight] (no words: recognizer-error)`},
 	}
 	for _, tc := range cases {
-		if got := Line(tc.p); got != tc.want {
+		if got := today.Line(tc.p, nil); got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
 		}
 	}
@@ -193,7 +196,8 @@ func TestSources(t *testing.T) {
 
 	// A restarted brain numbers on after what its memory holds.
 	var r Sources
-	r.Floor([]string{`[21:00:12.500 hearing, voice 3] "hi"`, `[21:00:13.000 hearing, bard] "x"`})
+	r.Floor(sendersOf([]Entry{{Content: []Block{{Type: "text", Text: `[21:00:12.500 hearing, voice 3] "hi"`}}},
+		{Content: []Block{{Type: "text", Text: `[21:00:13.000 hearing, bard] "x"`}}}}, "me"))
 	if got := r.Label(Percept{Channel: "hearing", From: "abcd0001", InputType: "speech"}); got != "voice 4" {
 		t.Fatalf("after recall of voice 3: %q", got)
 	}
@@ -242,7 +246,7 @@ func TestToldWithoutWords(t *testing.T) {
 		}
 		var s Sources
 		p.Label = s.Label(p)
-		if got := Line(p); got != tc.want {
+		if got := today.Line(p, nil); got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
 		}
 	}

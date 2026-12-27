@@ -77,8 +77,13 @@ type Spec struct {
 	// put before the prompt, which says how a mind works.
 	Self   string `json:"self,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
-	Gate   string `json:"gate,omitempty"`
-	Tick   string `json:"tick,omitempty"`
+	// Timezone is the zone percepts are written in, an IANA name; empty:
+	// UTC. Changed alone, as the policy is (SetZone).
+	Timezone string `json:"timezone,omitempty"`
+	// Form is how a percept is written to the model (CONTRACT §2.3).
+	Form *FormSpec `json:"form,omitempty"`
+	Gate string    `json:"gate,omitempty"`
+	Tick string    `json:"tick,omitempty"`
 	// Attention is each channel's level, "hearing.speech:reframe,door:interrupt";
 	// Backchannel what the judge takes for one (CONTRACT §3, Attention).
 	Attention   string           `json:"attention,omitempty"`
@@ -105,6 +110,7 @@ type Built struct {
 	BodyMCP string
 	Thread  string
 	Policy  *Policy
+	Zone    *time.Location
 }
 
 // Listed is a brain as GET /brains and PUT /brains/{name} answer it, its
@@ -122,8 +128,9 @@ type hostedBrain struct {
 	mind    *Mind
 	streams Streams // what it reads, by its group
 	body    *Body
-	spec    Spec // without its policy
+	spec    Spec // without its policy and time zone
 	policy  *PolicySpec
+	zone    string
 	counts  *Counts
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -337,6 +344,12 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 			return b, fmt.Errorf("%w: thread %q is not a uuid", ErrSpec, spec.Thread)
 		}
 	}
+	if b.Zone, err = LoadZone(spec.Timezone); err != nil {
+		return b, err
+	}
+	if cfg.Form, err = BuildForm(spec.Form); err != nil {
+		return b, fmt.Errorf("%w: form: %v", ErrSpec, err)
+	}
 	b.Senses = spec.Senses
 	if spec.Body != "" {
 		base := strings.TrimRight(spec.Body, "/")
@@ -365,7 +378,7 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 }
 
 // Put makes the brain name as spec says. A spec that differs only in its
-// policy changes the policy and nothing else; another one lets the brain go
+// policy or its time zone changes those and nothing else; another one lets the brain go
 // and makes it anew (its memory found again by its subject, its group
 // resumed). created: there was none.
 func (h *Host) Put(ctx context.Context, name string, spec Spec) (Listed, bool, error) {
@@ -375,6 +388,8 @@ func (h *Host) Put(ctx context.Context, name string, spec Spec) (Listed, bool, e
 	}
 	policy := spec.Policy
 	spec.Policy = nil
+	zone := spec.Timezone
+	spec.Timezone = ""
 	// Whether the model takes pictures is asked once per policy: a policy
 	// the brain has already keeps its answer; another is asked before the
 	// host is locked, the router being slow to say.
@@ -396,6 +411,7 @@ func (h *Host) Put(ctx context.Context, name string, spec Spec) (Listed, bool, e
 	}
 	old := h.brains[name]
 	if old != nil && reflect.DeepEqual(old.spec, spec) {
+		old.setZone(zone, b.Zone) // first: a thought of the new policy is in it
 		old.mind.SetPolicy(b.Policy)
 		old.policy = policy
 		return h.listed(name, old, false), false, nil
@@ -410,7 +426,7 @@ func (h *Host) Put(ctx context.Context, name string, spec Spec) (Listed, bool, e
 		h.Log.Info("host: a brain made anew", "brain", name)
 	}
 	x := h.start(name, b, streams)
-	x.spec, x.policy = spec, policy
+	x.spec, x.policy, x.zone = spec, policy, zone
 	h.brains[name] = x
 	if old == nil {
 		h.Log.Info("host: a brain made", "brain", name, "subject", b.Cfg.Self.String(), "senses", b.Senses,
@@ -444,6 +460,7 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 	if h.Redis != nil {
 		x.mind.Events = Outbox{Client: h.Redis, Stream: StreamFor(name), Source: SourceFor(name)}
 	}
+	x.mind.SetZone(b.Zone)
 	x.mind.SetPolicy(b.Policy)
 	ctx, cancel := context.WithCancel(h.ctx)
 	x.cancel = cancel
@@ -494,6 +511,29 @@ func (h *Host) SetPolicy(ctx context.Context, name string, p *PolicySpec) (Liste
 	x.policy = p
 	h.Log.Info("host: policy changed", "brain", name, "model", modelOf(p))
 	return h.listed(name, x, false), true, nil
+}
+
+// SetZone changes the brain's time zone alone, an IANA name; "": UTC. false:
+// there is no such brain.
+func (h *Host) SetZone(name, zone string) (Listed, bool, error) {
+	loc, err := LoadZone(zone)
+	if err != nil {
+		return Listed{}, true, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	x := h.brains[name]
+	if x == nil {
+		return Listed{}, false, nil
+	}
+	x.setZone(zone, loc)
+	h.Log.Info("host: time zone changed", "brain", name, "timezone", zone)
+	return h.listed(name, x, false), true, nil
+}
+
+func (x *hostedBrain) setZone(name string, loc *time.Location) {
+	x.zone = name
+	x.mind.SetZone(loc)
 }
 
 func modelOf(p *PolicySpec) string {
@@ -586,6 +626,7 @@ func view(p *PolicySpec, pol *Policy) *PolicyView {
 
 func (h *Host) listed(name string, x *hostedBrain, full bool) Listed {
 	l := Listed{Name: name, Subject: x.mind.Cfg.Self.String(), Spec: x.spec, Policy: view(x.policy, x.mind.Policy()), Buffered: x.mind.Buffered()}
+	l.Spec.Timezone = x.zone
 	if full {
 		l.Counts = x.counts.Snapshot()
 	}
@@ -642,6 +683,14 @@ func (h *Host) Handler(version string) *http.ServeMux {
 			return
 		}
 		l, ok, err := h.SetPolicy(r.Context(), r.PathValue("name"), p)
+		answer(w, l, ok, err, http.StatusOK)
+	})
+	mux.HandleFunc("PUT /brains/{name}/timezone", func(w http.ResponseWriter, r *http.Request) {
+		var zone string // JSON null leaves it empty: UTC
+		if !decode(w, r, &zone) {
+			return
+		}
+		l, ok, err := h.SetZone(r.PathValue("name"), zone)
 		answer(w, l, ok, err, http.StatusOK)
 	})
 	mux.HandleFunc("GET /brains", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, h.List(false)) })
