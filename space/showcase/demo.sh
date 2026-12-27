@@ -19,7 +19,7 @@
 #     asked (UNIT-158) and no separate description; so does d, a newcomer
 #     after him, and a's look_around(eye) shows him so again;
 #   - UNIT-263, UNIT-264: olaf goes out to the square, seen there by b from the
-#     same urn:body:olaf:, and comes back: a sees him on another visit, and a
+#     same urn:body:olaf:, a who stays seeing that he has left, and comes back: a sees him on another visit, and a
 #     look_around after it on the same one.
 # Phase two (demo.sh restarted), after space is restarted: what is there is
 # sent again to every occupant's every perceiving organ, no move is told,
@@ -259,6 +259,11 @@ code, _ = occupy("olaf", "square")
 check(code == 200, "olaf goes out to the square")
 met = wait("b to see olaf in the square", lambda: described_frame(entries_after("b", before_["b"]), OLAF_SRC, OLAF_WORDS), seconds=60)
 check(True, "b in the square sees him from the same source, urn:body:olaf:")
+gone = wait("a to see olaf leave", lambda: [e for e in seen(entries_after("a", before_["a"]), "has left")
+            if e["data"].get("source") == OLAF_SRC], seconds=30)
+check(len(gone) == 1 and "is_state" not in gone[0]["data"] and "visit" not in gone[0]["data"],
+      "a, who stays, sees once that he has left, from urn:body:olaf:, an occurrence (UNIT-265)")
+check(not seen(entries_after("b", before_["b"]), "has left"), "b, where he came to, is told of no leaving")
 code, _ = occupy("olaf", "tavern")
 check(code == 200, "and comes back")
 back = wait("a to see olaf back", lambda: described_frame(entries_after("a", before_["a"]), OLAF_SRC, OLAF_WORDS), seconds=60)
