@@ -18,7 +18,7 @@ curl -F file=@hello.wav -F language=en http://localhost:8001/v1/audio/transcript
   `model` (not read), `language` (ISO 639-1 hint, guessed when empty),
   `response_format` `json` → `{"text"}` or `verbose_json` → adds `language`,
   `duration`.
-- `GET /health` — `{"status":"ok","model":…,"device":…}` (server.py:110-112).
+- `GET /health` — `{"status":"ok","model":…,"device":…}` (server.py:114-116).
 
 Decoding is ffmpeg-based (installed at Dockerfile:10/14), so the input is not
 restricted to WAV and not restricted to 16 kHz — anything ffmpeg reads is
@@ -29,6 +29,35 @@ is cosmetic for decoding but not for the duration probe (below).
 Transcription options: `beam_size=5`, `vad_filter` from `WHISPER_VAD_FILTER`
 (built-in Silero VAD, drops non-speech; on by default), and
 `condition_on_previous_text=False` so each clip is independent.
+
+## What a clip the model cannot write costs
+
+A decode that comes out repetitive or improbable is done again at a higher
+temperature. faster-whisper's defaults allow six attempts, each free to write
+to the model's limit whatever the clip's length, and nothing can stop a window
+half way: 7.1 s of a language the model hardly knows took 72.8 s on a GPU
+(UNIT-259), and every caller behind it waited. Two values in `stt_rules.py`
+bound it; there are no env variables for them:
+
+- `temperature=(0.0, 0.4)` — the beam search, then one sampled retry.
+- `max_new_tokens=min(440, 100 + 20 × seconds)` — the clip is decoded to
+  samples first so its length is known. From 17 s on it is the ceiling, for
+  each 30 s window. CTranslate2 writes at most half of the prompt plus this
+  number, so the real allowance is about 50 + 10 tokens a second, up to 221
+  (the library's own is 224). A tighter 40 + 15 cut the last syllable of 1.7 s
+  of Hindi, whose letters take several tokens each.
+
+This bounds the time, not the quality: such a clip still comes back as garbage.
+
+| measured | clips | text before and after | the clip that loops |
+|---|---|---|---|
+| large-v3, float16, RTX 3090, by route_tester | 91 utterances of real calls, 0.6–29 s | 90 the same word for word; median 0.92 → 0.96 s | 7.1 s: 72.8 → 8.9 s |
+| medium, int8, CPU | 14 clips, 1.2–49.8 s: en, ru, uk, bg, pl, nl, ar, noise, reversed speech; Silero VAD on and off | all 14 the same, the 49.8 s one (two windows) included | 7.1 s, a model kept from ending its text: 75.3 → 14.8 s |
+
+Compare options inside one process: the same clip with the same options can
+come back a word different after a restart of the container (seen on Arabic),
+and stays the same until the next one. Not measured: `WHISPER_WORKERS=2` on a
+GPU.
 
 Each segment is logged with the decoder's own numbers (`[transcribe] SEG
 start-end no_speech logprob cr temp`). They do not separate a hallucinated

@@ -25,6 +25,25 @@ def read_capped(fileobj, limit: int) -> bytes:
     return data
 
 
+# What one window's decode may spend (UNIT-259). faster-whisper's defaults try
+# up to six temperatures, each free to write to the model's limit whatever the
+# clip's length: a clip the model cannot write took ten times its own length,
+# and nothing can stop a window half way.
+SAMPLE_RATE = 16000
+TEMPERATURES = (0.0, 0.4)  # the beam search, then one sampled retry
+# faster-whisper refuses prompt + max_new_tokens over 448; ours is 4 at most.
+MAX_NEW_TOKENS = 440
+
+
+def max_new_tokens(audio_s: float) -> int:
+    """max_new_tokens for each window of a clip of audio_s seconds; from 17 s on
+    it is the ceiling. CTranslate2 writes half of prompt + max_new_tokens at
+    most (448 is 224 tokens, 7.1 s here is 122), so the real allowance is about
+    50 + 10 a second. No tighter: scripts outside Latin take several tokens a
+    letter, and 40 + 15 a second cut the last syllable of 1.7 s of Hindi."""
+    return min(MAX_NEW_TOKENS, 100 + int(20 * audio_s))
+
+
 def audio_fields(audio_s, elapsed_ms: float) -> str:
     """The END line's audio length and real-time factor. 0.0 is a length, not a
     missing one; only None (no duration known) drops the fields."""
