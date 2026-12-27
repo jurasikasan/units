@@ -71,6 +71,22 @@ type state struct {
 	occ  Occupant
 	self *Self
 	owed map[string]bool
+	// looks is what a body gone from its host looked like: those there saw it.
+	looks json.RawMessage
+}
+
+// letGo is st's body gone from its host; it is in its location all the same.
+func (st *state) letGo() {
+	st.looks = st.seen()
+	st.self = nil
+}
+
+// seen is what those in st's location saw of it last.
+func (st *state) seen() json.RawMessage {
+	if st.self != nil {
+		return st.self.Looks()
+	}
+	return st.looks
 }
 
 // NewWorld is a world with nobody in it until Reload.
@@ -127,13 +143,20 @@ func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
 		w.publish(ctx, TypeEntered, now)
 	}
 	st := &state{occ: now, owed: map[string]bool{}}
-	if was := w.here[now.Name]; was != nil {
+	was := w.here[now.Name]
+	if was != nil {
 		st.self = was.self
 		if was.occ.Body != now.Body {
 			w.unholdAll(ctx, was) // its things go with it, to its body where it is now
 		}
+		if was.occ.Location == now.Location {
+			st.looks = was.seen()
+		}
 	}
 	w.here[now.Name] = st
+	if was != nil && was.occ.Location != now.Location {
+		w.showLeft(ctx, was)
+	}
 	w.follow(ctx, now.Name) // before asking the body: a body.made after this is read
 	if self, err := w.self(ctx, st); err == nil || errors.Is(err, errGone) {
 		st.self = self
@@ -163,6 +186,29 @@ func (w *World) Leave(ctx context.Context, o Occupant) {
 	}
 	w.Log.Info("left", "body", o.Name, "location", o.Location)
 	w.pairAll(ctx)
+	if st != nil {
+		w.showLeft(ctx, st)
+	}
+}
+
+// hasLeft is what those who stay see of one who left: space's own words, the
+// same wherever it went.
+const hasLeft = "has left"
+
+// showLeft shows those in the location st was in that it left, from st itself
+// and as an occurrence: to the organs that took its appearance. One never
+// seen leaves unseen.
+func (w *World) showLeft(ctx context.Context, st *state) {
+	w.show(ctx, st.occ.Location, st, func(_ *state, organ string) []Record {
+		if len(Seen(organ, st.occ.Name, st.seen())) == 0 {
+			return nil
+		}
+		recs := Seen(organ, st.occ.Name, Words(hasLeft))
+		for i := range recs {
+			recs[i].IsState = false
+		}
+		return recs
+	})
 }
 
 // BodyEvent is one entry of an occupant's stream (body CONTRACT §2.2).
@@ -190,7 +236,8 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		w.arrive(ctx, st)
 	case "body.let-go":
 		w.Counts.Events.Add(1)
-		st.self, st.owed = nil, map[string]bool{}
+		st.letGo()
+		st.owed = map[string]bool{}
 		w.Log.Info("let go", "body", body)
 		w.pairAll(ctx)
 	case "body.sense-attached", "body.sense-detached":
@@ -265,7 +312,7 @@ func (w *World) Reconcile(ctx context.Context) {
 		self, err := w.self(ctx, st)
 		switch {
 		case errors.Is(err, errGone):
-			st.self = nil
+			st.letGo()
 		case err != nil:
 		default:
 			if st.self == nil {

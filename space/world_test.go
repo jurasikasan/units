@@ -234,7 +234,8 @@ func TestOccupantsComeInMoveAndLeave(t *testing.T) {
 	same(t, "moving out unpairs, both ways", []int{len(r.bodies.targets("a")), len(r.bodies.targets("b"))}, []int{0, 1})
 	same(t, "b pairs with c in the square", []string{r.bodies.targets("b")["c"], r.bodies.targets("c")["b"]},
 		[]string{r.bodies.ear("c"), r.bodies.ear("b")})
-	same(t, "b sees c, c sees b", got(r.bodies.taken()), []string{
+	same(t, "a sees b leave; b sees c, c sees b", got(r.bodies.taken()), []string{
+		"a eye: urn:body:b:description",
 		"b eye: urn:body:c:description",
 		"c eye: urn:body:b:description"})
 
@@ -252,6 +253,64 @@ func TestOccupantsComeInMoveAndLeave(t *testing.T) {
 	same(t, "space_events", r.pub.said(), []string{
 		"space.entered a tavern", "space.entered b tavern", "space.entered c square",
 		"space.left b tavern", "space.entered b square", "space.left c square"})
+}
+
+// UNIT-265: those who stay see that one left, once, from the one who left, an
+// occurrence; nobody else does, and nothing that is no leaving says so.
+func TestThoseWhoStaySeeOneLeave(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "a tall woman", true)
+	r.bodies.make("b", "a short man", true)
+	r.bodies.make("c", "a dog", true)
+	r.bodies.make("ghost", "", true)
+	r.put("a", "tavern")
+	r.put("b", "tavern")
+	r.put("ghost", "tavern")
+	r.put("c", "square")
+	r.bodies.taken()
+	left := func() []string {
+		var out []string
+		for _, p := range r.bodies.taken() {
+			for _, rec := range p.Pack {
+				if rec.String == "has left" {
+					same(t, "an occurrence, words to the eye from the one who left", rec, Record{BaseName: rec.BaseName, Name: "description", String: "has left"})
+					out = append(out, p.Body+" "+p.Organ+": "+rec.BaseName)
+				}
+			}
+		}
+		return out
+	}
+	none := []string(nil)
+
+	r.put("b", "square")
+	same(t, "b moved: those in the tavern see it, not b, not c", left(), []string{"a eye: urn:body:b:", "ghost eye: urn:body:b:"})
+	r.put("b", "tavern")
+	same(t, "and back: c sees it", left(), []string{"c eye: urn:body:b:"})
+	r.put("ghost", "square")
+	same(t, "one never seen leaves unseen", left(), none)
+
+	r.put("b", "tavern")
+	r.event("b", "body.made", map[string]any{"body": r.bodies.make("b", "a short man", true), "anew": true})
+	r.world.Reconcile(context.Background())
+	r.restart()
+	if err := r.world.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "put where it is, made anew, a restart: no leaving", left(), none)
+
+	r.bodies.letGo("b")
+	r.event("b", "body.let-go", map[string]any{})
+	same(t, "let go by its host, it is there still", left(), none)
+	r.do(http.MethodDelete, "/occupants/b", nil)
+	same(t, "out of the world, its body gone before it: the same words", left(), []string{"a eye: urn:body:b:"})
+
+	r.bodies.attach("a", "eye", false)
+	r.event("a", "body.sense-detached", map[string]string{"organ": "eye"})
+	r.put("c", "tavern")
+	r.put("c", "square")
+	r.bodies.attach("a", "eye", true)
+	r.event("a", "body.sense-attached", map[string]string{"organ": "eye"})
+	same(t, "an eye with no sense behind it is owed no leaving; the ghost in the square saw c go", left(), []string{"ghost eye: urn:body:c:"})
 }
 
 func TestBodyEvents(t *testing.T) {

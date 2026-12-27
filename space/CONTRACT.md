@@ -1,5 +1,7 @@
 # space — contract
 
+Revision 7 (UNIT-265): those who stay see that somebody left, `has left`, an occurrence from
+the one who left (§3.1).
 Revision 6 (UNIT-264): a body is told under `urn:body:<name>:` wherever it is, as a thing is
 under `urn:thing:<id>:`, not `urn:space:<location>:body:<name>:`: somebody met in another
 place is the same source to a mind. Whoever read the old form reads this one. A source may
@@ -152,18 +154,31 @@ sense in its location, in the sources' order, then (for the eye) the others' app
 by name, each in its parts' order — one pack, `Content-Type: application/senml+json`. Nothing there sends nothing.
 For the eye, the things lying there (§6.1) come between the sources and the others, by id.
 
+### 3.1 Leaving
+
+When an occupant moves out of a location or leaves the world (its DELETE), those who stay see
+it: `{bn: "urn:body:<name>:", n: "description", vs: "has left"}` to every organ that takes
+its appearance — an occurrence, so with no `is_state` and no `visit`: leaving twice is told
+twice. The words are space's own and the same for both; where it went is not said, one sees
+that it left. Neither the one who left nor those where it came to are told of it; of two who
+go together, each its own PUT, the second sees the first leave, then meets it. One never seen (no appearance) leaves unseen. An organ closed or
+with no sense behind it never learns, as with an act refused (§6.2): a look around shows who
+is there. A restart of space, a body made anew or let go by its host, and a PUT into the same
+location are no leaving. How it left, a door slammed, is an act of its own, done before; what
+it carried goes with it unsaid.
+
 ## 4. What space does — on events, not by polling
 
 | Happened | Space does |
 |---|---|
-| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it |
+| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
 | `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
 | `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world (§6.2) |
 | `body.let-go` | the body is gone: the others' mouths unpaired from its ear; it is still an occupant, and its next `body.made` brings it back |
-| an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read |
+| an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read; those there see it leave (§3.1) |
 | space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, its hands fixed, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
 | every `SPACE_RECONCILE` (30 s) | every body asked anew; pairings fixed; hands fixed (a mount the body lacks put, by its `held` ids and URLs; one it has and should not taken out); a body found made that space had not seen made is owed its arrival; what is owed to an organ with a sense behind it now is sent. In case an event was missed |
 
