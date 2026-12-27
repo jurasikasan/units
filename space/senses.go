@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Record is one SenML record (RFC 8428) on an organ's ready bus: a sender
@@ -14,12 +16,14 @@ import (
 // IsState, a field of ours beside SenML's (a reader that does not know it
 // passes it over, RFC 8428 §4.4), says the record tells what is there, not
 // what happened: sent again unchanged, it is nothing new to a mind.
+// Visit, a field of ours too, marks the visit a state is seen on (visitOf).
 type Record struct {
 	BaseName string `json:"bn,omitempty"`
 	Name     string `json:"n"`
 	String   string `json:"vs,omitempty"`
 	Data     string `json:"vd,omitempty"`
 	IsState  bool   `json:"is_state,omitempty"`
+	Visit    string `json:"visit,omitempty"`
 }
 
 // Sense is one row of the table: the body organ that takes it, and what each
@@ -150,6 +154,27 @@ func Observed(organ, bn string, appearance json.RawMessage) []Record {
 		out = append(out, r)
 	}
 	return out
+}
+
+// visitOf is the mark of a visit: since when the viewer is in the location,
+// and since when what is seen is there (zero: always, a source). Either come
+// in again, it is another mark, and the same state is no repeat. Both
+// instants are kept, so a restart leaves it as it was; to anybody else it is
+// only equal or not.
+func visitOf(viewer, seen time.Time) string {
+	mark := strconv.FormatInt(viewer.UnixMicro(), 36)
+	if !seen.IsZero() {
+		mark += "." + strconv.FormatInt(seen.UnixMicro(), 36)
+	}
+	return mark
+}
+
+// on marks records as seen on a visit.
+func on(visit string, recs []Record) []Record {
+	for i := range recs {
+		recs[i].Visit = visit
+	}
+	return recs
 }
 
 // Words is an appearance of words only: one text part.

@@ -96,6 +96,9 @@ func TestAppearanceShownAsASourceIs(t *testing.T) {
 		{BaseName: "urn:space:tavern:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard", IsState: true},
 		{BaseName: "urn:space:tavern:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg), IsState: true},
 	}
+	a, _ := r.store.Occupant(context.Background(), "a")
+	o, _ := r.store.Occupant(context.Background(), "olaf")
+	olaf = on(visitOf(a.Entered, o.Entered), olaf)
 	var toA []Record
 	for _, p := range r.bodies.taken() {
 		if p.Body == "a" {
@@ -109,6 +112,79 @@ func TestAppearanceShownAsASourceIs(t *testing.T) {
 	seen := r.bodies.taken()
 	same(t, "a looks around: one pack to its eye", []any{len(seen), seen[0].Body, seen[0].Organ}, []any{1, "a", "eye"})
 	same(t, "the painting, then olaf as he looks", seen[0].Pack[1:], olaf)
+}
+
+// UNIT-263: a state is marked with the visit it is seen on: another when the
+// one who looks, or what is seen, came in again; the same for a look around,
+// a body made anew where it is, and a restart of space.
+func TestVisits(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "a tall woman", true)
+	r.bodies.make("b", "a short man", true)
+	r.put("a", "tavern")
+	r.put("b", "tavern")
+	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "location": "tavern"})
+	r.bodies.taken()
+
+	// marks is what a's eye was told last of each source.
+	marks := func() map[string]string {
+		out := map[string]string{}
+		for _, p := range r.bodies.taken() {
+			for _, rec := range p.Pack {
+				if p.Body == "a" && p.Organ == "eye" && rec.IsState {
+					out[rec.BaseName] = rec.Visit
+				}
+			}
+		}
+		return out
+	}
+	look := func() map[string]string {
+		r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
+		return marks()
+	}
+	const painting, book, bob = "urn:space:tavern:painting:", "urn:thing:book:", "urn:space:tavern:body:b:"
+	// changed is which of the three marks are others now.
+	changed := func(was, now map[string]string) []bool {
+		t.Helper()
+		for _, src := range []string{painting, book, bob} {
+			if now[src] == "" {
+				t.Fatalf("%s: no mark: %v", src, now)
+			}
+		}
+		return []bool{was[painting] != now[painting], was[book] != now[book], was[bob] != now[bob]}
+	}
+	none := []bool{false, false, false}
+
+	first := look()
+	same(t, "looking around again is the same visit", changed(first, look()), none)
+	r.event("b", "body.made", map[string]any{"body": r.bodies.make("b", "a short man", true), "anew": true})
+	same(t, "b made anew where it is came from nowhere", marks()[bob], first[bob])
+	r.put("a", "tavern")
+	same(t, "put where it is already", changed(first, look()), none)
+	r.restart()
+	if err := r.world.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a restart of space", changed(first, marks()), none)
+
+	r.put("b", "square")
+	r.put("b", "tavern")
+	same(t, "b seen coming back", marks()[bob] != first[bob], true)
+	second := look()
+	same(t, "b went and came back: b only", changed(first, second), []bool{false, false, true})
+
+	r.event("b", "body.act-complete", map[string]any{"tool": "pick_up", "args": map[string]any{"thing": "book"}})
+	r.event("b", "body.act-complete", map[string]any{"tool": "drop", "args": map[string]any{"thing": "book"}})
+	same(t, "the book seen put back", marks()[book] != second[book], true)
+	third := look()
+	same(t, "the book taken and put back: the book only", changed(second, third), []bool{false, true, false})
+	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "location": "tavern", "state": "broken"})
+	same(t, "the book broken where it lies", changed(third, look()), none)
+
+	r.put("a", "square")
+	marks()
+	r.put("a", "tavern")
+	same(t, "a went and came back: everything", changed(third, marks()), []bool{true, true, true})
 }
 
 func TestOccupantsComeInMoveAndLeave(t *testing.T) {

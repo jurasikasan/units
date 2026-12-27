@@ -32,6 +32,9 @@ type Thing struct {
 	// the world, kept, sent to the holder's body, never told.
 	Headers map[string]string `json:"-"`
 	Made    time.Time         `json:"made_at"`
+	// Lies is since when it lies in Location, for the mark of a visit
+	// (visitOf); of a held thing, since when it does not lie anywhere.
+	Lies time.Time `json:"-"`
 }
 
 // A thing's states.

@@ -1,5 +1,6 @@
 # hearing — contract (C5)
 
+Revision 18 (UNIT-263): so may the mark of the visit a state is told on, `visit` (§4.2).
 Revision 17 (UNIT-258): a record on `hearing_in` may say it tells a state, `is_state`, passed
 on in its recognition (§4.2).
 Revision 16 (UNIT-245): a source that speaks only in utterances too short to measure gets one
@@ -671,6 +672,9 @@ Packs of one session are reported whole and do not interleave. The events are th
   the sender tells what is there and not what happened (a room's scenery, sent on every
   look around); its `recognition-complete` carries `is_state: true`. The record's own: no
   base field sets it for those after. Absent, the event says nothing of it: an occurrence.
+- **`visit`** (UNIT-263) — a string on a record, its sender's mark of the visit a state is
+  told on, is passed on in its `recognition-complete` as it came, and means nothing here;
+  absent, the event has none.
 - The whole pack is checked before any of it is taken: a record of another name, a
   record with no sender, missing or blank words, a must-understand field (`…_`) is `400`
   and nothing of the pack is heard.

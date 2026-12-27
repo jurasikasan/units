@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func self(t *testing.T, s string) *Self {
@@ -19,10 +20,10 @@ func self(t *testing.T, s string) *Self {
 
 func TestPlanPairsWithinALocation(t *testing.T) {
 	here := []Here{
-		{"ann", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46000","sense":true}],"mouth":{"open":true,"targets":{"cid":"bodies:46008"}}}`)},
-		{"bob", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46004","sense":false}],"mouth":{"open":true,"targets":{}}}`)},
-		{"cid", "square", self(t, `{"ears":[{"audio_in":"bodies:46008","sense":true}],"mouth":{"open":true,"targets":{}}}`)},
-		{"dan", "tavern", nil}, // not made yet: no ear to pair with, no mouth to pair
+		{"ann", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46000","sense":true}],"mouth":{"open":true,"targets":{"cid":"bodies:46008"}}}`), time.Time{}},
+		{"bob", "tavern", self(t, `{"ears":[{"audio_in":"bodies:46004","sense":false}],"mouth":{"open":true,"targets":{}}}`), time.Time{}},
+		{"cid", "square", self(t, `{"ears":[{"audio_in":"bodies:46008","sense":true}],"mouth":{"open":true,"targets":{}}}`), time.Time{}},
+		{"dan", "tavern", nil, time.Time{}}, // not made yet: no ear to pair with, no mouth to pair
 	}
 	pair, unpair := Plan(here)
 	if len(pair) != 2 || pair[0] != (Pair{"ann", "bob", "bodies:46004"}) || pair[1] != (Pair{"bob", "ann", "bodies:46000"}) {
@@ -61,35 +62,36 @@ func tavern() Location {
 func TestSceneArrivalsPerSense(t *testing.T) {
 	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
 	frame := base64.RawURLEncoding.EncodeToString(jpeg)
+	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
 	here := []Here{
-		{"ann", "tavern", &Self{Appearance: Words("a tall woman in a grey coat")}},
+		{"ann", "tavern", &Self{Appearance: Words("a tall woman in a grey coat")}, at(1)},
 		// UNIT-155: words and a picture, and a part no organ here takes.
 		{"bob", "tavern", &Self{Appearance: json.RawMessage(`[{"type":"text","text":"a small man in a yellow raincoat"},
 			{"type":"input_audio","input_audio":{"data":"UklG","format":"wav"}},
-			{"type":"image_url","image_url":{"url":"` + img + `"}}]`)}},
-		{"cid", "square", &Self{Appearance: Words("a dog")}},
-		{"dan", "tavern", &Self{}}, // nothing to see of it
+			{"type":"image_url","image_url":{"url":"` + img + `"}}]`)}, at(2)},
+		{"cid", "square", &Self{Appearance: Words("a dog")}, at(3)},
+		{"dan", "tavern", &Self{}, at(4)}, // nothing to see of it
 		// a body host of the release before tells a description
-		{"eve", "tavern", &Self{Description: "an old woman with a lantern"}},
+		{"eve", "tavern", &Self{Description: "an old woman with a lantern"}, at(5)},
 	}
 	things := []Thing{
-		{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone on the table"},{"type":"image_url","image_url":{"url":"` + img + `"}}]`), Location: "tavern"},
+		{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone on the table"},{"type":"image_url","image_url":{"url":"` + img + `"}}]`), Location: "tavern", Lies: at(6)},
 		{ID: "key", Appearance: Words("a key"), Location: "square"},
 		{ID: "ring", Appearance: Words("a ring"), HeldBy: "bob"},
 	}
 	ear := Scene(tavern(), "ear", "ann", here, things)
-	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red", IsState: true}) ||
+	if len(ear) != 2 || ear[0] != (Record{BaseName: "urn:space:tavern:bard:", Name: "speech", String: "Ragnar the Red", IsState: true, Visit: visitOf(at(1), time.Time{})}) ||
 		ear[1].String != "sailed west" {
 		t.Fatalf("the ear hears the bard, each part a record, the source in bn; no one's appearance as speech: %+v", ear)
 	}
 	eye := Scene(tavern(), "eye", "ann", here, things)
 	want := []Record{
-		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils.", IsState: true},
-		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table", IsState: true},
-		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame, IsState: true},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat", IsState: true},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame, IsState: true},
-		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern", IsState: true},
+		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils.", IsState: true, Visit: visitOf(at(1), time.Time{})},
+		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table", IsState: true, Visit: visitOf(at(1), at(6))},
+		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame, IsState: true, Visit: visitOf(at(1), at(6))},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat", IsState: true, Visit: visitOf(at(1), at(2))},
+		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame, IsState: true, Visit: visitOf(at(1), at(2))},
+		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern", IsState: true, Visit: visitOf(at(1), at(5))},
 	}
 	if !reflect.DeepEqual(eye, want) {
 		t.Fatalf("the eye sees the painting, the phone lying there, bob's words and picture (not its sound) and eve's description; "+

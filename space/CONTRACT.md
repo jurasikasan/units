@@ -1,5 +1,9 @@
 # space — contract
 
+Revision 5 (UNIT-263): every record of what is there carries a mark of the visit it is seen
+on, `visit` (§3): the same room seen on coming back into it is no repeat to a mind, nor is
+somebody who left and came back. No order of release: a unit that does not know the mark
+behaves as before, and it works once space, the senses and the brain (its revision 24) have it.
 Revision 4 (UNIT-261): a location may have a time zone (`timezone`, §1), kept for whoever
 plays the world. Release it before one that writes it: an earlier space drops the field and
 answers as if it had taken it.
@@ -112,7 +116,14 @@ Each record of what is there — a source's, a thing's, a body's appearance — 
 source in `bn` and **`is_state: true`**: it tells a state, not an occurrence, and sent again
 unchanged it is nothing new. `is_state` is a field beside SenML's own (a reader that does
 not know it passes it over, RFC 8428 §4.4); hearing and sight pass it on in their events.
-What space says of an act refused (§6.2) is an occurrence and carries none: refused twice
+
+**`visit`** beside it marks the visit it is seen on, a string to be compared and nothing
+else. It is another when the one who looks came into the location — back into one it was in,
+too — or when what is seen came to be there: a body that came in again, a thing that came to
+lie there again. A source is always there. It is the same for a look around, for a body made
+anew where it is, for a thing broken or described anew where it lies, and after a restart of
+space. A mind takes a state for a repeat only on the same visit (brain CONTRACT §3).
+What space says of an act refused (§6.2) is an occurrence and carries neither: refused twice
 is told twice.
 
 **Other bodies are sources too**: each occupant's

@@ -32,6 +32,9 @@ type Record struct {
 	// IsState is is_state, a field beside SenML's: the record tells what is
 	// there, not what happened. The record's own; no base field carries it.
 	IsState bool
+	// Visit is visit, a field beside SenML's too: the mark of the visit a
+	// state is told on, as its sender made it.
+	Visit string
 }
 
 type raw struct {
@@ -42,6 +45,7 @@ type raw struct {
 	Time        *float64 `json:"t"`
 	StringValue *string  `json:"vs"`
 	IsState     bool     `json:"is_state"`
+	Visit       string   `json:"visit"`
 }
 
 // Parse resolves a pack. now is the receiver's clock, the reference for
@@ -79,7 +83,7 @@ func Parse(body []byte, now time.Time) ([]Record, error) {
 		if r.BaseTime != nil {
 			baseTime = *r.BaseTime
 		}
-		rec := Record{Name: baseName, IsState: r.IsState}
+		rec := Record{Name: baseName, IsState: r.IsState, Visit: r.Visit}
 		if r.Name != nil {
 			rec.Name += *r.Name
 		}

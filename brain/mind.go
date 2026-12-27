@@ -545,8 +545,9 @@ func (m *Mind) judge() {
 }
 
 // repeat: p tells a state (its sender's word, is_state) equal to the last one
-// its source told on its channel — the same text, read and frame, times
-// aside — however long ago. Otherwise p, a state, is the last from its source
+// its source told on its channel — the same text, read and frame, on the same
+// visit, times aside — however long ago. The same seen on another visit (one
+// of the two went and came back) is new. Otherwise p, a state, is the last from its source
 // now. An event that says nothing of it is an occurrence: a drum beaten twice
 // is two, whoever beats it. A state with no source has nobody to be compared
 // with, and is never a repeat.
@@ -555,7 +556,7 @@ func (m *Mind) repeat(p Percept) bool {
 		return false
 	}
 	key := p.Channel + "\x00" + p.From
-	what := p.Text + "\x00" + p.Read + "\x00" + p.Told + "\x00"
+	what := p.Text + "\x00" + p.Read + "\x00" + p.Told + "\x00" + p.Visit + "\x00"
 	if p.Frame != nil {
 		what += p.Frame.SHA256
 	}

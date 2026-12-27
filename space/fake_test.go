@@ -146,10 +146,13 @@ func (m *memStore) PutThing(_ context.Context, t Thing) (Thing, *Thing, error) {
 	}
 	var prev *Thing
 	m.now = m.now.Add(time.Second)
-	t.Made = m.now
+	t.Made, t.Lies = m.now, m.now
 	if was, ok := m.th[t.ID]; ok {
 		prev = &was
 		t.Made = was.Made
+		if was.Location == t.Location {
+			t.Lies = was.Lies
+		}
 		if t.Headers == nil {
 			t.Headers = was.Headers
 		}
