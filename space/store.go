@@ -32,7 +32,8 @@ type Store interface {
 	Things(ctx context.Context, f ThingFilter) ([]Thing, error)
 	Thing(ctx context.Context, id string) (Thing, error)
 	// PutThing writes it whole: prev is what it was (nil: it was not).
-	// Headers nil keeps those kept. ErrUnknownLocation when it lies in a
+	// Headers nil keeps those kept; Lies is kept while the location is the
+	// same. ErrUnknownLocation when it lies in a
 	// location that is not there.
 	PutThing(ctx context.Context, t Thing) (now Thing, prev *Thing, err error)
 	// DeleteThing takes it out of the world: what it was, or ErrNotFound.
@@ -87,6 +88,8 @@ DO $$ BEGIN
 END $$;
 -- UNIT-261: the time zone a location lives by, an IANA name; '' when not said.
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT '';
+-- UNIT-263: since when a thing lies where it lies.
+ALTER TABLE things ADD COLUMN IF NOT EXISTS lies_since timestamptz NOT NULL DEFAULT now();
 CREATE INDEX IF NOT EXISTS things_location ON things (location);
 CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
@@ -257,12 +260,12 @@ func (p *PGStore) DeleteOccupant(ctx context.Context, name string) (Occupant, er
 	return scanOccupant(p.pool.QueryRow(ctx, `DELETE FROM occupants WHERE body = $1 RETURNING `+occupantCols, name))
 }
 
-const thingCols = `id, appearance, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at`
+const thingCols = `id, appearance, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at, lies_since`
 
 func scanThing(r pgx.Row) (Thing, error) {
 	var t Thing
 	var server, appearance []byte
-	err := r.Scan(&t.ID, &appearance, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made)
+	err := r.Scan(&t.ID, &appearance, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made, &t.Lies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Thing{}, ErrNotFound
 	}
@@ -275,7 +278,7 @@ func scanThing(r pgx.Row) (Thing, error) {
 		}
 	}
 	t.Appearance = appearance
-	t.Made = t.Made.UTC()
+	t.Made, t.Lies = t.Made.UTC(), t.Lies.UTC()
 	return t, nil
 }
 
@@ -318,7 +321,8 @@ func (p *PGStore) PutThing(ctx context.Context, t Thing) (Thing, *Thing, error) 
 		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, coalesce($7::jsonb, '{}'))
 		ON CONFLICT (id) DO UPDATE SET appearance = EXCLUDED.appearance, state = EXCLUDED.state,
 		  location = EXCLUDED.location, held_by = EXCLUDED.held_by, server = EXCLUDED.server,
-		  headers = coalesce($7::jsonb, things.headers)
+		  headers = coalesce($7::jsonb, things.headers),
+		  lies_since = CASE WHEN things.location IS NOT DISTINCT FROM EXCLUDED.location THEN things.lies_since ELSE now() END
 		RETURNING `+thingCols, t.ID, []byte(t.Appearance), t.State, t.Location, t.HeldBy, server, headers))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation

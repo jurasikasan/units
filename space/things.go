@@ -183,7 +183,9 @@ func (w *World) refuse(ctx context.Context, st *state, why string) {
 // showThing shows a thing come to lie in a location to those there, as a
 // newcomer's appearance is.
 func (w *World) showThing(ctx context.Context, t Thing) {
-	w.show(ctx, t.Location, nil, func(organ string) []Record { return ThingSeen(organ, t) })
+	w.show(ctx, t.Location, nil, func(o *state, organ string) []Record {
+		return on(visitOf(o.occ.Entered, t.Lies), ThingSeen(organ, t))
+	})
 }
 
 // rehold makes the hands fit a thing changed from prev to now: out of the

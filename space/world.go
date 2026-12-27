@@ -302,16 +302,16 @@ func (w *World) arrive(ctx context.Context, st *state) {
 		w.deliver(ctx, st, organ)
 	}
 	looks := st.self.Looks()
-	w.show(ctx, st.occ.Location, st, func(organ string) []Record {
-		return Seen(organ, st.occ.Location, st.occ.Name, looks)
+	w.show(ctx, st.occ.Location, st, func(o *state, organ string) []Record {
+		return on(visitOf(o.occ.Entered, st.occ.Entered), Seen(organ, st.occ.Location, st.occ.Name, looks))
 	})
 }
 
 // show sends to every organ of those in a location (but except) what it
-// takes of something come there: seen(organ), nothing when it takes
+// takes of something come there: seen(viewer, organ), nothing when it takes
 // nothing. One owed its organ's scene gets it in that scene instead; an
 // organ with no sense behind it is owed nothing.
-func (w *World) show(ctx context.Context, location string, except *state, seen func(organ string) []Record) {
+func (w *World) show(ctx context.Context, location string, except *state, seen func(viewer *state, organ string) []Record) {
 	for _, o := range w.sorted() {
 		if o == except || o.occ.Location != location {
 			continue
@@ -323,7 +323,7 @@ func (w *World) show(ctx context.Context, location string, except *state, seen f
 			if org := o.self.organ(organ); org == nil || !org.Sense {
 				continue
 			}
-			if recs := seen(organ); len(recs) > 0 {
+			if recs := seen(o, organ); len(recs) > 0 {
 				w.sendTo(ctx, o, organ, recs)
 			}
 		}
@@ -483,7 +483,7 @@ func (w *World) sorted() []*state {
 func (w *World) hereList() []Here {
 	out := make([]Here, 0, len(w.here))
 	for _, st := range w.sorted() {
-		out = append(out, Here{Name: st.occ.Name, Location: st.occ.Location, Self: st.self})
+		out = append(out, Here{Name: st.occ.Name, Location: st.occ.Location, Self: st.self, Entered: st.occ.Entered})
 	}
 	return out
 }

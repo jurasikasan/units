@@ -14,7 +14,8 @@ holder's hands. What it promises is
   record (`hearing`: text → `speech`; `sight`: text → `description`, a `data:`
   image → `frame`), and `Observed`: what an organ takes of a body's or a
   thing's appearance by the same rows. All of it is told as a state
-  (`is_state`), so an unchanged room is nothing new to a mind. A new sense is a
+  (`is_state`), so an unchanged room is nothing new to a mind, and marked with the visit
+  it is seen on (`visit`), so the room one came back into is. A new sense is a
   row here.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
   (what is there for one organ of one body, things lying there included).

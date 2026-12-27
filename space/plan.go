@@ -3,6 +3,7 @@ package space
 import (
 	"encoding/json"
 	"sort"
+	"time"
 )
 
 // Self is a body and its organs as its host tells them (body CONTRACT §2.4),
@@ -98,6 +99,7 @@ func (s *Self) ear() string {
 type Here struct {
 	Name, Location string
 	Self           *Self
+	Entered        time.Time // since when it is in Location
 }
 
 // Pair is a mouth to pair with an ear (To), or, with To empty, to unpair.
@@ -139,11 +141,18 @@ func Plan(here []Here) (pair, unpair []Pair) {
 // Scene is what is there for one organ of me: each source of the organ's
 // sense in its location, and, for a sense that observes, each thing lying
 // there (by id) and every other occupant there (by name), as much of their
-// appearance as the organ takes. Nothing there is an empty pack.
+// appearance as the organ takes; every record marked with the visit it is
+// seen on (visitOf). Nothing there is an empty pack.
 func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record {
 	sense, s, ok := SenseOf(organ)
 	if !ok {
 		return nil
+	}
+	var mine time.Time
+	for _, h := range here {
+		if h.Name == me {
+			mine = h.Entered
+		}
 	}
 	var out []Record
 	for _, src := range loc.Sources {
@@ -154,14 +163,14 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		if err != nil {
 			continue // held to the table when it was put
 		}
-		out = append(out, recs...)
+		out = append(out, on(visitOf(mine, time.Time{}), recs)...)
 	}
 	if s.Observes {
 		ts := append([]Thing(nil), things...)
 		sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
 		for _, t := range ts {
 			if t.Location == loc.Name {
-				out = append(out, ThingSeen(organ, t)...)
+				out = append(out, on(visitOf(mine, t.Lies), ThingSeen(organ, t))...)
 			}
 		}
 		others := append([]Here(nil), here...)
@@ -170,7 +179,7 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 			if o.Name == me || o.Location != loc.Name || o.Self == nil {
 				continue
 			}
-			out = append(out, Seen(organ, loc.Name, o.Name, o.Self.Looks())...)
+			out = append(out, on(visitOf(mine, o.Entered), Seen(organ, loc.Name, o.Name, o.Self.Looks()))...)
 		}
 	}
 	return out

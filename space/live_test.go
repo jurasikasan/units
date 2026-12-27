@@ -91,6 +91,9 @@ func TestPGStore(t *testing.T) {
 	if err != nil || tprev != nil || th.Made.IsZero() {
 		t.Fatalf("a thing made: %+v %+v %v", th, tprev, err)
 	}
+	kept1, _, _ := st.PutThing(ctx, ph)
+	same(t, "written where it lies: since then still", kept1.Lies.Equal(th.Lies), true)
+	lay := th.Lies
 	ph.Location, ph.HeldBy, ph.Headers = "", "a", nil
 	th, tprev, err = st.PutThing(ctx, ph)
 	same(t, "held now, headers kept, prev where it lay", []any{th.HeldBy, th.Location, th.Headers["Authorization"], tprev.Location, err},
@@ -111,6 +114,9 @@ func TestPGStore(t *testing.T) {
 	if _, _, err := st.PutThing(ctx, Thing{ID: "key", Appearance: Words("a key"), State: Whole, Location: "attic"}); !errors.Is(err, ErrUnknownLocation) {
 		t.Fatalf("a thing in an unknown location: %v", err)
 	}
+	ph.Location, ph.HeldBy = "tavern", ""
+	back, _, err := st.PutThing(ctx, ph)
+	same(t, "back where it lay: since now", []any{back.Lies.After(lay), back.Made.Equal(th.Made), err}, []any{true, true, error(nil)})
 	removed, err := st.DeleteThing(ctx, "phone")
 	same(t, "removed", []any{removed.ID, err}, []any{"phone", error(nil)})
 	if _, err := st.Thing(ctx, "phone"); !errors.Is(err, ErrNotFound) {
