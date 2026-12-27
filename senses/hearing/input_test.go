@@ -66,7 +66,7 @@ func TestHearingInReportsWordsHeard(t *testing.T) {
 	before := time.Now().UTC().Truncate(time.Millisecond)
 	status, out := post(t, srv.URL+"/in/"+id, "application/senml+json",
 		`[{"bn":"urn:dev:line7:","bt":1795813200,"n":"speech","t":14.25,"vs":"Is anyone there?"},
-		  {"bn":"urn:dev:door:","bt":0,"n":"speech","t":-0.5,"vs":"Come in.","is_state":true}]`)
+		  {"bn":"urn:dev:door:","bt":0,"n":"speech","t":-0.5,"vs":"Come in.","is_state":true,"visit":"k1.k2"}]`)
 	after := time.Now().UTC()
 	if status != http.StatusAccepted || out["accepted"] != float64(2) {
 		t.Fatalf("answer %d %v", status, out)
@@ -103,6 +103,10 @@ func TestHearingInReportsWordsHeard(t *testing.T) {
 	// UNIT-258: is_state is the record's own word, passed on; absent, nothing is said.
 	if _, said := rc["is_state"]; said || evs[3].Data["is_state"] != true {
 		t.Errorf("is_state: %v, %v", rc["is_state"], evs[3].Data["is_state"])
+	}
+	// UNIT-263: so is the mark of the visit.
+	if _, said := rc["visit"]; said || evs[3].Data["visit"] != "k1.k2" {
+		t.Errorf("visit: %v, %v", rc["visit"], evs[3].Data["visit"])
 	}
 	at, err := time.Parse(time.RFC3339Nano, evs[3].Data["started_at"].(string))
 	if err != nil {
