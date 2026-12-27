@@ -27,6 +27,35 @@ class ReadCappedTest(unittest.TestCase):
             stt_rules.read_capped(io.BytesIO(b"abcde"), 4)
 
 
+class MaxNewTokensTest(unittest.TestCase):
+    def test_a_short_clip_gets_a_cap_by_its_length(self):
+        self.assertEqual(stt_rules.max_new_tokens(0), 100)
+        self.assertEqual(stt_rules.max_new_tokens(1.7), 134)
+        self.assertEqual(stt_rules.max_new_tokens(7.1), 242)
+
+    def test_30_s_and_longer_get_the_ceiling(self):
+        for audio_s in (17, 30, 31, 600):
+            self.assertEqual(stt_rules.max_new_tokens(audio_s), 440)
+
+    def test_the_ceiling_leaves_room_for_the_prompt(self):
+        # faster-whisper raises when prompt + max_new_tokens exceed 448; the
+        # prompt is start, language, task and, at most, no-timestamps.
+        self.assertLessEqual(stt_rules.max_new_tokens(600) + 4, 448)
+
+
+class DecodeBudgetTest(unittest.TestCase):
+    # UNIT-259: a decode that loops writes to its cap at every temperature, so
+    # their product is what it costs. The library's defaults allow 6 x 448
+    # (CTranslate2 halves both sides alike).
+    def test_a_looping_short_clip_may_write_a_fifth_of_the_librarys_budget(self):
+        ours = len(stt_rules.TEMPERATURES) * stt_rules.max_new_tokens(7.1)
+        self.assertLess(ours * 5, 6 * 448)
+
+    def test_the_beam_search_comes_first(self):
+        self.assertEqual(stt_rules.TEMPERATURES[0], 0.0)
+        self.assertGreater(len(stt_rules.TEMPERATURES), 1)
+
+
 class AudioFieldsTest(unittest.TestCase):
     def test_known_duration_gives_rtf(self):
         self.assertEqual(stt_rules.audio_fields(2.0, 1000), " audio=2.00s RTF=0.50x")

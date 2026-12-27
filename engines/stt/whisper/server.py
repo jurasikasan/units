@@ -7,7 +7,7 @@ import anyio.from_thread
 import stt_rules
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
-from faster_whisper import WhisperModel
+from faster_whisper import WhisperModel, decode_audio
 
 app = FastAPI(title="STT Service")
 
@@ -80,12 +80,16 @@ def _transcribe(file: UploadFile, language, gone):
     print(f"[transcribe] START  file={file_kb:.1f}KB waited={(time.monotonic() - t0) * 1000:.0f}ms")
     t0 = time.monotonic()
     try:
+        # Decoded here, not by transcribe(): the token cap needs the length first.
+        audio = decode_audio(tmp_path, sampling_rate=stt_rules.SAMPLE_RATE)
         segments, info = model.transcribe(
-            tmp_path,
+            audio,
             language=language,
             beam_size=5,
             vad_filter=VAD_FILTER,    # built-in Silero VAD — drops non-speech (WHISPER_VAD_FILTER)
             condition_on_previous_text=False,  # each clip independent, fewer hallucinations
+            temperature=stt_rules.TEMPERATURES,
+            max_new_tokens=stt_rules.max_new_tokens(len(audio) / stt_rules.SAMPLE_RATE),
         )
         segments, cancelled = stt_rules.collect(segments, gone)
         for s in segments:
