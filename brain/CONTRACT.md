@@ -1,5 +1,8 @@
 # brain — contract
 
+Revision 25 (UNIT-262): a second sender of the same short name is that name's next, `sign 2`,
+not its whole name (§2.3), and memory keeps whom a label names (`source` in the note beside
+the line, §2.4), so a brain made anew calls every named sender as it did.
 Revision 24 (UNIT-263): a state is a repeat only on the same visit. An event may carry its
 sender's mark of the visit, `data.visit`; the same state with another mark is new: the room
 one came back into, somebody who left and came back (§3). With no mark on either, as before.
@@ -287,9 +290,10 @@ A body heard and then seen is one label on both.
 - a **named** sender — a base name with colons, `urn:zone:tavern:bard:` — by the name it
   gave itself, its last segment: `bard`. A **different** source whose short name is
   already given — on any channel: `urn:zone:hall:bard:`, or a location's thing
-  `urn:space:shop:bolvan:` and a body `urn:body:bolvan:` — goes by its whole
-  name, and the first keeps the short one; so does a name that would read as a number
-  below. Which one is first is the order the brain perceived them in;
+  `urn:space:shop:bolvan:` and a body `urn:body:bolvan:` — is that name's
+  next: `bard 2`, then `bard 3`, past any that is somebody's own name; the first keeps the
+  short one. A label never reads as a sender with no name, below: a second `voice` is
+  `voice #2`. Which one is first is the order the brain perceived them in;
 - a sender **with no name** — an RTP SSRC, `85705989` — is not known to be anyone: a
   voice heard is not a name known. It is `voice N` (`input_type` `speech`) or `source N`
   (anything else), numbered from 1 in the order first heard; the same source again is the
@@ -299,10 +303,10 @@ A body heard and then seen is one label on both.
   memory holds; a source heard before and again after is a new number then — the brain
   does not pretend to know it is the same.
 
-Labels are kept in the process, not in memory: memory holds lines, which name a label and
-not the source behind it. A brain made anew gives named labels again in the order it then
-perceives its sources — a source that went by its whole name may then get the short one,
-when the source that had it is not perceived first.
+Memory holds whom a label names, for a named sender (§2.4): a brain made anew calls it as the
+lines it recalls do, whichever source it perceives first, and calls nobody else so. A sender
+that is in none of the entries recalled is given a label anew, and so is one whose entry was
+written before revision 25.
 
 **Recognitions with no words.** Keys pressed, a tone, a silence, a level, a sound, how the
 line was: a recognition with no `text`, `read` or `frame` is told after the head as
@@ -451,7 +455,7 @@ its act's call, then what the act answered.
 
 | Entry | `sender` | `kind` | `content` | `occurred` |
 |---|---|---|---|---|
-| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); when its sender has a label, a `data` block, schema `urn:units:brain:percept:1`, `{"sender": "voice 1"}`; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
+| a percept | the channel's subject: `BRAIN_SENDERS`, or one derived from the channel's name (§4) | `create` | a `text` block, the percept's line as told (with what it overlapped, §2.3); when its sender has a label, a `data` block, schema `urn:units:brain:percept:1`, `{"sender": "voice 1"}`, for a named one its source too, `{"sender": "sign 2", "source": "urn:space:tokyo:sign:"}`; with a frame, an `image` block `{url: {ARTIFACT_URL}/v1/_sha256/{sha256}, media_type, sha256}` | `{start: started_at, end: ended_at}` |
 | the thought, when there are words or an act | `BRAIN_SUBJECT` | `create` | a `text` block, the thought (when there are words, and they are not the act itself); a `tool_call` block `{id, name, args}` (when there is an act) | `{start, end}` of the span the thought is about |
 | the act's answer | `BRAIN_SUBJECT` | `create` | a `tool_result` block `{call_id, text, is_error}`: what the body answered, in its words | `{start, end}`: when the act was asked, and answered |
 
@@ -462,7 +466,7 @@ writes what it returned).
 the brain had then. A brain that moved to another zone recalls what it perceived before in
 the time of the place it was in, so lines may seem to go back in time; a form with `%Z`
 says which zone each is in. The entry's `occurred` is the instant, whatever the writing.
-The `data` block is the brain's own note of whom a line names, read back to go on numbering;
+The `data` block is the brain's own note of whom a line names, read back to call it so again and to go on numbering;
 the model never sees it. An entry without one (written before revision 23) is read by the
 head of its line.
 
