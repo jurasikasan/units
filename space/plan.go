@@ -179,16 +179,16 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 			if o.Name == me || o.Location != loc.Name || o.Self == nil {
 				continue
 			}
-			out = append(out, on(visitOf(mine, o.Entered), Seen(organ, loc.Name, o.Name, o.Self.Looks()))...)
+			out = append(out, on(visitOf(mine, o.Entered), Seen(organ, o.Name, o.Self.Looks()))...)
 		}
 	}
 	return out
 }
 
 // Seen is what an organ of the others in a body's location takes of its
-// appearance, from urn:space:<location>:body:<name>:.
-func Seen(organ, location, body string, appearance json.RawMessage) []Record {
-	return Observed(organ, bodySender(location, body), appearance)
+// appearance, from urn:body:<name>:.
+func Seen(organ, body string, appearance json.RawMessage) []Record {
+	return Observed(organ, bodySender(body), appearance)
 }
 
 func keys(m map[string]string) []string {

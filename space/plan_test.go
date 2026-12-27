@@ -89,9 +89,9 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 		{BaseName: "urn:space:tavern:painting:", Name: "description", String: "A ship in a storm, in oils.", IsState: true, Visit: visitOf(at(1), time.Time{})},
 		{BaseName: "urn:thing:phone:", Name: "description", String: "a phone on the table", IsState: true, Visit: visitOf(at(1), at(6))},
 		{BaseName: "urn:thing:phone:", Name: "frame", Data: frame, IsState: true, Visit: visitOf(at(1), at(6))},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "description", String: "a small man in a yellow raincoat", IsState: true, Visit: visitOf(at(1), at(2))},
-		{BaseName: "urn:space:tavern:body:bob:", Name: "frame", Data: frame, IsState: true, Visit: visitOf(at(1), at(2))},
-		{BaseName: "urn:space:tavern:body:eve:", Name: "description", String: "an old woman with a lantern", IsState: true, Visit: visitOf(at(1), at(5))},
+		{BaseName: "urn:body:bob:", Name: "description", String: "a small man in a yellow raincoat", IsState: true, Visit: visitOf(at(1), at(2))},
+		{BaseName: "urn:body:bob:", Name: "frame", Data: frame, IsState: true, Visit: visitOf(at(1), at(2))},
+		{BaseName: "urn:body:eve:", Name: "description", String: "an old woman with a lantern", IsState: true, Visit: visitOf(at(1), at(5))},
 	}
 	if !reflect.DeepEqual(eye, want) {
 		t.Fatalf("the eye sees the painting, the phone lying there, bob's words and picture (not its sound) and eve's description; "+
@@ -106,7 +106,7 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 }
 
 func TestObserved(t *testing.T) {
-	bn := "urn:space:tavern:body:olaf:"
+	bn := "urn:body:olaf:"
 	if got := Observed("eye", bn, json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://example.org/a.jpg"}},{"type":"text","text":"a red beard"}]`)); !reflect.DeepEqual(got,
 		[]Record{{BaseName: bn, Name: "description", String: "a red beard", IsState: true}}) {
 		t.Fatalf("an image by link is no frame, skipped; the words go: %+v", got)
@@ -180,7 +180,6 @@ func TestLocationCheck(t *testing.T) {
 		{Name: "T", Title: "x"},
 		{Name: "tavern"},
 		{Name: "tavern", Title: "Tavern", Sources: []Source{tavern().Sources[0], tavern().Sources[0]}},
-		{Name: "tavern", Title: "Tavern", Sources: []Source{{Name: "body", Sense: "hearing", Content: tavern().Sources[0].Content}}},
 	}
 	for _, b := range bad {
 		if _, err := b.Check(); err == nil {

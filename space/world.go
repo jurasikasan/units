@@ -303,7 +303,7 @@ func (w *World) arrive(ctx context.Context, st *state) {
 	}
 	looks := st.self.Looks()
 	w.show(ctx, st.occ.Location, st, func(o *state, organ string) []Record {
-		return on(visitOf(o.occ.Entered, st.occ.Entered), Seen(organ, st.occ.Location, st.occ.Name, looks))
+		return on(visitOf(o.occ.Entered, st.occ.Entered), Seen(organ, st.occ.Name, looks))
 	})
 }
 

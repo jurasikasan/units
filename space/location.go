@@ -73,10 +73,6 @@ var (
 	bodyRule = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`) // as the body host names a body
 )
 
-// bodySource is the segment others' bodies are named under in bn
-// (urn:space:<location>:body:<name>:); no source may take it.
-const bodySource = "body"
-
 // Check holds a location to the contract: names, a title, a zone that is one, each source of a
 // sense the table knows with parts that sense takes. It answers the location
 // as it is kept: title trimmed, sources never null.
@@ -96,8 +92,8 @@ func (l Location) Check() (Location, error) {
 	}
 	seen := map[string]bool{}
 	for i, src := range l.Sources {
-		if !nameRule.MatchString(src.Name) || seen[src.Name] || src.Name == bodySource {
-			return l, fmt.Errorf("%w: source %d: a name of its own, named as a location is, not %q", ErrInvalid, i, bodySource)
+		if !nameRule.MatchString(src.Name) || seen[src.Name] {
+			return l, fmt.Errorf("%w: source %d: a name of its own, named as a location is", ErrInvalid, i)
 		}
 		seen[src.Name] = true
 		if _, err := Records(l.Name, src); err != nil {

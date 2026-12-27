@@ -79,7 +79,7 @@ func same(t *testing.T, what string, got, want any) {
 
 // UNIT-155: an occupant's appearance — words and a picture — is shown to
 // the eyes in its location as a source's content is, from
-// urn:space:<location>:body:<name>:, on coming in and on look_around.
+// urn:body:<name>:, on coming in and on look_around.
 func TestAppearanceShownAsASourceIs(t *testing.T) {
 	r := newRig(t)
 	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
@@ -93,8 +93,8 @@ func TestAppearanceShownAsASourceIs(t *testing.T) {
 
 	r.put("olaf", "tavern")
 	olaf := []Record{
-		{BaseName: "urn:space:tavern:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard", IsState: true},
-		{BaseName: "urn:space:tavern:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg), IsState: true},
+		{BaseName: "urn:body:olaf:", Name: "description", String: "a broad-shouldered man with a red beard", IsState: true},
+		{BaseName: "urn:body:olaf:", Name: "frame", Data: base64.RawURLEncoding.EncodeToString(jpeg), IsState: true},
 	}
 	a, _ := r.store.Occupant(context.Background(), "a")
 	o, _ := r.store.Occupant(context.Background(), "olaf")
@@ -142,7 +142,7 @@ func TestVisits(t *testing.T) {
 		r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
 		return marks()
 	}
-	const painting, book, bob = "urn:space:tavern:painting:", "urn:thing:book:", "urn:space:tavern:body:b:"
+	const painting, book, bob = "urn:space:tavern:painting:", "urn:thing:book:", "urn:body:b:"
 	// changed is which of the three marks are others now.
 	changed := func(was, now map[string]string) []bool {
 		t.Helper()
@@ -181,8 +181,11 @@ func TestVisits(t *testing.T) {
 	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "location": "tavern", "state": "broken"})
 	same(t, "the book broken where it lies", changed(third, look()), none)
 
+	r.put("b", "square")
 	r.put("a", "square")
-	marks()
+	there := marks()[bob]
+	same(t, "b met in another place: the same source, on another visit", there != "" && there != third[bob], true)
+	r.put("b", "tavern")
 	r.put("a", "tavern")
 	same(t, "a went and came back: everything", changed(third, marks()), []bool{true, true, true})
 }
@@ -204,8 +207,8 @@ func TestOccupantsComeInMoveAndLeave(t *testing.T) {
 		[]string{r.bodies.ear("b"), r.bodies.ear("a")})
 	same(t, "b sees a there, a sees b come in", got(r.bodies.taken()), []string{
 		"b ear: urn:space:tavern:bard:speech", "b ear: urn:space:tavern:bard:speech",
-		"b eye: urn:space:tavern:painting:description", "b eye: urn:space:tavern:body:a:description",
-		"a eye: urn:space:tavern:body:b:description"})
+		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description",
+		"a eye: urn:body:b:description"})
 
 	r.put("c", "square")
 	same(t, "c in the square hears nobody in the tavern", r.bodies.targets("c"), map[string]string{})
@@ -232,8 +235,8 @@ func TestOccupantsComeInMoveAndLeave(t *testing.T) {
 	same(t, "b pairs with c in the square", []string{r.bodies.targets("b")["c"], r.bodies.targets("c")["b"]},
 		[]string{r.bodies.ear("c"), r.bodies.ear("b")})
 	same(t, "b sees c, c sees b", got(r.bodies.taken()), []string{
-		"b eye: urn:space:square:body:c:description",
-		"c eye: urn:space:square:body:b:description"})
+		"b eye: urn:body:c:description",
+		"c eye: urn:body:b:description"})
 
 	same(t, "an unknown location is 400", r.put("a", "attic"), http.StatusBadRequest)
 	code, _ = r.do(http.MethodPut, "/occupants/a", map[string]string{"location": "tavern", "body": "nowhere"})
@@ -264,7 +267,7 @@ func TestBodyEvents(t *testing.T) {
 	r.event("b", "body.made", map[string]any{"body": made, "anew": false})
 	same(t, "a body made is paired without a PUT", []string{r.bodies.targets("a")["b"], r.bodies.targets("b")["a"]},
 		[]string{r.bodies.ear("b"), r.bodies.ear("a")})
-	same(t, "a sees b made there; b's organs are owed", got(r.bodies.taken()), []string{"a eye: urn:space:tavern:body:b:description"})
+	same(t, "a sees b made there; b's organs are owed", got(r.bodies.taken()), []string{"a eye: urn:body:b:description"})
 
 	r.bodies.attach("b", "ear", true)
 	r.event("b", "body.sense-attached", map[string]string{"organ": "ear", "sense": "hearing"})
@@ -275,7 +278,7 @@ func TestBodyEvents(t *testing.T) {
 	r.bodies.attach("b", "eye", true)
 	r.event("b", "body.sense-attached", map[string]string{"organ": "eye", "sense": "sight"})
 	same(t, "the eye's: the painting and a", got(r.bodies.taken()), []string{
-		"b eye: urn:space:tavern:painting:description", "b eye: urn:space:tavern:body:a:description"})
+		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
 
 	r.bodies.attach("b", "ear", false)
 	r.event("b", "body.sense-detached", map[string]string{"organ": "ear", "sense": "hearing"})
@@ -286,7 +289,7 @@ func TestBodyEvents(t *testing.T) {
 	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}},
 		"result": map[string]any{"asked": []string{"eye"}}, "is_error": false})
 	same(t, "a looks around with its eye: sent to the eye only", got(r.bodies.taken()), []string{
-		"a eye: urn:space:tavern:painting:description", "a eye: urn:space:tavern:body:b:description"})
+		"a eye: urn:space:tavern:painting:description", "a eye: urn:body:b:description"})
 	r.event("a", "body.act-complete", map[string]any{"tool": "speak_aloud", "args": map[string]any{"text": "hi"}})
 	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"ear"}}, "is_error": true})
 	same(t, "another act, or a failed one, is nothing to space", got(r.bodies.taken()), []string(nil))
@@ -318,9 +321,9 @@ func TestRestartIsAHardReload(t *testing.T) {
 		[]string{r.bodies.ear("b"), r.bodies.ear("a")})
 	same(t, "what is there sent to every occupant's every perceiving organ", got(r.bodies.taken()), []string{
 		"a ear: urn:space:tavern:bard:speech", "a ear: urn:space:tavern:bard:speech",
-		"a eye: urn:space:tavern:painting:description", "a eye: urn:space:tavern:body:b:description",
+		"a eye: urn:space:tavern:painting:description", "a eye: urn:body:b:description",
 		"b ear: urn:space:tavern:bard:speech", "b ear: urn:space:tavern:bard:speech",
-		"b eye: urn:space:tavern:painting:description", "b eye: urn:space:tavern:body:a:description"})
+		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
 	same(t, "every occupant's stream followed", r.follow.on, map[string]bool{"a": true, "b": true})
 	same(t, "a restart publishes no moves", len(r.pub.said()), 2)
 }
