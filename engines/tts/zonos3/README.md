@@ -217,43 +217,34 @@ A stand-in fails the way route_tester heard in ru: `pl_savannah` reads
 "A co dalej?" as "A kod LA's? I, I, I, I…". The native slips are a letter or
 a name ("Anna" heard as "Anne").
 
-`bg_rada`, `fr_claire` and `uk_taras` have not met that bar yet: whisper
-large-v3 was not at hand. Against whisper **small** on CPU, 2026-12-28,
-route_tester's 33 lines per language of that day, the same way through G.711:
+The voices of v0.5.0 and v0.6.0 the same way, 2026-12-28: bg, fr and uk on
+route_tester's 33 lines of that day, the others on six lines of the same kind
+in our own translation. No clip was silent (peak under 600 of 32767, or under
+0.3 s: UNIT-269's measure).
 
 | voice | mean | worst line | understood |
 |---|---|---|---|
-| `bg_rada` | 0.97 | 0.89 | 33/33 |
+| `bg_rada` | 0.99 | 0.94 | 33/33 |
 | `fr_claire` | 1.00 | 0.96 | 33/33 |
-| `uk_taras` | 0.97 | 0.57 | 32/33 |
+| `uk_taras` | 1.00 | 0.97 | 33/33 |
+| `ja_hana` | 1.00 | 1.00 | 6/6 |
+| `ja_kenji` | 1.00 | 1.00 | 6/6 |
+| `el_eleni` | 1.00 | 1.00 | 6/6 |
+| `he_noa` | 1.00 | 0.99 | 6/6 |
+| `he_eitan` | 0.99 | 0.96 | 6/6 |
+| `sv_astrid` | 1.00 | 1.00 | 6/6 |
+| `sv_nils` | 0.96 | 0.74 | 5/6 |
+| `da_freja` | 0.99 | 0.93 | 6/6 |
+| `da_mikkel` | 1.00 | 1.00 | 6/6 |
+| `cs_tereza` | 1.00 | 0.99 | 6/6 |
+| `hu_ilona` | 1.00 | 0.99 | 6/6 |
+| `ro_ioana` | 0.95 | 0.70 | 5/6 |
+| `id_dewi` | 1.00 | 1.00 | 6/6 |
+| `tl_luz` | 0.99 | 0.95 | 6/6 |
 
-The one miss is "А далі?", a second long; said six more times it was
-understood six times.
-
-Nor have the voices of v0.6.0. Whisper small again, 2026-12-28, six lines a
-language, route_tester's kind of line in our own translation, through G.711:
-
-| voice | mean | worst line | understood |
-|---|---|---|---|
-| `ja_hana` | 0.99 | 0.95 | 6/6 |
-| `ja_kenji` | 0.97 | 0.88 | 6/6 |
-| `el_eleni` | 0.99 | 0.96 | 6/6 |
-| `he_noa` | 0.99 | 0.94 | 6/6 |
-| `he_eitan` | 0.94 | 0.77 | 5/6 |
-| `sv_astrid` | 1.00 | 0.98 | 6/6 |
-| `sv_nils` | 0.98 | 0.89 | 6/6 |
-| `da_freja` | 0.94 | 0.70 | 5/6 |
-| `da_mikkel` | 0.93 | 0.78 | 5/6 |
-| `cs_tereza` | 0.89 | 0.80 | 6/6 |
-| `hu_ilona` | 0.99 | 0.96 | 6/6 |
-| `ro_ioana` | 0.89 | 0.70 | 5/6 |
-| `id_dewi` | 0.99 | 0.94 | 6/6 |
-| `tl_luz` | 0.97 | 0.92 | 6/6 |
-
-What it misses is a second or two long. Said five more times, "Alo? Mă
-auziți?" of `ro_ioana` was understood once, the Hebrew and Danish greetings two
-to four times: whether the voice or whisper small is short there is for
-large-v3 to say.
+The weak spot is a greeting a second long. "Alo? Mă auziți?" of `ro_ioana` was
+understood three times of five when repeated, "Hallo, goddag!" of `da_freja`
+and `da_mikkel` four of five each; every longer line was understood.
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
