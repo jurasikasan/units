@@ -12,7 +12,7 @@ U=http://fake_tts:8000
 step() { printf '\n== %s\n' "$1"; }
 fail() { echo "FAIL: $1"; exit 1; }
 speak() {
-  curl -s -o "$2" -D "$2.h" -w '%{http_code} %{time_total}s' "$C/v1/audio/speech" \
+  curl -s -o "$2" -D "$2.h" -w '%{http_code} %{time_total}s' "$C/v1/audio/speech" -H "X-Cache-Renew: ${3:-}" \
     -H 'Content-Type: application/json' --data-binary "$1" > "$2.w"
   printf '%s %s %s %s\n' "$(cut -d' ' -f1 "$2.w")" \
     "$(grep -i '^x-cache:' "$2.h" | tr -d '\r' | cut -d' ' -f2)" \
@@ -84,6 +84,16 @@ for i in 1 2; do
   curl -s -D /tmp/rh -w ' %{http_code}' "$C/v1/audio/speech" -H 'Content-Type: application/json' \
     -d '{"model":"zonos3","voice":"nobody","input":"x"}'; echo " $(grep -i '^x-cache' /tmp/rh | tr -d '\r')"
 done
+
+step "one entry made anew (X-Cache-Renew: 1): the new audio takes the old one's place"
+r=$(speak "$GREET" /tmp/n1 1); echo "$r"; [ "$(echo "$r" | state)" = BYPASS ] || fail "not made anew"
+cmp -s /tmp/a1 /tmp/n1 && fail "still the old audio"
+r=$(speak "$GREET" /tmp/n2); echo "$r"; [ "$(echo "$r" | state)" = HIT ] && cmp -s /tmp/n1 /tmp/n2 || fail "the new audio was not kept"
+
+step "made anew while the upstream fails: its answer passes, the entry stays"
+curl -s "$U/break" >/dev/null
+r=$(speak "$GREET" /tmp/n3 1); echo "$r"; [ "$(echo "$r" | cut -d' ' -f1)" = 503 ] || fail "the failure did not pass"
+r=$(speak "$GREET" /tmp/n4); echo "$r"; [ "$(echo "$r" | state)" = HIT ] && cmp -s /tmp/n1 /tmp/n4 || fail "the entry was lost"
 
 step "a stream (stream_format sse) passes, never kept"
 for i in 1 2; do

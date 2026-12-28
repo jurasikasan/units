@@ -23,6 +23,7 @@ speaking ──TTS_URL──▶ nginx (proxy_cache, /data) ──CACHE_UPSTREAM�
 | not kept, upstream 200 | the upstream's audio, now kept | `MISS` |
 | identical requests at once | one goes upstream, the rest wait for it (`proxy_cache_lock`) and get the same bytes | `MISS`, then `HIT` |
 | upstream not 200 | its status and body, nothing kept | `MISS` |
+| header `X-Cache-Renew: 1` | made anew upstream, kept in the old one's place | `BYPASS` |
 | `stream_format: "sse"`, or a body that is not one JSON object | passed upstream, nothing kept | `BYPASS` |
 | body over 1 MiB | 413 | — |
 
@@ -59,6 +60,17 @@ entries kept before it still hit.
 at most, least recently used out first, an entry unused for `CACHE_INACTIVE`
 removed. It outlives a restart.
 
+**One entry made anew**: the same request with the header `X-Cache-Renew: 1`
+(any value but empty and `0`). The upstream is asked, a 200 replaces what was
+kept, and the next plain request is a `HIT` of the new audio. If the upstream
+fails, its answer is passed on and the old entry stays. The header is not part
+of the key and does not reach the upstream.
+
+```bash
+curl -o new.wav http://<cache>:8080/v1/audio/speech -H 'X-Cache-Renew: 1' \
+  -H 'Content-Type: application/json' -d '{"model":"zonos3","voice":"bg_rada","input":"Да?"}'
+```
+
 **Warm-up**: `CACHE_WARM_FILE`, one speech request per line (JSON Lines),
 posted to the cache itself in the background once nginx answers. To warm
 later, post the same requests to `/v1/audio/speech`; nothing else is needed.
@@ -74,6 +86,12 @@ found within that, the cache not restarted.
 
 ## Limits, as nginx has them
 
+- **It does not hear what it keeps**: a 200 with silence in it is kept like
+  any other. nginx decides whether to keep an answer from its status and
+  headers, before the audio has come, and njs sees the body only on its way
+  out, after that. A length would not tell either: a silent clip may be as long as a
+  spoken one. So the engine must not answer silence with a 200: zonos3 does
+  not since UNIT-269. An entry kept before that is repaired with `X-Cache-Renew`.
 - Identical requests at once: the waiters look again every 0.5 s, so they
   get the audio up to half a second after it is made.
 - A stream (`stream_format: "sse"`) is passed whole, buffered, not live:
@@ -107,7 +125,8 @@ three; a change of voice,
 text, format, speed, instructions or model each a miss; four identical
 requests at once reach the upstream once; the warm-up file's phrases are hits
 on first use; a refusal and a stream pass, not kept; a body over 1 MiB 413;
-the voice list passed through.
+the voice list passed through; `X-Cache-Renew` puts new audio in an entry's
+place, and leaves the old one when the upstream refuses.
 
 ## Checks
 

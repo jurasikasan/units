@@ -41,7 +41,10 @@ server {
         proxy_cache_methods POST;
         proxy_cache_key     "${CACHE_UPSTREAM_REVISION}|$tts_key";
         proxy_cache_valid   200 ${CACHE_INACTIVE};
-        proxy_cache_bypass  $tts_skip;
+        # A request with X-Cache-Renew is made anew and its answer kept in the old
+        # one's place; an upstream that fails leaves the old one as it was.
+        proxy_cache_bypass  $tts_skip $http_x_cache_renew;
+        proxy_set_header    X-Cache-Renew "";
         proxy_no_cache      $tts_skip;
         # The engine says nothing about caching; what it might say is not ours.
         proxy_ignore_headers Cache-Control Expires Set-Cookie Vary X-Accel-Expires;
