@@ -3,6 +3,7 @@ import os
 import shutil
 import struct
 import tempfile
+import types
 import unittest
 
 import voices
@@ -138,6 +139,17 @@ class Build(unittest.TestCase):
         self.assertIn("unknown voice", err)
         v, err = voices.resolve(self.voices, "alloy")
         self.assertIn("unknown voice", err)
+
+
+class Modes(unittest.TestCase):
+    def test_a_word_or_two_in_the_short_text_mode_first(self):
+        v = {l: types.SimpleNamespace(lang=l) for l in ("ru", "he", "ja", "zh")}
+        for lang, text, first in (("ru", "Эх…", "auto"), ("he", "שומעים אותי?", "auto"),
+                                  ("he", "אני מבינה אתכם.", "off"), ("ru", "ничего не слышно.", "off"),
+                                  ("ja", "こんにちは。", "auto"), ("zh", "是？", "auto"),
+                                  ("ja", "すみません、聞き取れませんでした。", "off"), ("ja", "Hello.", "auto")):
+            with self.subTest(text):
+                self.assertEqual(voices.modes(v[lang], text), (first, "off" if first == "auto" else "auto"))
 
 
 class Heads(unittest.TestCase):

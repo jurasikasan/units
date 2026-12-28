@@ -3,7 +3,7 @@
 input says what comes. "always silent": full length, all but zeros. "always
 short": 0.13 s. "silent once ...": silent the first time a text is asked, speech
 after. "fails once ...": a 500 the first time. "only alone ...": silent
-in the short-text mode. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
+in the short-text mode; "only with it ...": silent without. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
 with zonos3-server's own arguments."""
 import array
 import http.server
@@ -55,7 +55,9 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if text.startswith("only alone") and body["short_text"] != "off":
+        if text.startswith("only with it") and body["short_text"] != "auto":
+            wav = clip(0.07, 0)
+        elif text.startswith("only alone") and body["short_text"] != "off":
             wav = clip(0.07, 0)
         elif text.startswith("always short"):
             wav = clip(0.13, 9000)

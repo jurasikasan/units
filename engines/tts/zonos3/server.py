@@ -140,10 +140,7 @@ def speech(body: dict):
            "response_format": "wav", "language": language,
            "speaker_mode": NATIVE_MODE if with_codes else STAND_IN_MODE}
 
-    # Upstream's short-text mode saves most words of one or two ("Эх…"), and a
-    # few come out silent only with it ("是？" of zh_meilin): a phrase that was
-    # not made is tried the other way next (UNIT-254).
-    modes = itertools.cycle(("auto", "off"))
+    modes = itertools.cycle(vx.modes(voice, text))
 
     def once():
         req["short_text"] = next(modes)

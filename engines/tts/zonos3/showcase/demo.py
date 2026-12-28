@@ -124,7 +124,7 @@ check(length["ru_vera"] <= 1.5 * length["en_savannah"], "ru_vera takes about as 
 # One word alone (UNIT-254): made with a sentence after it and cut before that
 # sentence. Alone, "Эх…" was silence seven times of eight. All five takes have
 # to come, and none may keep the sentence, which is over two seconds long.
-for voice, word in (("ru_vera", "Эх…"), ("he_noa", "ואחרי זה?")):
+for voice, word in (("ru_vera", "Эх…"), ("he_noa", "ואחרי זה?"), ("he_noa", "אני מבינה אתכם.")):
     took = []
     for _ in range(5):
         with wave.open(io.BytesIO(speak(voice, word).read())) as w:

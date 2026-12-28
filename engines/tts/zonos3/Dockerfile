@@ -28,6 +28,10 @@ RUN git init -q . && git remote add origin https://github.com/Zyphra/ZONOS3-Mini
 # so one image cannot carry both.
 ARG CPU=avx2
 ARG JOBS=8
+# Upstream's short-text mode takes texts of two words and no more; up to five
+# here, for a phrase that came out silent without it (UNIT-254). Which text is
+# made which way first is server.py's to say. The file is compiled in.
+RUN python3 -c 'import json;p="model/src/zonos3/registries/short_text.json";d=json.load(open(p));d["max_words"]=5;d["max_ratio"]=[1,1];json.dump(d,open(p,"w"),ensure_ascii=False)'
 RUN case "$CPU" in \
       avx2) ISA="" ;; \
       avx)  ISA="-DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF" ;; \

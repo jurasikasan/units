@@ -48,9 +48,10 @@ GET  /health → {"status","engine","voices","upstream"}
   there). Alone, such a text often came out as nothing or as another word. The
   mode needs the pause tokens of `backbone-ptq-edit.gguf` and the alignment
   heads in `/models/laci_heads`; without either upstream says nothing and makes
-  the word alone, so the service does not start then. A phrase that still came
-  out silent is tried with the mode off next, and on again after that. It adds
-  about 0.3 s to a short phrase and leaves longer ones as they were, to the byte.
+  the word alone, so the service does not start then. It adds about 0.3 s to
+  such a text. A longer one is made without the mode, as it always was. A phrase
+  that came out silent is tried the other way next: three to five words may be
+  made with the mode too, upstream's limit of two is raised in the Dockerfile.
 - Each answer is the whole WAV. Upstream streams (`/v2/generate`, first audio
   after ~0.2 s, see below); the shared contract does not, yet.
 
@@ -287,7 +288,12 @@ without it, 2026-12-28 (UNIT-254), 12 takes each, one try, same judge:
 | nine others, 108 takes | 0 | 106 | 0 | 105 |
 
 "是？" is the one text the mode made worse, and the reason a silent try is
-followed by one without it.
+followed by one the other way.
+
+Three to five words, 305 sentences of route_tester's lines in 18 languages, one
+take each way: 302 understood without the mode, 300 with it, so it is not the
+first choice there. But "אני מבינה
+אתכם." was silent 14 times of 14 without it and understood 6 of 6 with it.
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
