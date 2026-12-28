@@ -1,9 +1,8 @@
 """zonos3 on its own: phrases spoken, each heard back by whisper, and an
 undeclared language refused. Exits non-zero on the first broken promise.
 
-The native voices of ru, uk, bg (ours, UNIT-192), pl, nl and ar (UNIT-211)
-must be heard: whisper's
-transcript has to come close to the text (CLOSE, a character ratio after
+Our native voices (ru, uk, bg, pl, nl, ar and the French woman; UNIT-192, 211,
+225) must be heard: whisper's transcript has to come close to the text (CLOSE, a character ratio after
 lowercasing and dropping punctuation), since a voice that babbles is the
 failure they were added to fix. The rest is printed for a person to judge.
 Sampling is not seeded, so the words whisper slips on change from run to run."""
@@ -22,7 +21,10 @@ PHRASES = [
     ("ru", "ru_vera", RU, True),
     ("uk", "uk_oksana", "Добрий день, це короткий тестовий дзвінок з нашої мережі.", True),
     ("bg", "bg_boyan", "Здравейте, това е кратко тестово обаждане от мрежата.", True),
+    ("uk", "uk_taras", "Добрий день, це короткий тестовий дзвінок з нашої мережі.", True),
     # route_tester's director lines (UNIT-211), the text these voices exist for.
+    ("bg", "bg_rada", "Казвам се Ана и тествам как минават обажданията.", True),
+    ("fr", "fr_claire", "Je m'appelle Anna et je teste le passage des appels.", True),
     ("pl", "pl_zofia", "Sprawdzamy, czy numer wyświetla się poprawnie. Nic więcej nie potrzebuję.", True),
     ("nl", "nl_daan", "We controleren of het nummer goed wordt weergegeven. Meer heb ik niet nodig.", True),
     ("ar", "ar_karim", "نتحقق من أن الرقم يظهر بشكل صحيح. هذا كل ما أحتاجه.", True),
@@ -64,7 +66,8 @@ langs = {l for v in voices.values() for l in v["langs"]}
 check(len(langs) == 43, f"voices cover the 43 declared languages ({len(voices)} voices)")
 check("lv" not in langs and "sw" not in langs, "lv and sw, which the model does not declare, have no voice")
 for vid in ("ru_pavel", "ru_vera", "uk_oksana", "bg_boyan",
-            "pl_jan", "pl_zofia", "nl_daan", "ar_karim", "ar_layla"):
+            "pl_jan", "pl_zofia", "nl_daan", "ar_karim", "ar_layla",
+            "bg_rada", "uk_taras", "fr_claire"):
     v = voices.get(vid, {})
     check(v.get("native") and v.get("gender") and v.get("source") and v.get("licence"),
           f"{vid}: native, {v.get('gender')}, from {v.get('source')} ({v.get('licence')})")

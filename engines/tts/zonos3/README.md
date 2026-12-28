@@ -39,8 +39,8 @@ GET  /health → {"status","engine","voices","upstream"}
 
 ## Voices and languages
 
-A voice id is `<lang>_<preset>`: one of 31 presets (upstream's 27 default
-voices and our four) reading one declared language. **The voice decides the language**, as in silero: no
+A voice id is `<lang>_<preset>`: one of 39 presets (upstream's 27 default
+voices and our twelve) reading one declared language. **The voice decides the language**, as in silero: no
 language field. The language picks upstream's text normalizer
 (`language`: `en_us`, `fr_fr`, `pt_br`, `cmn` for en, fr, pt, zh, else the
 tag itself); the model reads the rest from the text.
@@ -61,13 +61,13 @@ mr gu kn ml pa or ur. **Any other language is refused**: `lv_wyatt` is a 400
 The model card's NeMo normalization covers nine of them; the rest pass
 through as written, so write numbers out in words there.
 
-**Presets in their own language** (31: upstream's `gguf/voices/` and ours in
+**Presets in their own language** (39: upstream's `gguf/voices/` and ours in
 [`voices/`](voices/)):
 
 | lang | voices |
 |---|---|
 | en | `en_cillian` (m, Irish), `en_imogen` (f, British), `en_jett` (m, energetic), `en_morgana` (f, "witch"), `en_rupert` (m, British), `en_sakura` (f, "anime"), `en_savannah` (f, American), `en_thaddeus` (m, announcer), `en_willow` (f, ASMR), `en_wyatt` (m, American) |
-| fr | `fr_gaspard` (m) |
+| fr | `fr_gaspard` (m); `fr_claire` (f): ours |
 | de | `de_liesel` (f), `de_wolfgang` (m) |
 | es | `es_rodrigo` (m), `es_ximena` (f) |
 | it | `it_ginevra` (f), `it_lorenzo` (m) |
@@ -77,8 +77,8 @@ through as written, so write numbers out in words there.
 | ko | `ko_minjun` (m), `ko_seoyeon` (f) |
 | zh | `zh_haoran` (m), `zh_meilin` (f) |
 | ru | `ru_pavel` (m), `ru_vera` (f): ours |
-| uk | `uk_oksana` (f): ours |
-| bg | `bg_boyan` (m): ours |
+| uk | `uk_oksana` (f), `uk_taras` (m): ours |
+| bg | `bg_boyan` (m), `bg_rada` (f): ours |
 | pl | `pl_jan` (m), `pl_zofia` (f): ours |
 | nl | `nl_daan` (m): ours |
 | ar | `ar_karim` (m), `ar_layla` (f): ours |
@@ -99,8 +99,9 @@ upstream's. Where each clip comes from and its licence is in
 which `GET /v1/audio/voices` reads into every voice's `source` and `licence`
 (upstream's presets say `Zyphra/ZONOS3-Mini gguf/voices/`, Apache-2.0). In
 short: `ru_pavel` and `ru_vera` were designed by VoxCPM2 from a description,
-no person behind them; `uk_oksana`, `bg_boyan` and the pl, nl and ar voices
-are 14 s of public-domain LibriVox recordings. A clip without a SOURCES line fails the server's start.
+no person behind them; the others are 12–14 s of public-domain LibriVox
+recordings. A clip without a SOURCES line fails the server's start, or, in
+French, where upstream has a preset too, `check.sh`.
 
 The serving image has neither speaker encoder nor ffmpeg, so a clip serves only
 with its `.codes.npy` and `.embedding.npy` beside it, committed here.
@@ -205,6 +206,19 @@ A stand-in fails the way route_tester heard in ru: `pl_savannah` reads
 "A co dalej?" as "A kod LA's? I, I, I, I…". The native slips are a letter or
 a name ("Anna" heard as "Anne").
 
+`bg_rada`, `fr_claire` and `uk_taras` have not met that bar yet: whisper
+large-v3 was not at hand. Against whisper **small** on CPU, 2026-12-28,
+route_tester's 33 lines per language of that day, the same way through G.711:
+
+| voice | mean | worst line | understood |
+|---|---|---|---|
+| `bg_rada` | 0.97 | 0.89 | 33/33 |
+| `fr_claire` | 1.00 | 0.96 | 33/33 |
+| `uk_taras` | 0.97 | 0.57 | 32/33 |
+
+The one miss is "А далі?", a second long; said six more times it was
+understood six times.
+
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
 
@@ -223,7 +237,7 @@ G.711 pass on its own phrases.
   the model card ships as `/models/MODEL_CARD.md`, the voices' own README as
   `/models/voices/README.md`. Neither says who the voice clips are or under
   what terms they were recorded beyond the repository's Apache-2.0. Our own
-  four voices are in `/models/voices/` beside them, with `SOURCES` and
+  twelve voices are in `/models/voices/` beside them, with `SOURCES` and
   `NOTICE.md`.
 - A bump of either pin is a deliberate edit: the server refuses GGUFs of
   another format generation, and both pins move together.
