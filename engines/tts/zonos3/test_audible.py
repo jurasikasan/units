@@ -65,6 +65,27 @@ class Synthesise(unittest.TestCase):
         self.assertEqual(self.run_it(e, "…"), FULL_LENGTH_SILENCE)
         self.assertEqual(e.calls, 1)
 
+    def test_a_quarter_of_a_second_with_a_voice_in_it_passes(self):
+        word = clip(0.27, 4441)
+        e = Engine(word)
+        self.assertEqual(self.run_it(e, "\u05db\u05df?"), word)
+        self.assertEqual(e.calls, 1)
+
+    def test_a_try_the_engine_gave_up_on_is_made_again(self):
+        def engine(fails):
+            left = [None] * fails + [SPEECH]
+
+            def once():
+                c = left.pop(0)
+                if c is None:
+                    raise audible.NotMade("500: generation failed")
+                return c
+            return once
+        self.assertEqual(self.run_it(engine(2)), SPEECH)
+        self.assertEqual(len(self.log), 2)
+        with self.assertRaisesRegex(audible.Silent, "generation failed"):
+            self.run_it(engine(3))
+
     def test_the_engine_failing_is_not_retried(self):
         def broken():
             raise OSError("down")

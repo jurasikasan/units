@@ -35,8 +35,9 @@ GET  /health → {"status","engine","voices","upstream"}
 - `response_format` other than `wav` is a 400; OpenAI's `speed` is not read
   (upstream refuses it).
 - **An answer has speech in it, or it is an error.** ZONOS3 now and then makes a
-  phrase as silence (2 of ~700 short ones, UNIT-269): a clip under 0.3 s, or one
-  of full length whose peak is under 600 of 32767. Such a clip is made again,
+  phrase as silence (2 of ~700 short ones, UNIT-269): a clip whose peak is
+  under 600 of 32767, or one under 0.2 s. Such a clip, or a "generation failed" of
+  the engine's own, is made again,
   three tries in all (`ZONOS3_TRIES`), sampling differs each time; silent to the
   last, it is a 502 the caller can fall back on, not a 200 a cache would keep.
   Three tries may take three times as long, against the caller's own timeout.
@@ -227,34 +228,34 @@ A stand-in fails the way route_tester heard in ru: `pl_savannah` reads
 "A co dalej?" as "A kod LA's? I, I, I, I…". The native slips are a letter or
 a name ("Anna" heard as "Anne").
 
-The voices of v0.5.0 and v0.6.0 the same way, 2026-12-28: bg, fr and uk on
-route_tester's 33 lines of that day, the others on six lines of the same kind
-in our own translation. No clip was silent (peak under 600 of 32767, or under
-0.3 s: UNIT-269's measure).
+The voices of v0.5.0 and v0.6.0 the same way, 2026-12-28, on route_tester's 33
+lines a language of that day; the four men of v0.6.0 (6 lines) on our own
+translation of six such lines. No clip that was made was silent.
 
 | voice | mean | worst line | understood |
 |---|---|---|---|
 | `bg_rada` | 0.99 | 0.94 | 33/33 |
 | `fr_claire` | 1.00 | 0.96 | 33/33 |
 | `uk_taras` | 1.00 | 0.97 | 33/33 |
-| `ja_hana` | 1.00 | 1.00 | 6/6 |
+| `ja_hana` | 0.98 | 0.83 | 33/33 |
 | `ja_kenji` | 1.00 | 1.00 | 6/6 |
-| `el_eleni` | 1.00 | 1.00 | 6/6 |
-| `he_noa` | 1.00 | 0.99 | 6/6 |
+| `el_eleni` | 0.99 | 0.88 | 33/33 |
+| `he_noa` | 0.98 | 0.86 | 31/31 |
 | `he_eitan` | 0.99 | 0.96 | 6/6 |
-| `sv_astrid` | 1.00 | 1.00 | 6/6 |
+| `sv_astrid` | 1.00 | 0.95 | 33/33 |
 | `sv_nils` | 0.96 | 0.74 | 5/6 |
-| `da_freja` | 0.99 | 0.93 | 6/6 |
+| `da_freja` | 0.99 | 0.89 | 33/33 |
 | `da_mikkel` | 1.00 | 1.00 | 6/6 |
-| `cs_tereza` | 1.00 | 0.99 | 6/6 |
-| `hu_ilona` | 1.00 | 0.99 | 6/6 |
-| `ro_ioana` | 0.95 | 0.70 | 5/6 |
-| `id_dewi` | 1.00 | 1.00 | 6/6 |
-| `tl_luz` | 0.99 | 0.95 | 6/6 |
+| `cs_tereza` | 0.99 | 0.83 | 33/33 |
+| `hu_ilona` | 0.97 | 0.67 | 32/33 |
+| `ro_ioana` | 0.99 | 0.88 | 33/33 |
+| `id_dewi` | 1.00 | 0.99 | 33/33 |
+| `tl_luz` | 0.98 | 0.78 | 32/33 |
 
-The weak spot is a greeting a second long. "Alo? Mă auziți?" of `ro_ioana` was
-understood three times of five when repeated, "Hallo, goddag!" of `da_freja`
-and `da_mikkel` four of five each; every longer line was understood.
+The weak spot is a line of a second or less, and there Hebrew is the weakest: two
+of `he_noa`'s 33 were not made at all. "ואחרי זה?" fails half the time, three
+tries and all; "כן?" comes out clipped, a tenth of a second of voice. Longer
+wordings do not have it (UNIT-254).
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.

@@ -25,7 +25,7 @@ def check(ok, what):
     print("ok:", what, flush=True)
 
 
-for text, code in (("Да?", 200), ("silent once, Да?", 200), ("always silent", 502), ("always short", 502)):
+for text, code in (("Да?", 200), ("silent once, Да?", 200), ("fails once, Да?", 200), ("always silent", 502), ("always short", 502)):
     got, what = ask(text)
     check(got == code and (code != 200 or what > 600) and (code == 200 or "3 tries" in what), f"{text!r}: {got} {what}")
 print("SILENCE PASS")

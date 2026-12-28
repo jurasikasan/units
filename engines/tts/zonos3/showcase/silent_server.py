@@ -2,7 +2,7 @@
 """zonos3-server's place taken by one that is silent on demand (UNIT-269): the
 input says what comes. "always silent": full length, all but zeros. "always
 short": 0.13 s. "silent once ...": silent the first time a text is asked, speech
-after. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
+after. "fails once ...": a 500 the first time. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
 with zonos3-server's own arguments."""
 import array
 import http.server
@@ -45,6 +45,11 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
         asked[text] = asked.get(text, 0) + 1
+        if text.startswith("fails once") and asked[text] == 1:
+            self.send_response(500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if text.startswith("always short"):
             wav = clip(0.13, 9000)
         elif text.startswith("always silent") or (text.startswith("silent once") and asked[text] == 1):

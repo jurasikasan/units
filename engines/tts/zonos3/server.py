@@ -131,10 +131,16 @@ def speech(body: dict):
            "speaker_mode": NATIVE_MODE if with_codes else STAND_IN_MODE}
 
     def once():
-        with urllib.request.urlopen(urllib.request.Request(
-                UPSTREAM + "/v1/audio/speech", data=json.dumps(req).encode(),
-                headers={"Content-Type": "application/json"}), timeout=300) as r:
-            return r.read()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(
+                    UPSTREAM + "/v1/audio/speech", data=json.dumps(req).encode(),
+                    headers={"Content-Type": "application/json"}), timeout=300) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            # Its "generation failed": seen on one-word texts, gone on the next try.
+            if e.code == 500:
+                raise audible.NotMade(f"500: {e.read().decode('utf-8', 'replace')[:200]}")
+            raise
 
     t0 = time.perf_counter()
     try:
