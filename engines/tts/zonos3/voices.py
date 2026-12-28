@@ -10,7 +10,8 @@ is read as English, in the same voice (reading, UNIT-246).
 
 ZONOS3 is a cloning model: any preset can read any declared language. Upstream
 ships presets for ten languages; ours (voices/ in this unit) add ru, uk and
-bg (UNIT-192), pl, nl and ar (UNIT-211). A language with no preset is read by
+bg (UNIT-192), pl, nl and ar (UNIT-211), and a woman's voice to fr, which has
+a man's upstream. A language with no preset is read by
 a stand-in pair, the American English presets savannah (f) and wyatt (m), with
 an accent: in ru, uk and bg route_tester heard short phrases come out as
 babble with English fragments, which is why those have native presets now.
@@ -54,7 +55,8 @@ _DIR_LANG = {
 UPSTREAM_SOURCE = ("Zyphra/ZONOS3-Mini gguf/voices/", "Apache-2.0")
 SOURCES_FILE = "SOURCES"
 
-# Languages whose presets are ours, not upstream's: each needs a SOURCES line.
+# Languages whose presets are all ours: each needs a SOURCES line. fr has both
+# kinds, so a clip of ours there without its line is caught by test_voices.py.
 OURS = ("ru", "uk", "bg", "pl", "nl", "ar")
 
 STAND_INS = ("savannah", "wyatt")

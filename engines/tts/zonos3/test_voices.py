@@ -74,8 +74,8 @@ class Build(unittest.TestCase):
         self.presets = voices.scan(tree(listed() + ours(), os.path.join(OURS, "SOURCES")))
         self.voices = voices.build(self.presets)
 
-    def test_all_36_presets_parse(self):
-        self.assertEqual(len(self.presets), 36)
+    def test_all_39_presets_parse(self):
+        self.assertEqual(len(self.presets), 39)
         self.assertEqual(self.presets["imogen"].gender, "female")
         self.assertEqual(self.presets["haoran"].lang, "zh")
 
@@ -87,7 +87,8 @@ class Build(unittest.TestCase):
     def test_native_voices_of_ours(self):
         want = {"ru_pavel": "male", "ru_vera": "female", "uk_oksana": "female", "bg_boyan": "male",
                 "pl_jan": "male", "pl_zofia": "female", "nl_daan": "male",
-                "ar_karim": "male", "ar_layla": "female"}
+                "ar_karim": "male", "ar_layla": "female",
+                "bg_rada": "female", "uk_taras": "male", "fr_claire": "female"}
         for vid, gender in want.items():
             v = self.voices[vid]
             self.assertTrue(v.native, vid)
@@ -115,6 +116,7 @@ class Build(unittest.TestCase):
     def test_language_with_preset_gets_no_stand_in(self):
         self.assertNotIn("fr_wyatt", self.voices)
         self.assertIn("fr_gaspard", self.voices)
+        self.assertEqual(self.voices["fr_gaspard"].source, voices.UPSTREAM_SOURCE[0])
 
     def test_every_declared_language_has_a_voice(self):
         langs = {v.lang for v in self.voices.values()}
@@ -179,8 +181,8 @@ class OurVoices(unittest.TestCase):
     """What ships from voices/ in this unit: every clip with its origin, and
     the codes and embedding upstream's encoders made of it (encode_voices.sh)."""
 
-    def test_nine_clips(self):
-        self.assertEqual(len(ours()), 9)
+    def test_twelve_clips(self):
+        self.assertEqual(len(ours()), 12)
 
     def test_every_clip_has_a_source_line(self):
         sources = voices.read_sources(os.path.join(OURS, "SOURCES"))
