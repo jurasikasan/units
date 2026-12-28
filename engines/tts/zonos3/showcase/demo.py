@@ -1,10 +1,10 @@
 """zonos3 on its own: phrases spoken, each heard back by whisper, and an
 undeclared language refused. Exits non-zero on the first broken promise.
 
-Our native voices (ru, uk, bg, pl, nl, ar and the French woman; UNIT-192, 211,
-225) must be heard: whisper's transcript has to come close to the text (CLOSE, a character ratio after
-lowercasing and dropping punctuation), since a voice that babbles is the
-failure they were added to fix. The rest is printed for a person to judge.
+Our native voices, one or more a language (UNIT-192, 211, 225), must be
+heard: whisper's transcript has to come close to the text (CLOSE, a character
+ratio after lowercasing and dropping punctuation), since a voice that babbles
+is the failure they were added to fix. The rest is printed for a person to judge.
 Sampling is not seeded, so the words whisper slips on change from run to run."""
 import difflib, io, json, re, time, wave
 import urllib.error, urllib.request as u
@@ -29,7 +29,16 @@ PHRASES = [
     ("nl", "nl_daan", "We controleren of het nummer goed wordt weergegeven. Meer heb ik niet nodig.", True),
     ("ar", "ar_karim", "نتحقق من أن الرقم يظهر بشكل صحيح. هذا كل ما أحتاجه.", True),
     ("ur", "ur_wyatt", "ہیلو، یہ ہمارے نیٹ ورک سے ایک مختصر ٹیسٹ کال ہے۔", False),
-    ("tl", "tl_savannah", "Kumusta, ito ay isang maikling pagsubok na tawag mula sa network.", False),
+    ("ja", "ja_hana", "もしもし、聞こえますか。電話回線の簡単なテストです。", True),
+    ("el", "el_eleni", "Γεια σας, αυτή είναι μια σύντομη δοκιμαστική κλήση.", True),
+    ("he", "he_noa", "שלום, זאת שיחת בדיקה קצרה של קו הטלפון.", True),
+    ("sv", "sv_astrid", "Hej, det här är ett kort testsamtal från vårt nätverk.", True),
+    ("da", "da_freja", "Hej, det her er et kort testopkald fra vores netværk.", True),
+    ("cs", "cs_tereza", "Dobrý den, toto je krátký zkušební hovor z naší sítě.", True),
+    ("hu", "hu_ilona", "Jó napot, ez egy rövid teszthívás a hálózatunkból.", True),
+    ("ro", "ro_ioana", "Bună ziua, acesta este un scurt apel de test din rețeaua noastră.", True),
+    ("id", "id_dewi", "Halo, ini panggilan uji coba singkat dari jaringan kami.", True),
+    ("tl", "tl_luz", "Kumusta, ito ay isang maikling pagsubok na tawag mula sa network.", True),
 ]
 CLOSE = 0.8
 
@@ -67,11 +76,13 @@ check(len(langs) == 43, f"voices cover the 43 declared languages ({len(voices)} 
 check("lv" not in langs and "sw" not in langs, "lv and sw, which the model does not declare, have no voice")
 for vid in ("ru_pavel", "ru_vera", "uk_oksana", "bg_boyan",
             "pl_jan", "pl_zofia", "nl_daan", "ar_karim", "ar_layla",
-            "bg_rada", "uk_taras", "fr_claire"):
+            "bg_rada", "uk_taras", "fr_claire", "ja_hana", "ja_kenji", "el_eleni", "he_noa",
+            "he_eitan", "sv_astrid", "sv_nils", "da_freja", "da_mikkel", "cs_tereza", "hu_ilona",
+            "ro_ioana", "id_dewi", "tl_luz"):
     v = voices.get(vid, {})
     check(v.get("native") and v.get("gender") and v.get("source") and v.get("licence"),
           f"{vid}: native, {v.get('gender')}, from {v.get('source')} ({v.get('licence')})")
-for lang in ("ru", "uk", "bg", "pl", "nl", "ar"):
+for lang in "ru uk bg pl nl ar ja el he sv da cs hu ro id tl".split():
     check(f"{lang}_wyatt" not in voices, f"{lang} has native voices, no stand-ins")
 
 # One warm-up: the first request pays for graph caches the rest reuse.
