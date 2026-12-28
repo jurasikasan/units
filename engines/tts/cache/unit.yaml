@@ -11,7 +11,7 @@ provides:
   http:
     port: 8080
     calls:
-      - POST /v1/audio/speech         # OpenAI's, cached; X-Cache says HIT, MISS or BYPASS
+      - POST /v1/audio/speech         # OpenAI's, cached; X-Cache says HIT, MISS or BYPASS; X-Cache-Renew: 1 makes one entry anew
       - GET /v1/audio/voices          # passed to the upstream, as every path not named here
   health: GET :8080/health
 

@@ -13,7 +13,8 @@ is float32 PCM, and it reads every text as US English unless told otherwise.
 Here the voice id names the language (voices.py; English in a voice of a
 language not written in Latin is told by its letters), a language the model does
 not declare is a 400 rather than a guess, and the answer is always WAV, 16-bit
-mono at 44.1 kHz, the model's own rate (the caller resamples).
+mono at 44.1 kHz, the model's own rate (the caller resamples). An answer with no
+speech in it is made again, and after the last try is a 502 (audible.py).
 """
 
 import io
@@ -31,6 +32,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 
+import audible
 import voices as vx
 
 MODELS = os.getenv("ZONOS3_MODELS_DIR", "/models")
@@ -43,6 +45,8 @@ START_TIMEOUT = float(os.getenv("ZONOS3_START_TIMEOUT", "300"))
 # English speech primes English, one 192-d row of who is speaking does not.
 NATIVE_MODE = os.getenv("ZONOS3_NATIVE_MODE", "reference")
 STAND_IN_MODE = os.getenv("ZONOS3_STAND_IN_MODE", "embedding")
+# How many times a phrase is made before its silence is an error (UNIT-269).
+TRIES = int(os.getenv("ZONOS3_TRIES", "3"))
 
 PRESETS = vx.scan(os.path.join(MODELS, "voices"))
 VOICES = vx.build(PRESETS)
@@ -125,12 +129,18 @@ def speech(body: dict):
     req = {"model": "zonos3", "input": text, "voice": voice.preset.upstream_id,
            "response_format": "wav", "language": language,
            "speaker_mode": NATIVE_MODE if with_codes else STAND_IN_MODE}
+
+    def once():
+        with urllib.request.urlopen(urllib.request.Request(
+                UPSTREAM + "/v1/audio/speech", data=json.dumps(req).encode(),
+                headers={"Content-Type": "application/json"}), timeout=300) as r:
+            return r.read()
+
     t0 = time.perf_counter()
     try:
-        r = urllib.request.urlopen(urllib.request.Request(
-            UPSTREAM + "/v1/audio/speech", data=json.dumps(req).encode(),
-            headers={"Content-Type": "application/json"}), timeout=300)
-        data = r.read()
+        data = audible.synthesise(once, text, TRIES)
+    except audible.Silent as e:
+        raise HTTPException(502, f"zonos3-server: {e}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
         raise HTTPException(502 if e.code >= 500 else 400, f"zonos3-server {e.code}: {detail}")

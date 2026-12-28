@@ -1,7 +1,7 @@
 """An OpenAI-shaped TTS that takes a second per phrase and counts its calls:
 what the cache stands in front of, without an engine's image or its minutes.
 GET /calls says how many speeches it was asked for, GET /heard the texts it
-was given, one per line."""
+was given, one per line. GET /break makes the next speech a 503."""
 import hashlib
 import http.server
 import json
@@ -9,6 +9,7 @@ import time
 
 calls = 0
 heard = []
+broken = False
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -20,7 +21,11 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/health":
+        global broken
+        if self.path == "/break":
+            broken = True
+            self._send(200, "application/json", b"{}")
+        elif self.path == "/health":
             self._send(200, "application/json", b'{"status":"ok"}')
         elif self.path == "/calls":
             self._send(200, "application/json", json.dumps({"calls": calls}).encode())
@@ -32,7 +37,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self._send(404, "application/json", b'{"error":{"message":"not found"}}')
 
     def do_POST(self):
-        global calls
+        global calls, broken
         calls += 1
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -40,6 +45,13 @@ class H(http.server.BaseHTTPRequestHandler):
             self._send(400, "application/json", b'{"error":{"message":"the body is not JSON"}}')
             return
         heard.append(str(body.get("input", "")))
+        if self.headers.get("X-Cache-Renew"):
+            self._send(500, "application/json", b'{"error":{"message":"X-Cache-Renew is the cache\'s own"}}')
+            return
+        if broken:
+            broken = False
+            self._send(503, "application/json", b'{"error":{"message":"broken once"}}')
+            return
         if body.get("voice") == "nobody":
             self._send(400, "application/json", b'{"error":{"message":"voice nobody: no such voice"}}')
             return

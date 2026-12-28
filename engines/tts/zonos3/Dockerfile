@@ -112,7 +112,7 @@ COPY --from=weights /models /models
 COPY voices/ /models/voices/
 ENV ZONOS3_MODELS_DIR=/models PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY server.py voices.py ./
+COPY server.py voices.py audible.py ./
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health').read()"

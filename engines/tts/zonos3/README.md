@@ -34,6 +34,16 @@ GET  /health → {"status","engine","voices","upstream"}
   for a phone line is the caller's business (speaking resamples to 48 kHz).
 - `response_format` other than `wav` is a 400; OpenAI's `speed` is not read
   (upstream refuses it).
+- **An answer has speech in it, or it is an error.** ZONOS3 now and then makes a
+  phrase as silence (2 of ~700 short ones, UNIT-269): a clip under 0.3 s, or one
+  of full length whose peak is under 600 of 32767. Such a clip is made again,
+  three tries in all (`ZONOS3_TRIES`), sampling differs each time; silent to the
+  last, it is a 502 the caller can fall back on, not a 200 a cache would keep.
+  Three tries may take three times as long, against the caller's own timeout.
+  Each silent try is a line in the log. The random kind is gone after a try or
+  two; a few texts are silent mostly, "Эх…" of `ru_vera` 7 times of 8, and are
+  mostly a 502 (UNIT-254). A text without a letter or a digit
+  ("…") has nothing to say and is given as it came out.
 - Each answer is the whole WAV. Upstream streams (`/v2/generate`, first audio
   after ~0.2 s, see below); the shared contract does not, yet.
 
@@ -287,5 +297,5 @@ G.711 pass on its own phrases.
 ## Showcase
 
 ```bash
-showcase/run.sh          # zonos3 + whisper; speaks, hears, refuses lv, measures
+showcase/run.sh          # zonos3 + whisper; a silent engine answered, speaks, hears, refuses lv, measures
 ```

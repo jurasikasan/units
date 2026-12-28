@@ -10,6 +10,17 @@ services:
       # How a stand-in reads a language that has no preset (server.py).
       ZONOS3_STAND_IN_MODE: ${ZONOS3_STAND_IN_MODE:-embedding}
 
+  # The same image over an engine that goes silent on demand (silence.py).
+  silent:
+    image: zonos3:local
+    profiles: [silent]
+    environment:
+      ZONOS3_SERVER_BIN: /silent_server.py
+    volumes:
+      - ./silent_server.py:/silent_server.py:ro
+      - ./silence.py:/silence.py:ro
+    healthcheck: {interval: 1s, start_period: 20s}
+
   whisper:
     build: ../../../stt/whisper
     environment:
