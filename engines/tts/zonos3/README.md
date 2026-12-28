@@ -41,10 +41,17 @@ GET  /health → {"status","engine","voices","upstream"}
   three tries in all (`ZONOS3_TRIES`), sampling differs each time; silent to the
   last, it is a 502 the caller can fall back on, not a 200 a cache would keep.
   Three tries may take three times as long, against the caller's own timeout.
-  Each silent try is a line in the log. The random kind is gone after a try or
-  two; a few texts are silent mostly, "Эх…" of `ru_vera` 7 times of 8, and are
-  mostly a 502 (UNIT-254). A text without a letter or a digit
+  Each silent try is a line in the log. A text without a letter or a digit
   ("…") has nothing to say and is given as it came out.
+- **A text of one or two words** is made in upstream's short-text mode: with a
+  pause and a sentence after it, cut before that sentence (`docs/features.md`
+  there). Alone, such a text often came out as nothing or as another word. The
+  mode needs the pause tokens of `backbone-ptq-edit.gguf` and the alignment
+  heads in `/models/laci_heads`; without either upstream says nothing and makes
+  the word alone, so the service does not start then. It adds about 0.3 s to
+  such a text. A longer one is made without the mode, as it always was. A phrase
+  that came out silent is tried the other way next: three to five words may be
+  made with the mode too, upstream's limit of two is raised in the Dockerfile.
 - Each answer is the whole WAV. Upstream streams (`/v2/generate`, first audio
   after ~0.2 s, see below); the shared contract does not, yet.
 
@@ -254,11 +261,39 @@ No clip that was made was silent.
 | `tl_luz` | 0.98 | 0.78 | 32/33 |
 | `nl_sanne` | 1.00 | 0.99 | 16/16 |
 
-The weak spot is a line of a second or less, and there Hebrew is the weakest: two
-of `he_noa`'s 33 were not made at all. "ואחרי זה?" fails half the time, three
-tries and all; "כן?" comes out clipped, a
-tenth of a second of voice, which large-v3 hears as another word. Longer
-wordings do not have it (UNIT-254).
+Six voices on route_tester's full sets as of that evening, 33 lines each, on
+the image with the short-text mode below:
+
+| voice | mean | worst line | understood |
+|---|---|---|---|
+| `nl_sanne` | 0.99 | 0.79 | 32/33 |
+| `pl_zofia` | 1.00 | 0.98 | 33/33 |
+| `ar_layla` | 0.99 | 0.95 | 33/33 |
+| `he_noa` | 0.97 | 0.69 | 31/33 |
+| `hu_ilona` | 0.99 | 0.75 | 32/33 |
+| `tl_luz` | 0.99 | 0.92 | 33/33 |
+
+The weak spot is a word alone. The short-text mode against the same engine
+without it, 2026-12-28 (UNIT-254), 12 takes each, one try, same judge:
+
+| voice, text | silent, alone | understood, alone | silent, with the mode | understood, with the mode |
+|---|---|---|---|---|
+| `ru_vera` "Эх…" | 12 | 0 | 0 | 9 |
+| `ru_pavel` "Эх…" | 7 | 1 | 0 | 7 |
+| `he_noa` "כן?" | 0 | 0 | 0 | 12 |
+| `he_noa` "ואחרי זה?" | 9 | 3 | 0 | 12 |
+| `he_noa` "ואז?" | 4 | 5 | 0 | 11 |
+| `zh_meilin` "是？" | 0 | 10 | 3 | 8 |
+| `tl_luz` "Hello po!" | 0 | 4 | 0 | 4 |
+| nine others, 108 takes | 0 | 106 | 0 | 105 |
+
+"是？" is the one text the mode made worse, and the reason a silent try is
+followed by one the other way.
+
+Three to five words, 305 sentences of route_tester's lines in 18 languages, one
+take each way: 302 understood without the mode, 300 with it, so it is not the
+first choice there. But "אני מבינה
+אתכם." was silent 14 times of 14 without it and understood 6 of 6 with it.
 
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
@@ -272,8 +307,9 @@ G.711 pass on its own phrases.
   LICENSE, NOTICE and the third-party texts NOTICE names, and
   zyphra-textnorm's own (Apache-2.0 NeMo port, linked into the binary).
 - **Weights**: [Zyphra/ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini/tree/2921b8821772b0bd10a04456863d21abf9d2f283)
-  at revision `2921b88`, the `HF_REV` build arg: `gguf/backbone-ptq.gguf`
-  (0.66 GB, Q4_0 experts / Q8_0 mixers), `gguf/zac-keep2.gguf` (0.45 GB
+  at revision `2921b88`, the `HF_REV` build arg: `gguf/backbone-ptq-edit.gguf`
+  (0.66 GB, Q4_0 experts / Q8_0 mixers; `backbone-ptq.gguf` with rows for the
+  pause tokens), `gguf/zac-keep2.gguf` (0.45 GB
   decoder) and the 27 voices of `gguf/voices/` (`voices.txt`). Apache-2.0;
   the model card ships as `/models/MODEL_CARD.md`, the voices' own README as
   `/models/voices/README.md`. Neither says who the voice clips are or under
@@ -294,7 +330,7 @@ G.711 pass on its own phrases.
 ## Not here
 
 - GPU (upstream builds with `-DGGML_CUDA=ON`, ~9 GB per the survey), cloning
-  from an uploaded clip, upstream's steering, accents, LACI and speech
+  from an uploaded clip, upstream's steering, accents and speech
   editing: none needed for a fixed voice per language.
 - Streaming through our endpoint.
 

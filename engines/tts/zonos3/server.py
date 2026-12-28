@@ -18,6 +18,7 @@ speech in it is made again, and after the last try is a 502 (audible.py).
 """
 
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -50,13 +51,15 @@ TRIES = int(os.getenv("ZONOS3_TRIES", "3"))
 
 PRESETS = vx.scan(os.path.join(MODELS, "voices"))
 VOICES = vx.build(PRESETS)
+HEADS = vx.heads(os.path.join(MODELS, "laci_heads"), {v.lang for v in VOICES.values()} | {"en"})
 _proc = None
 
 
 def _upstream_cmd():
-    return [SERVER_BIN, os.path.join(MODELS, "backbone-ptq.gguf"),
+    return [SERVER_BIN, os.path.join(MODELS, "backbone-ptq-edit.gguf"),
             "--cpu", "--host", "127.0.0.1", "--port", UPSTREAM.rsplit(":", 1)[1],
-            "--tts-default-voices-dir", os.path.join(MODELS, "voices")]
+            "--tts-default-voices-dir", os.path.join(MODELS, "voices"),
+            *(a for code, path in HEADS.items() for a in ("--laci-heads", f"{code}={path}"))]
 
 
 def _get(path, timeout=5):
@@ -84,6 +87,13 @@ def _start_upstream():
     missing = sorted(p.name for p in PRESETS.values() if p.upstream_id not in served)
     if missing:
         raise RuntimeError(f"zonos3-server does not serve presets {missing}")
+    # Without pause tokens in the model file, or heads, upstream makes one-word
+    # texts alone and says nothing of it: they come out as silence (UNIT-254).
+    caps = _get("/v2/capabilities")
+    headless = sorted(set(HEADS) - set(caps.get("laci_languages") or []))
+    if not caps.get("pause_tokens") or headless:
+        raise RuntimeError("zonos3-server's short-text mode is off: pause tokens "
+                           f"{caps.get('pause_tokens')}, no heads for {headless}")
     print(f"zonos3 ready: {len(PRESETS)} presets, {len(VOICES)} voices in "
           f"{len({v.lang for v in VOICES.values()})} languages")
 
@@ -130,7 +140,10 @@ def speech(body: dict):
            "response_format": "wav", "language": language,
            "speaker_mode": NATIVE_MODE if with_codes else STAND_IN_MODE}
 
+    modes = itertools.cycle(vx.modes(voice, text))
+
     def once():
+        req["short_text"] = next(modes)
         try:
             with urllib.request.urlopen(urllib.request.Request(
                     UPSTREAM + "/v1/audio/speech", data=json.dumps(req).encode(),

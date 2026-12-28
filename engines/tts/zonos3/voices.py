@@ -73,6 +73,35 @@ def upstream_code(lang: str) -> str:
     return _UPSTREAM_CODE.get(lang, lang)
 
 
+def modes(voice, text: str) -> tuple:
+    """zonos3-server's short_text for the first try and for the one after a try
+    that made nothing. A word or two (five letters where words are not spaced)
+    is made in the short-text mode, anything longer alone: over 305 sentences of
+    three to five words the mode understood none better, but it does speak the
+    few that are silent alone, "אני מבינה אתכם." every time (UNIT-254)."""
+    if voice.lang in ("ja", "zh", "th") and not latin_only(text):
+        short = sum(c.isalpha() for c in text) <= 5
+    else:
+        short = len(text.split()) <= 2
+    return ("auto", "off") if short else ("off", "auto")
+
+
+def heads(heads_dir: str, langs) -> dict:
+    """{upstream's language code: its alignment heads file} for langs. With them
+    zonos3-server follows the reading, which its short-text mode needs: a text of
+    one or two words is made with a pause and a sentence after it, and cut before
+    the sentence (UNIT-254). A language without a file is a bug, not a language
+    whose short words quietly come out as nothing."""
+    out = {}
+    for lang in sorted(langs):
+        name = "zonos3_mini_heads.json" if lang == "en" else f"zonos3_mini_heads_{lang}.json"
+        path = os.path.join(heads_dir, name)
+        if not os.path.isfile(path):
+            raise ValueError(f"no alignment heads for {lang!r}: {path}")
+        out[upstream_code(lang)] = path
+    return out
+
+
 def latin_only(text: str) -> bool:
     """Whether text has letters and all of them are Latin."""
     letters = [c for c in text if c.isalpha()]

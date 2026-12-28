@@ -2,7 +2,8 @@
 """zonos3-server's place taken by one that is silent on demand (UNIT-269): the
 input says what comes. "always silent": full length, all but zeros. "always
 short": 0.13 s. "silent once ...": silent the first time a text is asked, speech
-after. "fails once ...": a 500 the first time. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
+after. "fails once ...": a 500 the first time. "only alone ...": silent
+in the short-text mode; "only with it ...": silent without. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
 with zonos3-server's own arguments."""
 import array
 import http.server
@@ -18,6 +19,7 @@ import voices as vx  # noqa: E402
 
 args = dict(zip(sys.argv, sys.argv[1:]))
 SPEAKERS = [{"id": p.upstream_id} for p in vx.scan(args["--tts-default-voices-dir"]).values()]
+LANGS = [b.partition("=")[0] for a, b in zip(sys.argv, sys.argv[1:]) if a == "--laci-heads"]
 asked = {}
 
 
@@ -40,17 +42,24 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self._send("application/json", json.dumps({"speakers": SPEAKERS}).encode())
+        self._send("application/json", json.dumps({
+            "speakers": SPEAKERS, "pause_tokens": {"markers": ["\ue004"]},
+            "laci_languages": LANGS}).encode())
 
     def do_POST(self):
-        text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        text = body["input"]
         asked[text] = asked.get(text, 0) + 1
         if text.startswith("fails once") and asked[text] == 1:
             self.send_response(500)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if text.startswith("always short"):
+        if text.startswith("only with it") and body["short_text"] != "auto":
+            wav = clip(0.07, 0)
+        elif text.startswith("only alone") and body["short_text"] != "off":
+            wav = clip(0.07, 0)
+        elif text.startswith("always short"):
             wav = clip(0.13, 9000)
         elif text.startswith("always silent") or (text.startswith("silent once") and asked[text] == 1):
             wav = clip(2.6, 17)

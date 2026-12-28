@@ -28,6 +28,10 @@ RUN git init -q . && git remote add origin https://github.com/Zyphra/ZONOS3-Mini
 # so one image cannot carry both.
 ARG CPU=avx2
 ARG JOBS=8
+# Upstream's short-text mode takes texts of two words and no more; up to five
+# here, for a phrase that came out silent without it (UNIT-254). Which text is
+# made which way first is server.py's to say. The file is compiled in.
+RUN python3 -c 'import json;p="model/src/zonos3/registries/short_text.json";d=json.load(open(p));d["max_words"]=5;d["max_ratio"]=[1,1];json.dump(d,open(p,"w"),ensure_ascii=False)'
 RUN case "$CPU" in \
       avx2) ISA="" ;; \
       avx)  ISA="-DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF" ;; \
@@ -51,13 +55,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certifi
 # Zyphra/ZONOS3-Mini on 2026-12-06. README.md there is the model card (licence:
 # apache-2.0, the 43 languages); it ships beside the weights as MODEL_CARD.md.
 # Only what CPU speech with the default voices needs: the PTQ backbone
-# (0.66 GB), the small decoder (0.45 GB) and the 27 default voices with their
+# (0.66 GB; the -edit file is the same weights with rows for the pause tokens,
+# which the short-text mode needs, UNIT-254), the small decoder (0.45 GB) and the 27 default voices with their
 # precomputed codes and embeddings — so neither speaker encoder is loaded.
 ARG HF_REV
 ARG HF_BASE=https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/${HF_REV}
 COPY voices.txt /tmp/voices.txt
 RUN mkdir -p /models/voices \
-    && wget -q "$HF_BASE/gguf/backbone-ptq.gguf" -O /models/backbone-ptq.gguf \
+    && wget -q "$HF_BASE/gguf/backbone-ptq-edit.gguf" -O /models/backbone-ptq-edit.gguf \
     && wget -q "$HF_BASE/gguf/zac-keep2.gguf"    -O /models/zac-keep2.gguf \
     && wget -q "$HF_BASE/README.md"              -O /models/MODEL_CARD.md \
     && wget -q "$HF_BASE/gguf/voices/README.md"  -O /models/voices/README.md \
@@ -107,6 +112,9 @@ RUN pip install --no-cache-dir fastapi==0.162.0 uvicorn==0.54.0
 COPY --from=build /zonos3-server /usr/local/bin/zonos3-server
 COPY --from=build /licence /licence
 COPY --from=weights /models /models
+# Alignment heads of each language, from the pinned source: the other half of
+# the short-text mode (voices.heads).
+COPY --from=build /src/assets/laci_heads /models/laci_heads
 # Our presets (voices.py's OURS and a French one) with their committed codes and embeddings, beside
 # upstream's; SOURCES and NOTICE.md say where each clip comes from.
 COPY voices/ /models/voices/
