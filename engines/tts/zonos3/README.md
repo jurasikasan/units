@@ -260,6 +260,18 @@ No clip that was made was silent.
 | `tl_luz` | 0.98 | 0.78 | 32/33 |
 | `nl_sanne` | 1.00 | 0.99 | 16/16 |
 
+Six voices on route_tester's full sets as of that evening, 33 lines each, on
+the image with the short-text mode below:
+
+| voice | mean | worst line | understood |
+|---|---|---|---|
+| `nl_sanne` | 0.99 | 0.79 | 32/33 |
+| `pl_zofia` | 1.00 | 0.98 | 33/33 |
+| `ar_layla` | 0.99 | 0.95 | 33/33 |
+| `he_noa` | 0.97 | 0.69 | 31/33 |
+| `hu_ilona` | 0.99 | 0.75 | 32/33 |
+| `tl_luz` | 0.99 | 0.92 | 33/33 |
+
 The weak spot is a word alone. The short-text mode against the same engine
 without it, 2026-12-28 (UNIT-254), 12 takes each, one try, same judge:
 
