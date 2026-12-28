@@ -50,8 +50,8 @@ GET  /health → {"status","engine","voices","upstream"}
 
 ## Voices and languages
 
-A voice id is `<lang>_<preset>`: one of 53 presets (upstream's 27 default
-voices and our 26) reading one declared language. **The voice decides the language**, as in silero: no
+A voice id is `<lang>_<preset>`: one of 54 presets (upstream's 27 default
+voices and our 27) reading one declared language. **The voice decides the language**, as in silero: no
 language field. The language picks upstream's text normalizer
 (`language`: `en_us`, `fr_fr`, `pt_br`, `cmn` for en, fr, pt, zh, else the
 tag itself); the model reads the rest from the text.
@@ -72,7 +72,7 @@ mr gu kn ml pa or ur. **Any other language is refused**: `lv_wyatt` is a 400
 The model card's NeMo normalization covers nine of them; the rest pass
 through as written, so write numbers out in words there.
 
-**Presets in their own language** (53: upstream's `gguf/voices/` and ours in
+**Presets in their own language** (54: upstream's `gguf/voices/` and ours in
 [`voices/`](voices/)):
 
 | lang | voices |
@@ -91,7 +91,7 @@ through as written, so write numbers out in words there.
 | uk | `uk_oksana` (f), `uk_taras` (m): ours |
 | bg | `bg_boyan` (m), `bg_rada` (f): ours |
 | pl | `pl_jan` (m), `pl_zofia` (f): ours |
-| nl | `nl_daan` (m): ours |
+| nl | `nl_daan` (m), `nl_sanne` (f): ours |
 | ar | `ar_karim` (m), `ar_layla` (f): ours |
 | ja | `ja_hana` (f), `ja_kenji` (m): ours |
 | el | `el_eleni` (f): ours |
@@ -230,7 +230,8 @@ a name ("Anna" heard as "Anne").
 
 The voices of v0.5.0 and v0.6.0 the same way, 2026-12-28, on route_tester's 33
 lines a language of that day; the four men of v0.6.0 (6 lines) on our own
-translation of six such lines. No clip that was made was silent.
+translation of six such lines; `nl_sanne` (v0.8.0) on the 16 Dutch lines above.
+No clip that was made was silent.
 
 | voice | mean | worst line | understood |
 |---|---|---|---|
@@ -251,10 +252,12 @@ translation of six such lines. No clip that was made was silent.
 | `ro_ioana` | 0.99 | 0.88 | 33/33 |
 | `id_dewi` | 1.00 | 0.99 | 33/33 |
 | `tl_luz` | 0.98 | 0.78 | 32/33 |
+| `nl_sanne` | 1.00 | 0.99 | 16/16 |
 
 The weak spot is a line of a second or less, and there Hebrew is the weakest: two
 of `he_noa`'s 33 were not made at all. "ואחרי זה?" fails half the time, three
-tries and all; "כן?" comes out clipped, a tenth of a second of voice. Longer
+tries and all; "כן?" comes out clipped, a
+tenth of a second of voice, which large-v3 hears as another word. Longer
 wordings do not have it (UNIT-254).
 
 Whether that is good enough for a call is route_tester's to say, through a
@@ -275,7 +278,7 @@ G.711 pass on its own phrases.
   the model card ships as `/models/MODEL_CARD.md`, the voices' own README as
   `/models/voices/README.md`. Neither says who the voice clips are or under
   what terms they were recorded beyond the repository's Apache-2.0. Our own
-  26 voices are in `/models/voices/` beside them, with `SOURCES` and
+  27 voices are in `/models/voices/` beside them, with `SOURCES` and
   `NOTICE.md`.
 - A bump of either pin is a deliberate edit: the server refuses GGUFs of
   another format generation, and both pins move together.

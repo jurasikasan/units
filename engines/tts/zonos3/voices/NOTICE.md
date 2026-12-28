@@ -16,7 +16,7 @@ male, above 190 Hz female).
 `bg_rada`, `fr_claire` (UNIT-211) and `uk_taras` (UNIT-225) are cut from pause
 to pause, 11-14 s, out of prose only: a rhyme moves the stress of a word, and
 the clip decides how the voice speaks. A person chose them by ear, gender
-included, and so the ja, el, he, sv, da, cs, hu, ro, id and tl voices
+included, and so the ja, el, he, sv, da, cs, hu, ro, id and tl voices and `nl_sanne`
 (UNIT-211), whose languages that person does not speak: an accent would have
 been missed; `bg_rada`'s reader has a low voice for a woman, about 182 Hz.
 
@@ -48,6 +48,7 @@ been missed; `bg_rada`'s reader has a low voice for a woman, about 182 Hz.
 | `ro_ioana` (f) | `Romanian/Ioana_ro_F_1.wav` | 121.09–132.78 s of LibriVox's *Cartea de Aur* (Alexandru Macedonski), read by Gabriela Oprea, archive.org item `carteadeaur_2110_librivox`, file `carteadeaur_02_macedonski_64kb.mp3`; 24 kHz mono, 11.7 s. | Public Domain Mark 1.0 (the item's licence) |
 | `id_dewi` (f) | `Indonesian/Dewi_id_F_1.wav` | 119.18–131.22 s of LibriVox's *Mengelilingi Doenia Dalam 80 Hari* (Jules Verne), read by Elvy Liu, archive.org item `mengelilingi_doenia_dalam_80_hari_2212_librivox`, file `80hari_06_verne_64kb.mp3`; 24 kHz mono, 12.0 s. | Public Domain (the item names no licence; LibriVox's page for it: recordings are public domain in the USA) |
 | `tl_luz` (f) | `Tagalog/Luz_tl_F_1.wav` | 72.31–85.43 s of LibriVox's *Nang Bata Pa Kami* (Medrano), read by mlcui, archive.org item `nang_bata_pa_kami_1501_librivox`, file `nangbatapakami_01_medrano_64kb.mp3`; 24 kHz mono, 13.1 s. | Public Domain Mark 1.0 (the item's licence) |
+| `nl_sanne` (f) | `Dutch/Sanne_nl_F_1.wav` | 72.55–84.46 s of LibriVox's *Een Coquette Vrouw* (Carry van Bruggen), read by Carola Janssen, archive.org item `een_coquette_vrouw_2102_librivox`, file `coquettevrouw_02_bruggen_64kb.mp3`; 24 kHz mono, 11.9 s. | Public Domain Mark 1.0 (the item's licence) |
 
 Beside each clip, `.codes.npy` (int32 `[frames, 10]`, the reference codes) and
 `.embedding.npy` (float32 `[192]`, the speaker embedding) are made from it by
