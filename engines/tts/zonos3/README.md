@@ -39,8 +39,8 @@ GET  /health → {"status","engine","voices","upstream"}
 
 ## Voices and languages
 
-A voice id is `<lang>_<preset>`: one of 39 presets (upstream's 27 default
-voices and our twelve) reading one declared language. **The voice decides the language**, as in silero: no
+A voice id is `<lang>_<preset>`: one of 53 presets (upstream's 27 default
+voices and our 26) reading one declared language. **The voice decides the language**, as in silero: no
 language field. The language picks upstream's text normalizer
 (`language`: `en_us`, `fr_fr`, `pt_br`, `cmn` for en, fr, pt, zh, else the
 tag itself); the model reads the rest from the text.
@@ -61,7 +61,7 @@ mr gu kn ml pa or ur. **Any other language is refused**: `lv_wyatt` is a 400
 The model card's NeMo normalization covers nine of them; the rest pass
 through as written, so write numbers out in words there.
 
-**Presets in their own language** (39: upstream's `gguf/voices/` and ours in
+**Presets in their own language** (53: upstream's `gguf/voices/` and ours in
 [`voices/`](voices/)):
 
 | lang | voices |
@@ -82,8 +82,18 @@ through as written, so write numbers out in words there.
 | pl | `pl_jan` (m), `pl_zofia` (f): ours |
 | nl | `nl_daan` (m): ours |
 | ar | `ar_karim` (m), `ar_layla` (f): ours |
+| ja | `ja_hana` (f), `ja_kenji` (m): ours |
+| el | `el_eleni` (f): ours |
+| he | `he_noa` (f), `he_eitan` (m): ours |
+| sv | `sv_astrid` (f), `sv_nils` (m): ours |
+| da | `da_freja` (f), `da_mikkel` (m): ours |
+| cs | `cs_tereza` (f): ours |
+| hu | `hu_ilona` (f): ours |
+| ro | `ro_ioana` (f): ours |
+| id | `id_dewi` (f): ours |
+| tl | `tl_luz` (f): ours |
 
-**Every other declared language** (27, tr, ur, tl… among them) has two
+**Every other declared language** (17, tr, ur, vi… among them) has two
 stand-ins: `<lang>_savannah` (f) and `<lang>_wyatt` (m), the American English
 presets reading it. ZONOS3 is a cloning model and reads any declared language
 in any voice, but these voices were recorded in English: expect an accent, and
@@ -91,7 +101,8 @@ on short phrases worse — route_tester heard ru, uk and bg come out as babble
 with English fragments through G.711 (SNOW-71). A language with a native
 preset has no stand-ins: since v0.2.0 `ru_wyatt`, `ru_savannah`, `uk_wyatt`,
 `uk_savannah`, `bg_wyatt` and `bg_savannah` are gone, since v0.3.0 the same
-pairs of pl, nl and ar: a 400 "unknown voice".
+pairs of pl, nl and ar, and since v0.6.0 those of ja, el, he, sv, da, cs, hu,
+ro, id and tl (el, cs, hu, ro, id and tl have no man's voice since): a 400 "unknown voice".
 
 **Our voices** sit in [`voices/`](voices/), one directory per language as
 upstream's. Where each clip comes from and its licence is in
@@ -99,7 +110,7 @@ upstream's. Where each clip comes from and its licence is in
 which `GET /v1/audio/voices` reads into every voice's `source` and `licence`
 (upstream's presets say `Zyphra/ZONOS3-Mini gguf/voices/`, Apache-2.0). In
 short: `ru_pavel` and `ru_vera` were designed by VoxCPM2 from a description,
-no person behind them; the others are 12–14 s of public-domain LibriVox
+no person behind them; the others are 11–14 s of public-domain LibriVox
 recordings. A clip without a SOURCES line fails the server's start, or, in
 French, where upstream has a preset too, `check.sh`.
 
@@ -219,6 +230,31 @@ route_tester's 33 lines per language of that day, the same way through G.711:
 The one miss is "А далі?", a second long; said six more times it was
 understood six times.
 
+Nor have the voices of v0.6.0. Whisper small again, 2026-12-28, six lines a
+language, route_tester's kind of line in our own translation, through G.711:
+
+| voice | mean | worst line | understood |
+|---|---|---|---|
+| `ja_hana` | 0.99 | 0.95 | 6/6 |
+| `ja_kenji` | 0.97 | 0.88 | 6/6 |
+| `el_eleni` | 0.99 | 0.96 | 6/6 |
+| `he_noa` | 0.99 | 0.94 | 6/6 |
+| `he_eitan` | 0.94 | 0.77 | 5/6 |
+| `sv_astrid` | 1.00 | 0.98 | 6/6 |
+| `sv_nils` | 0.98 | 0.89 | 6/6 |
+| `da_freja` | 0.94 | 0.70 | 5/6 |
+| `da_mikkel` | 0.93 | 0.78 | 5/6 |
+| `cs_tereza` | 0.89 | 0.80 | 6/6 |
+| `hu_ilona` | 0.99 | 0.96 | 6/6 |
+| `ro_ioana` | 0.89 | 0.70 | 5/6 |
+| `id_dewi` | 0.99 | 0.94 | 6/6 |
+| `tl_luz` | 0.97 | 0.92 | 6/6 |
+
+What it misses is a second or two long. Said five more times, "Alo? Mă
+auziți?" of `ro_ioana` was understood once, the Hebrew and Danish greetings two
+to four times: whether the voice or whisper small is short there is for
+large-v3 to say.
+
 Whether that is good enough for a call is route_tester's to say, through a
 G.711 pass on its own phrases.
 
@@ -237,7 +273,7 @@ G.711 pass on its own phrases.
   the model card ships as `/models/MODEL_CARD.md`, the voices' own README as
   `/models/voices/README.md`. Neither says who the voice clips are or under
   what terms they were recorded beyond the repository's Apache-2.0. Our own
-  twelve voices are in `/models/voices/` beside them, with `SOURCES` and
+  26 voices are in `/models/voices/` beside them, with `SOURCES` and
   `NOTICE.md`.
 - A bump of either pin is a deliberate edit: the server refuses GGUFs of
   another format generation, and both pins move together.
