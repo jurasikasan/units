@@ -73,6 +73,22 @@ def upstream_code(lang: str) -> str:
     return _UPSTREAM_CODE.get(lang, lang)
 
 
+def heads(heads_dir: str, langs) -> dict:
+    """{upstream's language code: its alignment heads file} for langs. With them
+    zonos3-server follows the reading, which its short-text mode needs: a text of
+    one or two words is made with a pause and a sentence after it, and cut before
+    the sentence (UNIT-254). A language without a file is a bug, not a language
+    whose short words quietly come out as nothing."""
+    out = {}
+    for lang in sorted(langs):
+        name = "zonos3_mini_heads.json" if lang == "en" else f"zonos3_mini_heads_{lang}.json"
+        path = os.path.join(heads_dir, name)
+        if not os.path.isfile(path):
+            raise ValueError(f"no alignment heads for {lang!r}: {path}")
+        out[upstream_code(lang)] = path
+    return out
+
+
 def latin_only(text: str) -> bool:
     """Whether text has letters and all of them are Latin."""
     letters = [c for c in text if c.isalpha()]

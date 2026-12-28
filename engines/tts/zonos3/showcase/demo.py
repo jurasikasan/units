@@ -121,6 +121,17 @@ for voice in ("en_savannah", "ru_vera"):
     check(r >= CLOSE, f"{voice}: whisper heard the English ({r:.2f} >= {CLOSE}), {length[voice]:.2f} s")
 check(length["ru_vera"] <= 1.5 * length["en_savannah"], "ru_vera takes about as long as en_savannah")
 
+# One word alone (UNIT-254): made with a sentence after it and cut before that
+# sentence. Alone, "Эх…" was silence seven times of eight. All five takes have
+# to come, and none may keep the sentence, which is over two seconds long.
+for voice, word in (("ru_vera", "Эх…"), ("he_noa", "ואחרי זה?")):
+    took = []
+    for _ in range(5):
+        with wave.open(io.BytesIO(speak(voice, word).read())) as w:
+            took.append(w.getnframes() / w.getframerate())
+    check(max(took) < 2.0, f"{voice}: {word!r} spoken 5 times of 5, "
+                           f"{min(took):.2f}-{max(took):.2f} s, the word alone")
+
 try:
     speak("lv_wyatt", "Labdien, šis ir īss testa zvans.")
     check(False, "lv_wyatt refused")
