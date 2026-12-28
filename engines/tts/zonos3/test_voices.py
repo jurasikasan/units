@@ -74,8 +74,8 @@ class Build(unittest.TestCase):
         self.presets = voices.scan(tree(listed() + ours(), os.path.join(OURS, "SOURCES")))
         self.voices = voices.build(self.presets)
 
-    def test_all_53_presets_parse(self):
-        self.assertEqual(len(self.presets), 53)
+    def test_all_54_presets_parse(self):
+        self.assertEqual(len(self.presets), 54)
         self.assertEqual(self.presets["imogen"].gender, "female")
         self.assertEqual(self.presets["haoran"].lang, "zh")
 
@@ -86,7 +86,7 @@ class Build(unittest.TestCase):
 
     def test_native_voices_of_ours(self):
         want = {"ru_pavel": "male", "ru_vera": "female", "uk_oksana": "female", "bg_boyan": "male",
-                "pl_jan": "male", "pl_zofia": "female", "nl_daan": "male",
+                "pl_jan": "male", "pl_zofia": "female", "nl_daan": "male", "nl_sanne": "female",
                 "ar_karim": "male", "ar_layla": "female",
                 "bg_rada": "female", "uk_taras": "male", "fr_claire": "female",
                 "ja_hana": "female", "ja_kenji": "male", "el_eleni": "female", "he_noa": "female",
@@ -185,8 +185,8 @@ class OurVoices(unittest.TestCase):
     """What ships from voices/ in this unit: every clip with its origin, and
     the codes and embedding upstream's encoders made of it (encode_voices.sh)."""
 
-    def test_twenty_six_clips(self):
-        self.assertEqual(len(ours()), 26)
+    def test_twenty_seven_clips(self):
+        self.assertEqual(len(ours()), 27)
 
     def test_every_clip_has_a_source_line(self):
         sources = voices.read_sources(os.path.join(OURS, "SOURCES"))

@@ -27,6 +27,7 @@ PHRASES = [
     ("fr", "fr_claire", "Je m'appelle Anna et je teste le passage des appels.", True),
     ("pl", "pl_zofia", "Sprawdzamy, czy numer wyświetla się poprawnie. Nic więcej nie potrzebuję.", True),
     ("nl", "nl_daan", "We controleren of het nummer goed wordt weergegeven. Meer heb ik niet nodig.", True),
+    ("nl", "nl_sanne", "Ik ben Anna en ik controleer de telefoonverbinding.", True),
     ("ar", "ar_karim", "نتحقق من أن الرقم يظهر بشكل صحيح. هذا كل ما أحتاجه.", True),
     ("ur", "ur_wyatt", "ہیلو، یہ ہمارے نیٹ ورک سے ایک مختصر ٹیسٹ کال ہے۔", False),
     ("ja", "ja_hana", "もしもし、聞こえますか。電話回線の簡単なテストです。", True),
@@ -75,7 +76,7 @@ langs = {l for v in voices.values() for l in v["langs"]}
 check(len(langs) == 43, f"voices cover the 43 declared languages ({len(voices)} voices)")
 check("lv" not in langs and "sw" not in langs, "lv and sw, which the model does not declare, have no voice")
 for vid in ("ru_pavel", "ru_vera", "uk_oksana", "bg_boyan",
-            "pl_jan", "pl_zofia", "nl_daan", "ar_karim", "ar_layla",
+            "pl_jan", "pl_zofia", "nl_daan", "nl_sanne", "ar_karim", "ar_layla",
             "bg_rada", "uk_taras", "fr_claire", "ja_hana", "ja_kenji", "el_eleni", "he_noa",
             "he_eitan", "sv_astrid", "sv_nils", "da_freja", "da_mikkel", "cs_tereza", "hu_ilona",
             "ro_ioana", "id_dewi", "tl_luz"):

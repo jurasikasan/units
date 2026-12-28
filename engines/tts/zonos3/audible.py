@@ -10,14 +10,19 @@ import sys
 import wave
 
 # Below either, a clip has no speech. The silent ones seen had a peak of 0-24
-# (of 32767) or lasted 0.07-0.2 s; the quietest real clip of 211 peaked at 2361
-# and the shortest, "Да?", lasted 0.6 s.
+# (of 32767), whatever their length; the quietest real clip peaked at 2205. The
+# length only backs that up, so it stays under the shortest clip with a voice in
+# it, he_noa's and he_eitan's "\u05db\u05df?" (yes?), 0.27 s, which 0.3 refused.
 MIN_PEAK = 600
-MIN_SECONDS = 0.3
+MIN_SECONDS = 0.2
 
 
 class Silent(Exception):
     """Every try came out without speech."""
+
+
+class NotMade(Exception):
+    """The engine itself gave up on this try; the next may well be made."""
 
 
 def measure(data: bytes):
@@ -42,12 +47,19 @@ def sayable(text: str) -> bool:
 def synthesise(once, text: str, tries: int, log=print) -> bytes:
     """once() until its WAV has speech, at most `tries` times, then Silent.
     Sampling upstream is not seeded, so the same request asked again is another
-    try. A failure of once() itself goes straight to the caller."""
+    try, and so is a NotMade. Any other failure of once() goes straight to the
+    caller."""
     tries = max(1, tries)
     for n in range(1, tries + 1):
-        data = once()
+        try:
+            data = once()
+        except NotMade as e:
+            last = str(e)
+            log(f"TTS | not made, try {n} of {tries}: {last} | text={text[:50]!r}")
+            continue
         seconds, peak = measure(data)
         if not sayable(text) or (seconds >= MIN_SECONDS and peak >= MIN_PEAK):
             return data
-        log(f"TTS | silent, try {n} of {tries}: {seconds:.2f}s peak={peak} | text={text[:50]!r}")
-    raise Silent(f"no speech in {tries} tries, the last {seconds:.2f} s long with a peak of {peak}")
+        last = f"{seconds:.2f} s long with a peak of {peak}"
+        log(f"TTS | silent, try {n} of {tries}: {last} | text={text[:50]!r}")
+    raise Silent(f"no speech in {tries} tries, the last: {last}")
