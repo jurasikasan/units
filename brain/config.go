@@ -18,6 +18,7 @@ const (
 	DefaultMaxWait      = 3 * time.Second
 	DefaultBind         = 200 * time.Millisecond
 	DefaultRecall       = 20
+	DefaultActsInRow    = 1
 	DefaultModelURL     = "http://litellm:4000/v1"
 	DefaultModel        = "brain"
 	DefaultModelTimeout = 60 * time.Second

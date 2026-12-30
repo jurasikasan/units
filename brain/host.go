@@ -96,7 +96,10 @@ type Spec struct {
 	Bind        string           `json:"bind,omitempty"`
 	Recall      *int             `json:"recall,omitempty"`
 	ActTimeout  string           `json:"act_timeout,omitempty"`
-	Policy      *PolicySpec      `json:"policy,omitempty"`
+	// ActsInRow is how many acts it may do with nothing new perceived in
+	// between (CONTRACT §2.5); 0 or 1: an act's answer starts no thought.
+	ActsInRow int         `json:"acts_in_row,omitempty"`
+	Policy    *PolicySpec `json:"policy,omitempty"`
 }
 
 // ErrSpec is a spec the host refuses (400).
@@ -327,6 +330,13 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 		}
 		cfg.Recall = *spec.Recall
 	}
+	if spec.ActsInRow < 0 {
+		return b, fmt.Errorf("%w: acts_in_row is negative", ErrSpec)
+	} else if spec.ActsInRow > 1 && cfg.Recall < 2 {
+		// The act's answer reaches the model by recall: its call and it.
+		return b, fmt.Errorf("%w: acts_in_row wants a recall of 2 at least", ErrSpec)
+	}
+	cfg.ActsInRow = spec.ActsInRow
 	if cfg.Settle, err = dur(spec.Settle, DefaultSettle, "settle"); err != nil {
 		return b, err
 	}

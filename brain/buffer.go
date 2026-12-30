@@ -35,6 +35,8 @@ type Counts struct {
 	Released     atomic.Int64 // holds the judge released: only backchannels came
 	Backchannels atomic.Int64 // inputs the judge took for a backchannel
 	Interrupted  atomic.Int64 // acts cancelled by an input at interrupt
+	WentOn       atomic.Int64 // thoughts started by an act's answer, nothing perceived (§2.5)
+	RowsBounded  atomic.Int64 // acts not gone on from: BRAIN_ACTS_IN_ROW reached
 }
 
 // Snapshot is the counts as a map, for the health answer.
@@ -49,7 +51,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"unthought": c.Unthought.Load(), "own_acts": c.OwnActs.Load(), "withdrawn": c.Withdrawn.Load(),
 		"reframed": c.Reframed.Load(), "repeats": c.Repeats.Load(), "event_errors": c.EventErrors.Load(),
 		"held": c.Held.Load(), "released": c.Released.Load(), "backchannels": c.Backchannels.Load(),
-		"interrupted": c.Interrupted.Load(),
+		"interrupted": c.Interrupted.Load(), "went_on": c.WentOn.Load(), "rows_bounded": c.RowsBounded.Load(),
 	}
 }
 
