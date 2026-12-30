@@ -184,7 +184,8 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `soundrecog.recognition-complete` | `request_id`, `source`, `input_type` (`sound`), `completion_cause` (`success`), `sound`, `score` (mean), `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
 | `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
 
-Ids are `hr-`/`utt-`/`dtmf-`/`tone-`/`level-`/`quality-` plus 8 hex digits; `source` is the sender's RTP SSRC as
+Ids are `hr-`/`utt-`/`dtmf-`/`tone-`/`level-`/`quality-` plus 8 hex digits; `source` is who the sender says it is on its RTP (a CNAME header extension,
+CONTRACT §4.1), else its RTP SSRC as
 8 hex digits, or, for words that came on `hearing_in`, the sender's SenML base
 name (`urn:dev:line7:`).
 

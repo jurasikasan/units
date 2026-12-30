@@ -31,6 +31,7 @@ package rtpin
 import (
 	"encoding/binary"
 	"net"
+	"regexp"
 	"sync"
 	"time"
 
@@ -51,6 +52,7 @@ const JitterWindow = 60 * time.Millisecond
 // and no Pcm.
 type Frame struct {
 	Source    uint32 // the stream's SSRC
+	Name      string // who its sender says it is (cname); "" when it does not
 	Pcm       []int16
 	FirstTime time.Time
 	Packets   []Packet
@@ -96,6 +98,7 @@ type In struct {
 // stream is one sender's audio on the port: one SSRC.
 type stream struct {
 	ssrc         uint32
+	name         string // the last its packets said (cname); "" none did
 	pt           byte
 	rate         int // the payload type's clock: 8000 (PT 0/8) or 48000 (PT 96)
 	baseSeq      uint16
@@ -247,7 +250,9 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 
 	now := in.clock()
 	if !in.observe {
-		return in.place(pkt, now)
+		frame, have := in.place(pkt, now)
+		frame.Name = in.nameOf(pkt)
+		return frame, have
 	}
 	// Observed before it is placed: whether its place was played out yet is
 	// the stream's state before this packet.
@@ -262,9 +267,43 @@ func (in *In) handle(pkt *rtp.Packet) (Frame, bool) {
 	if seen == nil {
 		return frame, have // not a stream: over the cap, or not sound
 	}
-	frame.Source = pkt.SSRC
+	frame.Source, frame.Name = pkt.SSRC, in.nameOf(pkt)
 	frame.Packets = []Packet{*seen}
 	return frame, true
+}
+
+// CNAMEID is the local identifier of the CNAME header extension
+// (urn:ietf:params:rtp-hdrext:sdes:cname, RFC 7941), fixed by C5 §4.1 as the
+// payload types are: there is no signalling to agree on one.
+const CNAMEID = 1
+
+// nameRule is a SenML name (RFC 8428 §4.5.1) that is a URN: what else a
+// sender may put under that identifier is no name to hearing.
+var nameRule = regexp.MustCompile(`^urn:[A-Za-z0-9:./_-]{1,251}$`)
+
+// cname is who pkt says its sender is: its CNAME in a header extension of
+// RFC 8285's two-byte form, "" when it says none.
+func cname(pkt *rtp.Packet) string {
+	if !pkt.Extension || pkt.ExtensionProfile != 0x1000 {
+		return ""
+	}
+	if b := pkt.GetExtension(CNAMEID); nameRule.Match(b) {
+		return string(b)
+	}
+	return ""
+}
+
+// nameOf is the name of pkt's stream, by pkt when it says one: a sender need
+// not say it on every packet.
+func (in *In) nameOf(pkt *rtp.Packet) string {
+	st := in.streams[pkt.SSRC]
+	if st == nil {
+		return ""
+	}
+	if n := cname(pkt); n != "" {
+		st.name = n
+	}
+	return st.name
 }
 
 // observe is what a packet of the stream says about the way it came.
@@ -325,8 +364,9 @@ func (in *In) place(pkt *rtp.Packet, now time.Time) (Frame, bool) {
 			if st.placedEnd.After(from) {
 				from = st.placedEnd
 			}
+			name := st.name
 			st = newStream(pkt, rate, from)
-			st.refWall = now
+			st.refWall, st.name = now, name
 			in.streams[pkt.SSRC] = st
 			offset = 0
 		}

@@ -23,6 +23,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /locations", s.locations)
 	m.HandleFunc("GET /locations/{name}", s.location)
 	m.HandleFunc("PUT /locations/{name}", s.putLocation)
+	m.HandleFunc("DELETE /locations/{name}", s.deleteLocation)
 	m.HandleFunc("GET /occupants", s.occupants)
 	m.HandleFunc("GET /occupants/{body}", s.occupant)
 	m.HandleFunc("PUT /occupants/{body}", s.putOccupant)
@@ -116,6 +117,16 @@ func (s *Server) putLocation(w http.ResponseWriter, r *http.Request) {
 		code = http.StatusCreated
 	}
 	writeJSON(w, code, l)
+}
+
+func (s *Server) deleteLocation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := s.Store.DeleteLocation(r.Context(), name); err != nil {
+		fail(w, err)
+		return
+	}
+	s.World.Log.Info("location taken away", "location", name)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) occupants(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +251,10 @@ func nonNil(s []string) []string {
 }
 
 func fail(w http.ResponseWriter, err error) {
+	var inUse InUse
 	switch {
+	case errors.As(err, &inUse):
+		writeErr(w, http.StatusConflict, "in_use: "+inUse.Error())
 	case errors.Is(err, ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found: "+err.Error())
 	case errors.Is(err, ErrExists):

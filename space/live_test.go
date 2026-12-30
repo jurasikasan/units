@@ -123,6 +123,51 @@ func TestPGStore(t *testing.T) {
 		t.Fatalf("removed already: %v", err)
 	}
 
+	// UNIT-275: a location taken away, its sources with it, when nobody is in
+	// it and nothing lies in it; a thing held is nowhere.
+	if _, _, err := st.PutOccupant(ctx, Occupant{Name: "b", Location: "tavern", Body: "http://bodies:8080/bodies/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.PutThing(ctx, Thing{ID: "lamp", Appearance: Words("a lamp"), State: Whole, Location: "tavern"}); err != nil {
+		t.Fatal(err)
+	}
+	var in InUse
+	if err := st.DeleteLocation(ctx, "tavern"); !errors.As(err, &in) {
+		t.Fatalf("in use: %v", err)
+	}
+	same(t, "who and what is in it", in, InUse{Occupants: []string{"b"}, Things: []string{"lamp"}})
+	if _, _, err := st.PutThing(ctx, Thing{ID: "lamp", Appearance: Words("a lamp"), State: Whole, HeldBy: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.DeleteOccupant(ctx, "b")
+	same(t, "nobody in it, its last thing held: taken away", st.DeleteLocation(ctx, "tavern"), error(nil))
+	if err := st.DeleteLocation(ctx, "tavern"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("taken away already: %v", err)
+	}
+	if _, _, err := st.PutOccupant(ctx, Occupant{Name: "b", Location: "tavern", Body: "http://bodies:8080/bodies/b"}); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("nobody comes into it: %v", err)
+	}
+	_, _ = st.DeleteThing(ctx, "lamp")
+	// Somebody coming in as it goes: one or the other, never both.
+	for range 20 {
+		if _, err := st.PutLocation(ctx, Location{Name: "brief", Title: "Brief"}, false); err != nil {
+			t.Fatal(err)
+		}
+		came := make(chan error)
+		go func() {
+			_, _, err := st.PutOccupant(ctx, Occupant{Name: "c", Location: "brief", Body: "http://bodies:8080/bodies/c"})
+			came <- err
+		}()
+		went := st.DeleteLocation(ctx, "brief")
+		if err := <-came; (err == nil) == (went == nil) || (err != nil && !errors.Is(err, ErrUnknownLocation)) || (went != nil && !errors.As(went, &in)) {
+			t.Fatalf("came in: %v, taken away: %v", err, went)
+		}
+		_, _ = st.DeleteOccupant(ctx, "c")
+	}
+	_ = st.DeleteLocation(ctx, "brief")
+	made, _ = Seed(ctx, st, []Location{tavern()})
+	same(t, "a seed that still names it makes it again", made, []string{"tavern"})
+
 	// UNIT-155: a things table made before, with descriptions, keeps each as
 	// one text part of the thing's appearance.
 	if _, err := pool.Exec(ctx, `DROP TABLE things;

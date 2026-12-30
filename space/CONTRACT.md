@@ -1,5 +1,18 @@
 # space — contract
 
+Revision 11 (UNIT-277): a mouth is paired as its body (`as`, §4.2), so who is seen and heard
+in one place is one source to a mind: `urn:body:<name>:` on both. In a world run by space a
+voice's `source` is no longer its SSRC. **Release the body host first** (its revision 18): an
+earlier one refuses the pairing (`400`) and nobody hears anybody. Then hearing (its revision
+19) in any order: an earlier one goes on naming a voice by its SSRC.
+Revision 10 (UNIT-266): those there see who picked a thing up, dropped it or gave it (§6.2):
+an occurrence more on their eyes, so more for a mind to think of where things change hands.
+Revision 9 (UNIT-276): one holds no more than two things by its own acts, `SPACE_HANDS`
+(§5, §6.2): **a behaviour that changes for a world already running**; `0` keeps it as it
+was. What is held over the bound stays held. A `pick_up` refused says what is true whether
+or not the place's words name the thing: other words than before, for whoever compared them.
+Revision 8 (UNIT-275): a location can be taken away, `DELETE /locations/{name}` (§1), when
+nobody is in it and nothing lies in it.
 Revision 7 (UNIT-265): those who stay see that somebody left, `has left`, an occurrence from
 the one who left (§3.1).
 Revision 6 (UNIT-264): a body is told under `urn:body:<name>:` wherever it is, as a thing is
@@ -65,17 +78,24 @@ what moves, is held and may be an MCP server is a thing (§6).
 
 `SEED_FILE`, a JSON array of locations, is read at start: a location not there is made
 from it, one there is left as it is, whatever was changed in it since — and whatever was
-added to the seed since, a `timezone` too: that takes a PUT. A seed the contract
-refuses stops the start.
+added to the seed since, a `timezone` too: that takes a PUT. So one taken away that the
+seed still names is made again at the next start: take it out of the seed too. A seed the
+contract refuses stops the start.
 
 | Call | |
 |---|---|
 | `GET /locations` | every location by name, with its sources and `occupants` (body names) |
 | `GET /locations/{name}` | one, with who is there; `404` |
 | `PUT /locations/{name}` | `{title, timezone, sources}`, written whole (one without `timezone` clears it): `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name or a source against §1/§3, no title, a `timezone` that is not an IANA name (`Local` is not one). At most 8 MiB |
+| `DELETE /locations/{name}` | taken away with its sources: `204`; `404`; `409` when an occupant is in it (its body made or not) or a thing lies in it, `error` naming them: `in_use: in it: a, b; lying in it: rock` |
 
 A source written anew is taken in by whoever comes in, is made anew or looks around next,
-not by who is there already. There is no taking a location away.
+not by who is there already.
+
+A location is never taken from under somebody: move them, move or remove the things, then
+take it away. A thing held by somebody who left the world while in it lies nowhere and
+keeps no location. Once gone, nobody can be put into it and nothing laid there (`400`), until
+a PUT makes one of that name anew. No event tells it.
 
 ## 2. Occupants
 
@@ -176,7 +196,7 @@ it carried goes with it unsaid.
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
-| `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world (§6.2) |
+| `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world, and shows it to the others there (§6.2) |
 | `body.let-go` | the body is gone: the others' mouths unpaired from its ear; it is still an occupant, and its next `body.made` brings it back |
 | an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read; those there see it leave (§3.1) |
 | space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, its hands fixed, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
@@ -198,10 +218,18 @@ is in its location all the same, paired with nobody; its `body.made` brings it i
 ### 4.2 Pairing
 
 In a location every mouth is paired with every other ear there
-(`PUT {body}/mouth/targets/{other} {"to": <other's ear audio_in>}`), and with no ear
+(`PUT {body}/mouth/targets/{other} {"to": <other's ear audio_in>, "as": "urn:body:<name>:"}`,
+`<name>` the mouth's own body), and with no ear
 elsewhere (`DELETE …/targets/{id}`, a `404` taken as done): space owns a mouth's targets,
 and one it did not make is undone. A body made anew whose ear came back at the same
 address is not paired again; one at another address is.
+
+`as` is whose voice it is, under the name its appearance is seen by (§3): the voice carries
+it from its first packet, and hearing tells it as the `source` (hearing CONTRACT §4.1), so
+what a body says comes from the same source as its looks, whichever is met first. It is
+said by space because who is there is space's; a sender space did not pair — a phone line, a
+device — has no name from it, and stays a voice. At its start space pairs everything again,
+pairings that stand too, so each has its `as`.
 
 ## 5. Health and config
 
@@ -219,6 +247,7 @@ failure with its `err` — never a thing's header values.
 | `SEED_FILE` | locations made at start when not there | none |
 | `SPACE_RECONCILE` | how often bodies are asked anew and pairings fixed | `30s` |
 | `SPACE_GROUP` | the consumer group on the bodies' streams | `space` |
+| `SPACE_HANDS` | how many things one holds by its own acts (§6.2); `0`: no bound | `2` |
 
 ## 6. Things
 
@@ -260,7 +289,8 @@ eye, a part no organ takes skipped): in what is there (§3), and on coming to li
 made there, put there, dropped there — sent at once to those there, the dropper too, as a
 newcomer's appearance is. A thing held is not seen
 lying anywhere (what a held thing shows is the body's own, body CONTRACT §2.8). A thing
-going (picked up, removed) sends nothing: a look around shows it gone.
+going sends nothing of itself: who picked it up is seen (§6.2), and a look around shows it
+gone.
 
 ### 6.2 Acts
 
@@ -268,9 +298,19 @@ Space answers a body's acts (body CONTRACT §2.3), read off its stream as `look_
 
 | Act | Done when | Then | Refused with |
 |---|---|---|---|
-| `pick_up(thing)` | the thing lies in the actor's location | held by the actor; `space.thing-picked-up` | `There is no <thing> here.` |
+| `pick_up(thing)` | the thing lies in the actor's location, and its hands are not full | held by the actor; `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source of the location, by its name), `You hold the <thing> already.`, `Nothing called <thing> can be picked up here.` (anything else), `Your hands are full: you hold <thing>, <thing>.` |
 | `drop(thing)` | the actor holds it | lies in the actor's location, seen there; `space.thing-dropped` | `You hold no <thing>.` |
-| `give(thing, to)` | the actor holds it, and `to` is another occupant in its location | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.` |
+| `give(thing, to)` | the actor holds it, and `to` is another occupant in its location whose hands are not full | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.`, `The hands of <to> are full.` |
+
+Space does not know what a source's words name: a kettle its description puts on the stove
+is no thing, and yet the actor has just seen it. So the refusal does not say that it is not
+there, only that it is not to be had.
+
+**Hands are full** at `SPACE_HANDS` things held (default 2, whole or broken, with a server
+or without; `0`: never). The bound is on acts: whoever runs the world puts into anybody's
+hands what it will (`held_by`), and what is held over the bound — put there, or before
+there was one — stays held; its holder takes no more until it holds fewer. Weight and bags
+are not here.
 
 The body answers its act at once and knows nothing of what is around (body CONTRACT
 §2.3), so a refusal can only be perceived: a record
@@ -278,6 +318,15 @@ The body answers its act at once and knows nothing of what is around (body CONTR
 to the actor's eye. **An actor whose eye is closed, has no sense behind it, or that has no
 eye never learns** that its act was refused; nothing is owed. A failed act (`is_error`) and
 a call through a held thing (`thing` in its event) are nothing to space.
+
+**Those there see an act done**, who did it and what: from the one who did it,
+`{bn: "urn:body:<name>:", n: "description", vs}`, `vs` `picks up <thing>`, `drops <thing>` or
+`gives <thing> to <to>`, the thing by its id — an occurrence, as a leaving is (§3.1): no
+`is_state`, no `visit`, told to every other body in the location whose eye is open with
+sight behind it, once, the one given to included. The one who did it is not told: it knows
+what it did. One with no appearance does it unseen. A dropped thing is then seen lying there
+(§6.1). A refused act is told to nobody but the actor. What whoever runs the world does to a
+thing (a PUT, a DELETE) is nobody's act and shows no doer.
 
 ### 6.3 Hands
 
@@ -316,7 +365,7 @@ now, and:
   reached over the network or not at all.
 - A thing that sounds or is seen in more than words (its own sight or hearing content, as
   a source has).
-- A given thing seen changing hands: giving sends nothing to the eyes there.
+- A thing put elsewhere or removed by whoever runs the world: where it lay, nobody sees it go.
 
 - What sounds now, not only what is always there: a location's events by sense in Redis
   (a stream and a `now` hash per sense), sound with its freshness; the bodies' own last

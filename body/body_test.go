@@ -1088,7 +1088,7 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 	}
 
 	// Speaking that cannot be reached is an error the head sees, and recorded.
-	if _, err := a.body.Pair(context.Background(), "l", newSink(t, 1).addr()); err != nil {
+	if _, err := a.body.Pair(context.Background(), "l", newSink(t, 1).addr(), ""); err != nil {
 		t.Fatal(err)
 	}
 	res2, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "speak_aloud", Arguments: map[string]any{"text": "hi"}})
@@ -1120,7 +1120,7 @@ func TestSpeakAloud_NothingToSayAloud(t *testing.T) {
 	defer sp.Close()
 	a := startBody(t, rdb, Config{Name: "a", SpeakingURL: sp.URL + "/", Voice: "piper_lessac"})
 	cs := client(t, a.srv.URL)
-	if _, err := a.body.Pair(context.Background(), "b", newSink(t, 1).addr()); err != nil {
+	if _, err := a.body.Pair(context.Background(), "b", newSink(t, 1).addr(), ""); err != nil {
 		t.Fatal(err)
 	}
 

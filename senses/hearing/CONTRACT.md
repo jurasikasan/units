@@ -1,5 +1,7 @@
 # hearing — contract (C5)
 
+Revision 19 (UNIT-277): a sender may say who it is on its RTP (§4.1), and is then the events'
+`source` by that name, not by its SSRC. One that does not say is named as before.
 Revision 18 (UNIT-263): so may the mark of the visit a state is told on, `visit` (§4.2).
 Revision 17 (UNIT-258): a record on `hearing_in` may say it tells a state, `is_state`, passed
 on in its recognition (§4.2).
@@ -245,6 +247,9 @@ the same as long as the sender keeps its stream — one that goes quiet past
 that reopens its stream comes back under another SSRC, so another `source`. Words that
 came on `hearing_in` carry the sender's SenML base name instead (`urn:dev:line7:`, §4.2):
 the sender's own name again, and never 8 hex digits, since it ends in a separator.
+A sender on `audio_in` that says who it is (§4.1, Named) is that name too
+(`urn:body:mira:`), whatever its SSRC: seen or worded elsewhere under the same name, it is
+the same source to whoever reads both.
 
 `speechrecog.session-closed` is the session's, not speech's: a session that recognises
 only keys ends with it too. It kept its name when the second recogniser came, so a reader
@@ -255,7 +260,7 @@ Guarantees:
 
 - every `start-of-input` is followed by exactly one `recognition-complete` of the same
   resource with the same `request_id`, before the session's `session-closed`;
-- utterances of one source do not overlap and come in order, and so do runs of keys;
+- utterances of one source (one sender, §4.1) do not overlap and come in order, and so do runs of keys;
   utterances of different sources of a session may overlap, and their events interleave;
   so may one source's utterance, its run of keys and its tones: each resource's events
   are in order, and a transcription in flight never holds back a key or a tone; two tones
@@ -608,6 +613,16 @@ Opus (111) when a browser line needs it.
   Sources are not mixed: a driver that wants one stream of everything said makes it
   from the events, since what to merge and how is the perceiving side's business, not
   hearing's.
+- **Named.** A sender may say who it is: its CNAME (RFC 3550 §6.5.1) in an RTP header
+  extension, `urn:ietf:params:rtp-hdrext:sdes:cname` (RFC 7941), in RFC 8285's two-byte form
+  (`0x1000`; a name is longer than the one-byte form's 16) under the local identifier `1` —
+  fixed here, as the payload types are, for there is no signalling to agree on one. It is a
+  URN of a SenML name's characters (RFC 8428 §4.5.1), at most 255; anything else there is
+  passed over. Said on its first packet, it names the sender from its first word; it need
+  not be on every packet, and holds while the source is in the session. A sender that says
+  another name, or its first one later, is another `source` from that packet on: an utterance
+  in progress is reported under the name it began with. Two SSRCs that say one name are heard apart, as any
+  two, and told under one `source`. Hearing believes it, as it does an SSRC.
 - **Bounded.** At most `HEARING_MAX_SOURCES` sources at once per session; a packet of a
   new SSRC over that is dropped. A source that sends nothing for
   `HEARING_IDLE_TIMEOUT` leaves the session (an utterance in progress is reported first),
@@ -740,8 +755,8 @@ The defaults for onset and merge were paid for in real calls
   needs a streaming STT (OpenAI's `stream`), which our engines do not have.
 - **Hearing ourselves**: speech sends a copy of what it plays as a reference, hearing
   subtracts it (echo cancellation) or at least marks what overlaps our own speech.
-- **Who a source is**: hearing names a source by its SSRC; who is behind it (which
-  body's mouth, which caller) is for the sender's side to say, or the world's.
+- **Who a source is**, when its sender does not say (§4.1, Named): a caller on a phone line
+  is an SSRC. Knowing a voice again is for its embedding (§3, Voice) and the consumer.
 
 ## 7. Vocabulary: MRCPv2
 

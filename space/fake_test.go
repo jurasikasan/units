@@ -64,6 +64,30 @@ func (m *memStore) PutLocation(_ context.Context, l Location, fresh bool) (bool,
 	return !there, nil
 }
 
+func (m *memStore) DeleteLocation(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.locs[name]; !ok {
+		return ErrNotFound
+	}
+	var in InUse
+	for _, n := range sortedKeys(m.occ) {
+		if m.occ[n].Location == name {
+			in.Occupants = append(in.Occupants, n)
+		}
+	}
+	for _, id := range sortedKeys(m.th) {
+		if m.th[id].Location == name {
+			in.Things = append(in.Things, id)
+		}
+	}
+	if len(in.Occupants)+len(in.Things) > 0 {
+		return in
+	}
+	delete(m.locs, name)
+	return nil
+}
+
 func (m *memStore) Occupants(context.Context) ([]Occupant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -261,12 +285,16 @@ type bodies struct {
 	self map[string]*Self
 	// holds are the things in each body's hands, as space put them.
 	holds map[string]map[string]Hold
-	got   []packet
-	port  int
+	// as is whom each mouth was paired as, by "mouth>target"; puts counts
+	// the pairings asked for.
+	as   map[string]string
+	puts int
+	got  []packet
+	port int
 }
 
 func newBodies(t *testing.T) *bodies {
-	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, port: 46000}
+	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, as: map[string]string{}, port: 46000}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -318,9 +346,11 @@ func newBodies(t *testing.T) *bodies {
 			http.Error(w, "no mouth", http.StatusNotFound)
 			return
 		}
-		var in struct{ To string }
+		var in struct{ To, As string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		s.Mouth.Targets[r.PathValue("id")] = in.To
+		b.as[r.PathValue("name")+">"+r.PathValue("id")] = in.As
+		b.puts++
 		writeJSON(w, http.StatusCreated, s.Mouth)
 	})
 	m.HandleFunc("DELETE /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -59,6 +59,7 @@ type World struct {
 	Follow  Follower
 	Client  *http.Client
 	Log     *slog.Logger
+	Hands   int // how many things one picks up or is given; 0: no bound
 	Counts  Counts
 	mu      sync.Mutex
 	here    map[string]*state
@@ -89,9 +90,12 @@ func (st *state) seen() json.RawMessage {
 	return st.looks
 }
 
+// DefaultHands is how many things one holds by its own acts: two hands.
+const DefaultHands = 2
+
 // NewWorld is a world with nobody in it until Reload.
 func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
-	return &World{Store: st, Pub: pub, Follow: f, Log: log,
+	return &World{Store: st, Pub: pub, Follow: f, Log: log, Hands: DefaultHands,
 		Client: &http.Client{Timeout: 10 * time.Second}, here: map[string]*state{}}
 }
 
@@ -117,6 +121,13 @@ func (w *World) Reload(ctx context.Context) error {
 		w.here[o.Name] = st
 		w.follow(ctx, o.Name)
 		st.self, _ = w.self(ctx, st)
+		if st.self != nil && st.self.Mouth != nil {
+			// Every pair is made again, the same one too: a body does not tell
+			// whom its mouth was paired as.
+			for id := range st.self.Mouth.Targets {
+				st.self.Mouth.Targets[id] = ""
+			}
+		}
 	}
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
@@ -195,15 +206,18 @@ func (w *World) Leave(ctx context.Context, o Occupant) {
 // same wherever it went.
 const hasLeft = "has left"
 
-// showLeft shows those in the location st was in that it left, from st itself
-// and as an occurrence: to the organs that took its appearance. One never
-// seen leaves unseen.
-func (w *World) showLeft(ctx context.Context, st *state) {
+// showLeft shows those in the location st was in that it left.
+func (w *World) showLeft(ctx context.Context, st *state) { w.showDone(ctx, st, hasLeft) }
+
+// showDone shows the others in st's location what st did, from st itself and
+// as an occurrence: to the organs that take its appearance. One not seen
+// does it unseen.
+func (w *World) showDone(ctx context.Context, st *state, what string) {
 	w.show(ctx, st.occ.Location, st, func(_ *state, organ string) []Record {
 		if len(Seen(organ, st.occ.Name, st.seen())) == 0 {
 			return nil
 		}
-		recs := Seen(organ, st.occ.Name, Words(hasLeft))
+		recs := Seen(organ, st.occ.Name, Words(what))
 		for i := range recs {
 			recs[i].IsState = false
 		}
@@ -445,7 +459,8 @@ func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Reco
 }
 
 // pairAll makes every mouth heard by every other ear in its location and by
-// no other: undone first, then made.
+// no other: undone first, then made. A mouth is paired as its body, under the
+// name its appearance is seen by, so who is seen and heard is one source.
 func (w *World) pairAll(ctx context.Context) {
 	pair, unpair := Plan(w.hereList())
 	for _, p := range unpair {
@@ -453,7 +468,7 @@ func (w *World) pairAll(ctx context.Context) {
 	}
 	for _, p := range pair {
 		st := w.here[p.Mouth]
-		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To}, nil)
+		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To, "as": bodySender(p.Mouth)}, nil)
 		if err != nil {
 			w.fail("pair", err, "mouth", p.Mouth, "target", p.Target)
 			continue

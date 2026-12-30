@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -265,6 +266,7 @@ type sender struct {
 	seq     uint16
 	ts      uint32
 	firstAt time.Time // when the first audio packet hit the wire
+	cname   string    // said on every packet, when set (C5 §4.1)
 }
 
 func newSender(t *testing.T, audioIn string, ssrc uint32) *sender {
@@ -293,6 +295,12 @@ func (s *sender) send(pt byte, payload []byte, samples int) {
 		SSRC:           s.ssrc,
 		PayloadType:    pt,
 		Payload:        payload,
+	}
+	if s.cname != "" {
+		pkt.Extension, pkt.ExtensionProfile = true, 0x1000
+		if err := pkt.SetExtension(1, []byte(s.cname)); err != nil {
+			s.t.Fatalf("extension: %v", err)
+		}
 	}
 	raw, err := pkt.Marshal()
 	if err != nil {
@@ -1015,6 +1023,43 @@ func TestASpeakerReopenedIsHeard(t *testing.T) {
 	}
 	if heard[0].Data["request_id"] == heard[1].Data["request_id"] {
 		t.Fatal("the reopened speaker's utterance has the first one's request_id")
+	}
+}
+
+// UNIT-277: a sender that says who it is on its packets is the events'
+// source by that name, from its first word; one that does not is its SSRC;
+// one that says another name later is another source from then on.
+func TestASenderThatSaysWhoItIs(t *testing.T) {
+	h := newHarness(t, nil)
+	id, addr := h.open(t)
+	say := func(s *sender) {
+		s.tone(96, 8000, 0, 1.0)
+		s.silence(96, 1.0, 1.0)
+	}
+	mira := newSender(t, addr, 0xA11CE)
+	mira.cname = "urn:body:mira:"
+	say(mira)
+	h.waitType(t, "speechrecog.recognition-complete", 1, 5*time.Second)
+	line := newSender(t, addr, 0xBEEF)
+	say(line)
+	h.waitType(t, "speechrecog.recognition-complete", 2, 5*time.Second)
+	mira.cname = "" // need not be said on every packet
+	say(mira)
+	h.waitType(t, "speechrecog.recognition-complete", 3, 5*time.Second)
+	line.cname = "urn:body:tom:"
+	say(line)
+	h.waitType(t, "speechrecog.recognition-complete", 4, 5*time.Second)
+	if err := h.svc.Close(id); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"speechrecog.start-of-input", "speechrecog.recognition-complete"} {
+		var got []string
+		for _, ev := range h.events(typ) {
+			got = append(got, ev.Data["source"].(string))
+		}
+		if want := []string{"urn:body:mira:", "0000beef", "urn:body:mira:", "urn:body:tom:"}; !slices.Equal(got, want) {
+			t.Fatalf("%s sources %v, want %v", typ, got, want)
+		}
 	}
 }
 

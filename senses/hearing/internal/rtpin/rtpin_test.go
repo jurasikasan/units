@@ -354,3 +354,33 @@ func TestAfterALossTheBufferDrains(t *testing.T) {
 		t.Fatalf("next %d, %d pending; want 6 and none", st.nextOffset, len(st.pending))
 	}
 }
+
+// Who a sender says it is (C5 §4.1): a URN under CNAMEID in a two-byte header
+// extension. Anything else a packet may carry there is no name.
+func TestCNAME(t *testing.T) {
+	with := func(profile uint16, id uint8, value string) *rtp.Packet {
+		p := pcmu(1, 0)
+		p.Extension, p.ExtensionProfile = true, profile
+		if err := p.SetExtension(id, []byte(value)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		what string
+		pkt  *rtp.Packet
+		want string
+	}{
+		{"none", pcmu(1, 0), ""},
+		{"a URN", with(0x1000, CNAMEID, "urn:body:mira:"), "urn:body:mira:"},
+		{"under another identifier", with(0x1000, 2, "urn:body:mira:"), ""},
+		{"an audio level (RFC 6464) under the same", with(0xBEDE, CNAMEID, "0"), ""},
+		{"the same in the two-byte form", with(0x1000, CNAMEID, "0"), ""},
+		{"a user@host CNAME", with(0x1000, CNAMEID, "mira@home"), ""},
+		{"a URN of other characters", with(0x1000, CNAMEID, "urn:body:a b:"), ""},
+	} {
+		if got := cname(c.pkt); got != c.want {
+			t.Fatalf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+}

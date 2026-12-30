@@ -616,6 +616,7 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		var in struct {
 			To string `json:"to"`
+			As string `json:"as"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 		dec.DisallowUnknownFields()
@@ -623,7 +624,7 @@ func (h *Host) Handler() *http.ServeMux {
 			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		created, err := b.Pair(r.Context(), r.PathValue("id"), in.To)
+		created, err := b.Pair(r.Context(), r.PathValue("id"), in.To, in.As)
 		switch {
 		case err != nil && strings.HasPrefix(err.Error(), "not_found"):
 			http.Error(w, err.Error(), http.StatusNotFound)

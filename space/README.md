@@ -1,9 +1,9 @@
 # space
 
 Knows where bodies are and makes them perceive by it: locations with their
-sources, occupants put in them, mouths paired within a location, and what is
+sources (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location, and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
-the others' appearances (content parts, as sources') to the eyes; things lying about or held, the
+the others' appearances (content parts, as sources') to the eyes; a body heard is named as it is seen (each mouth paired `as` its body); things lying about or held, the
 bodies' `pick_up`, `drop`, `give` answered, a held thing's MCP put into its
 holder's hands. What it promises is
 [CONTRACT.md](CONTRACT.md); this file is for working inside it.
@@ -24,7 +24,9 @@ holder's hands. What it promises is
   hands are given for it (`Hold`: the streamable-http remote's url, its
   headers' values).
 - `things.go` — what the world does with things: `PutThing`, `DeleteThing`,
-  the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye), and
+  the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye, in words
+  that are true whatever the place's description names; `World.Hands` bounds what
+  one holds; one done is shown to the others there, `World.showDone`), and
   the hands kept fitting (mounted, unmounted).
 - `world.go` — who is where in memory, and what each happening does: `Enter`,
   `Leave`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under

@@ -14,6 +14,7 @@ provides:
       - GET /locations
       - GET /locations/{name}          # with who is there
       - PUT /locations/{name}          # {title, timezone, sources}; If-None-Match: * only makes
+      - DELETE /locations/{name}       # when nobody is in it and nothing lies in it, else 409
       - GET /occupants
       - GET /occupants/{body}
       - PUT /occupants/{body}          # {location, body: the body's URL}: came in, or moved
@@ -47,7 +48,7 @@ consumes:
         - GET /bodies/{name}
         - POST /bodies/{name}/ear/in
         - POST /bodies/{name}/eye/in
-        - PUT /bodies/{name}/mouth/targets/{id}
+        - PUT /bodies/{name}/mouth/targets/{id}    # as: urn:body:<name>:, whose voice it is
         - DELETE /bodies/{name}/mouth/targets/{id}
         - PUT /bodies/{name}/held/{thing}
         - DELETE /bodies/{name}/held/{thing}
@@ -68,4 +69,5 @@ config:
     SEED_FILE: ""                 # locations made at start when not there yet (a JSON array); one there is left alone
     SPACE_RECONCILE: 30s          # how often every body is asked anew and the pairings fixed
     SPACE_GROUP: space            # the consumer group on the bodies' streams
+    SPACE_HANDS: "2"              # how many things one holds by pick_up and give; 0: no bound
   secrets: {}

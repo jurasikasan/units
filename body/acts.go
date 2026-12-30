@@ -408,7 +408,8 @@ const openInputBound = 30 * time.Second
 // barge_in_occurred on that phrase's session, once. The phrase's
 // speak-complete then says barge-in and how much was spoken, and
 // speak_aloud answers it as it came. Its own voice heard back on the line
-// keeps its mouth's SSRC, so it does not cut itself.
+// keeps its mouth's SSRC, or the name its mouth goes by, so it does not cut
+// itself.
 func (b *Body) startOfInput(data string) {
 	if !b.Cfg.BargeIn || b.speaking == nil {
 		return
@@ -418,7 +419,7 @@ func (b *Body) startOfInput(data string) {
 		RequestID string `json:"request_id"`
 	}
 	_ = json.Unmarshal([]byte(data), &d)
-	if d.Source == b.mouthSource() {
+	if b.ownVoice(d.Source) {
 		return
 	}
 	b.mu.Lock()
@@ -497,4 +498,24 @@ func (b *Body) bargeIn(why string) {
 // hex digits.
 func (b *Body) mouthSource() string {
 	return fmt.Sprintf("%08x", voiceSSRC(b.Cfg.ID.String()))
+}
+
+// ownVoice says whether a source hearing names is this body's own mouth: by
+// its SSRC, or by a name it goes by to a target (Pair's as).
+func (b *Body) ownVoice(source string) bool {
+	if source == b.mouthSource() {
+		return true
+	}
+	o := b.organs.mouth
+	if o == nil || source == "" {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, t := range o.targets {
+		if t.as == source {
+			return true
+		}
+	}
+	return false
 }
