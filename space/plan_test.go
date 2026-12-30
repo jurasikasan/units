@@ -25,8 +25,8 @@ func TestPlanPairsWithinALocation(t *testing.T) {
 		{"cid", "square", self(t, `{"ears":[{"audio_in":"bodies:46008","sense":true}],"mouth":{"open":true,"targets":{}}}`), time.Time{}},
 		{"dan", "tavern", nil, time.Time{}}, // not made yet: no ear to pair with, no mouth to pair
 	}
-	pair, unpair := Plan(here)
-	if len(pair) != 2 || pair[0] != (Pair{"ann", "bob", "bodies:46004"}) || pair[1] != (Pair{"bob", "ann", "bodies:46000"}) {
+	pair, unpair := Plan(here, false)
+	if len(pair) != 2 || pair[0] != (Pair{"ann", "bob", "bodies:46004", ""}) || pair[1] != (Pair{"bob", "ann", "bodies:46000", ""}) {
 		t.Fatalf("in the tavern ann and bob hear each other, a sense behind the ear or not: %+v", pair)
 	}
 	if len(unpair) != 1 || unpair[0] != (Pair{Mouth: "ann", Target: "cid"}) {
@@ -35,19 +35,19 @@ func TestPlanPairsWithinALocation(t *testing.T) {
 
 	here[0].Self.Mouth.Targets = map[string]string{"bob": "bodies:46004"}
 	here[1].Self.Mouth.Targets = map[string]string{"ann": "bodies:46000"}
-	if pair, unpair = Plan(here); len(pair)+len(unpair) != 0 {
+	if pair, unpair = Plan(here, false); len(pair)+len(unpair) != 0 {
 		t.Fatalf("paired as wanted: nothing to do: %+v %+v", pair, unpair)
 	}
 	here[1].Self.Ears[0].AudioIn = "bodies:46012" // bob made anew, another ear
-	if pair, _ = Plan(here); len(pair) != 1 || pair[0] != (Pair{"ann", "bob", "bodies:46012"}) {
+	if pair, _ = Plan(here, false); len(pair) != 1 || pair[0] != (Pair{"ann", "bob", "bodies:46012", ""}) {
 		t.Fatalf("an ear moved: paired anew: %+v", pair)
 	}
 	here[1].Location = "square" // bob moves out
-	pair, unpair = Plan(here)
+	pair, unpair = Plan(here, false)
 	if len(unpair) != 2 || unpair[0] != (Pair{Mouth: "ann", Target: "bob"}) || unpair[1] != (Pair{Mouth: "bob", Target: "ann"}) {
 		t.Fatalf("moving out unpairs both ways: %+v", unpair)
 	}
-	if len(pair) != 2 || pair[0] != (Pair{"bob", "cid", "bodies:46008"}) || pair[1] != (Pair{"cid", "bob", "bodies:46012"}) {
+	if len(pair) != 2 || pair[0] != (Pair{"bob", "cid", "bodies:46008", ""}) || pair[1] != (Pair{"cid", "bob", "bodies:46012", ""}) {
 		t.Fatalf("and pairs in the square: %+v", pair)
 	}
 }

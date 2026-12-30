@@ -54,12 +54,15 @@ type Counts struct {
 // World is who is where, as space keeps it, and the bodies made to perceive
 // by it. Every change goes through one lock: one thing happens at a time.
 type World struct {
-	Store   Store
-	Pub     Publisher
-	Follow  Follower
-	Client  *http.Client
-	Log     *slog.Logger
-	Hands   int // how many things one picks up or is given; 0: no bound
+	Store  Store
+	Pub    Publisher
+	Follow Follower
+	Client *http.Client
+	Log    *slog.Logger
+	Hands  int // how many things one picks up or is given; 0: no bound
+	// InWords: what is said is told to an ear in words beside its sound
+	// (SPACE_SPEECH=words).
+	InWords bool
 	Counts  Counts
 	mu      sync.Mutex
 	here    map[string]*state
@@ -488,13 +491,17 @@ func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Reco
 // no other: undone first, then made. A mouth is paired as its body, under the
 // name its appearance is seen by, so who is seen and heard is one source.
 func (w *World) pairAll(ctx context.Context) {
-	pair, unpair := Plan(w.hereList())
+	pair, unpair := Plan(w.hereList(), w.InWords)
 	for _, p := range unpair {
 		w.unpair(ctx, w.here[p.Mouth], p.Target)
 	}
 	for _, p := range pair {
 		st := w.here[p.Mouth]
-		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To, "as": bodySender(p.Mouth)}, nil)
+		aim := map[string]string{"to": p.To, "as": bodySender(p.Mouth)}
+		if p.In != "" {
+			aim["in"] = p.In
+		}
+		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, aim, nil)
 		if err != nil {
 			w.fail("pair", err, "mouth", p.Mouth, "target", p.Target)
 			continue
@@ -503,8 +510,16 @@ func (w *World) pairAll(ctx context.Context) {
 			st.self.Mouth.Targets = map[string]string{}
 		}
 		st.self.Mouth.Targets[p.Target] = p.To
+		if p.In != "" && st.self.Mouth.Words == nil {
+			st.self.Mouth.Words = map[string]string{}
+		}
+		if p.In != "" {
+			st.self.Mouth.Words[p.Target] = p.In
+		} else {
+			delete(st.self.Mouth.Words, p.Target)
+		}
 		w.Counts.Paired.Add(1)
-		w.Log.Info("paired", "mouth", p.Mouth, "target", p.Target, "to", p.To)
+		w.Log.Info("paired", "mouth", p.Mouth, "target", p.Target, "to", p.To, "in", p.In)
 	}
 }
 
@@ -515,6 +530,7 @@ func (w *World) unpair(ctx context.Context, st *state, target string) {
 		return
 	}
 	delete(st.self.Mouth.Targets, target)
+	delete(st.self.Mouth.Words, target)
 	w.Counts.Unpaired.Add(1)
 	w.Log.Info("unpaired", "mouth", st.occ.Name, "target", target)
 }

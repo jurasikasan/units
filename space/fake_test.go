@@ -346,9 +346,13 @@ func newBodies(t *testing.T) *bodies {
 			http.Error(w, "no mouth", http.StatusNotFound)
 			return
 		}
-		var in struct{ To, As string }
+		var in struct{ To, In, As string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		s.Mouth.Targets[r.PathValue("id")] = in.To
+		delete(s.Mouth.Words, r.PathValue("id"))
+		if in.In != "" {
+			s.Mouth.Words[r.PathValue("id")] = in.In
+		}
 		b.as[r.PathValue("name")+">"+r.PathValue("id")] = in.As
 		b.puts++
 		writeJSON(w, http.StatusCreated, s.Mouth)
@@ -362,6 +366,7 @@ func newBodies(t *testing.T) *bodies {
 			return
 		}
 		delete(s.Mouth.Targets, r.PathValue("id"))
+		delete(s.Mouth.Words, r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	})
 	m.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
@@ -416,9 +421,9 @@ func (b *bodies) make(name, description string, attached bool) *Self {
 	defer b.mu.Unlock()
 	b.port += 4
 	s := &Self{Name: name,
-		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), Open: true, Sense: attached}},
+		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), HearingIn: b.srv.URL + "/bodies/" + name + "/ear/in", Open: true, Sense: attached}},
 		Eyes:  []Organ{{VideoIn: "bodies:" + itoa(b.port+2), Open: true, Sense: attached}},
-		Mouth: &Mouth{Open: true, Targets: map[string]string{}}, Held: []Held{}}
+		Mouth: &Mouth{Open: true, Targets: map[string]string{}, Words: map[string]string{}}, Held: []Held{}}
 	if description != "" {
 		s.Appearance = Words(description)
 	}
@@ -455,6 +460,16 @@ func (b *bodies) targets(name string) map[string]string {
 	defer b.mu.Unlock()
 	out := map[string]string{}
 	for k, v := range b.self[name].Mouth.Targets {
+		out[k] = v
+	}
+	return out
+}
+
+func (b *bodies) words(name string) map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range b.self[name].Mouth.Words {
 		out[k] = v
 	}
 	return out

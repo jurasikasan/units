@@ -1,5 +1,10 @@
 # space — contract
 
+Revision 13 (UNIT-291): a mouth may be paired with an ear in words beside its sound (§4.2),
+when the deployment says so: `SPACE_SPEECH=words` (§5). Not said, everything is as before.
+**Before turning it on** release hearing (its revision 20) and the body host (its revision
+21; an earlier one refuses the pairing, `400`, and nobody hears anybody), and open the ears
+with no speech to recognise, or every phrase is heard twice.
 Revision 12 (UNIT-284): a location may have **exits** (`exits`, §1), each leading to another
 location, and a body's act `go(exit)` takes it there with what it holds (§6.5). Locations
 without exits are as before, and what their occupants are sent too. The location is still
@@ -264,6 +269,19 @@ said by space because who is there is space's; a sender space did not pair — a
 device — has no name from it, and stays a voice. At its start space pairs everything again,
 pairings that stand too, so each has its `as`.
 
+**In words** (UNIT-291). With `SPACE_SPEECH=words` the pairing carries the other ear's ready bus
+too, `"in": <other's ear hearing_in>`, and the mouth tells it what it says in words, as it is
+said (body CONTRACT §2.7): nothing has to be recognised, and nobody mishears. The sound goes
+beside it, for whoever taps that ear. An ear without a `hearing_in` is paired by sound only.
+
+It is the whole world's setting, as the ears it needs are made for it: an ear told in words
+is opened by its application with nothing of speech to recognise (the body spec's
+`"hearing": {"recognize": []}`), which space neither sees nor checks. Such an ear does not hear
+**who comes in sound only**: a person at a microphone, a phone line. Where they are to be
+heard, the world stays on `sound`.
+
+A space started with the other setting mends every pairing at its start.
+
 ## 5. Health and config
 
 `GET /health`: `{"status": "ok", "occupants": n, "counts": {paired, unpaired, sent, owed,
@@ -280,6 +298,7 @@ failure with its `err` — never a thing's header values.
 | `SEED_FILE` | locations made at start when not there | none |
 | `SPACE_RECONCILE` | how often bodies are asked anew and pairings fixed | `30s` |
 | `SPACE_GROUP` | the consumer group on the bodies' streams | `space` |
+| `SPACE_SPEECH` | how a mouth is paired with an ear (§4.2): `sound`, or `words`, in words beside the sound. Another value stops the start | `sound` |
 | `SPACE_HANDS` | how many things one holds by its own acts (§6.2); `0`: no bound | `2` |
 
 ## 6. Things

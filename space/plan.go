@@ -34,15 +34,19 @@ type Held struct {
 // whether a sense is behind it now (its ready bus answers).
 type Organ struct {
 	AudioIn string `json:"audio_in,omitempty"`
-	VideoIn string `json:"video_in,omitempty"`
-	Open    bool   `json:"open"`
-	Sense   bool   `json:"sense"`
+	// HearingIn is the ear's ready bus: where it is told in words.
+	HearingIn string `json:"hearing_in,omitempty"`
+	VideoIn   string `json:"video_in,omitempty"`
+	Open      bool   `json:"open"`
+	Sense     bool   `json:"sense"`
 }
 
-// Mouth is whom it is paired with, by name.
+// Mouth is whom it is paired with, by name, and which of them are told in
+// words, where.
 type Mouth struct {
 	Open    bool              `json:"open"`
 	Targets map[string]string `json:"targets"`
+	Words   map[string]string `json:"words,omitempty"`
 }
 
 // Looks is its appearance, a description read as one text part.
@@ -88,11 +92,12 @@ func (s *Self) Perceiving() []string {
 	return out
 }
 
-func (s *Self) ear() string {
+// ear is where its ear takes sound, and words.
+func (s *Self) ear() (sound, words string) {
 	if e := s.organ("ear"); e != nil {
-		return e.AudioIn
+		return e.AudioIn, e.HearingIn
 	}
-	return ""
+	return "", ""
 }
 
 // Here is an occupant with its body as last known (nil: not made, or let go).
@@ -102,31 +107,36 @@ type Here struct {
 	Entered        time.Time // since when it is in Location
 }
 
-// Pair is a mouth to pair with an ear (To), or, with To empty, to unpair.
-type Pair struct{ Mouth, Target, To string }
+// Pair is a mouth to pair with an ear (To its sound, In its words, empty when
+// it is not told in them), or, with To empty, to unpair.
+type Pair struct{ Mouth, Target, To, In string }
 
 // Plan is who hears whom: in a location every mouth paired with every other
 // ear there, and with no ear elsewhere. pair are the pairs to make, unpair
-// those to undo, each sorted by mouth, then target.
-func Plan(here []Here) (pair, unpair []Pair) {
+// those to undo, each sorted by mouth, then target. inWords: an ear that has a
+// ready bus is told what is said in words too.
+func Plan(here []Here, inWords bool) (pair, unpair []Pair) {
 	hs := append([]Here(nil), here...)
 	sort.Slice(hs, func(i, j int) bool { return hs[i].Name < hs[j].Name })
 	for _, a := range hs {
 		if a.Self == nil || a.Self.Mouth == nil {
 			continue
 		}
-		want := map[string]string{}
+		want := map[string]Pair{}
 		for _, b := range hs {
 			if b.Name == a.Name || b.Location != a.Location {
 				continue
 			}
-			if in := b.Self.ear(); in != "" {
-				want[b.Name] = in
+			if to, in := b.Self.ear(); to != "" {
+				if !inWords {
+					in = ""
+				}
+				want[b.Name] = Pair{Mouth: a.Name, Target: b.Name, To: to, In: in}
 			}
 		}
 		for _, id := range keys(want) {
-			if a.Self.Mouth.Targets[id] != want[id] {
-				pair = append(pair, Pair{Mouth: a.Name, Target: id, To: want[id]})
+			if a.Self.Mouth.Targets[id] != want[id].To || a.Self.Mouth.Words[id] != want[id].In {
+				pair = append(pair, want[id])
 			}
 		}
 		for _, id := range keys(a.Self.Mouth.Targets) {
@@ -198,7 +208,7 @@ func Seen(organ, body string, appearance json.RawMessage) []Record {
 	return Observed(organ, bodySender(body), appearance)
 }
 
-func keys(m map[string]string) []string {
+func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)

@@ -1,7 +1,7 @@
 # space
 
 Knows where bodies are and makes them perceive by it: locations with their
-sources and the exits that lead from one to another (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location, and what is
+sources and the exits that lead from one to another (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location (in sound, or in words beside it: `SPACE_SPEECH`), and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
 the others' appearances (content parts, as sources') to the eyes; a body heard is named as it is seen (each mouth paired `as` its body); things lying about or held, the
 bodies' `pick_up`, `drop`, `give` and `go` answered, a held thing's MCP put into its
@@ -66,6 +66,16 @@ no hearing or speaking, no model; one goes on foot through an exit in it too:
 ```bash
 docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f space/showcase/things.yaml down -v
+```
+
+Words beside the sound (UNIT-291) has one too, `SPACE_SPEECH=words`: real hearing,
+speaking and bodies, a stand-in for the engines behind them that counts its calls. Bodies hear
+each other with no transcription asked for, are cut and give way, with a tap still
+getting the sound:
+
+```bash
+docker compose -f space/showcase/words.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f space/showcase/words.yaml down -v
 ```
 
 Phones in the world (UNIT-152) is that scene with real phones: the phone
