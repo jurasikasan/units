@@ -9,6 +9,7 @@ x-gate: &gate
     GATE_REDIS_HOST: redis
     GATE_SMTP_ADDRESS: smtp://mailpit:1025
     GATE_SMTP_SENDER: gate <gate@example.com>
+    GATE_ADMINS: alice
     # Mailpit's certificate is self-signed; a real relay's is checked.
     AUTHELIA_NOTIFIER_SMTP_TLS_SKIP_VERIFY: "true"
     # So short that the demo sees one end and the client refresh it.

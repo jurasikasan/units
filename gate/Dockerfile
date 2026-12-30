@@ -23,6 +23,7 @@ ENV X_AUTHELIA_CONFIG_FILTERS=template \
     AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE=/secrets/oidc-hmac
 
 # 9091 Authelia (the login page, its API); 9092 gate-keys, where nginx's
-# auth_request asks: our API keys, and everything else passed on to 9091.
+# auth_request asks: our API keys, and everything else passed on to 9091; and
+# the admin's door, /gate/api/.
 EXPOSE 9091 9092
 ENTRYPOINT ["/gate-entrypoint.sh"]

@@ -1,5 +1,6 @@
 // gate-keys is gate's own code: the checker of API keys that nginx's
-// auth_request asks, and gate-user, the admin's commands.
+// auth_request asks, gate-user, the admin's commands, and the same over HTTP
+// for an application's own page (/gate/api/, nginx/admin.conf).
 //
 //	gate-keys serve [--listen :9092] [--authelia 127.0.0.1:9091] [--data /data] [-- command…]
 //	gate-keys user …   what `gate-user …` runs; see usage below
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/jurasikasan/units/gate/internal/accounts"
+	"github.com/jurasikasan/units/gate/internal/admin"
 	"github.com/jurasikasan/units/gate/internal/keys"
 )
 
@@ -268,12 +270,20 @@ func serve(args []string) int {
 		Users: filepath.Join(*data, "users.yml"),
 		Next:  proxy,
 	}
+	door := admin.New(accounts.Book{Dir: *data}, "http://"+*authelia, os.Getenv("GATE_URL"), os.Getenv("GATE_ADMINS"))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, admin.Path) {
+			door.ServeHTTP(w, r)
+			return
+		}
+		checker.ServeHTTP(w, r)
+	})
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Printf("gate-keys: %v", err)
 		return 1
 	}
-	srv := &http.Server{Handler: checker, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	log.Printf("gate-keys: asking on %s, Authelia at %s", *listen, *authelia)

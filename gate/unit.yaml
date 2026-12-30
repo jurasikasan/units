@@ -11,7 +11,7 @@ provides:
   http:
     port: 9091
     path: /auth            # the login page and Authelia's API, behind the site's nginx
-    authz_port: 9092       # gate-keys: where an API's auth_request asks (authz.conf); our API keys, the rest passed on to 9091
+    authz_port: 9092       # gate-keys: where an API's auth_request asks (authz.conf); our API keys, the rest passed on to 9091; and /gate/api/, the admin's door
     headers: [X-Principal-Id]   # a lowercase username, which may be an address
   oauth:                   # Authelia's OpenID Connect provider, for programs only
     client_id: programs    # public; authorization code + PKCE + PAR, form_post, refresh tokens
@@ -24,11 +24,18 @@ provides:
     - nginx/api.conf       # a session, or a program's Bearer: an API key or an access token (Basic too, by GATE_API_BASIC)
     - nginx/code.conf      # /gate/code: shows the person the code to paste to the program; a session only
     - nginx/userinfo.conf  # who is logged in, as OIDC UserInfo, plus end_session_endpoint; for the person's page
+    - nginx/admin.conf     # /gate/api/: accounts and API keys, for an application's own page; a session of a GATE_ADMINS account only
   health: GET :9091/auth/api/health
   client: client/gate-token  # a program's side: prints the address, takes the code, keeps and refreshes tokens
   admin: gate-user           # in the image: add, remove, list accounts (nobody signs up); key add, list, remove API keys
+  admin_http:                # through nginx/admin.conf; the table is in README, "Accounts from a page"
+    - GET /gate/api/accounts
+    - POST /gate/api/accounts
+    - DELETE /gate/api/accounts/{name}
+    - POST /gate/api/accounts/{name}/keys
+    - DELETE /gate/api/accounts/{name}/keys/{key}
   api_keys:                  # Authorization: Bearer gate_…, API paths only; X-Principal-Id is the key's account
-    stored: /data/keys.json  # SHA-256 only; the key is printed once, by gate-user key add
+    stored: /data/keys.json  # SHA-256 only; the key is shown once, by gate-user key add or the admin's door
     ends: --days N, 90 unless said
 
 consumes:
@@ -49,6 +56,7 @@ config:
     GATE_SMTP_USERNAME: the relay's login, when it asks for one
     GATE_TOKEN_LIFESPAN: a program's access token, 10m unless said
     GATE_REFRESH_LIFESPAN: a program's refresh token, 30d unless said; each refresh makes a new one
+    GATE_ADMINS: account names, comma separated, who may manage accounts and keys over /gate/api/; unset, nobody
     GATE_API_BASIC: "true: a program may also pass APIs with its password as HTTP Basic; off unless said"
 
   secrets:
