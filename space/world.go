@@ -199,15 +199,18 @@ func (w *World) Leave(ctx context.Context, o Occupant) {
 // same wherever it went.
 const hasLeft = "has left"
 
-// showLeft shows those in the location st was in that it left, from st itself
-// and as an occurrence: to the organs that took its appearance. One never
-// seen leaves unseen.
-func (w *World) showLeft(ctx context.Context, st *state) {
+// showLeft shows those in the location st was in that it left.
+func (w *World) showLeft(ctx context.Context, st *state) { w.showDone(ctx, st, hasLeft) }
+
+// showDone shows the others in st's location what st did, from st itself and
+// as an occurrence: to the organs that take its appearance. One not seen
+// does it unseen.
+func (w *World) showDone(ctx context.Context, st *state, what string) {
 	w.show(ctx, st.occ.Location, st, func(_ *state, organ string) []Record {
 		if len(Seen(organ, st.occ.Name, st.seen())) == 0 {
 			return nil
 		}
-		recs := Seen(organ, st.occ.Name, Words(hasLeft))
+		recs := Seen(organ, st.occ.Name, Words(what))
 		for i := range recs {
 			recs[i].IsState = false
 		}

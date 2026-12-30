@@ -64,6 +64,7 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	var ts []Thing
 	_ = json.Unmarshal(out, &ts)
 	same(t, "GET /things?held_by=a", []any{code, len(ts), ts[0].HeldBy, ts[0].Location}, []any{200, 1, "a", ""})
+	r.bodies.taken()
 	r.event("b", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"eye"}}})
 	same(t, "held, it lies there no more", got(r.bodies.taken()), []string{
 		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
@@ -72,6 +73,7 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	same(t, "giving to one not here is refused", got(r.bodies.taken()), []string{"a eye: urn:space:tavern:description"})
 	r.act("a", "give", map[string]string{"thing": "phone", "to": "b"})
 	same(t, "given to b: out of a's hands, into b's", []int{len(r.bodies.held("a")), len(r.bodies.held("b"))}, []int{0, 1})
+	r.bodies.taken()
 	r.act("a", "drop", map[string]string{"thing": "phone"})
 	same(t, "a holds it no more: its drop is refused", r.bodies.taken()[0].Pack[0].String, "You hold no phone.")
 
@@ -79,8 +81,8 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	r.bodies.taken()
 	r.act("b", "drop", map[string]string{"thing": "phone"})
 	same(t, "b drops it in the square: out of its hands", len(r.bodies.held("b")), 0)
-	same(t, "and the eyes there see it lie there", got(r.bodies.taken()), []string{
-		"b eye: urn:thing:phone:description", "c eye: urn:thing:phone:description"})
+	same(t, "c sees b drop it, and the eyes there see it lie there", got(r.bodies.taken()), []string{
+		"c eye: urn:body:b:description", "b eye: urn:thing:phone:description", "c eye: urn:thing:phone:description"})
 
 	r.act("c", "pick_up", map[string]string{"thing": "phone"})
 	same(t, "c picks it up", len(r.bodies.held("c")), 1)
@@ -121,6 +123,62 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 		"space.thing-dropped phone square", "space.thing-picked-up phone held:c",
 		"space.thing-broken phone held:c", "space.thing-mended phone held:c",
 		"space.thing-removed phone held:c"})
+}
+
+// UNIT-266: those there see who picked a thing up, dropped it, gave it, once,
+// from the one who did it, an occurrence; the one who did it does not, and a
+// refused act is nobody else's to know.
+func TestThoseThereSeeWhoDidIt(t *testing.T) {
+	r := newRig(t)
+	for name, looks := range map[string]string{"a": "a tall woman", "b": "a short man", "c": "a dog", "d": "a girl", "ghost": ""} {
+		r.bodies.make(name, looks, true)
+	}
+	for _, name := range []string{"a", "b", "c", "ghost"} {
+		r.put(name, "tavern")
+	}
+	r.put("d", "square")
+	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "location": "tavern"})
+	r.bodies.mu.Lock()
+	r.bodies.self["c"].Eyes[0].Open = false
+	r.bodies.mu.Unlock()
+	r.bodies.taken()
+	// seen is who saw what of a body, and only as an occurrence.
+	seen := func() []string {
+		t.Helper()
+		var out []string
+		for _, p := range r.bodies.taken() {
+			for _, rec := range p.Pack {
+				if !strings.HasPrefix(rec.BaseName, "urn:body:") {
+					continue
+				}
+				same(t, "an occurrence, in words", rec, Record{BaseName: rec.BaseName, Name: "description", String: rec.String})
+				out = append(out, p.Body+" "+p.Organ+": "+rec.BaseName+" "+rec.String)
+			}
+		}
+		return out
+	}
+	none := []string(nil)
+
+	r.act("a", "pick_up", map[string]string{"thing": "book"})
+	same(t, "picked up: the others with an open eye, not a, not c, not d elsewhere", seen(),
+		[]string{"b eye: urn:body:a: picks up book", "ghost eye: urn:body:a: picks up book"})
+	r.act("a", "give", map[string]string{"thing": "book", "to": "b"})
+	same(t, "given: to whom, and b too sees it", seen(),
+		[]string{"b eye: urn:body:a: gives book to b", "ghost eye: urn:body:a: gives book to b"})
+	r.act("b", "drop", map[string]string{"thing": "book"})
+	same(t, "dropped, by b now", seen(), []string{"a eye: urn:body:b: drops book", "ghost eye: urn:body:b: drops book"})
+
+	r.act("a", "drop", map[string]string{"thing": "book"})
+	r.act("a", "give", map[string]string{"thing": "book", "to": "b"})
+	r.act("a", "pick_up", map[string]string{"thing": "bard"})
+	r.act("d", "pick_up", map[string]string{"thing": "book"})
+	same(t, "refused: told to nobody else", seen(), none)
+
+	r.act("ghost", "pick_up", map[string]string{"thing": "book"})
+	same(t, "one not seen does it unseen", seen(), none)
+	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "held_by": "a"})
+	r.do(http.MethodPut, "/things/book", map[string]any{"description": "a cookbook", "location": "tavern"})
+	same(t, "put by whoever runs the world: nobody did it", seen(), none)
 }
 
 // UNIT-276: what cannot be taken is refused in words that are true, and one

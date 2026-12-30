@@ -1,5 +1,7 @@
 # space — contract
 
+Revision 10 (UNIT-266): those there see who picked a thing up, dropped it or gave it (§6.2):
+an occurrence more on their eyes, so more for a mind to think of where things change hands.
 Revision 9 (UNIT-276): one holds no more than two things by its own acts, `SPACE_HANDS`
 (§5, §6.2): **a behaviour that changes for a world already running**; `0` keeps it as it
 was. What is held over the bound stays held. A `pick_up` refused says what is true whether
@@ -189,7 +191,7 @@ it carried goes with it unsaid.
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
-| `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world (§6.2) |
+| `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world, and shows it to the others there (§6.2) |
 | `body.let-go` | the body is gone: the others' mouths unpaired from its ear; it is still an occupant, and its next `body.made` brings it back |
 | an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read; those there see it leave (§3.1) |
 | space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, its hands fixed, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
@@ -274,7 +276,8 @@ eye, a part no organ takes skipped): in what is there (§3), and on coming to li
 made there, put there, dropped there — sent at once to those there, the dropper too, as a
 newcomer's appearance is. A thing held is not seen
 lying anywhere (what a held thing shows is the body's own, body CONTRACT §2.8). A thing
-going (picked up, removed) sends nothing: a look around shows it gone.
+going sends nothing of itself: who picked it up is seen (§6.2), and a look around shows it
+gone.
 
 ### 6.2 Acts
 
@@ -302,6 +305,15 @@ The body answers its act at once and knows nothing of what is around (body CONTR
 to the actor's eye. **An actor whose eye is closed, has no sense behind it, or that has no
 eye never learns** that its act was refused; nothing is owed. A failed act (`is_error`) and
 a call through a held thing (`thing` in its event) are nothing to space.
+
+**Those there see an act done**, who did it and what: from the one who did it,
+`{bn: "urn:body:<name>:", n: "description", vs}`, `vs` `picks up <thing>`, `drops <thing>` or
+`gives <thing> to <to>`, the thing by its id — an occurrence, as a leaving is (§3.1): no
+`is_state`, no `visit`, told to every other body in the location whose eye is open with
+sight behind it, once, the one given to included. The one who did it is not told: it knows
+what it did. One with no appearance does it unseen. A dropped thing is then seen lying there
+(§6.1). A refused act is told to nobody but the actor. What whoever runs the world does to a
+thing (a PUT, a DELETE) is nobody's act and shows no doer.
 
 ### 6.3 Hands
 
@@ -340,7 +352,7 @@ now, and:
   reached over the network or not at all.
 - A thing that sounds or is seen in more than words (its own sight or hearing content, as
   a source has).
-- A given thing seen changing hands: giving sends nothing to the eyes there.
+- A thing put elsewhere or removed by whoever runs the world: where it lay, nobody sees it go.
 
 - What sounds now, not only what is always there: a location's events by sense in Redis
   (a stream and a `now` hash per sense), sound with its freshness; the bodies' own last

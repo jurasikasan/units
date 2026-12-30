@@ -97,7 +97,8 @@ func (w *World) DeleteThing(ctx context.Context, id string) error {
 }
 
 // act answers pick_up, drop and give (body CONTRACT §2.3) read off the
-// actor's stream: done in the world, or refused to the actor's eye.
+// actor's stream: done in the world and seen done by the others there, or
+// refused to the actor's eye.
 func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMessage) {
 	var a struct {
 		Thing string `json:"thing"`
@@ -131,6 +132,7 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 		if w.write(ctx, &t) {
 			w.publishThing(ctx, TypeThingPickedUp, t, nil)
 			w.rehold(ctx, &prev, t)
+			w.showDone(ctx, st, "picks up "+t.ID)
 		}
 	case "drop":
 		if !found || t.HeldBy != st.occ.Name {
@@ -142,6 +144,7 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 		if w.write(ctx, &t) {
 			w.publishThing(ctx, TypeThingDropped, t, map[string]any{"by": st.occ.Name})
 			w.rehold(ctx, &prev, t)
+			w.showDone(ctx, st, "drops "+t.ID)
 			w.showThing(ctx, t)
 		}
 	case "give":
@@ -170,6 +173,7 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 		if w.write(ctx, &t) {
 			w.publishThing(ctx, TypeThingGiven, t, map[string]any{"from": st.occ.Name, "to": a.To})
 			w.rehold(ctx, &prev, t)
+			w.showDone(ctx, st, "gives "+t.ID+" to "+a.To)
 		}
 	}
 }

@@ -17,6 +17,8 @@
 #     a and b, and c in the square sees it lie there;
 #   - c picks it up; the world breaks it (PUT state broken, said the older
 #     way, with a description): still c's, its tools gone; mended: back;
+#   - those there see who picked up, gave, dropped it, from that body, once
+#     (UNIT-266); the one who did it does not;
 #   - space.thing-* on space_events, one for each of these.
 set -eu
 exec python3 -u - <<'PY'
@@ -105,7 +107,16 @@ check(not seen_after("c", marks["c"], "urn:thing:phone:"), "c in the square does
 check(not has_phone("a") and not has_phone("b"), "lying there, it is in nobody's hands")
 
 # --- a picks it up and dials ------------------------------------------------
+def did(name, mark, who, what):
+    """what who did, seen by name after mark: once, and an occurrence (UNIT-266)."""
+    got = wait(f"{name} to see that {who} {what}", lambda: seen_after(name, mark, f"urn:body:{who}:", what), seconds=30)
+    check(len(got) == 1 and got[0]["text"] == what and "is_state" not in got[0], f"{name} sees {who}: {what!r}, once, an occurrence")
+
+
+mark, mine = last_id("body_b_events"), last_id("body_a_events")
 act("a", "pick_up", {"thing": "phone"})
+did("b", mark, "a", "picks up phone")
+check(not seen_after("a", mine, "urn:body:a:"), "a, who did it, is not told")
 wait("the phone's tools on a's MCP", lambda: has_phone("a"), seconds=30)
 check(thing()["held_by"] == "a" and [t["id"] for t in get(f"{S}/things?held_by=a")] == ["phone"],
       "space put it into a's hands: GET /things/phone held_by a, its tools on a's MCP")
@@ -119,13 +130,15 @@ wait("the screen on a's eye", lambda: seen_after("a", mark, "urn:thing:phone:", 
 check(True, "a sees the phone's screen, from urn:thing:phone: — the same source as the phone lying there")
 
 # --- a gives it to b ----------------------------------------------------------
+mark = last_id("body_b_events")
 act("a", "give", {"thing": "phone", "to": "b"})
+did("b", mark, "a", "gives phone to b")
 wait("the phone in b's hands", lambda: has_phone("b"), seconds=30)
 wait("the phone out of a's", lambda: not has_phone("a"), seconds=30)
 check(thing()["held_by"] == "b", "given: gone from a's MCP, on b's, held by b")
 
 # --- a refusal, seen by the actor's eye -------------------------------------
-mark = last_id("body_b_events")
+mark, others = last_id("body_b_events"), last_id("body_a_events")
 act("b", "pick_up", {"thing": "ship"})
 WHY = "Nothing called ship can be picked up here."
 wait("b to see the refusal", lambda: seen_after("b", mark, "urn:space:tavern:", WHY), seconds=30)
@@ -133,7 +146,7 @@ check(True, f"b's pick_up of the ship on the painting: b's eye sees {WHY!r} from
 act("b", "pick_up", {"thing": "painting"})
 wait("b to see that the painting stays", lambda: seen_after("b", mark, "urn:space:tavern:",
      "The painting is part of the place and cannot be picked up."), seconds=30)
-check(True, "and its pick_up of the painting: part of the place")
+check(not seen_after("a", others, "urn:body:b:"), "and its pick_up of the painting: part of the place; a is told of neither")
 
 # --- two hands (UNIT-276) -----------------------------------------------------
 for t in ("cup", "key", "rope"):
@@ -159,6 +172,7 @@ code, _ = send("PUT", f"{S}/occupants/b", {"location": "square", "body": f"{H}/b
 check(code == 200 and has_phone("b"), "b moves to the square, carrying the phone")
 mark = last_id("body_c_events")
 act("b", "drop", {"thing": "phone"})
+did("c", mark, "b", "drops phone")
 wait("the phone out of b's hands", lambda: not has_phone("b"), seconds=30)
 check(not has_phone("a") and thing()["location"] == "square" and "held_by" not in thing(),
       "dropped in the square: gone from both a and b, lying in the square")

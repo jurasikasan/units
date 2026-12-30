@@ -26,7 +26,7 @@ holder's hands. What it promises is
 - `things.go` — what the world does with things: `PutThing`, `DeleteThing`,
   the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye, in words
   that are true whatever the place's description names; `World.Hands` bounds what
-  one holds), and
+  one holds; one done is shown to the others there, `World.showDone`), and
   the hands kept fitting (mounted, unmounted).
 - `world.go` — who is where in memory, and what each happening does: `Enter`,
   `Leave`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
