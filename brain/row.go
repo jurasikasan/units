@@ -1,6 +1,10 @@
 package brain
 
 import (
+	"encoding/json"
+	"reflect"
+	"strings"
+
 	"github.com/openai/openai-go/v3"
 )
 
@@ -14,13 +18,20 @@ const SkipTurn = "skip_turn"
 
 // row is where the brain is in its acts.
 type row struct {
+	// max is acts_in_row as it is now, the policy's or the spec's; 1 or
+	// less: an act's answer starts nothing.
+	max int
 	// from is the act whose answer waits to be gone on from; nil: none.
 	from *Act
 	// acts done since something new was perceived.
 	acts int
-	// last is the last act done on the body that was not a skip_turn, which
-	// brings nothing about: what comes after may be its outcome.
-	last *doneAct
+	// done are the last acts done on the body, doneKept at most, but
+	// skip_turn, which brings nothing about: what comes after may be their
+	// outcome.
+	done []*doneAct
+	// doubted are the sources, by channel, a percept of which may have been
+	// an outcome and was taken for news.
+	doubted map[string]bool
 	// spoke: it has spoken since a percept last started a thought.
 	spoke bool
 }
@@ -34,9 +45,25 @@ type turn struct {
 	nth int
 	// mute: it goes on, and has spoken already: the floor is the others'.
 	mute bool
+	// bare: it goes on with nothing perceived at all, not even by a quiet
+	// channel.
+	bare bool
 }
 
-func (m *Mind) goesOn() bool { return m.Cfg.ActsInRow > 1 }
+func (m *Mind) goesOn() bool { return m.row.max > 1 }
+
+// readRow takes acts_in_row as the policy has it now, else the spec's: the
+// loop reads it once a turn. Turned off, the row is let go.
+func (m *Mind) readRow() {
+	n := m.Cfg.ActsInRow
+	if p := m.Policy(); p != nil && p.ActsInRow != nil {
+		n = *p.ActsInRow
+	}
+	if n <= 1 {
+		m.row = row{}
+	}
+	m.row.max = n
+}
 
 // nextTurn is the turn of a thought about to be made of ps. Percepts that
 // start thoughts make it an ordinary one, whatever the act before it.
@@ -44,7 +71,7 @@ func (m *Mind) nextTurn(ps []Percept) turn {
 	if !m.goesOn() {
 		return turn{}
 	}
-	if anyOf(ps, m.news) {
+	if m.begins(ps) {
 		m.row.acts = 0
 	}
 	on := turn{from: m.row.from}
@@ -53,28 +80,107 @@ func (m *Mind) nextTurn(ps []Percept) turn {
 		on.from, m.row.spoke = nil, false
 	}
 	on.nth, on.mute = m.row.acts+1, on.from != nil && m.row.spoke
+	on.bare = on.from != nil && len(ps) == 0
 	return on
 }
 
-// news: p starts thoughts and is not what the last act brought about, as far
-// as time tells: what begins while the brain speaks may be its own voice come
-// back; what begins during another act, or within BRAIN_MAX_WAIT after it, may
-// be its outcome (the scene after look_around, a refusal). Such a percept
-// starts a thought as any; it only does not begin the count of acts anew, or
-// an act that brings a percept each time would go on for ever.
-func (m *Mind) news(p Percept) bool {
-	if !m.starts(p) {
+// brought: whether an act may have brought a percept about.
+type brought int
+
+const (
+	notBrought    brought = iota // it is news
+	maybeBrought                 // it may be either
+	surelyBrought                // it is the act's outcome
+)
+
+// doneKept is how many acts done a percept is held against: one that comes
+// late began, maybe, within reach of an act before the last.
+const doneKept = 8
+
+// begins: ps begin the count of acts anew: one of them starts thoughts and is
+// news. One that may be either is news the first time its source tells one,
+// and an outcome from then on until something is news for certain: better a few
+// calls too many than somebody left unanswered, and a loop still ends.
+func (m *Mind) begins(ps []Percept) bool {
+	certain, fresh := false, false
+	var doubted []string
+	for _, p := range ps {
+		if !m.starts(p) {
+			continue
+		}
+		switch m.brought(p) {
+		case notBrought:
+			certain = true
+		case maybeBrought:
+			doubted = append(doubted, p.Channel+"\x00"+p.From)
+		}
+	}
+	if certain || m.row.doubted == nil {
+		m.row.doubted = map[string]bool{}
+	}
+	for _, key := range doubted {
+		fresh = fresh || !m.row.doubted[key]
+		m.row.doubted[key] = true
+	}
+	return certain || fresh
+}
+
+// brought is the most any of the last acts may have to do with p. An act
+// reaches what begins while it is done and within BRAIN_MAX_WAIT after it; a
+// phrase only what begins while it is said.
+func (m *Mind) brought(p Percept) brought {
+	most := notBrought
+	for _, a := range m.row.done {
+		until := a.end
+		if a.tool != Mouth {
+			until = until.Add(m.Cfg.MaxWait)
+		}
+		if !p.Started.Before(a.start) && p.Started.Before(until) {
+			most = max(most, a.brings(p))
+		}
+	}
+	return most
+}
+
+// brings: whether p, within a's reach in time, is what a brought, by what it
+// is and who tells it (body CONTRACT §2.8, space CONTRACT §3, §6.2):
+//   - words said (not a state) are somebody's: news, but for a phrase, whose
+//     own voice may come back;
+//   - what a held thing shows (its state, with no visit, which what lies in a
+//     place has) is news, but for an act through that same thing;
+//   - an act of the body itself brings the states of the place (look_around)
+//     and the place's own word (a refusal).
+func (a *doneAct) brings(p Percept) brought {
+	thing, _, through := strings.Cut(a.tool, "__")
+	switch {
+	case p.InputType == "speech" && !p.IsState:
+		if a.tool == Mouth {
+			return maybeBrought
+		}
+		return notBrought
+	case p.IsState && p.Visit == "" && strings.HasPrefix(p.From, "urn:thing:"):
+		if through && p.From == "urn:thing:"+thing+":" {
+			return maybeBrought
+		}
+		return notBrought
+	case a.tool == Mouth || through:
+		return maybeBrought
+	case p.IsState || strings.HasPrefix(p.From, "urn:space:"):
+		return surelyBrought
+	}
+	return maybeBrought
+}
+
+// sameAct: the same call with the same answer.
+func sameAct(a, b *Act) bool {
+	if a.Name != b.Name || a.Result != b.Result || a.IsError != b.IsError {
 		return false
 	}
-	a := m.row.last
-	if a == nil || p.Started.Before(a.start) {
-		return true
+	var x, y any
+	if json.Unmarshal(a.Args, &x) != nil || json.Unmarshal(b.Args, &y) != nil {
+		return false
 	}
-	until := a.end
-	if a.tool != Mouth {
-		until = until.Add(m.Cfg.MaxWait)
-	}
-	return !p.Started.Before(until)
+	return reflect.DeepEqual(x, y)
 }
 
 // rowAfter takes what a thought did: whether its act's answer starts the next.
@@ -91,7 +197,8 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 	}
 	m.row.acts++
 	if act.Traceparent != "" {
-		m.row.last = actDone(act)
+		m.row.done = append(m.row.done, actDone(act))
+		m.row.done = m.row.done[max(0, len(m.row.done)-doneKept):]
 	}
 	if act.Name == Mouth && !act.IsError {
 		m.row.spoke = true
@@ -99,9 +206,14 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 	if act.Interrupted || actDone(act).partial {
 		return // somebody cut in: what they say starts the next thought
 	}
-	if m.row.acts >= m.Cfg.ActsInRow {
+	if m.row.acts >= m.row.max {
 		m.Counts.RowsBounded.Add(1)
 		m.Log.Info("still: acts in a row with nothing new perceived, waiting for a percept", "acts", m.row.acts)
+		return
+	}
+	if on.bare && sameAct(on.from, act) {
+		m.Counts.RowsRepeated.Add(1)
+		m.Log.Info("still: the same act answered the same, waiting for a percept", "acts", m.row.acts, "after", act.Name)
 		return
 	}
 	m.row.from = act

@@ -24,6 +24,8 @@ type handyBody struct {
 	during func(ctx context.Context, tool string)
 	// cut: speak_aloud answers as cut by a barge-in.
 	cut bool
+	// answer, when set, is what each act answers.
+	answer func(tool string) string
 	// only, when set, is the tools it has.
 	only []string
 }
@@ -32,7 +34,7 @@ func (f *handyBody) url(t *testing.T) string {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Version: "0"}, nil)
 	names := f.only
 	if names == nil {
-		names = []string{"speak_aloud", "skip_turn", "phone__read", "phone__send", "phone__set_alarm", "look_around"}
+		names = []string{"speak_aloud", "skip_turn", "phone__read", "phone__send", "phone__set_alarm", "look_around", "pick_up"}
 	}
 	for _, name := range names {
 		srv.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
@@ -44,6 +46,9 @@ func (f *handyBody) url(t *testing.T) string {
 					f.during(ctx, name)
 				}
 				out := `{"done":"` + name + `"}`
+				if f.answer != nil {
+					out = f.answer(name)
+				}
 				if name == Mouth && f.cut {
 					out = `{"spoken":"I'll","completion_cause":"barge-in"}`
 				}
@@ -220,7 +225,7 @@ func TestATalkerIsNotAskedAgain(t *testing.T) {
 // a percept begins the count anew.
 func TestTheBound(t *testing.T) {
 	body := &handyBody{}
-	r := rowRig(t, 3, body, callsInTurn("look_around", "phone__read", "phone__send", "look_around"),
+	r := rowRig(t, 3, body, callsInTurn("look_around", "phone__read", "phone__send", "look_around", "phone__read", "phone__send"),
 		func(c *Config) { c.MaxWait = 100 * time.Millisecond })
 	r.hearNow("u1", "hm")
 	r.quiet(3)
@@ -260,23 +265,177 @@ func TestWhatItsOwnActBringsDoesNotResetTheBound(t *testing.T) {
 	}
 }
 
-// Its own voice come back begins while it speaks: not news. A reply after
-// the phrase is.
-func TestNews(t *testing.T) {
+// What an act may have brought about, by when it began, what it is and who
+// tells it (UNIT-278).
+func TestWhatAnActBrings(t *testing.T) {
 	at := time.Now()
-	m := &Mind{Cfg: Config{MaxWait: 3 * time.Second, Quiet: map[string]bool{"sight": true}}}
-	p := func(ch string, after time.Duration) Percept { return Percept{Channel: ch, Started: at.Add(after)} }
-	if !m.news(p("hearing", 0)) || m.news(p("sight", 0)) {
-		t.Fatal("before any act: what starts thoughts is news, a quiet channel is not")
+	const soon, late = 1500 * time.Millisecond, 5 * time.Second // the act takes 1 s, max wait is 3 s
+	voice := Percept{Channel: "hearing", InputType: "speech", From: "3735928559"}
+	named := Percept{Channel: "hearing", InputType: "speech", From: "urn:body:mira:"}
+	phone := Percept{Channel: "sight", InputType: "description", From: "urn:thing:phone:", IsState: true}
+	lying := Percept{Channel: "sight", InputType: "description", From: "urn:thing:phone:", IsState: true, Visit: `"v1"`}
+	scene := Percept{Channel: "sight", InputType: "description", From: "urn:space:hall:fire:", IsState: true, Visit: `"v1"`}
+	bard := Percept{Channel: "hearing", InputType: "speech", From: "urn:space:hall:bard:", IsState: true, Visit: `"v1"`}
+	refusal := Percept{Channel: "sight", InputType: "description", From: "urn:space:hall:"}
+	left := Percept{Channel: "sight", InputType: "description", From: "urn:body:mira:"}
+	for _, c := range []struct {
+		what, tool string
+		p          Percept
+		after      time.Duration
+		want       brought
+	}{
+		{"a message on the phone after a refused act", "pick_up", phone, soon, notBrought},
+		{"a message while it speaks", Mouth, phone, 500 * time.Millisecond, notBrought},
+		{"a message after an act through another thing", "key__turn", phone, soon, notBrought},
+		{"the phone after an act through it", "phone__send", phone, soon, maybeBrought},
+		{"the phone long after it", "phone__send", phone, late, notBrought},
+		{"the phone lying there, looked at", "look_around", lying, soon, surelyBrought},
+		{"the phone lying there, dropped", "drop", lying, soon, surelyBrought},
+		{"the scene looked at", "look_around", scene, soon, surelyBrought},
+		{"what the bard sings, listened to", "look_around", bard, soon, surelyBrought},
+		{"the scene after an act through a thing", "lamp__toggle", scene, soon, maybeBrought},
+		{"a refusal", "pick_up", refusal, soon, surelyBrought},
+		{"a refusal, late", "pick_up", refusal, late, notBrought},
+		{"a voice after a look", "look_around", voice, soon, notBrought},
+		{"a named voice after a look", "look_around", named, soon, notBrought},
+		{"a voice while it speaks", Mouth, voice, 500 * time.Millisecond, maybeBrought},
+		{"a named voice while it speaks", Mouth, named, 500 * time.Millisecond, maybeBrought},
+		{"a voice after it spoke", Mouth, voice, 1100 * time.Millisecond, notBrought},
+		{"a voice before", Mouth, voice, -time.Second, notBrought},
+		{"somebody leaves", "look_around", left, soon, maybeBrought},
+	} {
+		m := &Mind{Cfg: Config{MaxWait: 3 * time.Second}}
+		m.row.done = []*doneAct{{start: at, end: at.Add(time.Second), tool: c.tool}}
+		c.p.Started = at.Add(c.after)
+		if got := m.brought(c.p); got != c.want {
+			t.Errorf("%s: %d, want %d", c.what, got, c.want)
+		}
 	}
-	m.row.last = &doneAct{start: at, end: at.Add(time.Second), tool: Mouth}
-	if m.news(p("hearing", 500*time.Millisecond)) || !m.news(p("hearing", 1100*time.Millisecond)) || !m.news(p("hearing", -time.Second)) {
-		t.Fatal("around a phrase")
+}
+
+// What may be either begins the count anew once a source, until something is
+// news for certain; a scene that comes late, after another act, is still the
+// first act's.
+func TestWhatBeginsTheCount(t *testing.T) {
+	at := time.Now()
+	m := &Mind{Cfg: Config{MaxWait: 3 * time.Second, Quiet: map[string]bool{"smell": true}}}
+	m.row.done = []*doneAct{
+		{start: at, end: at.Add(time.Second), tool: "look_around"},
+		{start: at.Add(2 * time.Second), end: at.Add(3 * time.Second), tool: "phone__send"},
 	}
-	m.row.last.tool = "look_around"
-	if m.news(p("hearing", 3*time.Second)) || !m.news(p("hearing", 5*time.Second)) {
-		t.Fatal("after another act")
+	p := func(from string, after time.Duration, state bool) Percept {
+		return Percept{Channel: "sight", From: from, Started: at.Add(after), IsState: state}
 	}
+	screen := p("urn:thing:phone:", 4*time.Second, true)
+	for i, c := range []struct {
+		ps   []Percept
+		want bool
+	}{
+		{[]Percept{p("urn:space:hall:fire:", 1500*time.Millisecond, true)}, false},
+		{[]Percept{{Channel: "smell", Started: at.Add(time.Hour)}}, false},
+		{[]Percept{screen}, true},
+		{[]Percept{screen}, false},
+		{[]Percept{p("urn:space:hall:fire:", 1500*time.Millisecond, true), p("urn:space:hall:", time.Minute, false)}, true},
+		{[]Percept{screen}, true},
+		{nil, false},
+	} {
+		if got := m.begins(c.ps); got != c.want {
+			t.Errorf("%d: %v, want %v", i, got, c.want)
+		}
+	}
+}
+
+// Run 24 of the lab: at the bound with a refused act, a stranger's message on
+// the phone in hand comes within max wait of it, and is read and answered.
+func TestAMessageAtTheBoundIsAnswered(t *testing.T) {
+	body := &handyBody{}
+	r := rowRig(t, 2, body, callsInTurn("look_around", "pick_up", "phone__read", "phone__send", "skip_turn"), nil)
+	r.hearNow("u1", "hm")
+	r.quiet(2)
+	now := time.Now().UTC()
+	r.send("/senses/sight", "sightrecog.recognition-complete", map[string]any{
+		"request_id": "s1", "input_type": "description", "is_state": true, "source": "urn:thing:phone:",
+		"text": "Anna: where are you?", "started_at": stamp(now), "ended_at": stamp(now)})
+	r.quiet(4)
+	if body.did() != "look_around pick_up phone__read phone__send" {
+		t.Fatalf("did: %s", body.did())
+	}
+}
+
+// The same act answered the same with nothing perceived between ends the row;
+// with another answer, or other arguments, it goes on to the bound.
+func TestTheSameActAnsweredTheSameEndsTheRow(t *testing.T) {
+	body := &handyBody{}
+	r := rowRig(t, 6, body, callsInTurn("phone__set_alarm", "look_around"), nil)
+	r.hearNow("u1", "wake me at seven")
+	r.quiet(3)
+	if c := r.mind.Counts.Snapshot(); c["rows_repeated"] != 1 || c["rows_bounded"] != 0 ||
+		len(r.log.lines("still: the same act answered the same, waiting for a percept")) != 1 {
+		t.Fatalf("counts: %v", c)
+	}
+	r.hearNow("u2", "hm")
+	r.quiet(5)
+
+	n := 0
+	other := &handyBody{answer: func(string) string { n++; return strconv.Itoa(n) }}
+	r = rowRig(t, 4, other, callsInTurn("look_around"), nil)
+	r.hearNow("u1", "hm")
+	r.quiet(4)
+	if c := r.mind.Counts.Snapshot(); c["rows_repeated"] != 0 || c["rows_bounded"] != 1 {
+		t.Fatalf("other answers: %v", c)
+	}
+}
+
+func TestSameAct(t *testing.T) {
+	a := Act{Name: "x", Args: json.RawMessage(`{"a":1,"b":2}`), Result: "r"}
+	same, args, result, failed := a, a, a, a
+	same.Args = json.RawMessage(`{ "b": 2, "a": 1 }`)
+	args.Args, result.Result, failed.IsError = json.RawMessage(`{"a":1}`), "s", true
+	if !sameAct(&a, &same) || sameAct(&a, &args) || sameAct(&a, &result) || sameAct(&a, &failed) {
+		t.Fatal("what makes two acts the same")
+	}
+}
+
+// The policy's acts_in_row goes over the spec's, both ways, alive, and does
+// not end the thought in flight.
+func TestThePolicysActsInRow(t *testing.T) {
+	body := &handyBody{}
+	r := rowRig(t, 1, body, func(k int) map[string]any {
+		return callsInTurn([]string{"phone__read", "phone__send", "look_around"}[(k-1)%3])(k)
+	}, nil)
+	set := func(n *int) {
+		p := *r.mind.Policy()
+		p.ActsInRow = n
+		r.mind.SetPolicy(&p)
+	}
+	three, one := 3, 1
+	set(&three)
+	r.hearNow("u1", "hm")
+	r.quiet(3)
+	set(&one)
+	r.hearNow("u2", "hm")
+	r.quiet(4)
+	set(nil) // the spec's, 1
+	r.hearNow("u3", "hm")
+	r.quiet(5)
+	set(&three)
+	r.hearNow("u4", "hm")
+	r.quiet(8)
+	if c := r.mind.Counts.Snapshot(); c["withdrawn"] != 0 || c["went_on"] != 4 {
+		t.Fatalf("counts: %v", c)
+	}
+}
+
+// Turned off with an act's answer waiting: the row is let go, nothing is asked.
+func TestTurnedOffMidRow(t *testing.T) {
+	body := &handyBody{}
+	r := rowRig(t, 4, body, callsInTurn("phone__read", "phone__send"), func(c *Config) { c.Settle = 300 * time.Millisecond })
+	r.hearNow("u1", "hm")
+	eventually(t, "the first act", func() bool { return r.mind.Counts.Acts.Load() == 1 })
+	p, one := *r.mind.Policy(), 1
+	p.ActsInRow = &one
+	r.mind.SetPolicy(&p)
+	r.quiet(1)
 }
 
 // What is perceived during the act is in the next thought, after its answer,
@@ -439,7 +598,12 @@ func TestSpecTakesActsInRow(t *testing.T) {
 	if b, err := h.Build("a", Spec{Senses: []string{"s"}, ActsInRow: 4}); err != nil || b.Cfg.ActsInRow != 4 {
 		t.Fatalf("%+v %v", b.Cfg, err)
 	}
-	for _, bad := range []Spec{{Senses: []string{"s"}, ActsInRow: -1}, {Senses: []string{"s"}, ActsInRow: 2, Recall: &one}} {
+	policy := func(n int) *PolicySpec { return &PolicySpec{ModelURL: "http://m/v1", Model: "x", ActsInRow: &n} }
+	if b, err := h.Build("a", Spec{Senses: []string{"s"}, ActsInRow: 4, Policy: policy(0)}); err != nil || *b.Policy.ActsInRow != 0 {
+		t.Fatalf("the policy's: %+v %v", b.Policy, err)
+	}
+	for _, bad := range []Spec{{Senses: []string{"s"}, ActsInRow: -1}, {Senses: []string{"s"}, ActsInRow: 2, Recall: &one},
+		{Senses: []string{"s"}, Policy: policy(-1)}, {Senses: []string{"s"}, Policy: policy(2), Recall: &one}} {
 		if _, err := h.Build("a", bad); err == nil {
 			t.Errorf("%+v taken", bad)
 		}

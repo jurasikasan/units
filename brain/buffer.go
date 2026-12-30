@@ -37,6 +37,7 @@ type Counts struct {
 	Interrupted  atomic.Int64 // acts cancelled by an input at interrupt
 	WentOn       atomic.Int64 // thoughts started by an act's answer, nothing perceived (§2.5)
 	RowsBounded  atomic.Int64 // acts not gone on from: BRAIN_ACTS_IN_ROW reached
+	RowsRepeated atomic.Int64 // acts not gone on from: the same call answered the same (§2.5)
 }
 
 // Snapshot is the counts as a map, for the health answer.
@@ -52,6 +53,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"reframed": c.Reframed.Load(), "repeats": c.Repeats.Load(), "event_errors": c.EventErrors.Load(),
 		"held": c.Held.Load(), "released": c.Released.Load(), "backchannels": c.Backchannels.Load(),
 		"interrupted": c.Interrupted.Load(), "went_on": c.WentOn.Load(), "rows_bounded": c.RowsBounded.Load(),
+		"rows_repeated": c.RowsRepeated.Load(),
 	}
 }
 

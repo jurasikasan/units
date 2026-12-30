@@ -114,6 +114,19 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 		t.Fatalf("the second policy did not recall the first's thought: %d messages", len(msgs))
 	}
 
+	// Its acts_in_row alone changes: alive, told back, and refused as a spec's is.
+	two := PolicySpec{ModelURL: s2.URL + "/v1", Model: "two"}
+	for n, want := range map[int]int{-1: http.StatusBadRequest, 4: http.StatusOK} {
+		two.ActsInRow = &n
+		if code, raw := call(t, http.MethodPut, base+"/brains/a/policy", two); code != want ||
+			code == http.StatusOK && !strings.Contains(string(raw), `"acts_in_row":4`) {
+			t.Fatalf("acts_in_row %d: %d %s", n, code, raw)
+		}
+	}
+	if h.Mind("a") != first || first.Counts.Withdrawn.Load() != 0 {
+		t.Fatal("acts_in_row in the policy made the brain anew or withdrew a thought")
+	}
+
 	// No policy: perceived, not thought, not remembered.
 	if code, raw := call(t, http.MethodPut, base+"/brains/a/policy", "null"); code != http.StatusOK || !strings.Contains(string(raw), `"policy":null`) {
 		t.Fatalf("no policy: %d %s", code, raw)

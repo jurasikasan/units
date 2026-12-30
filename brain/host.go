@@ -52,6 +52,9 @@ type PolicySpec struct {
 	// to the body while the model writes them (CONTRACT §2.3, UNIT-243). A
 	// seat never streams.
 	Stream bool `json:"stream,omitempty"`
+	// ActsInRow is the spec's acts_in_row for this policy, over it, changed
+	// alive as the policy is (CONTRACT §2.5); absent: the spec's.
+	ActsInRow *int `json:"acts_in_row,omitempty"`
 }
 
 // PolicyView is a policy as the host answers it: its key left out, images
@@ -234,10 +237,25 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 		return nil, err
 	}
 	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe, Seat: p.Seat, Stream: p.Stream && !p.Seat}
+	if p.ActsInRow != nil {
+		if *p.ActsInRow < 0 {
+			return nil, fmt.Errorf("%w: policy: acts_in_row is negative", ErrSpec)
+		}
+		n := *p.ActsInRow
+		pol.ActsInRow = &n
+	}
 	if p.Images != nil {
 		pol.Images, pol.ImagesBy = *p.Images, "policy"
 	}
 	return pol, nil
+}
+
+// rowFits: an act's answer reaches the model by recall, its call and it.
+func rowFits(acts, recall int) error {
+	if acts > 1 && recall < 2 {
+		return fmt.Errorf("%w: acts_in_row wants a recall of 2 at least", ErrSpec)
+	}
+	return nil
 }
 
 // visionTimeout bounds asking the router whether a model takes pictures.
@@ -332,9 +350,8 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	}
 	if spec.ActsInRow < 0 {
 		return b, fmt.Errorf("%w: acts_in_row is negative", ErrSpec)
-	} else if spec.ActsInRow > 1 && cfg.Recall < 2 {
-		// The act's answer reaches the model by recall: its call and it.
-		return b, fmt.Errorf("%w: acts_in_row wants a recall of 2 at least", ErrSpec)
+	} else if err := rowFits(spec.ActsInRow, cfg.Recall); err != nil {
+		return b, err
 	}
 	cfg.ActsInRow = spec.ActsInRow
 	if cfg.Settle, err = dur(spec.Settle, DefaultSettle, "settle"); err != nil {
@@ -379,6 +396,11 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	}
 	if b.Policy, err = BuildPolicy(spec.Policy); err != nil {
 		return b, err
+	}
+	if b.Policy != nil && b.Policy.ActsInRow != nil {
+		if err := rowFits(*b.Policy.ActsInRow, cfg.Recall); err != nil {
+			return b, fmt.Errorf("policy: %w", err)
+		}
 	}
 	b.Cfg, b.Group, b.Thread = cfg, "brain_"+name, spec.Thread
 	if h.Overrides != nil && name == h.Default {
@@ -505,10 +527,15 @@ func (h *Host) SetPolicy(ctx context.Context, name string, p *PolicySpec) (Liste
 		return Listed{}, true, err
 	}
 	h.mu.Lock()
-	known := h.brains[name] != nil
+	known := h.brains[name]
 	h.mu.Unlock()
-	if !known {
+	if known == nil {
 		return Listed{}, false, nil
+	}
+	if policy != nil && policy.ActsInRow != nil {
+		if err := rowFits(*policy.ActsInRow, known.mind.Cfg.Recall); err != nil {
+			return Listed{}, true, fmt.Errorf("policy: %w", err)
+		}
 	}
 	ResolveImages(ctx, policy, h.Log.With("brain", name))
 	h.mu.Lock()

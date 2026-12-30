@@ -24,6 +24,10 @@
 #     anything: while the brain thinks of a violin, foil rustles (low) and
 #     waits, the conductor waves (high) and the thought starts over, a shot
 #     (critical) cuts what the brain is saying, over a phrase still open;
+#   - acts in a row: a brain whose policy has acts_in_row 4, at a model that
+#     only ever looks around, goes on from its act and stops when it is
+#     answered the same; a message on the phone it holds, right after, is
+#     thought about and gone on from; at acts_in_row 1, set alive, no more;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
@@ -396,6 +400,41 @@ print("listener brain counts:", c)
 check(c["repeats"] == 0, "an occurrence is never a repeat")
 check(c["reframed"] == 1 and c["interrupted"] == 1, "counted: one thought started over, one act interrupted")
 u.urlopen(u.Request(BRAIN + "/brains/listener", method="DELETE"))
+
+# Acts in a row (UNIT-273, UNIT-278): the bound is the policy's, over the
+# spec's (1), and the model never stops by itself.
+hands_policy = {"model_url": MODEL + "/hands/v1", "model": "hands", "timeout": "30s"}
+put(BRAIN + "/brains/hands", {"senses": ["hands_events"], "body": MODEL + "/hands", "keep": "60s",
+                              "policy": {**hands_policy, "acts_in_row": 4}})
+hands = lambda: get(MODEL + "/hands/requests")
+
+
+def shown(text):
+    at = iso(datetime.now(timezone.utc))
+    publish("hands_events", "/senses/sight", "sightrecog.recognition-complete", "hands",
+            {"request_id": str(uuid.uuid4()), "completion_cause": "success", "text": text, "input_type": "description",
+             "source": "urn:thing:phone:", "is_state": True, "started_at": at, "ended_at": at})
+
+
+def asked(n):
+    """n requests, and no more come."""
+    ok = wait(lambda: len(hands()) >= n, 12)
+    time.sleep(1.5)
+    return ok and len(hands()) == n
+
+
+shown("Anna: hello")
+check(asked(2) and hands()[1]["messages"][-1]["role"] == "tool",
+      "it goes on from its act's answer, and stops when the same act is answered the same")
+shown("Anna: where are you?")
+check(asked(4), "a message on the phone in hand is thought about, and gone on from again")
+c = get(BRAIN + "/brains/hands")["counts"]
+check(c["went_on"] == 2 and c["rows_repeated"] == 2 and c["rows_bounded"] == 0, "counted: two rows ended by a repeat")
+put(BRAIN + "/brains/hands/policy", {**hands_policy, "acts_in_row": 1})
+shown("Anna: well?")
+check(asked(5), "the policy at acts_in_row 1: one act, and still")
+check(get(BRAIN + "/brains/hands")["counts"]["acts"] == 5, "the same brain, changed alive")
+u.urlopen(u.Request(BRAIN + "/brains/hands", method="DELETE"))
 
 # Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
 # hears accumulates, kept for minutes; a cue on a stream of its own (a

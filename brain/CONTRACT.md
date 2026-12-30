@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 27 (UNIT-278): acts in a row end where they should (§2.5). What a percept is and who
+tells it, not its time alone, says whether an act brought it about: a message on a held phone
+just after an act is news. The same act answered the same, nothing perceived between, ends
+the row (`rows_repeated`). A policy may carry `acts_in_row`, over the spec's, changed alive as
+the policy is (§2.7). At `1`, the default, nothing changes.
 Revision 26 (UNIT-273): a brain may do several acts in a row (`acts_in_row`,
 `BRAIN_ACTS_IN_ROW`; default `1`, as before): over 1, what an act answered starts the next
 thought with nothing perceived, until `skip_turn`, no act, or that many acts with nothing new
@@ -527,7 +532,7 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   to the model within the thought: there is one completion per thought, and the next turn
   sees what came of the act through the senses and through recall. An act may take
   `BRAIN_ACT_TIMEOUT`; while it runs, percepts accumulate for the next tick.
-- **Acts in a row** (`acts_in_row`, `BRAIN_ACTS_IN_ROW`; UNIT-273). At `1`, the default, the
+- **Acts in a row** (`acts_in_row`, a spec's or its policy's, `BRAIN_ACTS_IN_ROW`; UNIT-273). At `1`, the default, the
   act's answer waits in memory until something is perceived, as above. Talkers live on that.
   It leaves whatever takes two steps undone: a chat read and not answered, a promise said and
   not kept. Over 1, the answer is itself news: **it starts the next thought, with no percept
@@ -554,19 +559,44 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   - *The bound*: at most `acts_in_row` acts with **nothing new perceived** in between, then
     the brain is still until a percept starts a thought (`rows_bounded`). Acts are counted,
     not equal calls: a weak model that does not stop varies its calls.
-  - *What is new*: a percept that starts thoughts (§3) and that the last act cannot have
-    brought about, as far as time tells: one that began while the brain spoke may be its own
-    voice come back; one that began during another act or within `BRAIN_MAX_WAIT` after it, its
-    outcome (a scene, a refusal, a screen). These start a thought, as ever, and that thought
-    its one act, but the count goes on: a brain that looks round and round is, past the
-    bound, where it would be at `1`. A reply that quick is taken for an outcome too: it is
-    answered, only the count is not begun anew. An outcome later than that is new.
+  - *A repeat* (UNIT-278): the same tool with equal arguments, answered the same as the act it
+    went on from, with nothing perceived between (not even by a quiet channel), ends the row
+    before the bound (`rows_repeated`): asking again would bring nothing new. So an act
+    cannot be waited on by asking it over and over; two acts in turn go on to the bound.
+  - *What is new* (UNIT-278) begins the count anew: a percept that starts thoughts (§3) and
+    that no act has brought about. An act reaches what began while it was done and within
+    `BRAIN_MAX_WAIT` after it, a phrase only what began while it was said; anything else is
+    new. Within reach, what it is and who tells it decides:
+
+    | Perceived within an act's reach | after `speak_aloud` | after an act through a held thing, `<thing>__<tool>` | after another act of the body |
+    |---|---|---|---|
+    | words said: `input_type: speech`, no state | doubtful: its own voice, maybe | new | new |
+    | what a held thing shows: a state of `urn:thing:<id>:` with no `visit` (body CONTRACT §2.8) | new | new; of that same thing, doubtful | new |
+    | the place's own word, `urn:space:…`, no state: a refusal (space CONTRACT §6.2) | doubtful | doubtful | the outcome |
+    | any other state: a scene, a body, a thing lying there | doubtful | doubtful | the outcome |
+    | anything else: a sound, somebody leaving | doubtful | doubtful | doubtful |
+
+    **Doubtful** is taken for new once per source, until something is new for certain. The
+    doubt goes to news on purpose: an outcome taken for news costs a few calls, news taken for
+    an outcome leaves somebody without an answer. Once, so that a loop ends: an act that brings
+    its own scene, screen or echo each time comes to the bound. A percept that comes late is
+    held against the last 8 acts, not only the last. A voice is told by being words, not by its
+    source, which may be an SSRC or a body's name.
+
+    An outcome starts a thought, as ever, and that thought its one act, but the count goes on:
+    a brain that looks round and round is, past the bound, where it would be at `1`. What is
+    left: somebody who answers through the same phone, each time within `BRAIN_MAX_WAIT` of an
+    act through it, is new only once; one reply later than that, or by any other way, is new.
   - *Attention, urgency, `reframe`, `interrupt`, a policy change* hold, withdraw and cancel a
     thought or an act of a row as any (§2.7, §3.1, §3.2): a "stop" stops it. A thought
     withdrawn with nothing perceived since goes on from the same act when it is framed anew.
   - *What it costs*: a call more after each act that is gone on from, so a spoken reply on a
     body with other tools is two calls and not one; at most `acts_in_row` calls for one thing
     perceived.
+  - *Whose it is*: a policy's `acts_in_row` goes over the spec's (§2.7), so who answers may
+    change it alive, buffers and memory kept: `1` for a person at a seat, who would else get
+    after each phrase a turn with no mouth while what is heard waits. Turned to `1` in the
+    middle of a row, the row is let go: no thought goes on from its last act.
 - **An act cancelled.** An input at `interrupt` (§3.1) cancels the act in flight: its
   `tools/call`'s context is cancelled, and the SDK sends MCP's `notifications/cancelled`
   for it. The act is remembered with the body's answer when it came first, else with the
@@ -589,7 +619,7 @@ model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off
 thought, §2.4), `held_ms` (a thought that was held, §3.1); with acts in a row (§2.5), `row`
 (which act in the row this thought's is, from 1) and `went_on` (an act's answer started it,
 no percept). A row's end that no act or answer tells: `msg: "still: …"` with `acts` (done in
-the row): the bound, nothing left to do, the act's answer not in memory.
+the row): the bound, the same act answered the same, nothing left to do, the act's answer not in memory.
 A failed one: `msg: "no thought: the model did not answer"` with the same fields and `err`.
 Each act: `msg: act`, `tool`, `call_id`, `args`, `result`, `is_error`, `act_ms`,
 `ignored_calls`, `words_spoken` (the act is the model's words said aloud, §2.5),
@@ -610,7 +640,7 @@ be framed anew with new percepts, §2.7), `repeats` (states equal to the last fr
 source, dropped, §3), `event_errors` (the brain's own events not published, §2.8),
 `held` (thoughts held by an onset, §3.1), `released` (holds released: only backchannels
 came), `backchannels` (inputs the judge took for one), `interrupted` (acts cancelled), `went_on` (thoughts asked for that an act's answer started,
-§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
+§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached), `rows_repeated` (acts not gone on from, the same call answered the same). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
 
 ### 2.7 The host: `/brains`
 
@@ -624,7 +654,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "stream": false},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "stream": false, "acts_in_row": 1},
  "timezone": "Europe/Kyiv", "form": {"time": "%a %H:%M", "channels": {…}},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
@@ -638,14 +668,14 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below); `stream` true: the completion is streamed and `speak_aloud`'s text handed to the body as it is written (§2.3) — not at a seat | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below); `stream` true: the completion is streamed and `speak_aloud`'s text handed to the body as it is written (§2.3) — not at a seat; `acts_in_row` over the spec's while this policy answers (§2.5), absent: the spec's | nobody: it perceives and does not think |
 | `attention` | each channel's level, `<channel>[.<input_type>]:next\|reframe\|interrupt`, comma-separated (§3.1) | every channel `next` (or `reframe` under a policy that reframes) |
 | `backchannel` | what the judge takes for a backchannel (§3.1): `max` a duration, `words` a count, `list` words by language (`*` for any) | `700ms`, `2`, no list: nothing is one |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
 | `prompt` | how a mind works: the system prompt's text after `self` | the host's (`BRAIN_PROMPT_FILE`, or `prompt.txt`) |
 | `timezone` | the zone times are written in, an IANA name (`Europe/Kyiv`); `Local` is not one (§2.3) | UTC |
 | `form` | how a percept is written: `time`, a strftime format, and `channels`, templates by channel (§2.3) | `[HH:MM:SS.mmm channel, sender] what` |
-| `acts_in_row` | how many acts it may do with nothing new perceived in between (§2.5); over 1, an act's answer starts the next thought; wants `recall` of 2 at least | `1`: an act's answer starts nothing |
+| `acts_in_row` | how many acts it may do with nothing new perceived in between (§2.5); over 1, an act's answer starts the next thought; wants `recall` of 2 at least; the policy's goes over it | `1`: an act's answer starts nothing |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
 
 `201` with the brain when it is new. A spec that differs from the brain's only in `policy`,
@@ -682,7 +712,7 @@ dropped and counted (`expired`, `overflow`) — logged once as
 `msg: "percepts given back"` with `percepts`, `dropped`, `buffered`. The next thought goes
 to the new policy (with `null`, its percepts are `unthought`). A policy equal to the one
 in place (same `model_url`, `model`, `key`, `timeout`) is no change; one that differs only
-in `reframe`, `images` or `seat` changes that from now on and does not end the thought in flight. A thought
+in `reframe`, `images`, `seat` or `acts_in_row` changes that from now on and does not end the thought in flight. A thought
 whose answer is already in is not withdrawn by it: its act and memory go on (a hold, §3.1,
 still decides whether it is acted).
 
