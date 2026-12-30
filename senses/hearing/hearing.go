@@ -615,7 +615,8 @@ type recognizer interface {
 // stream of its own (C5 §4), by each recognizer the session asked for.
 type source struct {
 	se *session
-	// name is the SSRC as 8 hex digits, the events' "source".
+	// name is the events' "source": who the sender says it is (its CNAME,
+	// C5 §4.1), else its SSRC as 8 hex digits.
 	name string
 	recs []recognizer
 }
@@ -724,16 +725,25 @@ func (se *session) transcribe(ctx context.Context, audio []int16, language strin
 }
 
 // sourceOf is the source of ssrc, made when it is first heard, with a
-// recognizer for each the session asked for and none other.
-func (se *session) sourceOf(ssrc uint32) *source {
-	if src := se.sources[ssrc]; src != nil {
-		return src
+// recognizer for each the session asked for and none other. called is who its
+// sender says it is, "" when it does not. One that says another name is
+// another source: what is open is reported under the name it was said by.
+func (se *session) sourceOf(ctx context.Context, ssrc uint32, called string) *source {
+	id := fmt.Sprintf("%08x", ssrc)
+	name := id
+	if called != "" {
+		name = called
 	}
-	name := fmt.Sprintf("%08x", ssrc)
+	if src := se.sources[ssrc]; src != nil {
+		if src.name == name {
+			return src
+		}
+		se.dropSource(ctx, ssrc)
+	}
 	src := &source{se: se, name: name}
 	if se.want.speech {
 		sr := &speechRecog{se: se, name: name,
-			det: se.svc.newDetector(se.id + "-" + name), out: se.emitter()}
+			det: se.svc.newDetector(se.id + "-" + id), out: se.emitter()}
 		if se.want.voice {
 			sr.voice = newVoiceRecog(se, name)
 		}
@@ -900,7 +910,7 @@ func (se *session) worker(ctx context.Context) {
 					Data: map[string]any{"session_id": se.id, "reason": se.closeReason}})
 				return
 			}
-			src := se.sourceOf(f.Source)
+			src := se.sourceOf(ctx, f.Source, f.Name)
 			if len(f.Packets) > 0 {
 				src.packets(ctx, f.Packets)
 			}
