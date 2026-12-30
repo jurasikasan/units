@@ -187,7 +187,8 @@ def _login(args):
     gate = Gate(args.gate, args.cacert, args.connect_to)
     url, verifier, expires_in = start(gate)
     minutes = f" within {int(expires_in) // 60} minutes" if expires_in else ""
-    print(f"Open this{minutes}, log in as the program's account and allow it:\n\n  {url}\n",
+    print(f"Open this{minutes}, log in as the program's account and allow it:\n\n  {url}\n\n"
+          "If the page greets someone else, press Switch user there, not Logout, which loses the request.\n",
           file=sys.stderr)
     print("Then paste the code the page shows: ", end="", file=sys.stderr, flush=True)
     code = sys.stdin.readline().strip()

@@ -41,7 +41,7 @@ no session
 a program, robot: a person lets it in once
   the program prints an address at the gate  ok
     … opened, it asks to log in first      ok
-    … the person logs in as robot          200
+    … logged in as robot, sent back to consent /auth/api/oidc/authorization?
     … is asked to let it in                "scopes":["offline_access","authelia.bearer.authz"]
     … allows it, and the browser posts to  https://gate.localhost:8443/gate/code
     … that page, without a session: login  302
@@ -337,7 +337,11 @@ curl -H "Authorization: Bearer $(gate-token token --file ~/.config/claude-units/
 
 1. `login` prints an address at the gate and waits for a code.
 2. A person opens it in any browser, logs in **as the program's account**
-   (its password stays with the person), and allows the program in.
+   (its password stays with the person), and allows the program in. When
+   the browser is logged in as someone else already, the page greets them:
+   **Switch user** there logs in anew and comes back to the question.
+   **Logout** does not: Authelia forgets the program's request, the next
+   login ends in the application, and the address is to be opened again.
 3. The browser lands on the site's `/gate/code` (`code.conf`), a page that
    shows the code; the person pastes it to the program and logs out.
 4. The program exchanges the code for an access token and a refresh token

@@ -148,8 +148,12 @@ pc() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$pjar" -c
 to=$(pc -o /dev/null -w '%{redirect_url}' "$url")
 case "$to" in "$B/auth/?"*flow_id=*) expect "  … opened, it asks to log in first" ok ok ;;
   *) expect "  … opened, it asks to log in first" "$to" "$B/auth/?…flow_id=…" ;; esac
-expect "  … the person logs in as robot" "$(pc -o /dev/null -w '%{http_code}' -X POST "$B/auth/api/firstfactor" \
-  -H 'Content-Type: application/json' -d '{"username":"robot","password":"robot-showcase"}')" 200
+# What the login page sends: the password with the flow it was opened for.
+flow=$(echo "$to" | sed -n 's/.*[?&]flow_id=\([^&]*\).*/\1/p')
+expect "  … logged in as robot, sent back to consent" "$(pc -X POST "$B/auth/api/firstfactor" \
+  -H 'Content-Type: application/json' \
+  -d "{\"username\":\"robot\",\"password\":\"robot-showcase\",\"flow\":\"openid_connect\",\"flowID\":\"$flow\"}" \
+  | grep -o '/auth/api/oidc/authorization?\|/consent/openid/decision?' | head -1)" "/auth/api/oidc/authorization?"
 flow=$(pc -o /dev/null -w '%{redirect_url}' "$url" | sed -n 's/.*[?&]flow_id=\([^&]*\).*/\1/p')
 expect "  … is asked to let it in" "$(pc "$B/auth/api/oidc/consent?flow_id=$flow" | grep -o '"scopes":\[[^]]*\]')" \
   '"scopes":["offline_access","authelia.bearer.authz"]'
