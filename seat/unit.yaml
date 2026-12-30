@@ -3,7 +3,7 @@
 
 unit: seat
 kind: seat              # where a policy sits: a person, or Claude, behind a model's door
-summary: The policy seat. An OpenAI chat completions door whose answers come from whoever sits in the seat the request's model names — a person on a page (SSE of turns, POST an answer) or Claude over MCP (await_turn, answer) — each turn held until it is answered or its caller gives up, and answered as a model would, with text and at most one tool call.
+summary: The policy seat. An OpenAI chat completions door whose answers come from whoever sits in the seat the request's model names — a person on a page (SSE of turns, POST an answer) or Claude over MCP (await_turn, answer) — each turn held until it is answered or its caller gives up, or, for a person there in real time, until the caller's next request takes its place, and answered as a model would, with text and at most one tool call.
 contract: CONTRACT.md
 maturity: probe
 
@@ -11,10 +11,10 @@ provides:
   http:
     port: 8080
     calls:
-      - POST /v1/chat/completions          # the door: model names the seat; held until answered; no stream
+      - POST /v1/chat/completions          # the door: model names the seat; held until answered, or replaced by a later one of the same standing turn (realtime: {id, n, ids}); no stream
       - GET /seats/{seat}/turns            # the turns held now, oldest first, each request whole
-      - GET /seats/{seat}/events           # SSE: turn (a turn held), gone (answered, withdrawn, expired)
-      - POST /seats/{seat}/turns/{id}/answer   # {text?, tool_call?: {name, arguments}}; 409 for a second answer
+      - GET /seats/{seat}/events           # SSE: turn (a turn held), gone (answered, replaced, withdrawn, expired)
+      - POST /seats/{seat}/turns/{id}/answer   # {text?, tool_call?: {name, arguments}}; 409 for a second answer, 410 {error, turn} for a turn replaced
   mcp:
     hub_name: seat
     port: 8080          # streamable HTTP, stateless, on /mcp

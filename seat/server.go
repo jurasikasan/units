@@ -50,9 +50,12 @@ func (s *Seats) Handler() *http.ServeMux {
 			http.Error(w, "bad_answer: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		var replaced *ReplacedError
 		switch err := s.Answer(r.PathValue("seat"), r.PathValue("id"), a); {
 		case err == nil:
 			writeJSON(w, http.StatusOK, map[string]any{"answered": true})
+		case errors.As(err, &replaced):
+			writeJSON(w, http.StatusGone, map[string]any{"error": err.Error(), "turn": replaced.Turn})
 		case errors.Is(err, ErrAnswered):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, ErrUnknown):
@@ -91,10 +94,16 @@ func (s *Seats) door(w http.ResponseWriter, r *http.Request) {
 		openAIError(w, http.StatusBadRequest, "invalid_request_error", "stream is not offered: a seat answers whole")
 		return
 	}
-	a, t, err := s.Ask(r.Context(), req.Model, raw)
+	if req.Realtime != nil && (req.Realtime.ID == "" || req.Realtime.N < 1) {
+		openAIError(w, http.StatusBadRequest, "invalid_request_error", "realtime names its standing turn: an id, and n from 1")
+		return
+	}
+	a, t, err := s.Ask(r.Context(), req.Model, raw, req.Realtime)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, Completion(t, a))
+	case errors.Is(err, ErrReplaced):
+		openAIError(w, http.StatusConflict, "replaced", err.Error())
 	case r.Context().Err() != nil:
 		// The caller is gone; nobody reads this.
 	default:
@@ -118,7 +127,7 @@ func readAll(r *http.Request, max int64) ([]byte, error) {
 
 // events is GET /seats/{seat}/events: server-sent events, `turn` (the turn,
 // its request whole) for every turn held now and every one that comes, `gone`
-// when one is answered, withdrawn or expired.
+// when one is answered, replaced, withdrawn or expired.
 func (s *Seats) events(w http.ResponseWriter, r *http.Request) {
 	seat := r.PathValue("seat")
 	if err := CheckName(seat); err != nil {
@@ -149,7 +158,10 @@ func (s *Seats) events(w http.ResponseWriter, r *http.Request) {
 			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
 				return
 			}
-		case e := <-ch:
+		case e, ok := <-ch:
+			if !ok { // it did not keep up: it comes again, and is told what is held
+				return
+			}
 			var data any = map[string]any{"id": e.ID, "reason": e.Reason}
 			if e.Kind == "turn" {
 				data = e.Turn
