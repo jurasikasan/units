@@ -524,6 +524,9 @@ func (h *HS) roomCall(m, me, roomID string, s []string, body map[string]any) (an
 			}
 		}
 		return map[string]any{"joined": joined}, nil
+	case s[0] == "state" && len(s) >= 2 && s[1] == "m.room.name" && m == http.MethodPut:
+		r.name, _ = body["name"].(string)
+		return map[string]any{"event_id": h.append(r, me, "m.room.name", strp(""), body)["event_id"]}, nil
 	case s[0] == "state" && len(s) >= 2:
 		switch s[1] {
 		case "m.room.name":

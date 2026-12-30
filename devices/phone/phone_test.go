@@ -29,6 +29,7 @@ type world struct {
 
 func newWorld(t *testing.T, before ...func(*world)) *world {
 	t.Helper()
+	t.Parallel() // each world is its own homeserver and host
 	hs := fakehs.New(server, "as-test-token", "hs-test-token", "phonehost", phone.UserPrefix)
 	t.Cleanup(hs.Close)
 	hs.MakeAdmin("@phonehost:" + server)
@@ -248,11 +249,11 @@ func TestSendShowsOnTheOthersScreenAndPushesWhileOn(t *testing.T) {
 	if !strings.Contains(s, "Carol — 1 unread") || !strings.Contains(s, "Carol: hi bob") {
 		t.Fatalf("bob's screen after carol's message:\n%s", s)
 	}
-	if g := bob.glance(); g != s {
-		t.Fatalf("glance and screen:// differ:\n%s\n---\n%s", g, s)
+	if g := bob.glance(); !strings.Contains(g, "Carol: hi bob") {
+		t.Fatalf("glance after carol's message:\n%s", g)
 	}
 	carol.quiet(500 * time.Millisecond) // the sender's own message pushes nothing to it
-	if s := carol.glance(); !strings.Contains(s, "Nothing unread") || !strings.Contains(s, "You: hi bob") {
+	if s := carol.glance(); !strings.Contains(s, "Nothing unread") || !strings.Contains(s, "Carol: hi bob") {
 		t.Fatalf("carol's own screen:\n%s", s)
 	}
 
@@ -372,8 +373,8 @@ func TestGroupEditDeleteAndDeleteGroup(t *testing.T) {
 
 	g := carol.must("create_group", map[string]any{"name": "work", "members": []string{uid("bob"), uid("dan")}})
 	room := g["chat"].(string)
-	bob.pushed() // a new chat on the screen
-	bob.drain()
+	bob.quiet(500 * time.Millisecond) // nothing written in it yet: no news
+	bob.eventually("work (group)")
 	dan.drain()
 
 	m := carol.must("send", map[string]any{"to": "work", "text": "standup at 10"})
@@ -414,6 +415,9 @@ func TestGroupEditDeleteAndDeleteGroup(t *testing.T) {
 		t.Fatal("the group is still on the server")
 	}
 	bob.pushed() // the chat gone from the screen
+	if s := bob.screen(); !strings.Contains(s, "work: this chat is gone") {
+		t.Fatalf("the news of a deleted group:\n%s", s)
+	}
 	if s := bob.glance(); strings.Contains(s, "work") {
 		t.Fatalf("the deleted group still on bob's screen:\n%s", s)
 	}
@@ -431,7 +435,7 @@ func TestGroupEditDeleteAndDeleteGroup(t *testing.T) {
 	if s := dan.glance(); strings.Contains(s, "just us") {
 		t.Fatalf("a left chat still on the screen:\n%s", s)
 	}
-	carol.eventually("You: just us")
+	carol.eventually("Carol: just us")
 }
 
 func TestAPersonsMessageArrivesLikeAnyOther(t *testing.T) {
@@ -448,13 +452,19 @@ func TestAPersonsMessageArrivesLikeAnyOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob.pushed() // invited: the phone takes it, a new chat
-	bob.drain()
+	bob.eventually("\n\nYurii") // invited: the phone takes it, the chat stands on the screen
+	bob.quiet(500 * time.Millisecond)
+	if v := w.view("bob"); v.Counts["pushed"] != 0 || v.Counts["held"] != 0 {
+		t.Fatalf("an empty chat counted as news: %v", v.Counts)
+	}
 	if _, err := person.SendText(ctx, dm.RoomID, "hello bob, it's yurii"); err != nil {
 		t.Fatal(err)
 	}
 	bob.pushed()
 	s := bob.eventually("Yurii — 1 unread")
+	if n := bob.screen(); !strings.Contains(n, "Yurii — 1 unread") || !strings.Contains(n, "Yurii: hello bob") {
+		t.Fatalf("the first message, on screen://:\n%s", n)
+	}
 	if !strings.Contains(s, "Yurii: hello bob, it's yurii") {
 		t.Fatalf("the person's message:\n%s", s)
 	}
@@ -536,4 +546,110 @@ func TestPresenceRefusedIsNotThePhonesError(t *testing.T) {
 	}
 	carol.must("power", map[string]any{"mode": "on"})
 	carol.must("glance", nil)
+}
+
+// A group a person makes and renames before anyone writes is no news, nor is
+// the invite held back as such by a silent phone (UNIT-267).
+func TestAnEmptyGroupIsNoNews(t *testing.T) {
+	w := newWorld(t)
+	w.put("bob", "Bob")
+	bob := w.client("bob")
+	user, token := w.hs.Person("yurii", "Yurii")
+	person, err := mautrix.NewClient(w.hs.URL(), id.UserID(user), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	g, err := person.CreateRoom(ctx, &mautrix.ReqCreateRoom{Name: "plans", Preset: "private_chat", Invite: []id.UserID{id.UserID(uid("bob"))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob.eventually("plans (group)")
+	if _, err := person.SendStateEvent(ctx, g.RoomID, event.StateRoomName, "", &event.RoomNameEventContent{Name: "big plans"}); err != nil {
+		t.Fatal(err)
+	}
+	bob.eventually("big plans (group)")
+	bob.quiet(500 * time.Millisecond)
+
+	bob.must("power", map[string]any{"mode": "silent"})
+	if _, err := person.CreateRoom(ctx, &mautrix.ReqCreateRoom{Preset: "trusted_private_chat", IsDirect: true, Invite: []id.UserID{id.UserID(uid("bob"))}}); err != nil {
+		t.Fatal(err)
+	}
+	bob.eventually("\n\nYurii")
+	bob.must("power", map[string]any{"mode": "on"})
+	bob.quiet(500 * time.Millisecond)
+
+	if _, err := person.SendText(ctx, g.RoomID, "who is in?"); err != nil {
+		t.Fatal(err)
+	}
+	bob.pushed()
+	if s := bob.screen(); !strings.Contains(s, "big plans (group) — 1 unread") || !strings.Contains(s, "Yurii: who is in?") {
+		t.Fatalf("the first message:\n%s", s)
+	}
+}
+
+// screen:// is the chat that changed, alone and both ways; glance is all of
+// them (UNIT-268).
+func TestTheScreenIsTheNewsAndGlanceIsAll(t *testing.T) {
+	w := newWorld(t)
+	w.put("carol", "Carol")
+	w.put("dan", "Dan")
+	w.put("bob", "Bob")
+	carol, dan, bob := w.client("carol"), w.client("dan"), w.client("bob")
+	if s := bob.screen(); s != "Bob's phone. Nothing new." {
+		t.Fatalf("a new phone's news: %q", s)
+	}
+
+	carol.must("send", map[string]any{"to": uid("bob"), "text": "he is singing again"})
+	bob.pushed()
+	bob.must("send", map[string]any{"to": "Carol", "text": "I hear him"})
+	time.Sleep(2100 * time.Millisecond) // past what counts as together
+	bob.drain()
+	dan.must("send", map[string]any{"to": uid("bob"), "text": "lunch?"})
+	bob.pushed()
+	if s := bob.screen(); s != "Bob's phone.\n\nDan — 1 unread\n  Dan: lunch?" {
+		t.Fatalf("dan's message brings more than dan's chat:\n%s", s)
+	}
+	g := bob.glance()
+	if !strings.Contains(g, "Dan: lunch?") || !strings.Contains(g, "\n\nCarol\n  Bob: I hear him") {
+		t.Fatalf("glance shows every chat:\n%s", g)
+	}
+
+	// One's own last words are there, signed by the phone, on both screens.
+	time.Sleep(2100 * time.Millisecond)
+	bob.drain()
+	carol.must("send", map[string]any{"to": "Bob", "text": "so do I"})
+	bob.pushed()
+	want := "Bob's phone.\n\nCarol — 1 unread\n  Carol: he is singing again\n  Bob: I hear him\n  Carol: so do I"
+	if s := bob.screen(); s != want {
+		t.Fatalf("carol's chat, both ways:\n%s\nwant:\n%s", s, want)
+	}
+
+	// Two chats at once: the second does not hide the first.
+	dan.must("send", map[string]any{"to": "Bob", "text": "hello?"})
+	bob.pushed()
+	bob.eventually("Dan: hello?")
+	if s := bob.screen(); !strings.Contains(s, "Dan: hello?") || !strings.Contains(s, "Carol: so do I") {
+		t.Fatalf("two chats changed together:\n%s", s)
+	}
+
+	// What came in while silent is all news once on, however far apart.
+	bob.must("read", map[string]any{"chat": "Carol"})
+	bob.must("read", map[string]any{"chat": "Dan"})
+	bob.must("power", map[string]any{"mode": "silent"})
+	carol.must("send", map[string]any{"to": "Bob", "text": "first"})
+	time.Sleep(2100 * time.Millisecond)
+	dan.must("send", map[string]any{"to": "Bob", "text": "second"})
+	bob.eventually("Dan: second")
+	bob.drain()
+	bob.must("power", map[string]any{"mode": "on"})
+	bob.pushed()
+	if s := bob.screen(); !strings.Contains(s, "Carol: first") || !strings.Contains(s, "Dan: second") {
+		t.Fatalf("on again, what was held back:\n%s", s)
+	}
+	for _, s := range []string{bob.screen(), bob.glance()} {
+		if strings.Contains(s, "You:") {
+			t.Fatalf("a phone says You:\n%s", s)
+		}
+	}
 }

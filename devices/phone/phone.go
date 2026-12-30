@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"maunium.net/go/mautrix/event"
@@ -63,8 +64,10 @@ type Phone struct {
 
 	mu    sync.Mutex
 	power string
-	rooms map[id.RoomID]bool // the chats it is in, as the network told
-	quiet bool               // the screen changed while it was not on
+	rooms map[id.RoomID]bool      // the chats it is in, as the network told
+	quiet bool                    // the screen changed while it was not on
+	news  map[id.RoomID]time.Time // the chats screen:// shows: what changed last, or while it was not on, and when
+	names map[id.RoomID]string    // the chats' names as last seen, to say which one is gone
 
 	pushed atomic.Int64 // notifications/resources/updated sent
 	held   atomic.Int64 // screen changes while silent or off: nothing pushed
@@ -93,23 +96,24 @@ func (p *Phone) Power() string {
 }
 
 func newPhone(n *Network, phoneID, name string) *Phone {
-	p := &Phone{ID: phoneID, Name: name, User: n.UserID(phoneID), net: n, power: On, rooms: map[id.RoomID]bool{}}
+	p := &Phone{ID: phoneID, Name: name, User: n.UserID(phoneID), net: n, power: On, rooms: map[id.RoomID]bool{},
+		news: map[id.RoomID]time.Time{}, names: map[id.RoomID]string{}}
 	p.srv = mcp.NewServer(&mcp.Implementation{Name: "phone", Title: name + "'s phone", Version: Version}, &mcp.ServerOptions{
-		Instructions: "A phone with a messenger. glance shows the screen; the screen is also the resource " + ScreenURI +
+		Instructions: "A phone with a messenger. glance shows the whole screen; what is new on it is the resource " + ScreenURI +
 			", updated while the phone is on. Off, only power answers.",
 		SubscribeHandler:   func(context.Context, *mcp.SubscribeRequest) error { return nil },
 		UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
 	})
 	p.srv.AddResource(&mcp.Resource{URI: ScreenURI, Name: "screen", MIMEType: "text/plain",
-		Description: "What the phone's screen shows now: dark while off; unread first, by chat."},
+		Description: "What is new on the phone: the chat that changed last, with its last messages both ways; dark while off. glance shows every chat."},
 		func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			text := p.Name + "'s phone: the screen is dark."
 			if p.Power() != Off {
-				s, err := p.screen(ctx)
+				s, err := p.newsScreen(ctx)
 				if err != nil {
 					return nil, errors.New(matrixErr(err))
 				}
-				text = s.Text
+				text = s
 			}
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: ScreenURI, MIMEType: "text/plain", Text: text}}}, nil
 		})
@@ -118,12 +122,26 @@ func newPhone(n *Network, phoneID, name string) *Phone {
 	return p
 }
 
-// changed: something on the screen is new — a message, an edit, a
-// deletion, a chat. On, the screen's subscribers are told; silent or off,
-// nothing is pushed and the screen waits to be looked at.
-func (p *Phone) changed() {
+// together is how close two chats' changes are to be shown as one piece of
+// news: a subscriber reads the screen after it is told, and a change in
+// another chat in between must not hide the first.
+const together = 2 * time.Second
+
+// changed: something in a chat is new — a message, an edit, a deletion, a
+// name, or the chat itself gone. On, the screen's subscribers are told;
+// silent or off, nothing is pushed and the news waits.
+func (p *Phone) changed(room id.RoomID) {
+	now := time.Now()
 	p.mu.Lock()
 	on := p.power == On
+	if on || !p.quiet { // what was held back stays news until the phone is on
+		for r, at := range p.news {
+			if now.Sub(at) > together {
+				delete(p.news, r)
+			}
+		}
+	}
+	p.news[room] = now
 	if !on {
 		p.quiet = true
 	}
@@ -133,6 +151,16 @@ func (p *Phone) changed() {
 		return
 	}
 	p.push()
+}
+
+// changedIfWritten is changed for what happens to a chat around its
+// messages (joined, renamed): with nothing written in it yet it is no news
+// (UNIT-267). Not known, it is none either: the first message will tell.
+func (p *Phone) changedIfWritten(ctx context.Context, room id.RoomID) {
+	msgs, _, err := p.net.messages(ctx, p.User, &Chat{Room: room})
+	if err == nil && len(msgs) > 0 {
+		p.changed(room)
+	}
 }
 
 func (p *Phone) push() {
@@ -172,7 +200,7 @@ func (p *Phone) loadRooms(ctx context.Context) error {
 	return nil
 }
 
-// Screen is what the phone shows: unread first, by chat.
+// Screen is all the phone shows, as glance gives it: unread first, by chat.
 type Screen struct {
 	Phone  string     `json:"phone"`
 	Power  string     `json:"power"`
@@ -192,8 +220,8 @@ type ChatView struct {
 	Messages []Message `json:"messages"`
 }
 
-// shownUnread is how many unread messages of a chat the screen shows.
-const shownUnread = 5
+// shown is how many messages of a chat the screen shows.
+const shown = 5
 
 func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 	if err := p.loadRooms(ctx); err != nil {
@@ -211,43 +239,136 @@ func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 	power := p.power
 	p.mu.Unlock()
 	s := &Screen{Phone: p.Name, Power: power, Chats: []ChatView{}}
-	type sortable struct {
-		v      ChatView
-		latest int64
-	}
-	var all []sortable
+	var all []drawn
 	for _, r := range rooms {
-		c, err := p.net.chat(ctx, p.User, r, direct)
+		d, err := p.draw(ctx, r, direct)
 		if err != nil {
 			continue // gone between the two asks
 		}
-		msgs, _, err := p.net.messages(ctx, p.User, c)
-		if err != nil {
-			continue
-		}
-		v := ChatView{Chat: r.String(), Name: c.Name, Kind: c.Kind, With: c.With.String(), Messages: []Message{}}
-		var latest int64
-		for _, m := range msgs {
-			if m.Unread {
-				v.Unread++
-			}
-			latest = m.At.UnixMilli()
-		}
+		v := &d.v
 		if v.Unread > 0 {
-			for _, m := range msgs {
-				if m.Unread {
-					v.Messages = append(v.Messages, m)
-				}
-			}
-			if len(v.Messages) > shownUnread {
-				v.Messages = v.Messages[len(v.Messages)-shownUnread:]
-			}
-		} else if len(msgs) > 0 {
-			v.Messages = append(v.Messages, msgs[len(msgs)-1])
+			v.Messages = lastOf(unreadOf(d.msgs), shown)
+		} else {
+			v.Messages = lastOf(d.msgs, 1)
 		}
 		s.Unread += v.Unread
-		all = append(all, sortable{v, latest})
+		all = append(all, d)
 	}
+	sortChats(all)
+	for _, x := range all {
+		s.Chats = append(s.Chats, x.v)
+	}
+	s.Text = render(s)
+	return s, nil
+}
+
+// newsScreen is what screen:// shows (UNIT-268): the chat that changed last,
+// alone, with its last messages both ways, so that what one person wrote is
+// not read next to what others did. Chats that changed together, or while the
+// phone was not on, are shown together. With no news known (the host just
+// started, the phone lit with nothing new) it is what is unread.
+func (p *Phone) newsScreen(ctx context.Context) (string, error) {
+	if err := p.loadRooms(ctx); err != nil {
+		return "", err
+	}
+	direct, err := p.net.direct(ctx, p.User)
+	if err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	known := len(p.news) > 0
+	var rooms []id.RoomID
+	var gone []string
+	for r := range p.news {
+		if !p.rooms[r] {
+			gone = append(gone, p.names[r])
+			continue
+		}
+		rooms = append(rooms, r)
+	}
+	if !known {
+		for r := range p.rooms {
+			rooms = append(rooms, r)
+		}
+	}
+	power := p.power
+	p.mu.Unlock()
+	var all []drawn
+	for _, r := range rooms {
+		d, err := p.draw(ctx, r, direct)
+		if err != nil || (!known && d.v.Unread == 0) {
+			continue
+		}
+		d.v.Messages = lastOf(d.msgs, shown)
+		all = append(all, d)
+	}
+	sortChats(all)
+	sort.Strings(gone)
+	var b strings.Builder
+	b.WriteString(title(p.Name, power))
+	if len(all) == 0 && len(gone) == 0 {
+		b.WriteString(" Nothing new.")
+	}
+	for _, d := range all {
+		writeChat(&b, p.Name, d.v)
+	}
+	for _, name := range gone {
+		if name == "" {
+			name = "A chat"
+		}
+		b.WriteString("\n\n" + name + ": this chat is gone from the phone.")
+	}
+	return b.String(), nil
+}
+
+// drawn is a chat read from the network, to be shown.
+type drawn struct {
+	v      ChatView // but for its Messages, which each screen picks
+	msgs   []Message
+	latest int64
+}
+
+func (p *Phone) draw(ctx context.Context, r id.RoomID, direct event.DirectChatsEventContent) (drawn, error) {
+	c, err := p.net.chat(ctx, p.User, r, direct)
+	if err != nil {
+		return drawn{}, err
+	}
+	msgs, _, err := p.net.messages(ctx, p.User, c)
+	if err != nil {
+		return drawn{}, err
+	}
+	p.mu.Lock()
+	p.names[r] = c.Name
+	p.mu.Unlock()
+	d := drawn{v: ChatView{Chat: r.String(), Name: c.Name, Kind: c.Kind, With: c.With.String()}, msgs: msgs}
+	d.v.Unread = len(unreadOf(msgs))
+	if len(msgs) > 0 {
+		d.latest = msgs[len(msgs)-1].At.UnixMilli()
+	}
+	return d, nil
+}
+
+func unreadOf(msgs []Message) []Message {
+	var out []Message
+	for _, m := range msgs {
+		if m.Unread {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// lastOf is the last n of msgs, never nil: a chat's messages are a list in
+// glance's answer, an empty one too.
+func lastOf(msgs []Message, n int) []Message {
+	if len(msgs) > n {
+		msgs = msgs[len(msgs)-n:]
+	}
+	return append([]Message{}, msgs...)
+}
+
+// sortChats: those with something unread first, then the newest.
+func sortChats(all []drawn) {
 	sort.SliceStable(all, func(i, j int) bool {
 		if (all[i].v.Unread > 0) != (all[j].v.Unread > 0) {
 			return all[i].v.Unread > 0
@@ -257,53 +378,59 @@ func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 		}
 		return all[i].v.Name < all[j].v.Name
 	})
-	for _, x := range all {
-		s.Chats = append(s.Chats, x.v)
-	}
-	s.Text = render(s)
-	return s, nil
 }
 
 // render draws the screen in words, as a reader of the phone sees it.
 func render(s *Screen) string {
 	var b strings.Builder
-	b.WriteString(s.Phone + "'s phone")
-	if s.Power == Silent {
-		b.WriteString(", silent")
-	}
+	b.WriteString(title(s.Phone, s.Power))
 	switch {
 	case len(s.Chats) == 0:
-		b.WriteString(". No chats yet.")
+		b.WriteString(" No chats yet.")
 		return b.String()
 	case s.Unread == 0:
-		b.WriteString(". Nothing unread.")
+		b.WriteString(" Nothing unread.")
 	case s.Unread == 1:
-		b.WriteString(". 1 unread message.")
+		b.WriteString(" 1 unread message.")
 	default:
-		fmt.Fprintf(&b, ". %d unread messages.", s.Unread)
+		fmt.Fprintf(&b, " %d unread messages.", s.Unread)
 	}
 	for _, c := range s.Chats {
-		b.WriteString("\n\n" + c.Name)
-		if c.Kind == "group" {
-			b.WriteString(" (group)")
-		}
-		if c.Unread > 0 {
-			fmt.Fprintf(&b, " — %d unread", c.Unread)
-			if c.Unread > len(c.Messages) {
-				fmt.Fprintf(&b, ", the last %d shown", len(c.Messages))
-			}
-		}
-		for _, m := range c.Messages {
-			b.WriteString("\n  " + line(m))
-		}
+		writeChat(&b, s.Phone, c)
 	}
 	return b.String()
 }
 
-func line(m Message) string {
+func title(phone, power string) string {
+	if power == Silent {
+		return phone + "'s phone, silent."
+	}
+	return phone + "'s phone."
+}
+
+func writeChat(b *strings.Builder, phone string, c ChatView) {
+	b.WriteString("\n\n" + c.Name)
+	if c.Kind == "group" {
+		b.WriteString(" (group)")
+	}
+	if c.Unread > 0 {
+		fmt.Fprintf(b, " — %d unread", c.Unread)
+		if c.Unread > len(c.Messages) {
+			fmt.Fprintf(b, ", the last %d shown", len(c.Messages))
+		}
+	}
+	for _, m := range c.Messages {
+		b.WriteString("\n  " + line(phone, m))
+	}
+}
+
+// line is a message in words. What was sent from this phone is signed with
+// the phone's name, never "You": a phone changes hands, and whether its
+// holder wrote it the holder's own memory knows (UNIT-268).
+func line(phone string, m Message) string {
 	from := m.From
 	if m.Mine {
-		from = "You"
+		from = phone
 	}
 	switch {
 	case m.Deleted:
