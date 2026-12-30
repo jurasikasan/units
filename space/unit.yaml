@@ -48,7 +48,7 @@ consumes:
         - GET /bodies/{name}
         - POST /bodies/{name}/ear/in
         - POST /bodies/{name}/eye/in
-        - PUT /bodies/{name}/mouth/targets/{id}
+        - PUT /bodies/{name}/mouth/targets/{id}    # as: urn:body:<name>:, whose voice it is
         - DELETE /bodies/{name}/mouth/targets/{id}
         - PUT /bodies/{name}/held/{thing}
         - DELETE /bodies/{name}/held/{thing}

@@ -95,12 +95,6 @@ def send(method, url, body=None):
         return e.code, e.read().decode()
 
 
-def voice(body_id):
-    """A body's mouth's SSRC as hearing names a source: 8 lower-case hex (body CONTRACT §2.7)."""
-    import hashlib
-    return hashlib.sha256(("urn:units:body:voice:" + body_id).encode()).hexdigest()[:8]
-
-
 CONTRACTIONS = (("n't", " not"), ("'s", " is"), ("'re", " are"), ("'m", " am"), ("'ll", " will"), ("'ve", " have"))
 
 

@@ -383,6 +383,17 @@ func TestRestartIsAHardReload(t *testing.T) {
 		"a eye: urn:space:tavern:painting:description", "a eye: urn:body:b:description",
 		"b ear: urn:space:tavern:bard:speech", "b ear: urn:space:tavern:bard:speech",
 		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
+	same(t, "each mouth paired as its body, the name it is seen by", r.bodies.as,
+		map[string]string{"a>b": "urn:body:a:", "b>a": "urn:body:b:"})
+	r.bodies.as, r.bodies.puts = map[string]string{}, 0
+	r.restart()
+	if err := r.world.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "restarted over pairings that stand: asked for again, so whoever paired them they are named",
+		r.bodies.as, map[string]string{"a>b": "urn:body:a:", "b>a": "urn:body:b:"})
+	r.world.Reconcile(context.Background())
+	same(t, "and by a reconcile no more", r.bodies.puts, 2)
 	same(t, "every occupant's stream followed", r.follow.on, map[string]bool{"a": true, "b": true})
 	same(t, "a restart publishes no moves", len(r.pub.said()), 2)
 }

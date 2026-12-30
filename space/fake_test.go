@@ -285,12 +285,16 @@ type bodies struct {
 	self map[string]*Self
 	// holds are the things in each body's hands, as space put them.
 	holds map[string]map[string]Hold
-	got   []packet
-	port  int
+	// as is whom each mouth was paired as, by "mouth>target"; puts counts
+	// the pairings asked for.
+	as   map[string]string
+	puts int
+	got  []packet
+	port int
 }
 
 func newBodies(t *testing.T) *bodies {
-	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, port: 46000}
+	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, as: map[string]string{}, port: 46000}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -342,9 +346,11 @@ func newBodies(t *testing.T) *bodies {
 			http.Error(w, "no mouth", http.StatusNotFound)
 			return
 		}
-		var in struct{ To string }
+		var in struct{ To, As string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		s.Mouth.Targets[r.PathValue("id")] = in.To
+		b.as[r.PathValue("name")+">"+r.PathValue("id")] = in.As
+		b.puts++
 		writeJSON(w, http.StatusCreated, s.Mouth)
 	})
 	m.HandleFunc("DELETE /bodies/{name}/mouth/targets/{id}", func(w http.ResponseWriter, r *http.Request) {

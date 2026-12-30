@@ -121,6 +121,13 @@ func (w *World) Reload(ctx context.Context) error {
 		w.here[o.Name] = st
 		w.follow(ctx, o.Name)
 		st.self, _ = w.self(ctx, st)
+		if st.self != nil && st.self.Mouth != nil {
+			// Every pair is made again, the same one too: a body does not tell
+			// whom its mouth was paired as.
+			for id := range st.self.Mouth.Targets {
+				st.self.Mouth.Targets[id] = ""
+			}
+		}
 	}
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
@@ -452,7 +459,8 @@ func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Reco
 }
 
 // pairAll makes every mouth heard by every other ear in its location and by
-// no other: undone first, then made.
+// no other: undone first, then made. A mouth is paired as its body, under the
+// name its appearance is seen by, so who is seen and heard is one source.
 func (w *World) pairAll(ctx context.Context) {
 	pair, unpair := Plan(w.hereList())
 	for _, p := range unpair {
@@ -460,7 +468,7 @@ func (w *World) pairAll(ctx context.Context) {
 	}
 	for _, p := range pair {
 		st := w.here[p.Mouth]
-		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To}, nil)
+		err := w.call(ctx, http.MethodPut, st.occ.Body+"/mouth/targets/"+p.Target, map[string]string{"to": p.To, "as": bodySender(p.Mouth)}, nil)
 		if err != nil {
 			w.fail("pair", err, "mouth", p.Mouth, "target", p.Target)
 			continue

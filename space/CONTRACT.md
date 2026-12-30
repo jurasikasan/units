@@ -1,5 +1,10 @@
 # space — contract
 
+Revision 11 (UNIT-277): a mouth is paired as its body (`as`, §4.2), so who is seen and heard
+in one place is one source to a mind: `urn:body:<name>:` on both. In a world run by space a
+voice's `source` is no longer its SSRC. **Release the body host first** (its revision 18): an
+earlier one refuses the pairing (`400`) and nobody hears anybody. Then hearing (its revision
+19) in any order: an earlier one goes on naming a voice by its SSRC.
 Revision 10 (UNIT-266): those there see who picked a thing up, dropped it or gave it (§6.2):
 an occurrence more on their eyes, so more for a mind to think of where things change hands.
 Revision 9 (UNIT-276): one holds no more than two things by its own acts, `SPACE_HANDS`
@@ -213,10 +218,18 @@ is in its location all the same, paired with nobody; its `body.made` brings it i
 ### 4.2 Pairing
 
 In a location every mouth is paired with every other ear there
-(`PUT {body}/mouth/targets/{other} {"to": <other's ear audio_in>}`), and with no ear
+(`PUT {body}/mouth/targets/{other} {"to": <other's ear audio_in>, "as": "urn:body:<name>:"}`,
+`<name>` the mouth's own body), and with no ear
 elsewhere (`DELETE …/targets/{id}`, a `404` taken as done): space owns a mouth's targets,
 and one it did not make is undone. A body made anew whose ear came back at the same
 address is not paired again; one at another address is.
+
+`as` is whose voice it is, under the name its appearance is seen by (§3): the voice carries
+it from its first packet, and hearing tells it as the `source` (hearing CONTRACT §4.1), so
+what a body says comes from the same source as its looks, whichever is met first. It is
+said by space because who is there is space's; a sender space did not pair — a phone line, a
+device — has no name from it, and stays a voice. At its start space pairs everything again,
+pairings that stand too, so each has its `as`.
 
 ## 5. Health and config
 

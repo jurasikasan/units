@@ -2,7 +2,8 @@
 # The application on top of space. Phase one (demo.sh):
 #   - three bodies made on the host, each with an ear, an eye and a mouth;
 #   - a and b put in the tavern, c in the square: a and b hear each other
-#     (paired, real STT), c does not;
+#     (paired, real STT), c does not; b hears a from urn:body:a:, the source it
+#     sees a by (UNIT-277), and so c made anew, and b after space's restart;
 #   - coming into the tavern, a's stream gets the bard's words as a speech
 #     recognition from urn:space:tavern:bard:, and the painting as a sight
 #     recognition (input_type description); a, there before, sees b come in;
@@ -30,7 +31,7 @@ set -eu
 exec python3 -u - "$@" <<'EOF'
 import json, sys, time
 sys.path.insert(0, "/")
-from lib import Redis, check, get, heard, send, tool, voice, wait
+from lib import Redis, check, get, heard, send, tool, wait
 
 H, S = "http://bodies:8080", "http://space:8080"
 BARD = "Once there lived Ragnar the Red, and the sea was his road."
@@ -111,6 +112,11 @@ if sys.argv[1:] == ["restarted"]:
     check(moves(marks["space"]) == [], "a restart tells no move on space_events")
     check(body("b")["mouth"]["targets"].get("c") == body("c")["ears"][0]["audio_in"]
           and not body("a")["mouth"]["targets"], "the pairings stand: b with c, a with nobody")
+    mark = last_id("body_c_events")
+    SAID = "good morning, my old friend"
+    tool(f"{H}/bodies/b/mcp", "speak_aloud", {"text": SAID})
+    e = wait("c to hear b", lambda: heard(entries_after("c", mark), SAID), seconds=90)
+    check(e["data"].get("source") == "urn:body:b:", "space restarted, b's voice is b's still: urn:body:b: (UNIT-277)")
     print("PASS: space restarted")
     sys.exit(0)
 
@@ -173,7 +179,12 @@ SAID = "hello, who is there?"
 out = tool(f"{H}/bodies/a/mcp", "speak_aloud", {"text": SAID})
 check(out["listeners"] == 1 and out["spoken"] == SAID, "a says it aloud, to one listener")
 e = wait("b to hear a", lambda: heard(entries_after("b", marks["b"]), SAID), seconds=90)
-check(e["data"].get("source") == voice(A["id"]), f"b heard a, through hearing's real STT: {e['data']['text']!r}")
+check(e["data"].get("source") == "urn:body:a:", f"b heard a, through hearing's real STT: {e['data']['text']!r}")
+check(seen(entries_after("b", marks["b"]), DESC["a"])[0]["data"]["source"] == e["data"]["source"],
+      "from urn:body:a:, its first phrase, the source b sees a by: one who is seen and heard is one (UNIT-277)")
+started = [s for s in entries_after("b", marks["b"]) if s["ce_type"] == "speechrecog.start-of-input"
+           and s["data"]["request_id"] == e["data"]["request_id"]]
+check(started and started[0]["data"]["source"] == "urn:body:a:", "and so from the moment a began to speak")
 time.sleep(3)
 check(not heard(entries_after("c", marks["c"]), SAID), "c in the square did not")
 
@@ -210,6 +221,11 @@ wait("c paired again", lambda: (lambda b, c: c["mouth"]["targets"].get("b") == b
 check(True, "space read body.made: c's new mouth paired with b's ear, b's mouth with c's ear")
 wait("b to see c anew", lambda: seen(entries_after("b", before["b"]), DESC["c"] + ", made anew"), seconds=30)
 check(True, "b sees c as it is now")
+before["b"] = last_id("body_b_events")
+SAID = "the weather is very nice today"
+tool(f"{H}/bodies/c/mcp", "speak_aloud", {"text": SAID})
+e = wait("b to hear c", lambda: heard(entries_after("b", before["b"]), SAID), seconds=90)
+check(e["data"].get("source") == "urn:body:c:", "and hears it, made anew, from urn:body:c:")
 
 # --- space_events ----------------------------------------------------------
 got = moves(space0)
