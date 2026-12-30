@@ -1,5 +1,9 @@
 # brain — contract
 
+Revision 29 (UNIT-282): a state told again unchanged is a repeat only while the mind still has
+the telling before it: in the recall of its next request, or waiting for it. Out of it, the
+same state is told again (§3; count `told_again`). Before, "however long ago" hid from a
+character the room it sat in, once the room was out of its recall.
 Revision 28 (UNIT-283): a recall that stands still between cuts (`recall_low`,
 `BRAIN_RECALL_LOW`; default: none, the window slides as before), so that a request begins as
 the last one did and a provider's or an engine's prefix cache holds (§2.3). A thought's log
@@ -668,10 +672,11 @@ nothing told), `expired`,
 `act_errors`, `ignored_calls`, `skips`, `body_errors`, `unthought`, `own_acts`,
 `withdrawn` (thoughts ended by a policy change, §2.7), `reframed` (thoughts withdrawn to
 be framed anew with new percepts, §2.7), `repeats` (states equal to the last from their
-source, dropped, §3), `event_errors` (the brain's own events not published, §2.8),
+source, dropped, §3), `told_again` (states equal to the last, told again since that telling is
+out of the recall, §3), `event_errors` (the brain's own events not published, §2.8),
 `held` (thoughts held by an onset, §3.1), `released` (holds released: only backchannels
 came), `backchannels` (inputs the judge took for one), `interrupted` (acts cancelled), `went_on` (thoughts asked for that an act's answer started,
-§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached), `rows_repeated` (acts not gone on from, the same call answered the same). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`.
+§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached), `rows_repeated` (acts not gone on from, the same call answered the same). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`; a state told again: `msg: "percept: a state told again, …"`.
 
 ### 2.7 The host: `/brains`
 
@@ -859,8 +864,20 @@ publish that fails is logged (`msg: "events: not published"`) and counted
    frame `sha256`, and `data.visit`, its sender's mark of the visit it is told on (absent
    equals absent). A state equal to it — times, ids and `request_id` aside — is a
    **repeat**: not buffered, it does not tick, it is not remembered; counted (`repeats`).
-   "The last" is the last state from that source however long ago. **A visit** is what keeps
-   that from hiding a return: space marks a state anew when the brain's body came into the
+
+   A repeat is one **to who still has it** (UNIT-282): the telling waits in a buffer, is in the
+   thought in flight, or its entry is in the recall of the request to be made (§2.3; what the
+   thought in flight is about to write is counted in). Out of the recall the same state is
+   told again when it comes, thought about and remembered as any (counted `told_again`): one
+   who has sat in a kitchen for an hour and looks around sees a kitchen. So it is too for a
+   state let go before any thought took it (no policy, `expired`, `overflow`): nobody was
+   told. The brain asks for nothing by itself: space sends a room on a look around, and
+   without one the mind goes on not knowing. **No loop**: told again, a state is in the recall
+   again; and it is not told again twice with nothing else perceived between, so a look
+   around each turn ends in a room larger than the recall too. With `recall` 0 nothing is
+   before the mind, and a state is told again once anything else was perceived.
+
+   **A visit** is what keeps a repeat from hiding a return: space marks a state anew when the brain's body came into the
    place again, or what is seen did (space CONTRACT §3), so a room one comes back to an hour
    later, or a friend who went out and came back in the same coat, is new though nothing in
    it changed; looking around on the same visit is not. A state that differs becomes the last; an
@@ -869,7 +886,7 @@ publish that fails is logged (`msg: "events: not published"`) and counted
    stopped" after each pause is heard each time. A state with **no source** has nobody to
    be compared with, and is new each time. So a look around an unchanged room sees the
    whole room (space sends it all, each record a state) and makes no tick; only what
-   changed is thought about — a look around each turn has nothing to feed on, and no cap
+   changed, or is no longer recalled, is thought about — a look around each turn has nothing to feed on, and no cap
    on self-caused ticks is needed. Nothing says "nothing new" to the model now. What was
    last is kept in the process only: after a restart (or a brain made anew) the first
    sighting of each source is new again; seeding it from recall is not needed now.

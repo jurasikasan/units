@@ -151,8 +151,13 @@ type Mind struct {
 	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
 	seen    *recent
 	// last is, per channel and source, the last state it told: a state equal
-	// to it is a repeat (CONTRACT §3). In the process only.
-	last map[string]string
+	// to it is a repeat while the mind still has it (repeats.go). In the
+	// process only.
+	last map[string]*telling
+	// newly counts what was perceived but for states told again; wrote is
+	// the seq of the last entry written, writing how many more the thought
+	// in flight writes at most.
+	newly, wrote, writing int64
 	// Since the last tick, of the events that start thoughts (startsThought):
 	// a recognition came; when the last event came; when the oldest
 	// buffered percept came.
@@ -256,7 +261,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.bufs = &Buffers{Keep: m.Cfg.Keep, KeepDefault: m.Cfg.KeepDefault, Max: m.Cfg.BufferMax, Counts: m.Counts}
 	m.opens = map[string]time.Time{}
 	m.seen = newRecent(4096)
-	m.last = map[string]string{}
+	m.last = map[string]*telling{}
 	m.triggers = map[string]trigger{}
 	m.begun = map[string]*begun{}
 
@@ -277,6 +282,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 		reframed bool
 		act      *Act
 		on       turn
+		ps       []Percept
 	}
 	done := make(chan ended, 1)
 	thinking := false
@@ -299,6 +305,9 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.att.end()
 			m.heard = nil
 			m.unpass()
+			if m.writing = 0; e.back == nil {
+				m.remembered(e.ps, e.on.wrote)
+			}
 			m.readRow()
 			m.rowAfter(e.on, e.act, e.back != nil)
 			if e.reframed {
@@ -333,6 +342,9 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.thoughtMu.Unlock()
 				// Nobody to think them: let go, not remembered. The world
 				// does not wait for a player.
+				for _, p := range ps {
+					p.telling.lost()
+				}
 				m.Counts.Unthought.Add(int64(len(ps)))
 				m.Log.Info("no thought: no policy", "percepts", len(ps))
 				continue
@@ -341,6 +353,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.withdraw = withdraw
 			m.thoughtMu.Unlock()
 			thinking = true
+			m.writing = int64(len(ps)) + 2 // each percept, the thought, its act's answer
 			m.att.begin()
 			m.heard = nil
 			// An input at reframe still open as the thought starts (max
@@ -359,7 +372,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.thoughtMu.Unlock()
 				reframed := back != nil && (errors.Is(context.Cause(tctx), errReframed) || m.att.withdrawn())
 				withdraw(nil)
-				done <- ended{back, reframed, act, on}
+				done <- ended{back, reframed, act, on, ps}
 			}()
 		}
 	}
@@ -476,7 +489,7 @@ func (m *Mind) take(ev Event) {
 		m.Counts.Empty.Add(1)
 		return
 	}
-	if m.repeat(p) {
+	if m.repeat(&p) {
 		m.Counts.Repeats.Add(1)
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
 		return
@@ -572,29 +585,6 @@ func (m *Mind) judge() {
 	m.att.decide(now, false)
 	m.Counts.Released.Add(1)
 	m.Log.Info("thought released: a backchannel, the answer goes on", "backchannels", backchannels)
-}
-
-// repeat: p tells a state (its sender's word, is_state) equal to the last one
-// its source told on its channel — the same text, read and frame, on the same
-// visit, times aside — however long ago. The same seen on another visit (one
-// of the two went and came back) is new. Otherwise p, a state, is the last from its source
-// now. An event that says nothing of it is an occurrence: a drum beaten twice
-// is two, whoever beats it. A state with no source has nobody to be compared
-// with, and is never a repeat.
-func (m *Mind) repeat(p Percept) bool {
-	if !p.IsState || p.From == "" {
-		return false
-	}
-	key := p.Channel + "\x00" + p.From
-	what := p.Text + "\x00" + p.Read + "\x00" + p.Told + "\x00" + p.Visit + "\x00"
-	if p.Frame != nil {
-		what += p.Frame.SHA256
-	}
-	if m.last[key] == what {
-		return true
-	}
-	m.last[key] = what
-	return false
 }
 
 // due: a percept that starts thoughts is buffered, and either it is at
@@ -852,7 +842,8 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		// The words are the act: remembered once, as the call (§2.4).
 		words = ""
 	}
-	thread, written := m.remember(ctx, ps, words, act, start, end)
+	thread, written, seqs := m.remember(ctx, ps, words, act, start, end)
+	on.wrote = seqs
 	if err == nil {
 		// The thought's passport, after memory is written (§2.8).
 		data := map[string]any{
@@ -1112,13 +1103,13 @@ func offers(tools []openai.ChatCompletionToolUnionParam, name string) bool {
 
 // remember appends each percept, then the thought with its act's call, then
 // what the act answered, each with occurred; it gives the thread and the
-// ids of the entries written, as far as they were.
-func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) (thread string, written []string) {
+// ids and seqs of the entries written, as far as they were.
+func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) (thread string, written []string, seqs []int64) {
 	id, opened, err := m.Memory.Resolve(ctx)
 	if err != nil {
 		m.Counts.MemoryErrs.Add(1)
 		m.Log.Warn("memory: no thread, nothing written", "err", err.Error())
-		return "", nil
+		return "", nil, nil
 	}
 	if opened {
 		m.Log.Info("memory: thread opened", "thread", id, "self", m.Cfg.Self.String())
@@ -1156,15 +1147,15 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 	}
 	written = []string{}
 	for _, e := range entries {
-		eid, err := m.Memory.Append(ctx, e)
+		eid, seq, err := m.Memory.Append(ctx, e)
 		if err != nil {
 			m.Counts.MemoryErrs.Add(1)
 			m.Log.Warn("memory: append failed, the rest not written", "err", err.Error())
-			return id, written
+			return id, written, seqs
 		}
-		written = append(written, eid)
+		written, seqs = append(written, eid), append(seqs, seq)
 	}
-	return id, written
+	return id, written, seqs
 }
 
 // recallMessages: the brain's own entries are what it thought and did

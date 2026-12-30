@@ -48,6 +48,8 @@ type turn struct {
 	// bare: it goes on with nothing perceived at all, not even by a quiet
 	// channel.
 	bare bool
+	// wrote is the seqs of the entries the thought wrote.
+	wrote []int64
 }
 
 func (m *Mind) goesOn() bool { return m.row.max > 1 }

@@ -41,8 +41,8 @@ working inside it.
   scalar fields.
 - `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
   moments, the counts.
-- `mind.go` — the loop: gate, repeats (a state equal to the last its source told is
-  dropped; an occurrence never is), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
+- `mind.go` — the loop: gate, repeats (`repeats.go`: a state equal to the last its source told is
+  dropped while the mind still has that telling before it, told again once it is out of the recall; an occurrence never is), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
   `BRAIN_TICK` `no`, never starts one), the
   request, the one act, the log, memory and recall (an act as a tool call and its tool
   message); `overlap`, what a percept overlapped of the last act or thought, told before

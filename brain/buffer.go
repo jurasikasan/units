@@ -30,6 +30,7 @@ type Counts struct {
 	Withdrawn    atomic.Int64 // thoughts ended by a policy change before the answer came
 	Reframed     atomic.Int64 // thoughts withdrawn to be framed anew with new percepts
 	Repeats      atomic.Int64 // states equal to the last from their source, dropped
+	ToldAgain    atomic.Int64 // states equal to the last from their source, that telling out of the recall
 	EventErrors  atomic.Int64 // the brain's own events not published (§2.8)
 	Held         atomic.Int64 // thoughts held by an input at reframe or interrupt
 	Released     atomic.Int64 // holds the judge released: only backchannels came
@@ -50,7 +51,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"memory_errors": c.MemoryErrs.Load(), "acts": c.Acts.Load(), "act_errors": c.ActErrors.Load(),
 		"ignored_calls": c.IgnoredCalls.Load(), "skips": c.Skips.Load(), "body_errors": c.BodyErrors.Load(),
 		"unthought": c.Unthought.Load(), "own_acts": c.OwnActs.Load(), "withdrawn": c.Withdrawn.Load(),
-		"reframed": c.Reframed.Load(), "repeats": c.Repeats.Load(), "event_errors": c.EventErrors.Load(),
+		"reframed": c.Reframed.Load(), "repeats": c.Repeats.Load(), "told_again": c.ToldAgain.Load(), "event_errors": c.EventErrors.Load(),
 		"held": c.Held.Load(), "released": c.Released.Load(), "backchannels": c.Backchannels.Load(),
 		"interrupted": c.Interrupted.Load(), "went_on": c.WentOn.Load(), "rows_bounded": c.RowsBounded.Load(),
 		"rows_repeated": c.RowsRepeated.Load(),
@@ -100,6 +101,9 @@ func (b *Buffers) Add(p Percept) {
 	if max := b.Max; max > 0 && len(b.bufs[ch]) > max {
 		over := len(b.bufs[ch]) - max
 		b.Counts.Overflow.Add(int64(over))
+		for _, p := range b.bufs[ch][:over] {
+			p.telling.lost()
+		}
 		b.bufs[ch] = append([]Percept(nil), b.bufs[ch][over:]...)
 	}
 }
@@ -110,6 +114,7 @@ func (b *Buffers) expire(ch string) {
 	for _, p := range b.bufs[ch] {
 		if now.Sub(p.Ended) > keep {
 			b.Counts.Expired.Add(1)
+			p.telling.lost()
 			continue
 		}
 		kept = append(kept, p)

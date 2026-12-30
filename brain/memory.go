@@ -172,18 +172,19 @@ func answersCall(e Entry) bool {
 	return false
 }
 
-// Append writes one entry at the end of the thread and gives its id, as
-// threads minted it.
-func (m *Memory) Append(ctx context.Context, e Entry) (string, error) {
+// Append writes one entry at the end of the thread and gives its id and
+// seq, as threads minted them.
+func (m *Memory) Append(ctx context.Context, e Entry) (string, int64, error) {
 	id, _, err := m.Resolve(ctx)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var written struct {
-		ID string `json:"id"`
+		ID  string `json:"id"`
+		Seq int64  `json:"seq"`
 	}
 	err = m.call(ctx, http.MethodPost, "/threads/"+id+"/entries", e, &written)
-	return written.ID, err
+	return written.ID, written.Seq, err
 }
 
 func (m *Memory) call(ctx context.Context, method, path string, in, out any) error {

@@ -31,6 +31,8 @@
 #   - recall in steps: a brain with recall 9 and recall_low 4 begins each request
 #     as the last one, whole, until 9 entries are recalled, then is cut once;
 #     the log tells the tokens the model's door took from its cache;
+#   - forgotten: the kitchen it was told of first is out of its recall by then;
+#     looking around it is told again, and once more it is a repeat;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
@@ -471,6 +473,17 @@ print("recalled:", [l["recalled"] for l in thoughts], "cached:", [l["cached_toke
       "of:", [l["prompt_tokens"] for l in thoughts])
 check([l["recalled"] for l in thoughts] == [1, 3, 5, 7, 9, 6, 8], "never over 9 entries")
 check([l["cached_tokens"] for l in thoughts] == [0, 2, 4, 6, 8, 1, 8], "the log tells what the cache gave")
+# Forgotten (UNIT-282): the kitchen, unchanged, told on day 1.
+check("kitchen" not in json.dumps(elder()[-1]["messages"]), "the kitchen is out of the recall")
+check(elder_told(8, *ROOM, state=True) and "kitchen" in elder()[-1]["messages"][-1]["texts"][0],
+      "looking around, the elder sees the kitchen again")
+publish("elder_events", "/senses/sight", "sightrecog.recognition-complete", "elder",
+        {"request_id": "again", "completion_cause": "success", "text": ROOM[0], "input_type": "description",
+         "source": ROOM[1], "is_state": True, "started_at": iso(datetime.now(timezone.utc))})
+time.sleep(2)
+c = get(BRAIN + "/brains/elder")["counts"]
+check(len(elder()) == 8 and c["told_again"] == 1 and c["repeats"] == 1, "and once more: a repeat, no thought")
+u.urlopen(u.Request(BRAIN + "/brains/elder", method="DELETE"))
 
 # Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
 # hears accumulates, kept for minutes; a cue on a stream of its own (a

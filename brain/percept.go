@@ -107,6 +107,8 @@ type Percept struct {
 	// Visit is the mark of the visit a state is told on, as its sender made
 	// it: only compared, never told to the model.
 	Visit string
+	// telling is, for a state with a source, where this telling of it is.
+	telling *telling
 }
 
 // Empty is a recognition with nothing in it to think about: no words, no
