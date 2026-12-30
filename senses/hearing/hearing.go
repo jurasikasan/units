@@ -43,6 +43,7 @@ const (
 	DefaultMergeWindow     = 400 * time.Millisecond
 	DefaultPreRoll         = 300 * time.Millisecond
 	DefaultMaxUtterance    = 25 * time.Second
+	DefaultWordsTimeout    = 2 * time.Minute
 	DefaultMaxSessions     = 4
 	DefaultMaxSources      = 8
 	DefaultIdleTimeout     = 2 * time.Minute
@@ -133,6 +134,7 @@ type Config struct {
 	PreRoll         time.Duration // audio before the first speech window that goes to STT; 0 is none
 	ShortWords      string        // ShortTranscribe or ShortDrop: a burst under the onset
 	MaxUtterance    time.Duration
+	WordsTimeout    time.Duration // how long a sender on hearing_in that began may take to give its words (C5 §4.2)
 	MaxSessions     int
 	MaxSources      int // senders heard at once in one session (C5 §4)
 	IdleTimeout     time.Duration
@@ -216,6 +218,9 @@ func NewService(cfg Config) *Service {
 	if cfg.MaxUtterance <= 0 {
 		cfg.MaxUtterance = DefaultMaxUtterance
 	}
+	if cfg.WordsTimeout <= 0 {
+		cfg.WordsTimeout = DefaultWordsTimeout
+	}
 	if cfg.MaxSessions <= 0 {
 		cfg.MaxSessions = DefaultMaxSessions
 	}
@@ -287,8 +292,8 @@ func NewService(cfg Config) *Service {
 	return &Service{cfg: cfg, sessions: map[string]*session{}, sttClient: &sttClient}
 }
 
-// Open opens a new session with the requested recognizers (default
-// ["speech"]) and returns its id and the "host:port" audio_in address.
+// Open opens a new session with the requested recognizers (nil:
+// ["speech"]; empty: none, only hearing_in is heard) and returns its id and the "host:port" audio_in address.
 // traceparent is the W3C traceparent of the MCP open call (from its
 // _meta, contracts/events.md); every event of the session carries exactly that value
 // in ce_traceparent, and an empty value means none at all.
@@ -362,7 +367,8 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 	if o.IdleTimeout != nil {
 		cfg.IdleTimeout = *o.IdleTimeout // 0: the session never idles out
 	}
-	if len(recognize) == 0 {
+	// An empty list, unlike none given, is a choice: nothing in the sound.
+	if recognize == nil {
 		recognize = []string{RecognizerSpeech}
 	}
 	var want recognizers
@@ -442,6 +448,7 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 		svc:         s,
 		in:          in,
 		sources:     map[uint32]*source{},
+		begun:       map[string]begun{},
 		created:     time.Now(),
 		cfg:         cfg,
 		want:        want,
@@ -576,8 +583,11 @@ type session struct {
 
 	// inMu keeps hearing_in's packs whole and in order (§4.2); lastPack is
 	// when the last one came, in Unix nanoseconds, input as a packet is.
+	// begun are the inputs its senders began there, by sender, until their
+	// words come.
 	inMu     sync.Mutex
 	lastPack atomic.Int64
+	begun    map[string]begun
 }
 
 // recognizers is what a session recognises (C5 §2.1, recognize).
@@ -906,6 +916,7 @@ func (se *session) worker(ctx context.Context) {
 					src.end(ctx)
 				}
 				se.emitters.Wait()
+				se.endLost(ctx, true)
 				se.cfg.Sink.Emit(ctx, Event{Type: TypeSessionClosed, Subject: se.id, Traceparent: se.traceparent,
 					Data: map[string]any{"session_id": se.id, "reason": se.closeReason}})
 				return
@@ -918,6 +929,7 @@ func (se *session) worker(ctx context.Context) {
 				src.hear(ctx, f.Pcm, f.FirstTime)
 			}
 		case <-idle.C:
+			se.endLost(ctx, false)
 			ref := se.created
 			if lp := se.in.LastPacket(); lp.After(ref) {
 				ref = lp

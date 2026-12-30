@@ -31,6 +31,7 @@ func main() {
 		PreRoll:         envDur("HEARING_PREROLL", hearing.DefaultPreRoll),
 		ShortWords:      envStr("HEARING_SHORT", hearing.DefaultShortWords),
 		MaxUtterance:    envDur("HEARING_MAX_UTTERANCE", hearing.DefaultMaxUtterance),
+		WordsTimeout:    envDur("HEARING_WORDS_TIMEOUT", hearing.DefaultWordsTimeout),
 		MaxSessions:     envInt("HEARING_MAX_SESSIONS", hearing.DefaultMaxSessions),
 		MaxSources:      envInt("HEARING_MAX_SOURCES", hearing.DefaultMaxSources),
 		IdleTimeout:     envDur("HEARING_IDLE_TIMEOUT", hearing.DefaultIdleTimeout),

@@ -3,7 +3,7 @@
 
 unit: senses/hearing
 kind: sense             # a sense: the ear is the device on the wire, RTP the nerve
-summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text), dtmf (in-band keypad keys, reported in runs), tones (call-progress tones of a tone plan the session gives, by frequency and cadence), level (silence and the line's level in dBFS) quality (RTP loss and jitter per source) voice (a speaker embedding of each utterance speech reports, from a voice engine) and sound (the kinds of sound heard — speech, music, a dog, a beep — in spans over windows, from a sound engine); takes words already heard as SenML and reports them the same way. Decides nothing.
+summary: The sense of hearing. Takes RTP sound in and runs the recognisers a session asks for — speech (finds the utterances, transcribes them, reports the text), dtmf (in-band keypad keys, reported in runs), tones (call-progress tones of a tone plan the session gives, by frequency and cadence), level (silence and the line's level in dBFS) quality (RTP loss and jitter per source) voice (a speaker embedding of each utterance speech reports, from a voice engine) and sound (the kinds of sound heard — speech, music, a dog, a beep — in spans over windows, from a sound engine); takes words already heard as SenML, and that somebody began to say them, and reports them the same way. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 
@@ -12,7 +12,7 @@ provides:
     hub_name: hearing   # the prefix mcp-hub gives its tools: hearing.open, …
     port: 8080
     tools: [open, set_params, close]   # set_params: MRCP's SET-PARAMS, speech_language of a live session
-    recognize: [speech, dtmf, tones, level, quality, voice, sound]   # open's recognize values; default [speech]; voice only beside speech
+    recognize: [speech, dtmf, tones, level, quality, voice, sound]   # open's recognize values; default [speech]; [] nothing in the sound, only hearing_in; voice only beside speech
   events:
     stream: hearing_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -76,6 +76,7 @@ config:
     HEARING_SHORT: transcribe      # a burst under the onset: transcribe | drop
     HEARING_PREROLL: 300ms         # audio before the first speech window, sent to STT; 0 = none
     HEARING_MAX_UTTERANCE: 25s
+    HEARING_WORDS_TIMEOUT: 2m      # a sender on hearing_in that began and gave no words by then is ended without them
     HEARING_MAX_SESSIONS: "4"
     HEARING_MAX_SOURCES: "8"       # senders (SSRCs) heard at once in one session
     HEARING_IDLE_TIMEOUT: 2m       # a session's idle_timeout_ms instead (0 = never); sources leave after it

@@ -1,5 +1,11 @@
 # hearing — contract (C5)
 
+Revision 20 (UNIT-291): a sender on `hearing_in` may say that it began to speak, before its
+words are there (`start-of-input`, §4.2): the start is reported then, and its next words end
+that input, with a beginning and an end of their own. Words without one are as before.
+`recognize: []` (§2.1) is now nothing of the sound, for an ear that is told in words; before,
+an empty list was the default. **Release it before whoever sends the new record**: an earlier
+hearing refuses the pack (`400`).
 Revision 19 (UNIT-277): a sender may say who it is on its RTP (§4.1), and is then the events'
 `source` by that name, not by its SSRC. One that does not say is named as before.
 Revision 18 (UNIT-263): so may the mark of the visit a state is told on, `visit` (§4.2).
@@ -132,7 +138,7 @@ Errors are MCP tool errors whose text starts with a code from §2.3.
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality`, `voice` and `sound`, in any order (`["speech", "dtmf"]`); default `["speech"]`. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
+| `recognize` | no | what to recognise in the sound: a list of `speech`, `dtmf`, `tones`, `level`, `quality`, `voice` and `sound`, in any order (`["speech", "dtmf"]`); absent, `["speech"]`; `[]`, nothing: the sound is taken and not listened to, no VAD and no STT is asked, and only what comes on `hearing_in` is heard (§4.2), which any session takes. A recogniser not in it is never made: a session that asked for speech only pays nothing for keys and asks no voice engine, one that asked for keys only asks no VAD and no STT. `voice` measures speech's utterances, so it comes with `speech` or is `bad_argument` |
 | `speech_language` | no | the session's language, ISO 639-1 (`ru`) — MRCP Speech-Language (§9.4.24). Passed to STT with every utterance as a hint; empty lets STT guess. `set_params` (§2.4) changes it while the session lives. Reported as `language` of words that came on `hearing_in`. What goes in it is the opener's business: the number called, the subject, a constant |
 | `stt_model` | no | the ear: OpenAI's `model` for this session's transcriptions (a router's group, an engine's name); default `STT_MODEL` |
 | `stt_prompt` | no | OpenAI's `prompt`, sent with every utterance: words to expect, a style; default none |
@@ -180,7 +186,8 @@ with no free port in the `audio_in` range, `open` fails at once with `capacity`.
 ### 2.2 `close(session_id)`
 
 Stops listening and frees `audio_in`; `hearing_in` answers `410` from now on. Speech that is in progress is cut: if a
-`start-of-input` was reported, its `recognition-complete` follows with what there is; a run
+`start-of-input` was reported, its `recognition-complete` follows with what there is (on
+`hearing_in`, no words: `no-match`); a run
 of keys is completed with the keys heard so far. Then
 `speechrecog.session-closed`. Closing a closed session is `{"ok": true}`, no second event.
 
@@ -207,7 +214,7 @@ Changes a live session (MRCP's SET-PARAMS, RFC 6787 §6.1.1). One parameter toda
 It holds **from the next utterance on**. An utterance that has begun, reported or not, goes
 to STT in the language the session had when it began; one that reaches
 `HEARING_MAX_UTTERANCE` ends there, and what follows is the next. Words that come on
-`hearing_in` carry the language the session has when they come. The `session_id`,
+`hearing_in` carry the language the session has when they come, or when their sender said it began. The `session_id`,
 `audio_in`, `hearing_in`, the sources and the events stay as they were; no event says it
 changed, since the caller knows. A session that is not open is `unknown_session`.
 
@@ -658,14 +665,43 @@ in `bn` and the record in `n`:
 
 | `n` | value | becomes |
 |---|---|---|
-| `speech` | `vs`: the words heard ("Is anyone there?") | `start-of-input` and its `recognition-complete`, together |
+| `speech` | `vs`: the words heard ("Is anyone there?") | `start-of-input` and its `recognition-complete`, together; or, of a sender that began, that input's `recognition-complete` |
+| `start-of-input` | `vs`: what began, `speech` | `start-of-input`: the sender began to speak, its words to follow |
 
 ```json
 [{"bn": "urn:dev:line7:", "bt": 1795813200, "n": "speech", "t": 14.25, "vs": "Is anyone there?"},
  {"n": "speech", "t": 16, "vs": "Hello?"}]
 ```
 
-Each record is one utterance with its own `request_id`, reported as a short burst's is
+**A beginning of its own** (UNIT-291). Whoever knows that somebody speaks before it knows the
+words says so, and a consumer can act on it (barge-in is built on it, §3) while they are
+still being said:
+
+```json
+[{"bn": "urn:body:mira:", "bt": 1795813200, "n": "start-of-input", "vs": "speech"}]
+```
+```json
+[{"bn": "urn:body:mira:", "bt": 1795813204.2, "n": "speech", "vs": "Is anyone there?"}]
+```
+
+- The next `speech` of the same sender ends that input: one `request_id`, `started_at` the
+  time of the first record, `ended_at` of the second (not before the first).
+- Blank words end it too, `no-match` with an empty `text`: somebody began and was cut before
+  a word, or its words are not for this ear. Blank words of a sender that began nothing are
+  refused, as ever.
+- One sender says one thing at a time: a `start-of-input` while its last is open ends that
+  one, `no-match`. Senders are apart, and so is a state told by one that is speaking
+  (`is_state`): it is an utterance of its own and ends nothing.
+- A start always has its end (§3): one whose words have not come within
+  `HEARING_WORDS_TIMEOUT` is ended `no-match`, and so is what is open when the session closes.
+  Words that come after that are words without a beginning.
+
+**One phrase, one form.** A sender told in words is not to be recognised in the sound too, or
+it is heard twice: hearing does not compare. An ear whose speakers come in words, with their
+sound beside (for its taps, a recording), is opened with a `recognize` without `speech`, or
+`[]`.
+
+A `speech` record with no beginning is one utterance with its own `request_id`, reported as a short burst's is
 (§3, Short): its `start-of-input` and `recognition-complete` together, in the pack's order.
 Packs of one session are reported whole and do not interleave. The events are those of
 §3, with:
@@ -677,7 +713,7 @@ Packs of one session are reported whole and do not interleave. The events are th
   (speech or DTMF), not how hearing got it (§7).
 - `completion_cause` — `success`; `text` — `vs` as sent; `language` — the session's
   `speech_language` (empty when none).
-- `started_at` and `ended_at` — the record's time, both: SenML has no duration, and its
+- `started_at` and `ended_at` — the record's time, both, unless its sender began: SenML has no duration, and its
   `ut` is how often a sensor updates, not when an utterance ended. **Time** is SenML's:
   `bt` + `t`, seconds. At or above 2^28 it is absolute (Unix time); below, relative to the
   pack's arrival (RFC 8428 §4.5.3) — read once when the request comes. No time is the
@@ -691,7 +727,8 @@ Packs of one session are reported whole and do not interleave. The events are th
   told on, is passed on in its `recognition-complete` as it came, and means nothing here;
   absent, the event has none.
 - The whole pack is checked before any of it is taken: a record of another name, a
-  record with no sender, missing or blank words, a must-understand field (`…_`) is `400`
+  record with no sender, missing or blank words (but those that end a beginning), a
+  `start-of-input` of anything but `speech`, a must-understand field (`…_`) is `400`
   and nothing of the pack is heard.
 - Answers: `202 {"accepted": n}` once its events are out; `400`/`413`/`415` bad input; `404`
   unknown session; `410` closed. A pack is at most 1 MiB. A pack is input: it keeps a
@@ -715,6 +752,7 @@ a name, a time and a string is what they are.
 | `HEARING_SHORT` | a burst under the onset: `transcribe` (reported if STT finds words) or `drop` | `transcribe` |
 | `HEARING_PREROLL` | audio before the first speech window that goes to STT; `0` for none; a session's `preroll_ms` instead | `300ms` |
 | `HEARING_MAX_UTTERANCE` | an utterance is cut at this length | `25s` |
+| `HEARING_WORDS_TIMEOUT` | how long after a `start-of-input` on `hearing_in` its words may come; then it is ended without them (§4.2). Longer than the longest phrase of whoever sends it, a slow voice's pauses included | `2m` |
 | `HEARING_MAX_SESSIONS` | sessions at once | `4` |
 | `HEARING_MAX_SOURCES` | senders heard at once in one session (§4) | `8` |
 | `HEARING_IDLE_TIMEOUT` | no packets this long closes a session (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session | `2m` |

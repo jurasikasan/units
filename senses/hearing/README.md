@@ -51,7 +51,11 @@ words is someone else's job.
   relative to arrival; none is arrival). Each record becomes a
   `start-of-input` and its `recognition-complete` (`input_type: speech`,
   `source` = the sender's name, `started_at` = `ended_at` = its time,
-  `language` = the session's). The whole pack is checked first: `202
+  `language` = the session's). A sender that knows somebody speaks before it
+  knows the words posts `start-of-input` (`vs` `speech`) first: the start is
+  reported then, and its next `speech` record ends that input, blank words as
+  `no-match` (CONTRACT §4.2). An ear told in words only is opened with
+  `recognize: []`: nothing is listened for in its sound. The whole pack is checked first: `202
   {"accepted": n}`, `400`/`413`/`415`, `404` unknown session, `410` closed. A
   pack keeps an idle session awake as a packet does (CONTRACT §4.2).
 - Accepts payload types 0 (PCMU 8 kHz), 8 (PCMA 8 kHz) and 96
@@ -223,6 +227,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 | `HEARING_SHORT` | `transcribe` | a burst under the onset: `transcribe` or `drop` |
 | `HEARING_PREROLL` | `300ms` | audio before the first speech window sent to STT; `0` for none |
 | `HEARING_MAX_UTTERANCE` | `25s` | hard cut; transcribed where cut |
+| `HEARING_WORDS_TIMEOUT` | `2m` | a sender on `hearing_in` that began and gave no words by then is ended without them |
 | `HEARING_MAX_SESSIONS` | `4` | concurrent `open` sessions |
 | `HEARING_MAX_SOURCES` | `8` | senders (SSRCs) heard at once in one session |
 | `HEARING_IDLE_TIMEOUT` | `2m` | silent-for-this-long sessions close with `reason: idle` (a session's `idle_timeout_ms` instead, `0` never); a source silent this long leaves its session |
