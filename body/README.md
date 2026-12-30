@@ -11,7 +11,7 @@ sources at the organs, whose addresses `GET /body` gives with its appearance —
 OpenAI content parts (words, pictures), carried for whoever plays space and read by nothing
 here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
-tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give` and
+tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give`, `go` and
 `skip_turn`, and the tools of the things in its hands — of all these, the ones its application leaves it
 (the spec's `tools`, `PUT /bodies/{name}/tools`); each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
@@ -66,7 +66,7 @@ working inside it.
   republished, every type (one its manifest does not name counted `unlisted`); speaking's `speak-complete` to the act waiting.
   `xadd` is every write to the body's stream (percepts, acts, its life), each trimming it to
   about `BODY_STREAM_MAXLEN` entries (`MAXLEN ~`; `0` no cap).
-- `server.go` — the MCP tools (`pick_up`, `drop`, `give` among them) and `body://self`
+- `server.go` — the MCP tools (`pick_up`, `drop`, `give`, `go` among them) and `body://self`
   (official Go SDK, streamable HTTP, stateless), `GET /body`.
 - `tools.go` — the filter of the acts (UNIT-255): allow and deny, kept as a middleware of the
   MCP server at `tools/list` and `tools/call`, so whatever is put on the server later is under it.

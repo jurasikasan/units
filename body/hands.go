@@ -53,6 +53,14 @@ func CheckThing(id string) error {
 	return nil
 }
 
+// CheckExit: an exit is named as a thing is.
+func CheckExit(name string) error {
+	if !thingPattern.MatchString(name) {
+		return fmt.Errorf("%q: an exit is 2–32 of lower-case letters, digits, '_' and '-', a letter first", name)
+	}
+	return nil
+}
+
 // ThingURN is a thing's identity as a source: the same space uses for the
 // thing lying in a location.
 func ThingURN(id string) string { return "urn:thing:" + id + ":" }
