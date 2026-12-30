@@ -104,10 +104,14 @@ def check(unit, provider):
     read = code_env(src)
     # Our Go code reaches Redis through units/shared/redis; a server we only
     # configure (Authelia in gate) reaches it on its own, and Go code beside
-    # it that does not touch Redis (gate-keys) needs none.
+    # it that does not touch Redis needs none. Nor does code that looks into
+    # that server's own Redis, at the address the unit's config gives it
+    # (gate's GATE_REDIS_HOST): shared/redis takes REDIS_ADDR, and ends the
+    # process when Redis is not there.
     if "redis" in ((m.get("consumes") or {}).get("infra") or []) and re.search(r"^package \w+", src, re.M):
         shared = '"github.com/jurasikasan/units/shared/redis"' in src
-        if not shared and re.search(r'"github\.com/(go-)?redis/', src):
+        servers = any("REDIS" in name for name in declared)
+        if not shared and not servers and re.search(r'"github\.com/(go-)?redis/', src):
             errs.append("infra lists redis, but the code reaches it without units/shared/redis")
         elif not shared and not re.search(r"\bredis\b", src, re.I):
             errs.append("infra lists redis, but the code does not use units/shared/redis")
