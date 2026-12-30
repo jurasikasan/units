@@ -644,6 +644,44 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	for _, kind := range []string{"ear", "eye"} {
+		mux.HandleFunc("PUT /bodies/{name}/"+kind+"/taps/{id}", func(w http.ResponseWriter, r *http.Request) {
+			b := h.Body(r.PathValue("name"))
+			if b == nil {
+				notHere(w)
+				return
+			}
+			var in struct {
+				To string `json:"to"`
+				In string `json:"in"`
+			}
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&in); err != nil {
+				http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			created, err := b.Tap(r.Context(), kind, r.PathValue("id"), in.To, in.In)
+			switch {
+			case err != nil && strings.HasPrefix(err.Error(), "not_found"):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			case err != nil:
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case created:
+				writeJSON(w, http.StatusCreated, b.Organ(kind).view())
+			default:
+				writeJSON(w, http.StatusOK, b.Organ(kind).view())
+			}
+		})
+		mux.HandleFunc("DELETE /bodies/{name}/"+kind+"/taps/{id}", func(w http.ResponseWriter, r *http.Request) {
+			b := h.Body(r.PathValue("name"))
+			if b == nil || !b.Untap(r.Context(), kind, r.PathValue("id")) {
+				http.Error(w, "not_found: no such body or tap here", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
 		b := h.Body(r.PathValue("name"))
 		if b == nil {

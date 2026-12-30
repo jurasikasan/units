@@ -169,6 +169,8 @@ type organ struct {
 	open    bool
 	dest    []*net.UDPAddr    // the ear's and the eye's: their sense session's input, one per port
 	session string            // the ear's and the eye's: the id of that session; empty while there is none
+	taps    map[string]*tap   // the ear's and the eye's: id → who listens to it (taps.go)
+	gone    bool              // its body was let go: no tap is attached any more
 	targets map[string]target // the mouth's: id → where it sends
 	voice   voiceState        // the mouth's rewriting state
 }
@@ -233,12 +235,13 @@ type voiceState struct {
 
 // OrganView is an organ as GET /bodies/<name>/organs and health tell it.
 type OrganView struct {
-	Address string            `json:"address"`
-	Open    bool              `json:"open"`
-	Sense   bool              `json:"sense,omitempty"`
-	Session string            `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
-	Targets map[string]string `json:"targets,omitempty"`
-	Counts  map[string]int64  `json:"counts"`
+	Address string             `json:"address"`
+	Open    bool               `json:"open"`
+	Sense   bool               `json:"sense,omitempty"`
+	Session string             `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
+	Targets map[string]string  `json:"targets,omitempty"`
+	Taps    map[string]TapView `json:"taps,omitempty"` // the ear's and the eye's: who listens to it
+	Counts  map[string]int64   `json:"counts"`
 }
 
 func (o *organ) view() OrganView {
@@ -253,6 +256,12 @@ func (o *organ) view() OrganView {
 		v.Targets = map[string]string{}
 		for id, t := range o.targets {
 			v.Targets[id] = t.to
+		}
+	}
+	if len(o.taps) > 0 {
+		v.Taps = map[string]TapView{}
+		for id, t := range o.taps {
+			v.Taps[id] = t.view()
 		}
 	}
 	return v
@@ -288,7 +297,8 @@ func (o *organ) attach(at, session string) error {
 }
 
 // relay forwards what arrives on port i to the sense, while the organ is
-// open and has a sense; until the socket closes.
+// open and has a sense, and then to its taps, while it is open; until the
+// socket closes.
 func (o *organ) relay(i int) {
 	buf := make([]byte, 65536)
 	for {
@@ -298,7 +308,7 @@ func (o *organ) relay(i int) {
 		}
 		o.n.In.Add(1)
 		o.mu.Lock()
-		open, dest := o.open, o.dest
+		open, dest, taps := o.open, o.dest, o.tapsNow()
 		o.mu.Unlock()
 		switch {
 		case !open:
@@ -310,6 +320,12 @@ func (o *organ) relay(i int) {
 				o.n.Errors.Add(1)
 			} else {
 				o.n.Out.Add(1)
+			}
+		}
+		if open && len(taps) > 0 {
+			raw := bytes.Clone(buf[:n])
+			for _, t := range taps {
+				t.packet(tapPacket{port: i, raw: raw})
 			}
 		}
 	}
@@ -395,7 +411,8 @@ func newOrgan(pool *portPool, kind string, ports int) (*organ, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &organ{kind: kind, conns: conns, addr: pool.address(conns[0]), open: true, targets: map[string]target{}}
+	o := &organ{kind: kind, conns: conns, addr: pool.address(conns[0]), open: true,
+		targets: map[string]target{}, taps: map[string]*tap{}}
 	if kind == "mouth" {
 		go o.speak()
 	} else {
@@ -447,6 +464,7 @@ func (b *Body) makeOrgans() error {
 func (b *Body) closeOrgans() {
 	for _, o := range []*organ{b.organs.ear, b.organs.eye, b.organs.mouth} {
 		if o != nil {
+			o.closeTaps()
 			b.organs.pool.give(o.conns)
 		}
 	}
@@ -590,7 +608,8 @@ func (b *Body) record(ctx context.Context, typ string, data map[string]any) {
 
 // ReadyIn is an organ's ready bus (§2.7): a SenML pack, already worded,
 // passed to its sense's ready input (hearing_in, sight_in) as it came. It
-// answers the sense's status and body; 409 closed, 503 no sense attached.
+// answers the sense's status and body; 409 closed, 503 no sense attached. The
+// organ's taps get the pack too, whatever the sense answers.
 func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byte) (int, []byte, error) {
 	o := b.Organ(kind)
 	var s *sense
@@ -605,11 +624,14 @@ func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byt
 	}
 	o.n.In.Add(1)
 	o.mu.Lock()
-	open := o.open
+	open, taps := o.open, o.tapsNow()
 	o.mu.Unlock()
 	if !open {
 		o.n.Closed.Add(1)
 		return http.StatusConflict, []byte("closed: the " + kind + " is closed\n"), nil
+	}
+	for _, t := range taps {
+		t.pack(tapPack{contentType: contentType, raw: body})
 	}
 	url := s.address()[s.ready]
 	if url == "" {

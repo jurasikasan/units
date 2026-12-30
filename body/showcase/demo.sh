@@ -12,6 +12,9 @@
 #     and what was spoken), and carries no recognition: A did not hear
 #     itself, and B's perception is not A's;
 #   - B's percept names its source: A's voice, the SSRC of A's mouth;
+#   - the demo, a device attached to B's ear (UNIT-288), gets the sound itself:
+#     A's voice, as many packets as B's hearing got, and none while the ear
+#     is closed;
 #   - B's ear closed, A's next words are not heard; open again, they are;
 #   - B's ear's ready bus: words already heard (SenML) come out as B's
 #     recognition through hearing, the sender named;
@@ -56,6 +59,16 @@ check(out["listeners"] == 0 and out["spoken"] == "", "A's mouth paired with nobo
 pair(A, "a", "b", b["ears"][0]["audio_in"])
 pair(B, "b", "a", a["ears"][0]["audio_in"])
 
+# A device listening at B's ear: a socket of the demo's.
+import socket, threading
+dev = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+dev.bind(("0.0.0.0", 47000))
+at_tap = []
+threading.Thread(target=lambda: [at_tap.append(dev.recv(65536)) for _ in iter(int, 1)], daemon=True).start()
+me = socket.gethostbyname(socket.gethostname()) + ":47000"
+code, out = send("PUT", B + "/bodies/b/ear/taps/demo", {"to": me})
+check(code == 201 and get(B + "/body")["ears"][0]["taps"]["demo"]["to"] == me, f"a device is attached to B's ear: {out['taps']}")
+
 out = tool(A + "/mcp", "speak_aloud", {"text": SAID})
 print("speak_aloud:", out)
 check(out["listeners"] == 1 and out["spoken"] == SAID and out["completion_cause"] == "normal",
@@ -68,6 +81,10 @@ check(e["ce_source"] == "/bodies/b/hearing" and e["ce_subject"] == b["id"],
       "B's stream carries the words, from B's hearing, about B")
 src = e["data"].get("source", "")
 check(src == voice(a["id"]), f"B's percept names its source, A's voice (the SSRC of A's mouth): {src!r}")
+
+passed = get(B + "/bodies/b/organs")["ear"]["counts"]["out"]
+check(len(at_tap) == passed and {p[8:12].hex() for p in at_tap} == {voice(a["id"])} and len({len(p) for p in at_tap}) == 1,
+      f"the device at B's ear got A's voice, every packet hearing got: {len(at_tap)} of {passed}, {passed * 0.02:.1f} s of sound")
 
 mine = r.entries("body_a_events")
 done = [x for x in acts(mine, "speak_aloud") if x["data"]["args"]["text"] == SAID]
@@ -96,12 +113,16 @@ CLOSED, AGAIN = "can you hear me now?", "the weather is lovely today, is it not?
 tool(A + "/mcp", "speak_aloud", {"text": CLOSED})
 time.sleep(8)
 check(not heard(r.entries("body_b_events"), CLOSED), "B's ear closed: A's words are not heard")
+check(len(at_tap) == passed, "nor by the device at it")
 check(get(B + "/bodies/b/organs")["ear"]["counts"]["dropped_closed"] > 0, "B's closed ear counted what it dropped")
 check(send("PUT", B + "/bodies/b/ear", {"open": True})[0] == 200, "B's ear open again")
 tool(A + "/mcp", "speak_aloud", {"text": AGAIN})
 wait("B to hear A again", lambda: heard(r.entries("body_b_events"), AGAIN), seconds=60)
+check(len(at_tap) > passed, "and the device at it")
+check(send("DELETE", B + "/bodies/b/ear/taps/demo")[0] == 204 and get(B + "/body")["ears"] == b["ears"],
+      "the device taken off, B's ear is as it was")
 check([x["ce_type"] for x in r.entries("body_b_events") if x["ce_type"].startswith("body.organ-")]
-      == ["body.organ-paired", "body.organ-closed", "body.organ-opened"], "B's stream records its organs' acts")
+      == ["body.organ-paired", "body.organ-tapped", "body.organ-closed", "body.organ-opened", "body.organ-untapped"], "B's stream records its organs' acts")
 
 # A phrase that grows (UNIT-242): A's head hands its words on a few characters
 # at a time, as a model writes them, under one _meta.phrase id. One act, one

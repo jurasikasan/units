@@ -3,7 +3,8 @@
 A body (`CONTRACT.md`): one subject, a socket between the world and a head. It has organs
 — an ear, an eye, a mouth — each a UDP place of its own that everything passes through:
 the ear and the eye relay sound, light and ready signals (SenML) to its own hearing and
-sight sessions and can be closed; the mouth sends what `abilities/speaking` says to every
+sight sessions, can be closed, and give a copy of what they take to whoever taps them
+(`PUT /bodies/{name}/ear/taps/{id}`, `/eye/taps/{id}`); the mouth sends what `abilities/speaking` says to every
 target it is paired with, under the body's own SSRC, and under the name whoever paired it
 gave (`as`, a CNAME header extension). Who hears whom is not the body's:
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
@@ -37,6 +38,8 @@ working inside it.
 - `organs.go` — the organs: the host's port pool, the ear's and the eye's relay to their
   sense's session, the mouth's fan-out under its own SSRC (`voiceState`), open/closed,
   pairing, the ready buses, the organs' events.
+- `taps.go` — taps on the ear and the eye (UNIT-288): each with its own queues, connected
+  sockets and senders, fed by the relay and the ready bus without waiting.
 - `senses.go` — one session per sense, kept open: opened (never to idle out; hearing with
   the spec's `hearing` arguments, its first open made by the `PUT`, so a refusal is
   `bad_spec`), its organ
@@ -81,6 +84,10 @@ ready input that records what is posted; speaking's fake reports `speak-complete
 which `check.sh` starts in docker. The host is tested through its HTTP API
 (`host_test.go`): bodies made, kept, made anew and let go, specs refused, two bodies on one
 host, A's mouth paired with B's ear, speaking's packets coming out in B's hearing session.
+Taps (`taps_test.go`): two mouths' packets at the ear's tap byte for byte and in order while
+hearing gets them too; the eye's RTP, RTCP and packs; a closed organ; taps that are dead, full
+or never answer, the sense losing nothing and waiting for nothing; kept over a sense opened
+again, gone with a body made anew.
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
 A let-go body's stream (`retention_test.go`): readable, then expired; kept when the body
@@ -120,7 +127,8 @@ plays A's head: it calls A's `speak_aloud("hello, who is there?")` over MCP and 
 that B's stream carries a `recognition-complete` with those words, A's stream the
 `body.act-complete` and no recognition of its own, that `GET /body` of each shows its
 appearance and its ear, and that a head outside sees the same over HTTP: B's percept and
-A's act on `GET /bodies/<name>/events`. Each stream starts with the body's life
+A's act on `GET /bodies/<name>/events`. The demo also taps B's ear and gets A's voice there,
+packet for packet what hearing got, and nothing while the ear is closed. Each stream starts with the body's life
 (`body.made`, its ear's sense attached), and B's `look_around` is answered by the demo
 playing space: what it sends to B's ear comes back as B's percept:
 

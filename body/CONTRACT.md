@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 20 (UNIT-288): the ear and the eye may be tapped (§2.7): a device attached to one gets
+a copy of what it takes, byte for byte — its RTP, its ready bus's packs, or both — and only
+listens. A body nobody taps is as before.
 Revision 19 (UNIT-284): a head goes through an exit of the place its body is in, `go(exit)`
 (§2.3), an act space answers as it answers `pick_up`. **Every body offers one tool more**:
 where nobody plays space, or on foot is no way to go, take it away (`tools`, `deny`). Release
@@ -422,7 +425,7 @@ time with the body's own.
 The body as an observer perceives it (`appearance`, absent when it has none) and its organs: where each takes input (§2.7),
 whether it is open, whether a sense session is behind it now (`sense`) and which (`session`,
 its id; absent while there is none), and whom the
-mouth is paired with; and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
+mouth is paired with, who taps its ear and its eye (`taps`, §2.7; absent while nobody does); and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
 `ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
 given with `BODY_URL`, absent when it is empty. The env's body answers at `GET /body`
 too, as a body run alone always did.
@@ -528,6 +531,45 @@ answer is the answer. What an organ cannot pass on is dropped and counted: close
 (`dropped_closed`; on the ready bus `409 closed`), no session behind it (`dropped_no_sense`;
 `503 no_sense`).
 
+**Tapping the ear and the eye.** Besides the sense behind it, an organ gives a copy of what it
+takes to every device attached to it, so that somebody hears and sees what the body does, as it
+comes: `PUT /bodies/{name}/ear/taps/{id}` (`/eye/taps/{id}`)
+`{"to": "host:port"?, "in": "<http(s) URL>"?}` → `201` (`200` when that id is moved, or already
+there as it is), the organ's view. An organ takes two things, and a tap names where it wants
+each; one of the two at least:
+
+| | Of the ear | Of the eye |
+|---|---|---|
+| `to` | the sound: every RTP packet, one UDP datagram each, to that port | the picture stream: RTP to that port, its RTCP to the port above |
+| `in` | the words of its ready bus: each SenML pack `POST`ed there, with its `Content-Type` | the same of its own: descriptions, single frames, what a held thing shows |
+
+- **As it came.** Nothing is decoded, mixed or renamed: several voices stay several SSRCs,
+  each with its name in its header extension when it has one (`as`), a pack is the body
+  that was posted. Packets keep the order they came in, and so do packs; between the two there
+  is no order. They leave from a port of the tap's own, not the organ's.
+- **What the character takes.** A closed organ gives a tap nothing. An open one does whether
+  or not a sense is behind it just then, and whatever the sense answers to a pack: a sense
+  opened again loses its taps nothing. What an organ took before the tap came is not sent.
+- **It only listens.** Each tap has its own queue (1024 packets, 8 packs) and its own senders;
+  the sense waits for none of them. A tap that is slow, gone or refuses loses what it does not
+  take: full, dropped (`dropped`); not sent, or answered with anything but `2xx` or not within
+  5 s, an error (`errors`); never tried again. `sent` is what went out; over UDP that is not
+  that it arrived.
+- **It is the body's**, whoever plays it, and it stays while the senses' sessions come and
+  go. A body made anew has none, and `body.made` says so, as of the mouth's targets; with a body
+  let go they end. A `to` is resolved once, by the `PUT`.
+- `{id}` as a body's name. Refused with `400`: neither `to` nor `in`, a `to` that is no
+  `host:port` or does not resolve, an `in` that is no `http(s)` URL, the organ itself. An organ
+  the body has not is `404`. `DELETE …/taps/{id}` → `204`, or `404`.
+- Told under `taps` in `GET /bodies/{name}`, `GET /body` and `…/organs`: by id, `to`, `in` as
+  given, `counts`. Each change is recorded: `body.organ-tapped` / `body.organ-untapped`, `data`
+  `{"organ": "ear", "tap": id, "to", "in"}`, so a body's stream says who listened, and when.
+
+**Who may attach** is not the body's to know: whoever reaches this API may, as with everything
+in it, and the caller checks it. Whoever plays space need not know of taps: pairing leaves them
+alone. A chain of taps that comes back to its own organ goes round for ever; not making one is
+the caller's.
+
 **The mouth sends.** Speaking's session sends into the mouth's port; the mouth sends each
 packet on to every target paired with it, under its own SSRC — from the body's id, the
 same on every start — with sequence and timestamp going on across speaking's sessions (a
@@ -559,7 +601,7 @@ with no `as`: a device line is paired without one.
 
 `GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
 and `session` (ear, eye: the id of the sense session behind it, absent while there is none),
-`targets` (mouth), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
+`targets` (mouth), `taps` (ear, eye), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
 in `GET /health` under each body's `organs`.
 
 ### 2.8 Hands: held things
@@ -614,7 +656,7 @@ counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `c
 ## 3. The log
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
-closed, opening again`, `organ: opened` / `closed` / `paired` / `unpaired`, `mouth: speaking
+closed, opening again`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
 aimed at it` / `spoken`, `hands: holds` / `let go` / `a thing answers` / `stopped
 answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
@@ -669,6 +711,7 @@ the start.
   pick up a phone), and the mouth's ready bus (words to a target that takes text).
 - **A thing's output to other organs**: skin (vibration); audio to the ear (hearing takes
   words only today); a raw device stream to an organ (a web call's audio).
+- **A tap by a head's own word**: taps are the API's only, no MCP tool attaches one.
 - **A thing's state on picking up**: the body reads a resource only when it is updated;
   what a thing shows at the moment it comes to hand waits for its next update.
 - **Who keeps a thing's credentials**: today whoever plays space sends them with the

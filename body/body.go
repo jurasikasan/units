@@ -23,6 +23,8 @@ type Ear struct {
 	Open      bool   `json:"open"`
 	Sense     bool   `json:"sense"`
 	Session   string `json:"session,omitempty"` // the hearing session behind it (UNIT-223)
+	// Taps are who listens to it beside the sense (taps.go); none: absent.
+	Taps map[string]TapView `json:"taps,omitempty"`
 }
 
 // Eye is the body's eye: RTP video to video_in (RTCP to the port above),
@@ -33,6 +35,8 @@ type Eye struct {
 	Open    bool   `json:"open"`
 	Sense   bool   `json:"sense"`
 	Session string `json:"session,omitempty"` // the sight session behind it (UNIT-223)
+	// Taps are who looks through it beside the sense; none: absent.
+	Taps map[string]TapView `json:"taps,omitempty"`
 }
 
 // Mouth is the body's mouth as an observer may know it: open, and the
@@ -172,11 +176,11 @@ func (b *Body) Self() Self {
 		Held: b.HeldThings()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
-		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session})
+		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})
 	}
 	if o := b.organs.eye; o != nil {
 		v := o.view()
-		s.Eyes = append(s.Eyes, Eye{VideoIn: v.Address, SightIn: b.readyURL("eye"), Open: v.Open, Sense: v.Sense, Session: v.Session})
+		s.Eyes = append(s.Eyes, Eye{VideoIn: v.Address, SightIn: b.readyURL("eye"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})
 	}
 	if o := b.organs.mouth; o != nil {
 		v := o.view()
