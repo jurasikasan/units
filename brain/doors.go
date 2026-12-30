@@ -32,7 +32,8 @@ type Answer struct {
 	Text  string
 	Calls []openai.ChatCompletionMessageToolCallUnion
 	// Usage is the tokens as the model returned them (prompt_tokens,
-	// completion_tokens, total_tokens), each only when given; nil: none.
+	// completion_tokens, total_tokens, and cached_tokens, the prompt's
+	// tokens taken from a prefix cache), each only when given; nil: none.
 	Usage map[string]int64
 }
 
@@ -80,11 +81,13 @@ func (m Model) ThinkStream(ctx context.Context, msgs []openai.ChatCompletionMess
 	stream := client.Chat.Completions.NewStreaming(ctx, params)
 	defer func() { _ = stream.Close() }()
 	acc := openai.ChatCompletionAccumulator{}
-	chunks := 0
+	chunks, cachedTold := 0, false
 	for stream.Next() {
 		ch := stream.Current()
 		acc.AddChunk(ch)
 		chunks++
+		// The accumulator adds up what was told, and forgets that a 0 was.
+		cachedTold = cachedTold || ch.Usage.PromptTokensDetails.JSON.CachedTokens.Valid()
 		on(ch)
 	}
 	if err := stream.Err(); err != nil {
@@ -98,7 +101,11 @@ func (m Model) ThinkStream(ctx context.Context, msgs []openai.ChatCompletionMess
 		}
 		return m.answerOf(&resp, resp.JSON.Usage.Valid())
 	}
-	return m.answerOf(&acc.ChatCompletion, acc.Usage.TotalTokens > 0)
+	a, err := m.answerOf(&acc.ChatCompletion, acc.Usage.TotalTokens > 0)
+	if cachedTold && a.Usage != nil {
+		a.Usage["cached_tokens"] = acc.Usage.PromptTokensDetails.CachedTokens
+	}
+	return a, err
 }
 
 func (m Model) options() []option.RequestOption {
@@ -142,6 +149,9 @@ func (m Model) answerOf(resp *openai.ChatCompletion, usage bool) (Answer, error)
 		}
 		if u.TotalTokens > 0 || u.JSON.TotalTokens.Valid() {
 			a.Usage["total_tokens"] = u.TotalTokens
+		}
+		if d := u.PromptTokensDetails; d.CachedTokens > 0 || d.JSON.CachedTokens.Valid() {
+			a.Usage["cached_tokens"] = d.CachedTokens
 		}
 		if len(a.Usage) == 0 {
 			a.Usage = nil

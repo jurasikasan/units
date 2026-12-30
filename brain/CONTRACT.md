@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 28 (UNIT-283): a recall that stands still between cuts (`recall_low`,
+`BRAIN_RECALL_LOW`; default: none, the window slides as before), so that a request begins as
+the last one did and a provider's or an engine's prefix cache holds (§2.3). A thought's log
+line gains `recalled`, `prompt_tokens` and `cached_tokens`, its passport's `usage`
+`cached_tokens`, when the provider tells them (§2.6, §2.8).
 Revision 27 (UNIT-278): acts in a row end where they should (§2.5). What a percept is and who
 tells it, not its time alone, says whether an act brought it about: a message on a held phone
 just after an act is news. The same act answered the same, nothing perceived between, ends
@@ -240,7 +245,31 @@ default, `auto`) — some models hang on `required`, some ignore it:
   message instead — `(did speak_aloud {"text":"hi"}; what came of it is not remembered)`,
   `(what came of an act: …)` — since the API refuses a tool message without its call and a
   call without its answer. Typed messages rather than words were chosen for the pair: a
-  router (LiteLLM) carries them to each provider in its own shape;
+  router (LiteLLM) carries them to each provider in its own shape.
+
+  **A window that stands still** (`recall_low`, UNIT-283). The last `BRAIN_RECALL` entries
+  slide by the entries of every thought, so each request differs from the one before right
+  after the system prompt, and a prefix (KV) cache holds nothing past it. With `recall_low`
+  under `recall` the window grows from its first entry; when it would hold more than `recall`,
+  its start moves on at once by `recall` − `recall_low` entries, and stands again. Between
+  cuts a request is the last one's beginning, whole, up to what was new in that one (a new
+  moment is told in parts, with its pictures, and recalled as lines), then what came since.
+  - *The start is read off the thread*, from its last `seq` and the two marks alone, and kept
+    nowhere: a brain made anew or restarted begins its requests where it did. Other marks,
+    another start.
+  - *No call is parted from its answer by a cut*: a window that would begin with an answer
+    whose call was cut begins after it. (A sliding one says it in words, as above.) So a
+    cut leaves `recall_low` entries, one fewer then, and up to a thought's more.
+  - *Marks are in entries*, not in characters: an entry's length is not known before it is
+    read, and a bound in characters would have to remember where it cut. A phone's screen or
+    a chat read is one entry and long: `prompt_tokens` in the log says what `recall` costs,
+    and `recall` is to be set by it, well under what the model takes.
+  - *What else changes near the beginning*. Providers put the tools before the messages: a
+    thing taken up or let go changes them, and so does a thought that goes on after the brain
+    has spoken, which is not offered `speak_aloud` (§2.5): such a request shares its beginning
+    with the last of its own kind. The tools' order is the body's, the same each time. The
+    system prompt changes with the brain's `self`, `prompt` and `timezone` only; a recalled
+    line is as it was written;
 - **the new moments**: one `user` message per moment (§3), oldest first, with a `text` part
   per percept and, after a percept with a frame, an `image_url` part — the bytes as a
   `data:` URL, so the model's side never reaches our stores. A frame not fetched is the
@@ -496,7 +525,8 @@ aloud (§2.5), the words **are** the act: the thought's entry holds only the `sp
 call `{text}`, no `text` block beside it — recalled, the model sees its words once, as
 what it said. A model's words *beside* a call it made stay its thought, as ever.
 
-Read back: `GET /threads/{id}/entries?tail=true&limit={BRAIN_RECALL}` (recall, §2.3).
+Read back: `GET /threads/{id}/entries?tail=true&limit={BRAIN_RECALL}` (recall, §2.3); with
+`BRAIN_RECALL_LOW`, those before the window's start by their `seq` are left out.
 
 A threads outage stops nothing: the thought still goes to the log, the failure is logged
 and counted, the loop goes on; a thread not yet had is looked for again at the next tick.
@@ -614,7 +644,8 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 (received − ended_at), `frame`, `empty`. Each thought: `msg: thought`, `thought`,
 `span_start`, `span_end` (perception), `lag_ms` (answered − span_end), `model_ms`,
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
-`tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
+`recalled` (entries read back, §2.3), `prompt_tokens` and `cached_tokens` (of them, taken from
+a prefix cache) when the provider tells them, `tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
 model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off the
 thought, §2.4), `held_ms` (a thought that was held, §3.1); with acts in a row (§2.5), `row`
 (which act in the row this thought's is, from 1) and `went_on` (an act's answer started it,
@@ -660,7 +691,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
  "attention": "hearing.speech:reframe, door:interrupt",
  "backchannel": {"max": "700ms", "words": 2, "list": {"ru": ["угу", "ага", "да", "так", "ну"], "*": ["mhm"]}},
- "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "act_timeout": "90s", "acts_in_row": 1}
+ "buffer_max": 32, "settle": "500ms", "max_wait": "3s", "bind": "200ms", "recall": 20, "recall_low": 0, "act_timeout": "90s", "acts_in_row": 1}
 ```
 
 | Field | Meaning | Absent |
@@ -676,6 +707,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `timezone` | the zone times are written in, an IANA name (`Europe/Kyiv`); `Local` is not one (§2.3) | UTC |
 | `form` | how a percept is written: `time`, a strftime format, and `channels`, templates by channel (§2.3) | `[HH:MM:SS.mmm channel, sender] what` |
 | `acts_in_row` | how many acts it may do with nothing new perceived in between (§2.5); over 1, an act's answer starts the next thought; wants `recall` of 2 at least; the policy's goes over it | `1`: an act's answer starts nothing |
+| `recall_low` | what a cut leaves of `recall` entries, the window standing still between cuts (§2.3); at most `recall`, 2 at least with `acts_in_row` over 1 | `0`, as `recall` itself: the window slides |
 | the rest | as `BRAIN_THREAD`, `BRAIN_GATE`, `BRAIN_TICK`, `BRAIN_KEEP`, `BRAIN_SENDERS`, `BRAIN_BUFFER_MAX`, `BRAIN_SETTLE`, `BRAIN_MAX_WAIT`, `BRAIN_BIND`, `BRAIN_RECALL`, `BRAIN_ACT_TIMEOUT` (§4), in their syntax | their defaults |
 
 `201` with the brain when it is new. A spec that differs from the brain's only in `policy`,
@@ -799,7 +831,7 @@ lines, the thought, the call and its result); its act stays the body's
 | `first_spoken_ms` | from the tick to the first words handed to the body while the model wrote them (§2.3); absent when none were |
 | `model` | the policy's `model` |
 | `model_ms` | from asking the model to its answer |
-| `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, each only when given; absent when none was |
+| `usage` | as the model returned it: `prompt_tokens`, `completion_tokens`, `total_tokens`, and `cached_tokens`, its `prompt_tokens_details.cached_tokens` (a `0` told is told), each only when given; absent when none was |
 | `act` | the tool called on the body (`speak_aloud` for words said aloud); absent when there was no act |
 | `traceparent` | the one sent with the act (§2.5), also the entry's `ce_traceparent`; absent when no act was called |
 | `thread`, `entries` | the memory thread and the `id`s of the entries written for this thought, in order; absent when no thread was had (§2.4: an outage); `entries` stops where an append failed |
@@ -1027,6 +1059,7 @@ grows).
 | `BRAIN_MAX_WAIT` | the longest a percept waits for a tick | `3s` |
 | `BRAIN_BIND` | how close in perception time two channels are one moment | `200ms` |
 | `BRAIN_RECALL` | entries read back as context, 0–1000 | `20` |
+| `BRAIN_RECALL_LOW` | what a cut leaves of them, the window standing still between cuts (§2.3); `0`: it slides | `0` |
 | `BRAIN_PROMPT_FILE` | the system prompt | the unit's `prompt.txt` |
 | `BRAIN_TIMEZONE` | the zone percepts are written in, an IANA name (§2.3); a `form` comes by a spec only | UTC |
 | `BRAIN_THREAD` | the memory thread's id | found or opened (§2.4) |

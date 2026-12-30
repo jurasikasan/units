@@ -98,7 +98,10 @@ type Spec struct {
 	MaxWait     string           `json:"max_wait,omitempty"`
 	Bind        string           `json:"bind,omitempty"`
 	Recall      *int             `json:"recall,omitempty"`
-	ActTimeout  string           `json:"act_timeout,omitempty"`
+	// RecallLow is what a cut leaves of recall entries, the window standing
+	// still between cuts (CONTRACT §2.3); 0: it slides.
+	RecallLow  int    `json:"recall_low,omitempty"`
+	ActTimeout string `json:"act_timeout,omitempty"`
 	// ActsInRow is how many acts it may do with nothing new perceived in
 	// between (CONTRACT §2.5); 0 or 1: an act's answer starts no thought.
 	ActsInRow int         `json:"acts_in_row,omitempty"`
@@ -251,9 +254,9 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 }
 
 // rowFits: an act's answer reaches the model by recall, its call and it.
-func rowFits(acts, recall int) error {
-	if acts > 1 && recall < 2 {
-		return fmt.Errorf("%w: acts_in_row wants a recall of 2 at least", ErrSpec)
+func rowFits(acts int, w Window) error {
+	if acts > 1 && w.least() < 2 {
+		return fmt.Errorf("%w: acts_in_row wants a recall (and recall_low) of 2 at least", ErrSpec)
 	}
 	return nil
 }
@@ -348,9 +351,13 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 		}
 		cfg.Recall = *spec.Recall
 	}
+	if spec.RecallLow < 0 || spec.RecallLow > cfg.Recall {
+		return b, fmt.Errorf("%w: recall_low is 0 to recall (%d)", ErrSpec, cfg.Recall)
+	}
+	cfg.RecallLow = spec.RecallLow
 	if spec.ActsInRow < 0 {
 		return b, fmt.Errorf("%w: acts_in_row is negative", ErrSpec)
-	} else if err := rowFits(spec.ActsInRow, cfg.Recall); err != nil {
+	} else if err := rowFits(spec.ActsInRow, cfg.Window()); err != nil {
 		return b, err
 	}
 	cfg.ActsInRow = spec.ActsInRow
@@ -398,7 +405,7 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 		return b, err
 	}
 	if b.Policy != nil && b.Policy.ActsInRow != nil {
-		if err := rowFits(*b.Policy.ActsInRow, cfg.Recall); err != nil {
+		if err := rowFits(*b.Policy.ActsInRow, cfg.Window()); err != nil {
 			return b, fmt.Errorf("policy: %w", err)
 		}
 	}
@@ -533,7 +540,7 @@ func (h *Host) SetPolicy(ctx context.Context, name string, p *PolicySpec) (Liste
 		return Listed{}, false, nil
 	}
 	if policy != nil && policy.ActsInRow != nil {
-		if err := rowFits(*policy.ActsInRow, known.mind.Cfg.Recall); err != nil {
+		if err := rowFits(*policy.ActsInRow, known.mind.Cfg.Window()); err != nil {
 			return Listed{}, true, fmt.Errorf("policy: %w", err)
 		}
 	}

@@ -27,6 +27,10 @@ and calls, for one thing perceived; the same act answered the same ends the row 
 too when the body has other tools; a row takes two entries of `recall` an act. Whoever writes the prompt may say
 that after an act its answer comes, and `skip_turn` is for being done.
 
+**A long recall, cheaply**: `"recall": 200, "recall_low": 100` keeps each request beginning as
+the last one did for a hundred entries, then cuts once; `cached_tokens` beside `prompt_tokens`
+in the thought's log line says whether the provider's cache holds. An act is two entries.
+
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.
 
@@ -78,7 +82,8 @@ working inside it.
 - `doors.go` — the model (`POST /chat/completions`, through openai-go, whole or streamed —
   `ThinkStream`, which also reads a door that answers a stream request whole; `Vision`, LiteLLM's
   `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
-  /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append).
+  /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append), and
+  `Window`, which entries are recalled (`window_test.go`).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.
 - `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
   `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).

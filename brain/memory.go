@@ -35,6 +35,8 @@ type Memory struct {
 // Entry is a thread entry as the brain writes and reads it (threads CONTRACT
 // v0.4.0): create entries with text, image and data blocks, and occurred.
 type Entry struct {
+	// Seq is its place in the thread, 1, 2, 3…, given by threads.
+	Seq      int64     `json:"seq,omitempty"`
 	Sender   string    `json:"sender"`
 	Kind     string    `json:"kind"`
 	Content  []Block   `json:"content,omitempty"`
@@ -101,9 +103,44 @@ func (m *Memory) Resolve(ctx context.Context) (id string, opened bool, err error
 	return m.thread, true, nil
 }
 
-// Recall reads the last n entries, oldest first.
-func (m *Memory) Recall(ctx context.Context, n int) ([]Entry, error) {
-	if n <= 0 {
+// Window is how much of the thread is recalled (CONTRACT §2.3, UNIT-283):
+// High entries at most. With Low under High it stands still and is cut in
+// steps: it grows until it would hold more than High, then its start moves on
+// to leave Low and stands again, so that between cuts each request begins as
+// the last one did and a prefix cache holds. Low 0, or High: the last High
+// entries, sliding.
+type Window struct{ High, Low int }
+
+// First is the seq of the first entry recalled of a thread whose last is
+// last. It is read off the thread's length alone, so a brain made anew, or
+// started again, finds the same start.
+func (w Window) First(last int64) int64 {
+	if w.High <= 0 {
+		return last + 1
+	}
+	over := last - int64(w.High)
+	if over <= 0 {
+		return 1
+	}
+	step := int64(1)
+	if w.Low > 0 && w.Low < w.High {
+		step = int64(w.High - w.Low)
+	}
+	return (over+step-1)/step*step + 1
+}
+
+// least is the fewest entries a thread long enough is recalled by.
+func (w Window) least() int {
+	if w.Low > 0 && w.Low < w.High {
+		return w.Low
+	}
+	return w.High
+}
+
+// Recall reads the entries of the window, oldest first. A window that stands
+// still does not begin with the answer of a call it has cut off.
+func (m *Memory) Recall(ctx context.Context, w Window) ([]Entry, error) {
+	if w.High <= 0 {
 		return nil, nil
 	}
 	id, _, err := m.Resolve(ctx)
@@ -111,8 +148,28 @@ func (m *Memory) Recall(ctx context.Context, n int) ([]Entry, error) {
 		return nil, err
 	}
 	var out []Entry
-	err = m.call(ctx, http.MethodGet, "/threads/"+id+"/entries?tail=true&limit="+strconv.Itoa(n), nil, &out)
-	return out, err
+	err = m.call(ctx, http.MethodGet, "/threads/"+id+"/entries?tail=true&limit="+strconv.Itoa(w.High), nil, &out)
+	if err != nil || len(out) == 0 || w.least() == w.High {
+		return out, err
+	}
+	first := w.First(out[len(out)-1].Seq)
+	for len(out) > 0 && out[0].Seq < first {
+		out = out[1:]
+	}
+	if len(out) > 0 && first > 1 && answersCall(out[0]) {
+		out = out[1:]
+	}
+	return out, nil
+}
+
+// answersCall: the entry is what came of an act, its call the entry before.
+func answersCall(e Entry) bool {
+	for _, b := range e.Content {
+		if b.Type == "tool_result" {
+			return true
+		}
+	}
+	return false
 }
 
 // Append writes one entry at the end of the thread and gives its id, as

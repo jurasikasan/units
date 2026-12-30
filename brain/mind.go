@@ -46,6 +46,9 @@ type Config struct {
 	Bind time.Duration
 	// Recall is how many entries of the thread are read back as context.
 	Recall int
+	// RecallLow is what a cut leaves of Recall entries (Window); 0, or
+	// Recall: a window that slides.
+	RecallLow int
 	// Prompt is the system prompt.
 	Prompt string
 	// Form is how a percept is written to the model; nil: Line's own form.
@@ -70,6 +73,9 @@ type Config struct {
 	// nil or no list: nothing is one.
 	Backchannel *Backchannel
 }
+
+// Window is how much of the thread is read back.
+func (c Config) Window() Window { return Window{High: c.Recall, Low: c.RecallLow} }
 
 // SubjectFor gives the subject id a channel writes into memory as: the
 // configured one, or one derived from the channel's name, the same on every
@@ -667,7 +673,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 
 	zone := m.zone.Load() // one for the whole thought
 	msgs := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(promptIn(m.Cfg.Prompt, zone))}
-	recall, err := m.Memory.Recall(thought, m.Cfg.Recall)
+	recall, err := m.Memory.Recall(thought, m.Cfg.Window())
 	if err != nil {
 		if withdrawn() {
 			return ps, nil
@@ -781,6 +787,12 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		"lag_ms", answered.Sub(end).Milliseconds(), "model_ms", answered.Sub(asked).Milliseconds(),
 		"percepts", len(ps), "moments", len(moments), "images", images, "images_withheld", withheld, "channels", channels(ps),
 		"ce_time_first", sentFirst, "ce_time_last", sentLast, "tools", len(tools), "calls", len(answer.Calls),
+		"recalled", len(recall),
+	}
+	for _, k := range []string{"prompt_tokens", "cached_tokens"} {
+		if n, told := answer.Usage[k]; told {
+			attrs = append(attrs, k, n)
+		}
 	}
 	attrs = append(attrs, on.attrs()...)
 	if sp != nil {

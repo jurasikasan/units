@@ -102,6 +102,7 @@ config:
     BRAIN_MAX_WAIT: 3s            # a tick: once the oldest buffered percept has waited this long
     BRAIN_BIND: 200ms             # percepts of different channels this close in perception time are one moment
     BRAIN_RECALL: "20"            # entries of the thread read back as context; 0 none, 1000 at most
+    BRAIN_RECALL_LOW: "0"         # what a cut leaves of BRAIN_RECALL, the window standing still between cuts so a prefix cache holds; 0: it slides
     BRAIN_PROMPT_FILE: ""         # the system prompt; empty: the unit's own (prompt.txt)
     BRAIN_TIMEZONE: ""            # the zone percepts are written in, an IANA name; empty: UTC
     BRAIN_THREAD: ""              # the thread id; empty: found by BRAIN_SUBJECT's membership, or opened and joined

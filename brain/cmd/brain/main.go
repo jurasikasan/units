@@ -66,7 +66,7 @@ func main() {
 		must(err, "BRAIN_BACKCHANNEL")
 		spec.Backchannel = bc
 		recall := envInt("BRAIN_RECALL", brain.DefaultRecall)
-		spec.Recall = &recall
+		spec.Recall, spec.RecallLow = &recall, envInt("BRAIN_RECALL_LOW", 0)
 		bodyMCP, group := envStr("BRAIN_BODY", ""), envStr("BRAIN_GROUP", brain.DefaultGroup)
 		h.Default = name
 		h.Overrides = func(b *brain.Built) { b.BodyMCP, b.Group = bodyMCP, group }

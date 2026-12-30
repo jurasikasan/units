@@ -17,7 +17,11 @@ was told to say and whether it was cut short is on GET /body/acts.
 
 Under /hands it is both (UNIT-278): a model that never stops by itself, each
 answer a call of look_around (GET /hands/requests), and a body whose one tool
-that is, answering the same each time."""
+that is, answering the same each time.
+
+A request of the model "elder" is answered with its usage (UNIT-283), as by an
+engine with a prefix cache: a message is a token, and those the request before
+began with are cached."""
 
 import base64
 import hashlib
@@ -144,7 +148,18 @@ class Door(BaseHTTPRequestHandler):
         last = s["messages"][-1]
         answer = "I was given: " + " | ".join(last["texts"]) + f" and {len(last['images'])} picture(s)."
         print(f"model: {len(s['messages'])} messages; answered: {answer}", flush=True)
-        self._json(200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": answer}}]})
+        out = {"choices": [{"index": 0, "message": {"role": "assistant", "content": answer}}]}
+        if s["model"] == "elder":
+            before = [r["messages"] for r in REQUESTS[:-1] if r["model"] == "elder"][-1:] or [[]]
+            shared = 0
+            for a, b in zip(before[0], s["messages"]):
+                if a != b:
+                    break
+                shared += 1
+            n = len(s["messages"])
+            out["usage"] = {"prompt_tokens": n, "completion_tokens": 1, "total_tokens": n + 1,
+                            "prompt_tokens_details": {"cached_tokens": shared}}
+        self._json(200, out)
 
     def _caller_left(self, seconds):
         """Holds the request for seconds; true when the caller closed it meanwhile."""

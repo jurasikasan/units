@@ -28,6 +28,9 @@
 #     only ever looks around, goes on from its act and stops when it is
 #     answered the same; a message on the phone it holds, right after, is
 #     thought about and gone on from; at acts_in_row 1, set alive, no more;
+#   - recall in steps: a brain with recall 9 and recall_low 4 begins each request
+#     as the last one, whole, until 9 entries are recalled, then is cut once;
+#     the log tells the tokens the model's door took from its cache;
 #   - tick: a brain whose hearing does not start thoughts (tick hearing:no)
 #     buffers what it hears without thinking, and a cue on a stream of its
 #     own starts the thought that carries it all, in perception order; let
@@ -435,6 +438,39 @@ shown("Anna: well?")
 check(asked(5), "the policy at acts_in_row 1: one act, and still")
 check(get(BRAIN + "/brains/hands")["counts"]["acts"] == 5, "the same brain, changed alive")
 u.urlopen(u.Request(BRAIN + "/brains/hands", method="DELETE"))
+
+# Recall in steps (UNIT-283): two entries a thought, its percept and itself, and
+# the join before them; what is recalled is 1, 3, 5, 7, 9 entries, then cut.
+put(BRAIN + "/brains/elder", {"senses": ["elder_events"], "keep": "60s", "recall": 9, "recall_low": 4,
+                              "policy": {"model_url": MODEL + "/v1", "model": "elder", "timeout": "30s"}})
+elder = lambda: [r for r in get(MODEL + "/requests") if r["model"] == "elder"]
+
+
+def elder_told(n, text, source, state=False):
+    """One percept, and its thought (the n-th) remembered."""
+    at = iso(datetime.now(timezone.utc))
+    publish("elder_events", "/senses/sight", "sightrecog.recognition-complete", "elder",
+            {"request_id": str(uuid.uuid4()), "completion_cause": "success", "text": text, "input_type": "description",
+             "source": source, "is_state": state, "started_at": at, "ended_at": at})
+    return wait(lambda: get(BRAIN + "/brains/elder")["counts"]["thoughts"] >= n, 40) and not time.sleep(0.3)
+
+
+ROOM = ("a kitchen, a table by the window", "urn:space:flat:kitchen:")
+check(elder_told(1, *ROOM, state=True), "the elder sees the kitchen")
+for n in range(2, 8):
+    check(elder_told(n, f"day {n}", "urn:hall:calendar:"), f"day {n}")
+shared = []
+for before, now in zip(elder(), elder()[1:]):
+    a, b = before["messages"][:-1], now["messages"]
+    shared.append(a == b[:len(a)])
+print("each request begins as the one before:", shared)
+check(shared == [True, True, True, True, False, True], "it stands still, is cut once, and stands again")
+thoughts = [l for l in map(json.loads, (l for l in open("/logs/brain.log") if l.startswith("{")))
+            if l.get("msg") == "thought" and l.get("brain") == "elder"]
+print("recalled:", [l["recalled"] for l in thoughts], "cached:", [l["cached_tokens"] for l in thoughts],
+      "of:", [l["prompt_tokens"] for l in thoughts])
+check([l["recalled"] for l in thoughts] == [1, 3, 5, 7, 9, 6, 8], "never over 9 entries")
+check([l["cached_tokens"] for l in thoughts] == [0, 2, 4, 6, 8, 1, 8], "the log tells what the cache gave")
 
 # Tick (UNIT-214): a brain whose hearing does not start thoughts. What it
 # hears accumulates, kept for minutes; a cue on a stream of its own (a
