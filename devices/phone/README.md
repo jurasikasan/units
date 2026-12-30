@@ -58,6 +58,13 @@ the host carrying nothing) and online once PUT again.
   because homeservers let `online` lapse after their idle timeouts; a
   homeserver with presence disabled costs a log line, nothing more.
 
+- What is pushed is the news, not the whole screen (UNIT-268): with every
+  chat's last line in one percept a model answered one person with what was
+  said to another. An invite is no news until something is written (UNIT-267):
+  it woke the holder for an empty chat, seconds before the message.
+- `screen://` stays one resource. MCP lets an update name a sub-resource (a
+  chat of its own), but the Go SDK sends it only to those subscribed to that
+  exact URI; hence the 2 seconds within which changes are shown together.
 - The screen counts a deleted unread message as unread, shown "(deleted)": it
   was there and is not read.
 - Sending reads the chat up to the message sent, as on any messenger.

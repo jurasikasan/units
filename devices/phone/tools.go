@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"maunium.net/go/mautrix/id"
@@ -112,7 +113,7 @@ func lit[In, Out any](p *Phone, fn func(context.Context, In) (*mcp.CallToolResul
 }
 
 func (p *Phone) tools() {
-	mcp.AddTool(p.srv, &mcp.Tool{Name: "glance", Description: "Look at the phone's screen: unread first, by chat; for a chat with nothing unread, its last message."},
+	mcp.AddTool(p.srv, &mcp.Tool{Name: "glance", Description: "Look at the phone's whole screen, every chat: unread first; for a chat with nothing unread, its last message."},
 		lit(p, func(ctx context.Context, _ glanceIn) (*mcp.CallToolResult, *Screen, error) {
 			s, err := p.screen(ctx)
 			if err != nil {
@@ -157,7 +158,7 @@ func (p *Phone) tools() {
 				b.WriteString("\n  no messages")
 			}
 			for _, m := range msgs {
-				b.WriteString("\n  [" + m.ID + "] " + line(m))
+				b.WriteString("\n  [" + m.ID + "] " + line(p.Name, m))
 			}
 			return says(b.String()), out, nil
 		}))
@@ -287,6 +288,14 @@ func (p *Phone) setPower(mode string) *powerOut {
 	was := p.power
 	p.power = mode
 	tell := mode == On && was != On && (was == Off || p.quiet)
+	if tell { // the news now is what was held back; lit with none, what is unread
+		if !p.quiet {
+			clear(p.news)
+		}
+		for r := range p.news {
+			p.news[r] = time.Now()
+		}
+	}
 	if mode == On {
 		p.quiet = false
 	}

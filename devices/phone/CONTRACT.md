@@ -54,6 +54,10 @@ at `DELETE /phones/{id}`, and again every 60 seconds for every phone not
 homeserver that refuses presence (disabled) is logged; it is never an error of
 the phone, its tools or the API.
 
+A chat with nothing written in it is no news: a phone added to a group or
+opened a DM with, and such a chat renamed, pushes nothing and counts neither as
+`pushed` nor as `held`. The chat stands on `glance`; the first message pushes.
+
 Only changes others make push: a phone's own send, edit or delete does not
 notify its own subscribers (its caller has the answer).
 
@@ -70,7 +74,7 @@ their ids). A **message** is named by its event id, as `read` gives it.
 
 | tool | arguments | answer | |
 |---|---|---|---|
-| `glance` | — | the screen (below) | |
+| `glance` | — | the whole screen: every chat (below) | |
 | `read` | `chat` | `chat, name, kind, with?, members[{id,name}], messages[]` — the last 20, oldest first, each with its id | the chat is read from then on (`m.fully_read`, `m.read`) |
 | `send` | `to, text` | `chat, message` | `to` a chat, or a user id: the DM with them, opened on the first message (`is_direct`, both sides' `m.direct` when the other is a phone). Sending reads the chat up to it. |
 | `create_group` | `name, members[]` | `chat, name, members[]` | members by user id, or by the name of a DM this phone has; phones among them are in it at once, anyone else invited. The maker is its admin. |
@@ -94,8 +98,32 @@ client (Element) arrives like any other.
 
 ### 2.3 The screen
 
-`glance` and `screen://` show the same thing; `glance` also answers it
-structured: `phone, power, unread, chats[]`, each chat
+`screen://` is the news, `glance` is everything.
+
+**`screen://`** is the chat that changed last, alone, with its last 5 messages
+both ways, whether read or not. So a message from one person is not read next
+to what others said. Chats that changed within 2 seconds of each other are
+shown together, since a subscriber reads after it is told; so are all that
+changed while the phone was `silent` or `off`, once it is on. It stays the same
+until the next change. With no news known (the host just started, or the phone
+lit with nothing new) it shows the chats with something unread, or says
+"Nothing new.". A chat it was put out of, or that was deleted, is said to be
+gone. A change further back than the 5 messages does not show in it.
+
+```
+Bob's phone.
+
+Carol — 1 unread
+  Carol: he is singing again
+  Bob: I hear him
+  Carol: so do I
+```
+
+What was sent from the phone is signed with the phone's name, here and in
+`glance` and `read`, never "You": a phone changes hands, and whether its holder
+wrote it the holder's own memory knows. The structured answers mark it `mine`.
+
+**`glance`** is every chat, and answers it structured too: `phone, power, unread, chats[]`, each chat
 `chat, name, kind (dm|group), with?, unread, messages[]`, each message
 `id, from, from_id, text, at, edited?, deleted?, mine?, unread?`.
 
@@ -115,7 +143,7 @@ Carol — 1 unread
   Carol: call me
 
 Yurii
-  You: hi yurii
+  Bob: hi yurii
 ```
 
 ## 3. The network

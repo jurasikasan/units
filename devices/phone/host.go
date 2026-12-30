@@ -200,7 +200,7 @@ func (h *Host) groupDeleted(by *Phone, room id.RoomID, members []Member) {
 		}
 		if p.inRoom(room) {
 			p.setRoom(room, false)
-			p.changed()
+			p.changed(room)
 		}
 	}
 }
@@ -222,7 +222,8 @@ func (h *Host) Run(ctx context.Context) {
 // handle is one pushed event: an invite to a phone is accepted (a phone is
 // in the chats it is added to, a DM marked as one); a message, an edit, a
 // deletion or a renamed chat changes the screens of the phones in it — not
-// the sender's own.
+// the sender's own. A chat with nothing written in it is no news: joined or
+// renamed, it only stands on the screen.
 func (h *Host) handle(ctx context.Context, evt *event.Event) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -250,7 +251,7 @@ func (h *Host) handle(ctx context.Context, evt *event.Event) {
 			}
 			if p != nil {
 				p.setRoom(evt.RoomID, true)
-				p.changed()
+				p.changedIfWritten(ctx, evt.RoomID)
 			}
 		case event.MembershipJoin:
 			if p != nil {
@@ -261,7 +262,7 @@ func (h *Host) handle(ctx context.Context, evt *event.Event) {
 				was := p.inRoom(evt.RoomID)
 				p.setRoom(evt.RoomID, false)
 				if was && evt.Sender != who {
-					p.changed() // put out of it, or the group deleted
+					p.changed(evt.RoomID) // put out of it, or the group deleted
 				}
 			}
 		}
@@ -278,7 +279,11 @@ func (h *Host) handle(ctx context.Context, evt *event.Event) {
 		}
 		for _, p := range ps {
 			if p.inRoom(evt.RoomID) && p.User != evt.Sender {
-				p.changed()
+				if evt.Type == event.StateRoomName {
+					p.changedIfWritten(ctx, evt.RoomID)
+				} else {
+					p.changed(evt.RoomID)
+				}
 			}
 		}
 	}

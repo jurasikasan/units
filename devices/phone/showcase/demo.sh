@@ -6,7 +6,8 @@
 #   - two phones (and a third for the group) on one host, PUT /phones/{id};
 #   - carol's send to bob's account: bob's screen shows it, and bob's client
 #     gets notifications/resources/updated on screen:// (carol's gets none);
-#     glance is what screen:// reads; read marks the chat read;
+#     read marks the chat read; screen:// is the chat that changed, alone and
+#     both ways, glance every chat, and what bob sent is signed Bob, not You;
 #   - silent: carol's message pushes nothing to bob; glance shows it; on
 #     again, bob is told once;
 #   - off: only power answers (every other tool "off: the phone is off"),
@@ -14,11 +15,13 @@
 #     the screen lit is pushed and glance shows them unread;
 #   - the chats are the phone's account's: a second, fresh client of bob's
 #     phone sees the same screen;
-#   - a group: carol makes "work" with bob and dan, writes, edits (bob's
+#   - a group: carol makes "work" with bob and dan (empty, it pushes
+#     nothing: UNIT-267), writes, edits (bob's
 #     screen shows the new text, "edited") and deletes ("deleted"), each
 #     pushed; bob may not delete carol's group; carol deletes it and it is
 #     gone from bob's screen;
-#   - a person registered with a token, as Element does, writes to bob; it
+#   - a person registered with a token, as Element does, opens a DM with bob
+#     (pushes nothing) and writes; it
 #     arrives like any other message; bob answers by the person's name and
 #     the person reads it;
 #   - presence follows power (UNIT-157), as the person's client sees it: bob
@@ -250,7 +253,7 @@ pushed(bob, b0, "bob's client gets notifications/resources/updated on screen://"
 s = bob.screen()
 print(s)
 check("Carol — 1 unread" in s and "Carol: hi bob" in s, "bob's screen shows carol's message, unread")
-check(bob.glance() == s, "glance shows what screen:// reads")
+check("Carol: hi bob" in bob.glance(), "glance shows it too")
 quiet(carol, c0, "carol's own message pushes nothing to carol", seconds=2)
 r = bob.must("read", {"chat": "Carol"})
 check(r["kind"] == "dm" and r["with"] == uid("phone_carol") and r["messages"][-1]["text"] == "hi bob",
@@ -306,12 +309,17 @@ check("Nothing unread" in bob.glance(), "read through one client, read for the o
 
 b0 = len(bob.updates())
 g = carol.must("create_group", {"name": "work", "members": [uid("phone_bob"), uid("phone_dan")]})
-pushed(bob, b0, "carol makes the group work with bob and dan: bob's screen is told")
-time.sleep(1)
+quiet(bob, b0, "carol makes the group work with bob and dan: nothing written yet, nothing pushed to bob")
+check("work (group)" in bob.glance(), "the empty group stands on bob's glance")
 b0 = len(bob.updates())
 m = carol.must("send", {"to": "work", "text": "standup at 10"})
 pushed(bob, b0, "carol writes in work: pushed to bob")
 shows(bob, "work (group) — 1 unread", "bob's screen shows work, 1 unread")
+s = bob.screen()
+print(s)
+check("Carol: standup at 10" in s and "hi carol" not in s and "call me" not in s, "screen:// is work alone, not the DM with carol")
+whole = bob.glance()
+check("Carol: call me" in whole and "You:" not in whole, "glance has every chat")
 time.sleep(1)
 b0 = len(bob.updates())
 carol.must("edit", {"message": m["message"], "text": "standup at 11"})
@@ -357,13 +365,14 @@ for _ in range(5):
 check(code == 200, f"a person registers with the registration token, as Element does: {code}")
 person = out["access_token"]
 http("PUT", HS + f"/_matrix/client/v3/profile/{q(uid('yurii'))}/displayname", {"displayname": "Yurii"}, token=person)
+time.sleep(1)
+b0 = len(bob.updates())
 code, dm = http("POST", HS + "/_matrix/client/v3/createRoom",
                 {"preset": "trusted_private_chat", "is_direct": True, "invite": [uid("phone_bob")]}, token=person)
 check(code == 200, "the person opens a DM with bob's phone")
 wait("bob's phone to join the person's DM", lambda: uid("phone_bob") in http(
     "GET", HS + f"/_matrix/client/v3/rooms/{q(dm['room_id'])}/joined_members", token=person)[1]["joined"], 15)
-time.sleep(1)
-b0 = len(bob.updates())
+quiet(bob, b0, "the invite alone pushes nothing to bob")
 code, _ = http("PUT", HS + f"/_matrix/client/v3/rooms/{q(dm['room_id'])}/send/m.room.message/t{time.time_ns()}",
                {"msgtype": "m.text", "body": "hello bob, it's yurii"}, token=person)
 check(code == 200, "the person writes to bob")
@@ -371,6 +380,10 @@ pushed(bob, b0, "the person's message pushes to bob's client like any other")
 s = shows(bob, "Yurii: hello bob, it's yurii", "bob's screen shows the person's message")
 print(s)
 bob.must("send", {"to": "Yurii", "text": "hi yurii"})
+s = bob.screen()
+print(s)
+check("Yurii: hello bob, it's yurii" in s and "Bob: hi yurii" in s and "You:" not in s,
+      "the chat both ways, what bob's phone sent signed Bob")
 code, msgs = http("GET", HS + f"/_matrix/client/v3/rooms/{q(dm['room_id'])}/messages?dir=b&limit=10", token=person)
 check(any(e["sender"] == uid("phone_bob") and e["content"].get("body") == "hi yurii" for e in msgs["chunk"]),
       "bob answers by the person's name; the person reads it")
