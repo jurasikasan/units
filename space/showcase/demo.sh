@@ -23,7 +23,9 @@
 #     after him, and a's look_around(eye) shows him so again;
 #   - UNIT-263, UNIT-264: olaf goes out to the square, seen there by b from the
 #     same urn:body:olaf:, a who stays seeing that he has left, and comes back: a sees him on another visit, and a
-#     look_around after it on the same one.
+#     look_around after it on the same one;
+#   - UNIT-284: b goes on foot through the square's arch into the tavern, and
+#     hearing follows: a there hears it, c left in the square does not; and back.
 # Phase two (demo.sh restarted), after space is restarted: what is there is
 # sent again to every occupant's every perceiving organ, no move is told,
 # and the pairings stand.
@@ -101,6 +103,7 @@ if sys.argv[1:] == ["restarted"]:
     marks = dict(m.split("=") for m in mark.split(","))
     for n, loc in (("a", "tavern"), ("b", "square"), ("c", "square")):
         check(get(f"{S}/occupants/{n}")["location"] == loc, f"space kept {n} in the {loc} across its restart")
+    check([e["to"] for e in get(f"{S}/locations/square")["exits"]] == ["tavern"], "and the square's exit (UNIT-284)")
     check([l["name"] for l in get(f"{S}/locations")] == ["square", "tavern"],
           "the attic taken away before the restart is still gone (UNIT-275)")
     wait("a to take the tavern in again", lambda: (lambda es: es if speech_from(es, "urn:space:tavern:bard:", BARD)
@@ -300,6 +303,31 @@ before = last_id("body_a_events")
 tool(f"{H}/bodies/a/mcp", "look_around", {"organs": ["eye"]})
 again = wait("olaf on a's eye once more", lambda: described_frame(entries_after("a", before), OLAF_SRC, OLAF_WORDS), seconds=30)
 check(visit(again[0]) == visit(back[0]), "a looks around: the same visit, a repeat")
+
+# --- UNIT-284: on foot, and hearing follows ---------------------------------
+for loc, name, to in (("square", "arch", "tavern"), ("tavern", "door", "square")):
+    was = get(f"{S}/locations/{loc}")
+    code, _ = send("PUT", f"{S}/locations/{loc}", {"title": was["title"], "sources": was["sources"], "exits": [
+        {"name": name, "to": to, "appearance": [{"type": "text", "text": f"the way to the {to}"}]}]})
+    check(code == 200, f"the {loc}'s {name} leads to the {to}")
+before = {n: last_id(f"body_{n}_events") for n in "abc"}
+tool(f"{H}/bodies/b/mcp", "go", {"exit": "arch"})
+wait("b in the tavern", lambda: get(f"{S}/occupants/b")["location"] == "tavern", seconds=30)
+wait("b to hear the bard", lambda: speech_from(entries_after("b", before["b"]), "urn:space:tavern:bard:", BARD), seconds=60)
+wait("a to see b come", lambda: seen(entries_after("a", before["a"]), "comes in by door"), seconds=30)
+wait("c to see b go", lambda: seen(entries_after("c", before["c"]), "leaves by arch"), seconds=30)
+check(body("b")["mouth"]["targets"] == {"a": body("a")["ears"][0]["audio_in"]} and body("c")["mouth"]["targets"] == {},
+      "b went through the arch: paired with a, and no more with c")
+SAID = "I have come through the arch"
+out = tool(f"{H}/bodies/b/mcp", "speak_aloud", {"text": SAID})
+wait("a to hear b", lambda: heard(entries_after("a", before["a"]), SAID), seconds=90)
+time.sleep(3)
+check(out["listeners"] == 1 and not heard(entries_after("c", before["c"]), SAID), "a hears b, c in the square does not")
+tool(f"{H}/bodies/b/mcp", "go", {"exit": "door"})
+wait("b back in the square", lambda: get(f"{S}/occupants/b")["location"] == "square", seconds=30)
+wait("b paired with c", lambda: body("b")["mouth"]["targets"] == {"c": body("c")["ears"][0]["audio_in"]}, seconds=30)
+wait("a to see b go", lambda: seen(entries_after("a", before["a"]), "leaves by door"), seconds=30)
+check(True, "and back through the door")
 
 marks = ",".join(f"{n}={last_id(f'body_{n}_events')}" for n in "abc") + ",space=" + last_id("space_events")
 r.command("SET", "space-showcase:restart", marks)

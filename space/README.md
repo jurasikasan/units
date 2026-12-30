@@ -1,10 +1,10 @@
 # space
 
 Knows where bodies are and makes them perceive by it: locations with their
-sources (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location, and what is
+sources and the exits that lead from one to another (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location, and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
 the others' appearances (content parts, as sources') to the eyes; a body heard is named as it is seen (each mouth paired `as` its body); things lying about or held, the
-bodies' `pick_up`, `drop`, `give` answered, a held thing's MCP put into its
+bodies' `pick_up`, `drop`, `give` and `go` answered, a held thing's MCP put into its
 holder's hands. What it promises is
 [CONTRACT.md](CONTRACT.md); this file is for working inside it.
 
@@ -17,8 +17,10 @@ holder's hands. What it promises is
   (`is_state`), so an unchanged room is nothing new to a mind, and marked with the visit
   it is seen on (`visit`), so the room one came back into is. A new sense is a
   row here.
+- `exits.go` — an exit and its rules, and `go`: `World.walk` moves the actor through one, or
+  refuses, and says how the others see it go and come (`going`).
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
-  (what is there for one organ of one body, things lying there included).
+  (what is there for one organ of one body, exits and things lying there included).
 - `thing.go` — a thing and its rules: `server` is the MCP Registry's
   `server.json` through its own Go types (`pkg/api/v0`), and what a holder's
   hands are given for it (`Hold`: the streamable-http remote's url, its
@@ -28,8 +30,8 @@ holder's hands. What it promises is
   that are true whatever the place's description names; `World.Hands` bounds what
   one holds; one done is shown to the others there, `World.showDone`), and
   the hands kept fitting (mounted, unmounted).
-- `world.go` — who is where in memory, and what each happening does: `Enter`,
-  `Leave`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
+- `world.go` — who is where in memory, and what each happening does: `PutOccupant`,
+  `DeleteOccupant`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
   one lock. What an organ with no sense behind it could not take is owed to it.
 - `streams.go` — the occupants' bodies' streams, read with one consumer group
   from the moment each is followed.
@@ -39,7 +41,7 @@ holder's hands. What it promises is
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `things_test.go` (things seen, carried, given, broken,
+`fake_test.go`), `exits_test.go` (gone through, refused, seen), `things_test.go` (things seen, carried, given, broken,
 mounted; the API's refusals), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
@@ -59,7 +61,7 @@ bash showcase/run.sh
 
 Things have a lighter showcase of their own — one body host with sight only,
 a phone (body's stand-in, `body/showcase/phone`), space on Postgres and Redis;
-no hearing or speaking, no model:
+no hearing or speaking, no model; one goes on foot through an exit in it too:
 
 ```bash
 docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo

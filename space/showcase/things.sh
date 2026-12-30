@@ -19,6 +19,11 @@
 #     way, with a description): still c's, its tools gone; mended: back;
 #   - those there see who picked up, gave, dropped it, from that body, once
 #     (UNIT-266); the one who did it does not;
+#   - exits (UNIT-284): the square and the tavern lead to each other; c, holding
+#     the phone, goes through the arch into the tavern: b, left, sees it leave
+#     by the arch, a sees it come in by the door, each once; c sees what place
+#     it is; entered_at is the walk's and an equal PUT leaves it; a wrong exit
+#     and one that leads nowhere are refused and c stays;
 #   - space.thing-* on space_events, one for each of these.
 set -eu
 exec python3 -u - <<'PY'
@@ -191,6 +196,42 @@ wait("the mended phone in c's hands", lambda: has_phone("c"), seconds=30)
 out = tool(f"{H}/bodies/c/mcp", "phone__dial", {"number": "911"})
 check(out == {"calling": "911"}, "mended: mounted again with the token kept, c dials")
 
+# --- exits: c goes on foot, holding the phone (UNIT-284) ----------------------
+def way(name, to, text):
+    return {"name": name, "to": to, "appearance": [{"type": "text", "text": text}]}
+
+
+check("exits" not in get(f"{S}/locations/square"), "a location without exits tells none")
+for loc, exits in (("square", [way("arch", "tavern", "an arch into the tavern's yard"), way("well", "underworld", "a dry well")]),
+                   ("tavern", [way("door", "square", "a door to the square")])):
+    was = get(f"{S}/locations/{loc}")
+    code, out = send("PUT", f"{S}/locations/{loc}", {"title": was["title"], "sources": was["sources"], "exits": exits})
+    check(code == 200 and out["exits"] == exits, f"the {loc} written with its exits: " + ", ".join(e["name"] + " to " + e["to"] for e in exits))
+marks = {n: last_id(f"body_{n}_events") for n in "abc"}
+was = get(f"{S}/occupants/c")
+act("c", "go", {"exit": "door"})
+wait("c to see there is no door", lambda: seen_after("c", marks["c"], "urn:space:square:", "There is no exit called door here."), seconds=30)
+act("c", "go", {"exit": "well"})
+wait("c to see that the well leads nowhere", lambda: seen_after("c", marks["c"], "urn:space:square:", "The well leads nowhere."), seconds=30)
+check(get(f"{S}/occupants/c") == was, "a wrong exit and one that leads nowhere: c is where it was, since when it was")
+act("c", "go", {"exit": "arch"})
+did("b", marks["b"], "c", "leaves by arch")
+did("a", marks["a"], "c", "comes in by door")
+wait("a to see what c looks like", lambda: seen_after("a", marks["a"], "urn:body:c:", DESC["c"]), seconds=30)
+got = wait("c to see what place it is", lambda: seen_after("c", marks["c"], "urn:space:tavern:", "This is"), seconds=30)
+check(got[0]["text"] == "This is Tavern." and got[0].get("is_state") is True, f"c is told what place it came to: {got[0]['text']!r}, a state")
+wait("c to see the way back", lambda: seen_after("c", marks["c"], "urn:space:tavern:door:", "a door to the square"), seconds=30)
+wait("c to see a", lambda: seen_after("c", marks["c"], "urn:body:a:", DESC["a"]), seconds=30)
+check(True, "c sees the tavern's door and a there")
+now = get(f"{S}/occupants/c")
+check(now["location"] == "tavern" and now["entered_at"] > was["entered_at"], "c is in the tavern since the walk")
+check(thing()["held_by"] == "c" and has_phone("c"), "with the phone in its hands")
+code, _ = send("PUT", f"{S}/occupants/c", {"location": "tavern", "body": f"{H}/bodies/c"})
+check(code == 200 and get(f"{S}/occupants/c") == now, "an equal PUT leaves entered_at as it was")
+check(len(seen_after("b", marks["b"], "urn:body:c:")) == 1 and len(seen_after("a", marks["a"], "urn:body:c:")) == 2
+      and not seen_after("c", marks["c"], "urn:body:c:"),
+      "each told once: b that it left, a that it came and what it looks like, c nothing of itself")
+
 # --- space_events -----------------------------------------------------------
 got = []
 for _, fields in r.command("XRANGE", "space_events", "(" + space0, "+") or []:
@@ -202,6 +243,6 @@ print("space_events:", got)
 check(got == ["space.thing-made phone", "space.thing-picked-up phone", "space.thing-given phone",
               "space.thing-dropped phone", "space.thing-picked-up phone", "space.thing-broken phone",
               "space.thing-mended phone"], "space.thing-* for each, the thing's id as subject")
-check(get(f"{S}/health")["counts"]["refused"] == 4, "space counted the four refusals")
+check(get(f"{S}/health")["counts"]["refused"] == 6, "space counted the six refusals")
 print("PASS: things")
 PY

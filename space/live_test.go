@@ -210,6 +210,32 @@ func TestPGStore(t *testing.T) {
 	}
 	cellar, _ := st.Location(ctx, "cellar")
 	same(t, "seeded with its zone", cellar.Timezone, "Asia/Tokyo")
+
+	// UNIT-284: a location made before exits has none; written, they are kept
+	// in their order, one to a place not there too, and written whole.
+	if _, err := pool.Exec(ctx, `ALTER TABLE locations DROP COLUMN exits`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPGStore(ctx, pool); err != nil {
+		t.Fatalf("migrating a table with no exits: %v", err)
+	}
+	sq, err = st.Location(ctx, "square")
+	same(t, "a location made before has no exits", []any{len(sq.Exits), err}, []any{0, error(nil)})
+	sq.Exits = []Exit{{Name: "well", To: "underworld", Appearance: Words("a dry well")}, {Name: "door", To: "tavern", Appearance: Words("a door")}}
+	if _, err := st.PutLocation(ctx, sq, false); err != nil {
+		t.Fatal(err)
+	}
+	sq, _ = st.Location(ctx, "square")
+	ls, _ = st.Locations(ctx)
+	well, _ := sq.exit("well")
+	same(t, "exits kept, in both reads", []any{len(sq.Exits), sq.Exits[0].Name, sq.Exits[1].To, len(ls[1].Exits), len(ls[2].Exits)}, []any{2, "well", "tavern", 2, 0})
+	same(t, "with what they look like", len(Observed("eye", "x:", well.Appearance)), 1)
+	sq.Exits = nil
+	if _, err := st.PutLocation(ctx, sq, false); err != nil {
+		t.Fatal(err)
+	}
+	sq, _ = st.Location(ctx, "square")
+	same(t, "and cleared", len(sq.Exits), 0)
 }
 
 // A body's stream read with space's group on a real Redis

@@ -97,7 +97,7 @@ func (s *Server) location(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putLocation(w http.ResponseWriter, r *http.Request) {
 	var l Location
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxLocation)).Decode(&l); err != nil {
-		writeErr(w, http.StatusBadRequest, "a JSON body: title, timezone, sources")
+		writeErr(w, http.StatusBadRequest, "a JSON body: title, timezone, sources, exits")
 		return
 	}
 	l.Name = r.PathValue("name")
@@ -164,13 +164,10 @@ func (s *Server) putOccupant(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	now, prev, err := s.Store.PutOccupant(r.Context(), o)
+	now, prev, err := s.World.PutOccupant(r.Context(), o)
 	if err != nil {
 		fail(w, err)
 		return
-	}
-	if prev == nil || prev.Location != now.Location || prev.Body != now.Body {
-		s.World.Enter(r.Context(), now, prev)
 	}
 	code := http.StatusOK
 	if prev == nil {
@@ -180,12 +177,10 @@ func (s *Server) putOccupant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteOccupant(w http.ResponseWriter, r *http.Request) {
-	o, err := s.Store.DeleteOccupant(r.Context(), r.PathValue("body"))
-	if err != nil {
+	if err := s.World.DeleteOccupant(r.Context(), r.PathValue("body")); err != nil {
 		fail(w, err)
 		return
 	}
-	s.World.Leave(r.Context(), o)
 	w.WriteHeader(http.StatusNoContent)
 }
 

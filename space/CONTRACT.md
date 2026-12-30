@@ -1,5 +1,10 @@
 # space — contract
 
+Revision 12 (UNIT-284): a location may have **exits** (`exits`, §1), each leading to another
+location, and a body's act `go(exit)` takes it there with what it holds (§6.5). Locations
+without exits are as before, and what their occupants are sent too. The location is still
+written whole: **a writer that does not know `exits` clears them**. Release space before the
+body host (its revision 19): an earlier space drops the field and passes the act over.
 Revision 11 (UNIT-277): a mouth is paired as its body (`as`, §4.2), so who is seen and heard
 in one place is one source to a mind: `urn:body:<name>:` on both. In a world run by space a
 voice's `source` is no longer its SSRC. **Release the body host first** (its revision 18): an
@@ -52,7 +57,7 @@ only by their URL and their stream; it knows nothing of heads, games or players.
 
 ## 1. Locations
 
-A location is `{name, title, timezone, sources}`, kept on space's own Postgres (`DATABASE_URL`,
+A location is `{name, title, timezone, sources, exits}`, kept on space's own Postgres (`DATABASE_URL`,
 migrated on boot). `name`: 2 to 32 of `a-z`, `0-9`, `_`, `-`, starting with a letter.
 
 `timezone` is optional: the local time the place lives by, an IANA name (`Europe/Kyiv`).
@@ -76,9 +81,27 @@ what moves, is held and may be an MCP server is a thing (§6).
 | `description` | what a perceiver may call it ("the fire in the hearth"); stored and served, not delivered to bodies yet |
 | `content` | OpenAI's content parts, in order; each a kind the sense takes (§3) |
 
+An **exit** is a way out of the location, on foot (§6.5):
+
+```json
+{"name": "door", "to": "street", "appearance": [{"type": "text", "text": "a heavy oak door to the street"}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | for addressing, named as a location is; unique among the location's exits and sources. SenML `bn` = `urn:space:<location>:<exit>:`, as a source's, and what `go` is called with |
+| `to` | the location it leads to, by its name; not its own |
+| `appearance` | what is seen of it: OpenAI's content parts, held to what `sight` takes (§3); required |
+
+It leads one way: the way back is the other location's own exit. `to` **need not be there**
+when it is written, so two that lead to each other are written in either order; nothing
+checks it but the one who goes (§6.5). An exit is seen by whoever comes in or looks around,
+as a source is (§3). Space tells a perceiver no more of it than its appearance: say there
+that it is a way out, and where to if that shows. Absent, `exits` is not told.
+
 `SEED_FILE`, a JSON array of locations, is read at start: a location not there is made
 from it, one there is left as it is, whatever was changed in it since — and whatever was
-added to the seed since, a `timezone` too: that takes a PUT. So one taken away that the
+added to the seed since, a `timezone` and `exits` too: that takes a PUT. So one taken away that the
 seed still names is made again at the next start: take it out of the seed too. A seed the
 contract refuses stops the start.
 
@@ -86,16 +109,18 @@ contract refuses stops the start.
 |---|---|
 | `GET /locations` | every location by name, with its sources and `occupants` (body names) |
 | `GET /locations/{name}` | one, with who is there; `404` |
-| `PUT /locations/{name}` | `{title, timezone, sources}`, written whole (one without `timezone` clears it): `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name or a source against §1/§3, no title, a `timezone` that is not an IANA name (`Local` is not one). At most 8 MiB |
-| `DELETE /locations/{name}` | taken away with its sources: `204`; `404`; `409` when an occupant is in it (its body made or not) or a thing lies in it, `error` naming them: `in_use: in it: a, b; lying in it: rock` |
+| `PUT /locations/{name}` | `{title, timezone, sources, exits}`, written whole (one without `timezone` clears it, one without `exits` them): `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name, a source or an exit against §1/§3, no title, a `timezone` that is not an IANA name (`Local` is not one). At most 8 MiB |
+| `DELETE /locations/{name}` | taken away with its sources and exits: `204`; `404`; `409` when an occupant is in it (its body made or not) or a thing lies in it, `error` naming them: `in_use: in it: a, b; lying in it: rock` |
 
-A source written anew is taken in by whoever comes in, is made anew or looks around next,
+A source or an exit written anew is taken in by whoever comes in, is made anew or looks around next,
 not by who is there already.
 
 A location is never taken from under somebody: move them, move or remove the things, then
 take it away. A thing held by somebody who left the world while in it lies nowhere and
 keeps no location. Once gone, nobody can be put into it and nothing laid there (`400`), until
-a PUT makes one of that name anew. No event tells it.
+a PUT makes one of that name anew. No event tells it. Exits of others that lead to it keep
+nothing from being taken away, and stay as they are written: they lead nowhere (§6.5) until
+a location of that name is made anew, and then to it.
 
 ## 2. Occupants
 
@@ -111,8 +136,10 @@ its stream is `body_<name>_events` (body CONTRACT §2.2).
 
 `body` is the body's URL on its host: `GET {body}` is the body (§2.4 there), `{body}/ear/in`
 and `{body}/eye/in` its ready buses, `{body}/mouth/targets/{id}` its mouth's pairings.
-`entered_at` is when it came into the location it is in; it stays while it is PUT there
-again. The PUT answers once space has done what a coming in does (§4); what a body did not
+`entered_at` is when it came into the location it is in, by a PUT or on foot (§6.5: the
+moment of the walk); it stays while it is PUT there again. So a PUT that names a place the
+body has since walked out of takes it back there: whoever keeps places of its own reads
+`GET /occupants` and takes a later `entered_at` for a walk. The PUT answers once space has done what a coming in does (§4); what a body did not
 take then is owed to it (§4.1).
 
 ### 2.1 `space_events`
@@ -170,14 +197,19 @@ without words is described by the eye's model; two pictures of one source keep t
 apart.
 
 **What is there** for one organ of a body: every record of every source of the organ's
-sense in its location, in the sources' order, then (for the eye) the others' appearances
+sense in its location, in the sources' order, then (for the eye) its exits in theirs, then the others' appearances
 by name, each in its parts' order — one pack, `Content-Type: application/senml+json`. Nothing there sends nothing.
-For the eye, the things lying there (§6.1) come between the sources and the others, by id.
+For the eye, the things lying there (§6.1) come between the exits and the others, by id.
+
+**What place it is**: in a location with exits the eye is told first `This is <title>.`, from
+the place itself (`bn` `urn:space:<location>:`), a state on its visit as a source's: one who
+walks from place to place can say where it is, and a look around says it again. A location
+without exits says nothing of itself.
 
 ### 3.1 Leaving
 
-When an occupant moves out of a location or leaves the world (its DELETE), those who stay see
-it: `{bn: "urn:body:<name>:", n: "description", vs: "has left"}` to every organ that takes
+When an occupant is moved out of a location by a PUT, or leaves the world (its DELETE), those
+who stay see it (one who goes on foot is seen to go by its exit instead, §6.5): `{bn: "urn:body:<name>:", n: "description", vs: "has left"}` to every organ that takes
 its appearance — an occurrence, so with no `is_state` and no `visit`: leaving twice is told
 twice. The words are space's own and the same for both; where it went is not said, one sees
 that it left. Neither the one who left nor those where it came to are told of it; of two who
@@ -197,6 +229,7 @@ it carried goes with it unsaid.
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
 | `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world, and shows it to the others there (§6.2) |
+| `body.act-complete`, `tool: go`, not an error | moves it through the exit, or refuses (§6.5): then all that a PUT into another location does, but how it is seen to go and come |
 | `body.let-go` | the body is gone: the others' mouths unpaired from its ear; it is still an occupant, and its next `body.made` brings it back |
 | an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read; those there see it leave (§3.1) |
 | space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, its hands fixed, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
@@ -294,11 +327,11 @@ gone.
 
 ### 6.2 Acts
 
-Space answers a body's acts (body CONTRACT §2.3), read off its stream as `look_around`:
+Space answers a body's acts (body CONTRACT §2.3), read off its stream as `look_around` (`go`: §6.5):
 
 | Act | Done when | Then | Refused with |
 |---|---|---|---|
-| `pick_up(thing)` | the thing lies in the actor's location, and its hands are not full | held by the actor; `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source of the location, by its name), `You hold the <thing> already.`, `Nothing called <thing> can be picked up here.` (anything else), `Your hands are full: you hold <thing>, <thing>.` |
+| `pick_up(thing)` | the thing lies in the actor's location, and its hands are not full | held by the actor; `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source or an exit of the location, by its name), `You hold the <thing> already.`, `Nothing called <thing> can be picked up here.` (anything else), `Your hands are full: you hold <thing>, <thing>.` |
 | `drop(thing)` | the actor holds it | lies in the actor's location, seen there; `space.thing-dropped` | `You hold no <thing>.` |
 | `give(thing, to)` | the actor holds it, and `to` is another occupant in its location whose hands are not full | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.`, `The hands of <to> are full.` |
 
@@ -357,8 +390,34 @@ now, and:
 | `space.thing-broken`, `space.thing-mended` | a PUT changed its `state` | |
 | `space.thing-removed` | its DELETE | |
 
+### 6.5 Going through an exit
+
+`go(exit)` (body CONTRACT §2.3), read off the actor's stream as the acts of §6.2 are:
+
+| Done when | Then | Refused with |
+|---|---|---|
+| the actor's location has an exit of that name, and the location it leads to is there | the actor is in that location, as if PUT there: `entered_at` is that moment, `space.left` and `space.entered` are told, its mouth and ear are paired there and no more where it was, it is sent what is there, and what it holds goes with it, in its hands | `There is no exit called <exit> here.`, `The <exit> leads nowhere.` |
+
+Refused, nothing moves; the refusal is told as any other's (§6.2), from the location to the
+actor's eye.
+
+**The others see it go and come**, from the one who goes, each once, as an act done is seen
+(§6.2: an occurrence, to every open eye with sight behind it; one with no appearance goes
+unseen):
+
+- where it was: `leaves by <exit>`, instead of `has left` (§3.1);
+- where it comes to: `comes in by <exit>`, the exit **there** that leads back, when just one
+  does; else `comes in`. Then its appearance, a state, as any newcomer's (§4): that says who
+  is there, this what happened, and a look around later repeats only the first, which a mind
+  knows already. They are two packs, so that its words and its picture stay one observation
+  (§3).
+
+The one who goes is told of neither. A PUT into another location stays what it was, a move by
+whoever runs the world: `has left`, and there only the appearance.
+
 ## 7. Not now
 
+- A lock on an exit, a time on the way, a sound through a door.
 - Things made by an act (craft), lost by a rule, broken by a person's act: only the world's
   PUT breaks and mends.
 - A thing's `remotes[]` URL or header with `{variables}`; `packages` (stdio) — a thing is

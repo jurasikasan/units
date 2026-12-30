@@ -139,7 +139,8 @@ func Plan(here []Here) (pair, unpair []Pair) {
 }
 
 // Scene is what is there for one organ of me: each source of the organ's
-// sense in its location, and, for a sense that observes, each thing lying
+// sense in its location, and, for a sense that observes, each exit (and
+// before all, in a location with exits, what place it is), each thing lying
 // there (by id) and every other occupant there (by name), as much of their
 // appearance as the organ takes; every record marked with the visit it is
 // seen on (visitOf). Nothing there is an empty pack.
@@ -155,6 +156,9 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		}
 	}
 	var out []Record
+	if s.Observes && len(loc.Exits) > 0 {
+		out = on(visitOf(mine, time.Time{}), Observed(organ, placeSender(loc.Name), Words("This is "+loc.Title+".")))
+	}
 	for _, src := range loc.Sources {
 		if src.Sense != sense {
 			continue
@@ -166,6 +170,9 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		out = append(out, on(visitOf(mine, time.Time{}), recs)...)
 	}
 	if s.Observes {
+		for _, e := range loc.Exits {
+			out = append(out, on(visitOf(mine, time.Time{}), Observed(organ, sender(loc.Name, e.Name), e.Appearance))...)
+		}
 		ts := append([]Thing(nil), things...)
 		sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
 		for _, t := range ts {

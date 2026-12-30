@@ -178,8 +178,8 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 	}
 }
 
-// notTaken is why st picks up no thing: its own already, a source of the
-// place by its name, or anything else. Space does not know what a source's
+// notTaken is why st picks up no thing: its own already, a source or an exit
+// of the place by its name, or anything else. Space does not know what a source's
 // words name — a kettle on the stove —, so of the last it says only that it
 // is not to be had, which is true whether st has just seen one or not.
 func (w *World) notTaken(ctx context.Context, st *state, thing string, holds bool) string {
@@ -190,10 +190,12 @@ func (w *World) notTaken(ctx context.Context, st *state, thing string, holds boo
 	if err != nil {
 		w.fail("location unread", err, "location", st.occ.Location)
 	}
+	_, part := loc.exit(thing)
 	for _, src := range loc.Sources {
-		if src.Name == thing {
-			return "The " + thing + " is part of the place and cannot be picked up."
-		}
+		part = part || src.Name == thing
+	}
+	if part {
+		return "The " + thing + " is part of the place and cannot be picked up."
 	}
 	return "Nothing called " + thing + " can be picked up here."
 }
