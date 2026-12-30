@@ -6,7 +6,8 @@ the ear and the eye relay sound, light and ready signals (SenML) to its own hear
 sight sessions, can be closed, and give a copy of what they take to whoever taps them
 (`PUT /bodies/{name}/ear/taps/{id}`, `/eye/taps/{id}`); the mouth sends what `abilities/speaking` says to every
 target it is paired with, under the body's own SSRC, and under the name whoever paired it
-gave (`as`, a CNAME header extension). Who hears whom is not the body's:
+gave (`as`, a CNAME header extension), and tells a target with an `in` the same in words: that it
+began, and what was spoken. Who hears whom is not the body's:
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
 sources at the organs, whose addresses `GET /body` gives with its appearance — what an observer perceives of it,
 OpenAI content parts (words, pictures), carried for whoever plays space and read by nothing
@@ -38,6 +39,9 @@ working inside it.
 - `organs.go` — the organs: the host's port pool, the ear's and the eye's relay to their
   sense's session, the mouth's fan-out under its own SSRC (`voiceState`), open/closed,
   pairing, the ready buses, the organs' events.
+- `words.go` — the mouth's ready bus (UNIT-291): a phrase told in words to the targets with an
+  `in`, begun by speaking's first marker, ended by its speak-complete; who was not there at the
+  beginning is not told;
 - `taps.go` — taps on the ear and the eye (UNIT-288): each with its own queues, connected
   sockets and senders, fed by the relay and the ready bus without waiting.
 - `senses.go` — one session per sense, kept open: opened (never to idle out; hearing with

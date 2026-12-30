@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC. Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP); their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:. Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC, and tells those that take words that it began and what was spoken (SenML). Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP); their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:. Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
 contract: CONTRACT.md
 maturity: probe
 
@@ -41,7 +41,7 @@ provides:
       - body.act-complete       # the same act_id and started_at, its result or error, ended_at
       - body.organ-opened       # /bodies/{name}: {organ}
       - body.organ-closed
-      - body.organ-paired       # {organ: mouth, target, to, as when named}
+      - body.organ-paired       # {organ: mouth, target, to and in as given, as when named}
       - body.organ-unpaired
       - body.organ-tapped       # {organ: ear | eye, tap, to?, in?}: somebody listens to it from now on
       - body.organ-untapped
@@ -66,7 +66,7 @@ provides:
       - PUT /bodies/{name}/mouth
       - POST /bodies/{name}/ear/in   # the ear's ready bus: SenML, passed to hearing_in
       - POST /bodies/{name}/eye/in   # the eye's ready bus: SenML, passed to sight_in
-      - PUT /bodies/{name}/mouth/targets/{id}     # {to: host:port}: the mouth paired with one more target
+      - PUT /bodies/{name}/mouth/targets/{id}     # {to: host:port, in: URL, as}: the mouth paired with one more target, in sound, in words (SenML to a ready bus), or both
       - DELETE /bodies/{name}/mouth/targets/{id}
       - PUT /bodies/{name}/ear/taps/{id}          # {to?: host:port, in?: URL}: a copy of what the ear takes, its RTP to one, its SenML packs to the other
       - DELETE /bodies/{name}/ear/taps/{id}
@@ -110,7 +110,7 @@ consumes:
     - unit: abilities/speaking
       via: events
       stream: speech_events
-      types: [speechsynth.speak-complete, speechsynth.session-closed]
+      types: [speechsynth.speech-marker, speechsynth.speak-complete, speechsynth.session-closed]
     # A held thing: any MCP server over streamable HTTP, at the URL its PUT names
     # (no env). Its tools are listed and called, its resources subscribed and read.
     - unit: any streamable-HTTP MCP server

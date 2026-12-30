@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/go-redis/redis/v8"
 
@@ -47,6 +48,7 @@ const endOfSpeech = "speechrecog.recognition-complete"
 
 // What a body reads of speaking's stream, about its own speaking sessions.
 const (
+	speechMarker   = "speechsynth.speech-marker"
 	speakComplete  = "speechsynth.speak-complete"
 	speakingClosed = "speechsynth.session-closed"
 )
@@ -142,10 +144,26 @@ func (b *Body) xadd(ctx context.Context, f map[string]any) error {
 
 // heardFromMouth takes speaking's events about the body's own speaking
 // sessions: a speak-complete goes to the act waiting for it; a closed
-// session is forgotten, so the next phrase opens another.
+// session is forgotten, so the next phrase opens another. Those paired in
+// words are told of the phrase by the same events (words.go), whether or not
+// an act still waits for it.
 func (b *Body) heardFromMouth(typ, session, data string) {
 	switch typ {
+	case speechMarker:
+		var d struct {
+			RequestID string `json:"request_id"`
+		}
+		_ = json.Unmarshal([]byte(data), &d)
+		b.wordsBegin(session, d.RequestID, time.Now())
 	case speakComplete:
+		var said struct {
+			RequestID string `json:"request_id"`
+			Spoken    string `json:"spoken"`
+		}
+		_ = json.Unmarshal([]byte(data), &said)
+		if said.RequestID != "" {
+			b.wordsEnd(session, said.RequestID, said.Spoken, time.Now())
+		}
 		b.mu.Lock()
 		ch := b.spoken[session]
 		b.mu.Unlock()
@@ -161,6 +179,7 @@ func (b *Body) heardFromMouth(typ, session, data string) {
 		default:
 		}
 	case speakingClosed:
+		b.wordsEnd(session, "", "", time.Now())
 		b.mu.Lock()
 		if b.voice == session {
 			b.voice = ""

@@ -40,10 +40,12 @@ type Eye struct {
 }
 
 // Mouth is the body's mouth as an observer may know it: open, and the
-// targets it is paired with (id → host:port).
+// targets it is paired with (id → host:port, empty when one takes no sound);
+// Words, those of them told in words (id → URL), absent when none is.
 type Mouth struct {
 	Open    bool              `json:"open"`
 	Targets map[string]string `json:"targets"`
+	Words   map[string]string `json:"words,omitempty"`
 }
 
 // Self is what GET /body and the resource body://self answer: who this body
@@ -103,6 +105,7 @@ type Body struct {
 	talking map[string]time.Time           // with barge_in: another's speech inputs open on its ear, request_id → when its start came (UNIT-231)
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	phrases map[string]*phrase             // phrases that grow, by their _meta.phrase id, while open and a while after (UNIT-242)
+	words   phraseWords                    // the phrase told in words, and to whom (UNIT-291)
 	ready   chan struct{}
 
 	tools   atomic.Pointer[ToolFilter] // which acts it has now (UNIT-255)
@@ -184,7 +187,7 @@ func (b *Body) Self() Self {
 	}
 	if o := b.organs.mouth; o != nil {
 		v := o.view()
-		s.Mouth = &Mouth{Open: v.Open, Targets: v.Targets}
+		s.Mouth = &Mouth{Open: v.Open, Targets: v.Targets, Words: v.Words}
 	}
 	return s
 }
@@ -219,6 +222,7 @@ func (b *Body) live(ctx context.Context) {
 	}
 	<-ctx.Done()
 	b.dropAll()
+	b.wordsOver()
 	b.closeVoice()
 	wg.Wait()
 	b.closeOrgans()

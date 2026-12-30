@@ -150,6 +150,7 @@ type organCounts struct {
 	In, Out                   atomic.Int64
 	Closed, NoSense, NoTarget atomic.Int64
 	Bad, Errors               atomic.Int64
+	WordsOut, WordsRefused    atomic.Int64 // the mouth's, to targets of words (words.go)
 }
 
 func (c *organCounts) snapshot() map[string]int64 {
@@ -176,10 +177,11 @@ type organ struct {
 }
 
 type target struct {
-	to   string
-	addr *net.UDPAddr
-	as   string // whom the mouth is to that target; "" its SSRC says
-	ext  []byte // as, as the packets there carry it (cnameExt)
+	to   string       // where its sound goes; "" nowhere
+	addr *net.UDPAddr // to, resolved
+	in   string       // where its words go; "" nowhere
+	as   string       // whom the mouth is to that target; "" its SSRC says
+	ext  []byte       // as, as the packets there carry it (cnameExt)
 }
 
 // cnameID is the local identifier of the CNAME header extension
@@ -240,7 +242,8 @@ type OrganView struct {
 	Sense   bool               `json:"sense,omitempty"`
 	Session string             `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
 	Targets map[string]string  `json:"targets,omitempty"`
-	Taps    map[string]TapView `json:"taps,omitempty"` // the ear's and the eye's: who listens to it
+	Words   map[string]string  `json:"words,omitempty"` // the mouth's: which targets are told in words, and where
+	Taps    map[string]TapView `json:"taps,omitempty"`  // the ear's and the eye's: who listens to it
 	Counts  map[string]int64   `json:"counts"`
 }
 
@@ -256,7 +259,14 @@ func (o *organ) view() OrganView {
 		v.Targets = map[string]string{}
 		for id, t := range o.targets {
 			v.Targets[id] = t.to
+			if t.in != "" {
+				if v.Words == nil {
+					v.Words = map[string]string{}
+				}
+				v.Words[id] = t.in
+			}
 		}
+		v.Counts["words_out"], v.Counts["words_refused"] = o.n.WordsOut.Load(), o.n.WordsRefused.Load()
 	}
 	if len(o.taps) > 0 {
 		v.Taps = map[string]TapView{}
@@ -331,7 +341,7 @@ func (o *organ) relay(i int) {
 	}
 }
 
-// speak copies what speaking sends to every target, under the mouth's own
+// speak copies what speaking sends to every target of sound, under the mouth's own
 // SSRC, its sequence and timestamp continuous across speaking's sessions, and
 // to a target paired with an as, under that name too.
 func (o *organ) speak() {
@@ -352,7 +362,9 @@ func (o *organ) speak() {
 		open := o.open
 		ts := make([]target, 0, len(o.targets))
 		for _, t := range o.targets {
-			ts = append(ts, t)
+			if t.addr != nil {
+				ts = append(ts, t)
+			}
 		}
 		o.mu.Unlock()
 		switch {
@@ -505,6 +517,16 @@ func (b *Body) SetOpen(ctx context.Context, kind string, open bool) (bool, error
 	changed := o.open != open
 	o.open = open
 	o.mu.Unlock()
+	if changed && !open {
+		switch kind {
+		case "mouth":
+			b.wordsCut()
+		case "ear":
+			// It hears nobody now; whoever it heard begin in words may end
+			// unheard, and must not hold its mouth back for that.
+			b.endOfInput("")
+		}
+	}
 	if changed {
 		typ := organClosed
 		if open {
@@ -516,11 +538,12 @@ func (b *Body) SetOpen(ctx context.Context, kind string, open bool) (bool, error
 	return changed, nil
 }
 
-// Pair aims the mouth at one more target (host:port), or moves the target
-// of that id. as, when not empty, is whom the mouth is to that target: said
+// Pair aims the mouth at one more target, or moves the target of that id: to
+// (host:port) takes its sound, in (a URL) its words; one of them may be
+// empty. as, when not empty, is whom the mouth is to that target: said
 // by whoever plays space, carried on every packet there. created: there was
 // none of that id.
-func (b *Body) Pair(ctx context.Context, id, to, as string) (bool, error) {
+func (b *Body) Pair(ctx context.Context, id, to, in, as string) (bool, error) {
 	o := b.organs.mouth
 	if o == nil {
 		return false, errors.New("not_found: this body has no mouth")
@@ -531,28 +554,51 @@ func (b *Body) Pair(ctx context.Context, id, to, as string) (bool, error) {
 	if as != "" && !asRule.MatchString(as) {
 		return false, fmt.Errorf("bad_argument: as %q: a URN like urn:body:a: is wanted, of a SenML name's characters", as)
 	}
-	host, port, err := net.SplitHostPort(to)
-	if err != nil || host == "" || port == "" {
-		return false, fmt.Errorf("bad_argument: to %q is not host:port", to)
+	if in != "" {
+		if err := checkIn(in, as); err != nil {
+			return false, err
+		}
 	}
-	addr, err := net.ResolveUDPAddr("udp", to)
-	if err != nil {
-		return false, fmt.Errorf("bad_argument: to %q: %v", to, err)
+	var addr *net.UDPAddr
+	if to != "" || in == "" {
+		host, port, err := net.SplitHostPort(to)
+		if err != nil || host == "" || port == "" {
+			return false, fmt.Errorf("bad_argument: to %q is not host:port", to)
+		}
+		if addr, err = net.ResolveUDPAddr("udp", to); err != nil {
+			return false, fmt.Errorf("bad_argument: to %q: %v", to, err)
+		}
 	}
 	o.mu.Lock()
 	old, had := o.targets[id]
-	o.targets[id] = target{to: to, addr: addr, as: as, ext: cnameExt(as)}
+	now := target{to: to, addr: addr, in: in, as: as, ext: cnameExt(as)}
+	o.targets[id] = now
 	o.mu.Unlock()
-	if had && old.to == to && old.as == as {
+	if had && old.to == to && old.in == in && old.as == as {
 		return false, nil
 	}
-	data := map[string]any{"organ": "mouth", "target": id, "to": to}
+	if had && (old.in != in || old.as != as) {
+		b.wordsLeave(id, old)
+	}
+	data := targetData(id, now)
 	if as != "" {
 		data["as"] = as
 	}
 	b.record(ctx, organPaired, data)
-	b.Log.Info("organ: paired", "organ", "mouth", "target", id, "to", to, "as", as)
+	b.Log.Info("organ: paired", "organ", "mouth", "target", id, "to", to, "in", in, "as", as)
 	return !had, nil
+}
+
+// targetData is a target as its pairing and unpairing are recorded.
+func targetData(id string, t target) map[string]any {
+	d := map[string]any{"organ": "mouth", "target": id}
+	if t.to != "" {
+		d["to"] = t.to
+	}
+	if t.in != "" {
+		d["in"] = t.in
+	}
+	return d
 }
 
 // Unpair takes a target from the mouth. false: there was none of that id.
@@ -566,7 +612,8 @@ func (b *Body) Unpair(ctx context.Context, id string) bool {
 	delete(o.targets, id)
 	o.mu.Unlock()
 	if had {
-		b.record(ctx, organUnpaired, map[string]any{"organ": "mouth", "target": id, "to": t.to})
+		b.wordsLeave(id, t)
+		b.record(ctx, organUnpaired, targetData(id, t))
 		b.Log.Info("organ: unpaired", "organ", "mouth", "target", id)
 	}
 	return had

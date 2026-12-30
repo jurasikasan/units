@@ -402,9 +402,15 @@ func (b *Body) stopPhrase(session string) {
 
 // openInputBound is how long a start-of-input of another is taken as open
 // with no recognition-complete after it: hearing closes an utterance at its
-// HEARING_MAX_UTTERANCE (25 s by default) and always reports it, so this is
-// only against a report lost.
-const openInputBound = 30 * time.Second
+// HEARING_MAX_UTTERANCE (25 s by default), one begun in words at its
+// HEARING_WORDS_TIMEOUT (2 min), and always reports it, so this is only
+// against a report lost. A host whose phrases may take longer than that (its
+// SpeakTimeout) takes another's to do so too.
+const openInputBound = 130 * time.Second
+
+func (b *Body) inputBound() time.Duration {
+	return max(openInputBound, b.Cfg.SpeakTimeout+10*time.Second)
+}
 
 // startOfInput is the reflex of a body whose spec has barge_in (UNIT-218),
 // MRCP's (RFC 6787 §8.8): a speechrecog.start-of-input of its ear's session
@@ -459,7 +465,7 @@ func (b *Body) endOfInput(data string) {
 }
 
 // othersTalking says whether another's speech input is open on the ear of a
-// body with barge_in; one open past openInputBound is forgotten.
+// body with barge_in; one open past inputBound is forgotten.
 func (b *Body) othersTalking() bool {
 	if !b.Cfg.BargeIn {
 		return false
@@ -467,7 +473,7 @@ func (b *Body) othersTalking() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, since := range b.talking {
-		if time.Since(since) > openInputBound {
+		if time.Since(since) > b.inputBound() {
 			delete(b.talking, id)
 			continue
 		}

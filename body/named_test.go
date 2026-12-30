@@ -73,7 +73,7 @@ func TestOwnVoice(t *testing.T) {
 	sp := (&fakeSpeaking{rdb: rdb}).server()
 	defer sp.Close()
 	a := startBody(t, rdb, Config{Name: "a", SpeakingURL: sp.URL + "/", Voice: "piper_lessac"})
-	if _, err := a.body.Pair(context.Background(), "b", "127.0.0.1:9", "urn:body:a:"); err != nil {
+	if _, err := a.body.Pair(context.Background(), "b", "127.0.0.1:9", "", "urn:body:a:"); err != nil {
 		t.Fatal(err)
 	}
 	for source, own := range map[string]bool{a.body.mouthSource(): true, "urn:body:a:": true, "urn:body:b:": false, "0000a11c": false, "": false} {

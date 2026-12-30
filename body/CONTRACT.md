@@ -1,5 +1,11 @@
 # body — contract
 
+Revision 21 (UNIT-291): the mouth has a ready bus: a target may be told what it says in words,
+`in`, beside its sound or instead of it (§2.7) — that it began, then what was spoken — so
+one body hears another with nothing recognised. A target with a `to` only is as before.
+Needs hearing's revision 20 at the ears it is aimed at. An input open on the ear is now taken
+as open for 130 s or more without its end (30 s before), and a closed ear holds the mouth back no more
+(§2.3).
 Revision 20 (UNIT-288): the ear and the eye may be tapped (§2.7): a device attached to one gets
 a copy of what it takes, byte for byte — its RTP, its ready bus's packs, or both — and only
 listens. A body nobody taps is as before.
@@ -310,8 +316,9 @@ to be cut (speaking's `kill_on_barge_in: false`) is not offered.
 speaking (UNIT-231; in MRCP terms, the recogniser was in speech before SPEAK). The body
 keeps every input another opened on its ear — a `speechrecog.start-of-input` of its hearing
 session whose `source` is not its mouth's — open until the `recognition-complete` with the
-same `request_id`, or its hearing session closes, or 30 s pass with no completion (hearing
-always reports one, by its `HEARING_MAX_UTTERANCE`; the bound is only against one lost). A
+same `request_id`, or its hearing session closes, or its ear is closed, or 130 s (or `BODY_SPEAK_TIMEOUT` and 10 s, if longer) pass with no completion
+(hearing always reports one, by its `HEARING_MAX_UTTERANCE`, or `HEARING_WORDS_TIMEOUT` for one
+begun in words; the bound is only against one lost). A
 `speak_aloud` called while one is open says nothing: nothing reaches speaking, the far end
 hears nothing, and it answers at once as a phrase cut before it played —
 `{spoken: "", completion_cause: "barge-in", listeners}` — which its act carries (counted,
@@ -425,7 +432,7 @@ time with the body's own.
 The body as an observer perceives it (`appearance`, absent when it has none) and its organs: where each takes input (§2.7),
 whether it is open, whether a sense session is behind it now (`sense`) and which (`session`,
 its id; absent while there is none), and whom the
-mouth is paired with, who taps its ear and its eye (`taps`, §2.7; absent while nobody does); and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
+mouth is paired with (`targets`; `words`, §2.7, absent while nobody is told in words), who taps its ear and its eye (`taps`, §2.7; absent while nobody does); and what it holds (§2.8) — never a thing's headers. An organ is there from the body's making, with a sense or without;
 `ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
 given with `BODY_URL`, absent when it is empty. The env's body answers at `GET /body`
 too, as a body run alone always did.
@@ -586,7 +593,7 @@ A closed mouth sends nothing, and `speak_aloud` says nothing through it.
 **Pairing the mouth** is done by whoever plays space — who hears whom is not the body's
 to know: `PUT /bodies/{name}/mouth/targets/{id}` `{"to": "host:port", "as": "urn:body:a:"?}` →
 `201` (`200` when that id is moved, named otherwise, or already there), the mouth's view; `{id}` as a body's name; a `to` that is
-no `host:port`, or does not resolve, is `400`. `DELETE …/targets/{id}` → `204`, or `404`. Each
+no `host:port`, or does not resolve, is `400`. (`in`, for one told in words, is below.) `DELETE …/targets/{id}` → `204`, or `404`. Each
 change is recorded: `body.organ-paired` / `body.organ-unpaired`, `data` `{"organ": "mouth",
 "target": id, "to": "host:port"}`, and `as` when paired with one. A target is another body's ear, a device's downlink (a
 web call's `audio_in`), anything that takes speaking's L16.
@@ -599,9 +606,39 @@ is named from its first packet, and whoever listens needs telling nothing, nor a
 restart. SSRC, sequence, timestamp and sound are as ever, and so are the packets to a target
 with no `as`: a device line is paired without one.
 
+**In words.** `{"in": "<URL>", "as": "urn:body:a:", "to": …?}` pairs the mouth with a ready bus:
+another body's ear's (`hearing_in`), anything that takes the same SenML. With a `to` it gets the
+sound as well, without one the words only. `in` is an `http(s)` URL and wants an `as` that
+ends in a separator (`:`, `/`, `.`), since words have to be somebody's; else `400`. Of each phrase it
+is sent two packs of one record, `POST`ed as `application/senml+json` (hearing CONTRACT §4.2):
+
+| When | Record |
+|---|---|
+| the first of its sound goes out (speaking's first `speech-marker` of the phrase) — not when the act starts, which may be long before with a slow voice, or for nothing | `{"bn": as, "bt": now, "n": "start-of-input", "vs": "speech"}` |
+| it is over (`speak-complete`) | `{"bn": as, "bt": now, "n": "speech", "vs": spoken}`: what was spoken, so of a phrase cut only what went out, and blank when that is not a word |
+
+- **Who was there when it began** is told the words. A target paired while a phrase plays
+  hears of the next one; one that refused the beginning (a closed ear, `409`; no sense behind it,
+  `503`) is not told that phrase's words. One taken away, or aimed elsewhere, while it plays is
+  sent a blank end at once: it heard a voice, not what it said. So is everyone when the mouth is
+  closed, or its body let go. The same `PUT` again changes nothing, in the middle of a phrase too.
+- **The pace is the sound's.** The phrase is synthesised and played as ever, whoever listens;
+  the body reckons no time of its own.
+- Each target is told its phrases in order and waits for no other; the mouth waits for none.
+  A record is sent once, with 5 s to be taken. What was taken counts as `words_out`, what was
+  refused as `words_refused`, what got no answer in `errors`.
+- **Not twice.** The body does not know what an ear does with sound. One told in words with
+  its sound beside, so that its taps get it, is opened with nothing of speech to recognise
+  (the spec's `hearing`: `{"recognize": []}`), or its mind hears every phrase twice.
+- An ear closed in the middle of a phrase and still closed at its end hears no words of it;
+  opened again by then, it hears them all.
+- `targets` tells such a target as any other, its `to`, empty when it has none; `words` beside
+  it, `{id: in}`. The pairing is recorded with its `in`, and with `to` when it has one.
+
 `GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
 and `session` (ear, eye: the id of the sense session behind it, absent while there is none),
-`targets` (mouth), `taps` (ear, eye), `counts` (`in`, `out`, `dropped_*`, `errors`). The same is
+`targets` and `words` (mouth), `taps` (ear, eye), `counts` (`in`, `out`, `dropped_*`, `errors`; the mouth's
+`words_out`, `words_refused`). The same is
 in `GET /health` under each body's `organs`.
 
 ### 2.8 Hands: held things
@@ -657,7 +694,7 @@ counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `c
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
 closed, opening again`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
-aimed at it` / `spoken`, `hands: holds` / `let go` / `a thing answers` / `stopped
+aimed at it` / `spoken` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
 answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
 
@@ -708,7 +745,9 @@ the start.
   organs by its laws, answers `look_around`, and hands what an observer perceives of a
   body (`appearance`) to other bodies' senses.
 - **Organs for the head**: opening, closing and pairing as MCP tools (close the eyes,
-  pick up a phone), and the mouth's ready bus (words to a target that takes text).
+  pick up a phone).
+- **Words without the sound's cost** (UNIT-292): every phrase is synthesised though all who hear
+  it are told in words.
 - **A thing's output to other organs**: skin (vibration); audio to the ear (hearing takes
   words only today); a raw device stream to an organ (a web call's audio).
 - **A tap by a head's own word**: taps are the API's only, no MCP tool attaches one.
