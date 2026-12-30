@@ -69,6 +69,17 @@ type Phone struct {
 	news  map[id.RoomID]time.Time // the chats screen:// shows: what changed last, or while it was not on, and when
 	names map[id.RoomID]string    // the chats' names as last seen, to say which one is gone
 
+	// The alarms (alarm.go), under mu too.
+	zone         *time.Location                   // the phone's clock
+	alarms       []Alarm                          // set, the next to ring first
+	rang         time.Time                        // the last ring
+	rings        []ring                           // on the screen: what rang last
+	alarmsLoaded bool                             // read from the account
+	unsaved      bool                             // changed since they were kept there
+	subs         map[*mcp.ServerSession]time.Time // who asked for the screen's updates, and when
+
+	saving sync.Mutex // one reading or keeping of the alarms at a time; taken before mu
+
 	pushed atomic.Int64 // notifications/resources/updated sent
 	held   atomic.Int64 // screen changes while silent or off: nothing pushed
 }
@@ -80,11 +91,17 @@ type View struct {
 	UserID string           `json:"user_id"`
 	Power  string           `json:"power"`
 	MCP    string           `json:"mcp"`
+	Zone   string           `json:"timezone"`
+	Alarms []Alarm          `json:"alarms"`
 	Counts map[string]int64 `json:"counts"`
 }
 
 func (p *Phone) view() View {
-	return View{ID: p.ID, Name: p.Name, UserID: p.User.String(), Power: p.Power(), MCP: "/phones/" + p.ID + "/mcp",
+	p.mu.Lock()
+	power, zone, alarms := p.power, p.zone, inZone(p.alarms, p.zone)
+	p.mu.Unlock()
+	return View{ID: p.ID, Name: p.Name, UserID: p.User.String(), Power: power, MCP: "/phones/" + p.ID + "/mcp",
+		Zone: zone.String(), Alarms: alarms,
 		Counts: map[string]int64{"pushed": p.pushed.Load(), "held": p.held.Load()}}
 }
 
@@ -97,15 +114,26 @@ func (p *Phone) Power() string {
 
 func newPhone(n *Network, phoneID, name string) *Phone {
 	p := &Phone{ID: phoneID, Name: name, User: n.UserID(phoneID), net: n, power: On, rooms: map[id.RoomID]bool{},
-		news: map[id.RoomID]time.Time{}, names: map[id.RoomID]string{}}
+		news: map[id.RoomID]time.Time{}, names: map[id.RoomID]string{},
+		zone: time.UTC, subs: map[*mcp.ServerSession]time.Time{}}
 	p.srv = mcp.NewServer(&mcp.Implementation{Name: "phone", Title: name + "'s phone", Version: Version}, &mcp.ServerOptions{
 		Instructions: "A phone with a messenger. glance shows the whole screen; what is new on it is the resource " + ScreenURI +
 			", updated while the phone is on. Off, only power answers.",
-		SubscribeHandler:   func(context.Context, *mcp.SubscribeRequest) error { return nil },
-		UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
+		SubscribeHandler: func(_ context.Context, r *mcp.SubscribeRequest) error {
+			if r.Params.URI == ScreenURI {
+				p.subscribed(r.Session, true)
+			}
+			return nil
+		},
+		UnsubscribeHandler: func(_ context.Context, r *mcp.UnsubscribeRequest) error {
+			if r.Params.URI == ScreenURI {
+				p.subscribed(r.Session, false)
+			}
+			return nil
+		},
 	})
 	p.srv.AddResource(&mcp.Resource{URI: ScreenURI, Name: "screen", MIMEType: "text/plain",
-		Description: "What is new on the phone: the chat that changed last, with its last messages both ways; dark while off. glance shows every chat."},
+		Description: "What is new on the phone: the chat that changed last, with its last messages both ways, or the alarm that rings; dark while off. glance shows every chat and alarm."},
 		func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			text := p.Name + "'s phone: the screen is dark."
 			if p.Power() != Off {
@@ -118,6 +146,7 @@ func newPhone(n *Network, phoneID, name string) *Phone {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: ScreenURI, MIMEType: "text/plain", Text: text}}}, nil
 		})
 	p.tools()
+	p.alarmTools()
 	p.mcp = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return p.srv }, nil)
 	return p
 }
@@ -134,13 +163,7 @@ func (p *Phone) changed(room id.RoomID) {
 	now := time.Now()
 	p.mu.Lock()
 	on := p.power == On
-	if on || !p.quiet { // what was held back stays news until the phone is on
-		for r, at := range p.news {
-			if now.Sub(at) > together {
-				delete(p.news, r)
-			}
-		}
-	}
+	p.forgetLocked(now)
 	p.news[room] = now
 	if !on {
 		p.quiet = true
@@ -151,6 +174,26 @@ func (p *Phone) changed(room id.RoomID) {
 		return
 	}
 	p.push()
+}
+
+// forgetLocked drops from the news what is older than together, something
+// newer having come; p.mu is held. What a phone not on held back stays news
+// until it is on.
+func (p *Phone) forgetLocked(now time.Time) {
+	if p.power == On || !p.quiet {
+		for r, at := range p.news {
+			if now.Sub(at) > together {
+				delete(p.news, r)
+			}
+		}
+	}
+	var kept []ring
+	for _, r := range p.rings {
+		if now.Sub(r.shown) <= together {
+			kept = append(kept, r)
+		}
+	}
+	p.rings = kept
 }
 
 // changedIfWritten is changed for what happens to a chat around its
@@ -206,6 +249,7 @@ type Screen struct {
 	Power  string     `json:"power"`
 	Unread int        `json:"unread"`
 	Chats  []ChatView `json:"chats"`
+	Alarms []Alarm    `json:"alarms"`
 	Text   string     `json:"text"`
 }
 
@@ -236,9 +280,9 @@ func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 	for r := range p.rooms {
 		rooms = append(rooms, r)
 	}
-	power := p.power
+	power, zone, alarms := p.power, p.zone, inZone(p.alarms, p.zone)
 	p.mu.Unlock()
-	s := &Screen{Phone: p.Name, Power: power, Chats: []ChatView{}}
+	s := &Screen{Phone: p.Name, Power: power, Chats: []ChatView{}, Alarms: alarms}
 	var all []drawn
 	for _, r := range rooms {
 		d, err := p.draw(ctx, r, direct)
@@ -259,6 +303,9 @@ func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 		s.Chats = append(s.Chats, x.v)
 	}
 	s.Text = render(s)
+	var b strings.Builder
+	writeAlarms(&b, "Alarms set:", alarms, zone)
+	s.Text += b.String()
 	return s, nil
 }
 
@@ -266,7 +313,9 @@ func (p *Phone) screen(ctx context.Context) (*Screen, error) {
 // alone, with its last messages both ways, so that what one person wrote is
 // not read next to what others did. Chats that changed together, or while the
 // phone was not on, are shown together. With no news known (the host just
-// started, the phone lit with nothing new) it is what is unread.
+// started, the phone lit with nothing new) it is what is unread. An alarm is
+// news of its own; ringing on a silent phone it does not bring the messages
+// the phone is silent about.
 func (p *Phone) newsScreen(ctx context.Context) (string, error) {
 	if err := p.loadRooms(ctx); err != nil {
 		return "", err
@@ -276,10 +325,16 @@ func (p *Phone) newsScreen(ctx context.Context) (string, error) {
 		return "", err
 	}
 	p.mu.Lock()
-	known := len(p.news) > 0
+	rings, zone := p.rings, p.zone
+	held := len(rings) > 0 && p.power == Silent && p.quiet
+	known := len(p.news) > 0 || len(rings) > 0
+	alarms := append([]Alarm{}, p.alarms...)
 	var rooms []id.RoomID
 	var gone []string
 	for r := range p.news {
+		if held {
+			break
+		}
 		if !p.rooms[r] {
 			gone = append(gone, p.names[r])
 			continue
@@ -306,8 +361,14 @@ func (p *Phone) newsScreen(ctx context.Context) (string, error) {
 	sort.Strings(gone)
 	var b strings.Builder
 	b.WriteString(title(p.Name, power))
-	if len(all) == 0 && len(gone) == 0 {
+	if len(all) == 0 && len(gone) == 0 && len(rings) == 0 {
 		b.WriteString(" Nothing new.")
+	}
+	for _, r := range rings {
+		writeRing(&b, r, zone)
+	}
+	if len(rings) > 0 {
+		writeAlarms(&b, "Alarms still set:", alarms, zone)
 	}
 	for _, d := range all {
 		writeChat(&b, p.Name, d.v)

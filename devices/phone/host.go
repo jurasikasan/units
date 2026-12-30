@@ -39,6 +39,14 @@ type Host struct {
 	// constant unless changed before Run.
 	PresenceEvery time.Duration
 
+	// Zone is the clock of a phone PUT without a timezone; AlarmGap the least
+	// time between two rings of one phone; AlarmTick how often the alarms are
+	// looked at; Now the clock they go by. All set before Run.
+	Zone      *time.Location
+	AlarmGap  time.Duration
+	AlarmTick time.Duration
+	Now       func() time.Time
+
 	mu     sync.Mutex
 	phones map[string]*Phone
 }
@@ -48,12 +56,16 @@ func NewHost(n *Network, log *slog.Logger) *Host {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Host{Net: n, Log: log, PresenceEvery: PresenceEvery, phones: map[string]*Phone{}}
+	return &Host{Net: n, Log: log, PresenceEvery: PresenceEvery,
+		Zone: time.UTC, AlarmGap: AlarmGap, AlarmTick: time.Second, Now: time.Now, phones: map[string]*Phone{}}
 }
 
 // Spec is what PUT /phones/{id} says.
 type Spec struct {
 	Name string `json:"name"`
+	// Timezone is the phone's clock, an IANA name: what its alarms go by.
+	// Empty: the host's.
+	Timezone string `json:"timezone"`
 }
 
 // Put makes a phone, or renames one already there. Its account is made on
@@ -66,6 +78,13 @@ func (h *Host) Put(ctx context.Context, phoneID string, spec Spec) (*Phone, bool
 	if name == "" {
 		name = phoneID
 	}
+	zone := h.Zone
+	if spec.Timezone != "" {
+		var err error
+		if zone, err = LoadZone(spec.Timezone); err != nil {
+			return nil, false, err
+		}
+	}
 	if err := h.Net.Ensure(ctx, phoneID, name); err != nil {
 		return nil, false, err
 	}
@@ -74,16 +93,20 @@ func (h *Host) Put(ctx context.Context, phoneID string, spec Spec) (*Phone, bool
 	created := p == nil
 	if created {
 		p = newPhone(h.Net, phoneID, name)
-		p.host = h
+		p.host, p.zone = h, zone
 		h.phones[phoneID] = p
 	} else {
 		p.mu.Lock()
 		p.Name = name
 		p.mu.Unlock()
+		p.setZone(zone)
 	}
 	h.mu.Unlock()
 	if err := p.loadRooms(ctx); err != nil {
 		h.Log.Warn("phone: its chats not listed yet", "phone", phoneID, "err", err.Error())
+	}
+	if err := p.loadAlarms(ctx); err != nil {
+		h.Log.Warn("phone: its alarms not read yet", "phone", phoneID, "err", err.Error())
 	}
 	h.presence(ctx, p)
 	h.Log.Info("phone: put", "phone", phoneID, "user", p.User.String(), "created", created)
@@ -209,6 +232,7 @@ func (h *Host) groupDeleted(by *Phone, room id.RoomID, members []Member) {
 // until ctx ends.
 func (h *Host) Run(ctx context.Context) {
 	go h.keepPresence(ctx)
+	go h.keepAlarms(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -306,7 +330,11 @@ func (h *Host) Handler() http.Handler {
 		}
 		p, created, err := h.Put(r.Context(), r.PathValue("id"), spec)
 		if err != nil {
-			writeErr(w, http.StatusBadGateway, matrixErr(err))
+			code := http.StatusBadGateway
+			if strings.HasPrefix(err.Error(), "bad_argument") {
+				code = http.StatusBadRequest
+			}
+			writeErr(w, code, matrixErr(err))
 			return
 		}
 		code := http.StatusOK

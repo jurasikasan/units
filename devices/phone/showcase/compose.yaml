@@ -21,6 +21,7 @@ services:
       MATRIX_SERVER_NAME: units.test
       PHONE_AS_TOKEN: showcase-as-token
       PHONE_HS_TOKEN: showcase-hs-token
+      PHONE_ALARM_GAP: 1m   # the least there is: the demo waits for its alarms
     depends_on: [tuwunel]
 
   demo:
