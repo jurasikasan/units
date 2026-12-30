@@ -33,6 +33,14 @@ func main() {
 		log.Fatalf("phone: %v", err)
 	}
 	h := phone.NewHost(n, logger)
+	if h.Zone, err = phone.LoadZone(os.Getenv("PHONE_TIMEZONE")); err != nil {
+		log.Fatalf("phone: PHONE_TIMEZONE: %v", err)
+	}
+	if v := os.Getenv("PHONE_ALARM_GAP"); v != "" {
+		if h.AlarmGap, err = time.ParseDuration(v); err != nil || h.AlarmGap < time.Minute {
+			log.Fatalf("phone: PHONE_ALARM_GAP %q: a duration of a minute or more, like 5m", v)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

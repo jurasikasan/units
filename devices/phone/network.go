@@ -495,7 +495,7 @@ func matrixErr(err error) string {
 		return "network: " + he.RespError.ErrCode + " " + he.RespError.Err
 	}
 	msg := err.Error()
-	for _, code := range []string{"bad_argument: ", "not_found: ", "forbidden: ", "off: "} {
+	for _, code := range []string{"bad_argument: ", "not_found: ", "forbidden: ", "off: ", "limit: "} {
 		if strings.HasPrefix(msg, code) {
 			return msg
 		}

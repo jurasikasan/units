@@ -13,7 +13,7 @@ import (
 
 // The phone's tools (CONTRACT §2.2). Every one but power answers "the phone
 // is off" while it is off. Errors are tool errors whose text starts with a
-// code: bad_argument, not_found, forbidden, off, network.
+// code: bad_argument, not_found, forbidden, off, limit, network.
 
 type glanceIn struct{}
 
@@ -81,7 +81,7 @@ type leftOut struct {
 }
 
 type powerIn struct {
-	Mode string `json:"mode" jsonschema:"on: the screen is updated and its subscribers told; silent: updated, nobody told; off: dark, only power answers, messages wait"`
+	Mode string `json:"mode" jsonschema:"on: the screen is updated and its subscribers told; silent: updated, nobody told, but alarms ring; off: dark, only power answers, messages wait, alarms do not ring and are told as missed when it is on"`
 }
 
 type powerOut struct {
@@ -113,7 +113,7 @@ func lit[In, Out any](p *Phone, fn func(context.Context, In) (*mcp.CallToolResul
 }
 
 func (p *Phone) tools() {
-	mcp.AddTool(p.srv, &mcp.Tool{Name: "glance", Description: "Look at the phone's whole screen, every chat: unread first; for a chat with nothing unread, its last message."},
+	mcp.AddTool(p.srv, &mcp.Tool{Name: "glance", Description: "Look at the phone's whole screen, every chat: unread first; for a chat with nothing unread, its last message. The alarms set are under them."},
 		lit(p, func(ctx context.Context, _ glanceIn) (*mcp.CallToolResult, *Screen, error) {
 			s, err := p.screen(ctx)
 			if err != nil {
@@ -288,6 +288,9 @@ func (p *Phone) setPower(mode string) *powerOut {
 	was := p.power
 	p.power = mode
 	tell := mode == On && was != On && (was == Off || p.quiet)
+	if tell && was == Off {
+		p.rings = nil // what rang before it went dark
+	}
 	if tell { // the news now is what was held back; lit with none, what is unread
 		if !p.quiet {
 			clear(p.news)
@@ -296,8 +299,14 @@ func (p *Phone) setPower(mode string) *powerOut {
 			p.news[r] = time.Now()
 		}
 	}
+	if tell {
+		p.forgetLocked(time.Now())
+	}
 	if mode == On {
 		p.quiet = false
+	}
+	if was == Off && mode != Off && p.dueLocked() { // missed while off: told with the screen lit
+		tell = true
 	}
 	p.mu.Unlock()
 	if tell {

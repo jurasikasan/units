@@ -24,15 +24,19 @@
 #     (pushes nothing) and writes; it
 #     arrives like any other message; bob answers by the person's name and
 #     the person reads it;
+#   - an alarm (UNIT-272): bob sets one for the next minute by his phone's own
+#     clock; it rings once on screen://, alone, silent or not; dropped, one does
+#     not; carol sets one and switches her phone off, to miss it;
 #   - presence follows power (UNIT-157), as the person's client sees it: bob
 #     online; silent, unavailable "silent"; off, offline; on, online again;
 #     bob is left off for phase two.
 # Phase two (demo.sh restarted), after the host is restarted: it carried
-# nothing, bob is still offline; PUT again, bob is online to the person.
+# nothing, bob is still offline; PUT again, bob is online to the person; carol,
+# PUT again, is told of the alarm she missed, once.
 # run.sh does both, the restart between them.
 set -eu
 exec python3 -u - "$@" <<'PY'
-import hashlib, hmac, json, sys, threading, time
+import calendar, hashlib, hmac, json, sys, threading, time
 import urllib.error, urllib.parse, urllib.request as u
 
 HS = "http://tuwunel:8008"
@@ -213,6 +217,18 @@ if sys.argv[1:] == ["restarted"]:
     code, v = http("PUT", f"{HOST}/phones/bob", {"name": "Bob"})
     check(code == 201 and v["power"] == "on", "PUT /phones/bob again: the same phone, on")
     sees(person, uid("phone_bob"), ("online", ""), "PUT again after the restart, bob is online to the person")
+    code, v = http("PUT", f"{HOST}/phones/carol", {"name": "Carol"})
+    check(code == 201 and [a["text"] for a in v["alarms"]] == ["feed the cat"], "carol's alarm outlived the host")
+    at = v["alarms"][0]["at"]
+    due = calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ"))
+    time.sleep(max(0, due + 62 - time.time()))  # over a minute past, it is missed, not late
+    carol = MCP("carol")
+    pushed(carol, 0, "somebody holds carol's phone again: told of what was missed")
+    s = carol.screen()
+    print(s)
+    check("Missed alarm, " in s and "feed the cat" in s, "carol's screen shows the alarm missed, with its words")
+    quiet(carol, len(carol.updates()), "told once")
+    check(http("GET", f"{HOST}/phones/carol")[1]["alarms"] == [], "and it is set no more")
     print("PASS: the host restarted")
     sys.exit(0)
 
@@ -240,8 +256,8 @@ code, listed = http("GET", HOST + "/phones")
 check([p["id"] for p in listed] == ["bob", "carol", "dan"], "GET /phones lists the three")
 
 carol, bob, dan = MCP("carol"), MCP("bob"), MCP("dan")
-check(bob.tools() == sorted(["glance", "read", "send", "create_group", "edit", "delete", "leave", "delete_group", "power"]),
-      "a phone's tools: glance, read, send, create_group, edit, delete, leave, delete_group, power")
+check(bob.tools() == sorted(["glance", "read", "send", "create_group", "edit", "delete", "leave", "delete_group", "power", "set_alarm", "drop_alarm"]),
+      "a phone's tools: glance, read, send, create_group, edit, delete, leave, delete_group, power, set_alarm, drop_alarm")
 check("No chats yet" in bob.glance(), "a new phone's screen has no chats")
 
 # ---------------- on: send, pushed, glance, read ----------------
@@ -387,6 +403,41 @@ check("Yurii: hello bob, it's yurii" in s and "Bob: hi yurii" in s and "You:" no
 code, msgs = http("GET", HS + f"/_matrix/client/v3/rooms/{q(dm['room_id'])}/messages?dir=b&limit=10", token=person)
 check(any(e["sender"] == uid("phone_bob") and e["content"].get("body") == "hi yurii" for e in msgs["chunk"]),
       "bob answers by the person's name; the person reads it")
+
+# ---------------- an alarm ----------------
+
+code, v = http("PUT", f"{HOST}/phones/bob", {"name": "Bob", "timezone": "Asia/Tokyo"})
+check(code == 200 and v["timezone"] == "Asia/Tokyo", "bob's phone goes by Tokyo's clock")
+if time.time() % 60 > 45:
+    time.sleep(61 - time.time() % 60)
+due = int(time.time() // 60 + 1) * 60
+tokyo = lambda t: time.strftime("%H:%M", time.gmtime(t + 9 * 3600))
+time.sleep(1)
+b0, c0 = len(bob.updates()), len(carol.updates())
+_, text, refused = bob.call("set_alarm", {"time": tokyo(due), "text": "leave for work"})
+print(text)
+check(not refused and tokyo(due) in text, "bob sets an alarm for the next minute, answered with when it will ring")
+bob.must("set_alarm", {"time": tokyo(due + 3600), "text": "tea", "every_day": True})
+bob.must("set_alarm", {"time": tokyo(due + 60), "text": "never mind"})
+bob.must("drop_alarm", {"time": tokyo(due + 60)})
+_, text, refused = bob.call("set_alarm", {"time": tokyo(due), "text": "again"})
+check(refused and text.startswith("limit"), f"a second at the same time is refused: {text}")
+check("leave for work" in bob.glance(), "glance shows the alarms set")
+carol.must("set_alarm", {"time": time.strftime("%H:%M", time.gmtime(due)), "text": "feed the cat"})
+carol.must("power", {"mode": "off"})
+bob.must("power", {"mode": "silent"})
+check(len(bob.updates()) == b0, "setting alarms pushes nothing")
+pushed(bob, b0, "at its time bob's silent phone rings", 75)
+check(-1 < time.time() - due < 5, "in time")
+s = bob.screen()
+print(s)
+check("Alarm, " in s and "leave for work" in s and "not a message" in s and "tea" in s, "the screen shows the alarm, its words, and those still set")
+check("Yurii" not in s and "Carol" not in s, "alone, no chat beside it")
+bob.must("power", {"mode": "on"})
+quiet(bob, b0 + 1, "told once")
+check(len(carol.updates()) == c0, "carol's phone, off, does not ring")
+time.sleep(max(0, due + 63 - time.time()))
+check(len(bob.updates()) == b0 + 1, "the dropped alarm does not ring")
 
 # ---------------- presence follows power ----------------
 

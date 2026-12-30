@@ -25,6 +25,9 @@ telephone line, not this.)
   phones in the room other than the sender. Presence is set at PUT, on every
   `power`, on DELETE (offline) and every 60s for each phone not off; one
   call at a time per phone, a refusal only logged.
+- `alarm.go` — the alarms: a tick a second over the phones, those due put on
+  the screen when somebody is subscribed to it, the rest left to wait; kept in
+  the account's data. Tests move the clock (`Host.Now`).
 - `internal/fakehs` — the far end of the tests: an in-process homeserver with
   the client-server subset (presence too, which it can lapse or refuse),
   appservice push (ordered, retried) and the admin
@@ -46,7 +49,8 @@ answers, messages wait and are seen once on; a second client of the same phone
 sees the same screen; a group with an edit and a delete on the screen, deleted
 by its admin; a person registered with a token, as Element does, writing to a
 phone and reading its answer; that person seeing the phone online, unavailable
-"silent", offline and online again as its power goes. Then `run.sh` restarts
+"silent", offline and online again as its power goes; an alarm that rings on
+a silent phone at its minute, and one dropped that does not. Then `run.sh` restarts
 the host, and the demo's second phase sees the phone still offline (left off,
 the host carrying nothing) and online once PUT again.
 
@@ -58,6 +62,12 @@ the host carrying nothing) and online once PUT again.
   because homeservers let `online` lapse after their idle timeouts; a
   homeserver with presence disabled costs a log line, nothing more.
 
+- The alarms are in the account's data, not on a volume (UNIT-272): the host
+  still keeps nothing, and a phone moved to another host has them.
+- A ring says the day: an eye passes over a screen that reads as it did before
+  (`is_state`), and a daily alarm in the same words would be seen once.
+- An alarm waits for a subscriber rather than ring to nobody: a body takes some
+  seconds to take its phone up again after a restart.
 - What is pushed is the news, not the whole screen (UNIT-268): with every
   chat's last line in one percept a model answered one person with what was
   said to another. An invite is no news until something is written (UNIT-267):
