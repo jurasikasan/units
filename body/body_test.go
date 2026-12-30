@@ -63,6 +63,9 @@ type fakeSense struct {
 	// refuse, when set, is open's own refusal of its arguments (hearing's
 	// bad_argument, unsupported_recognizer): an error, or nil to open.
 	refuse func(in map[string]any) error
+	gone   map[string]bool // sessions it knows no more (restart)
+	down   bool            // it answers nobody
+	checks int             // empty packs refused: the body asking after its session
 }
 
 // sink is a session's input, as a sense has one: UDP ports that keep what
@@ -114,6 +117,23 @@ func (f *fakeSense) server() *httptest.Server {
 	f.ready = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
+		if f.down {
+			f.mu.Unlock()
+			panic(http.ErrAbortHandler)
+		}
+		if f.gone[strings.TrimPrefix(r.URL.Path, "/in/")] {
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error": "unknown_session: no such session"}`)
+			return
+		}
+		if string(raw) == "[]" {
+			f.checks++
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error": "bad_input: an empty pack"}`)
+			return
+		}
 		f.readies = append(f.readies, r.URL.Path+" "+r.Header.Get("Content-Type")+" "+string(raw))
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
@@ -123,6 +143,9 @@ func (f *fakeSense) server() *httptest.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: "open"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.down {
+			return nil, nil, errors.New("down")
+		}
 		if f.refuse != nil {
 			if err := f.refuse(in); err != nil {
 				return nil, nil, err
@@ -161,6 +184,29 @@ func (f *fakeSense) server() *httptest.Server {
 		return nil, map[string]any{"ok": true}, nil
 	})
 	return serve(srv)
+}
+
+// restart is the sense going down and coming back: it keeps no session and
+// tells nobody. fall is only the first half.
+func (f *fakeSense) fall() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = true
+}
+
+func (f *fakeSense) restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down, f.gone = false, map[string]bool{}
+	for i := 1; i <= f.n; i++ {
+		f.gone[fmt.Sprintf("hs-%d", i)], f.gone[fmt.Sprintf("sg-%d", i)] = true, true
+	}
+}
+
+func (f *fakeSense) checked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checks
 }
 
 // newSinkQuiet is a sink made inside a fake's handler, where there is no
@@ -407,6 +453,9 @@ func startHost(t *testing.T, rdb *redis.Client, group string, hc HostConfig) *ru
 	t.Helper()
 	hc.Group = group
 	hc.Retry, hc.SpeakTimeout, hc.ThingCheck = 50*time.Millisecond, 5*time.Second, 200*time.Millisecond
+	if hc.SenseCheck == 0 {
+		hc.SenseCheck = 100 * time.Millisecond
+	}
 	hc.URL = "http://body.test"
 	h := NewHost(hc, rdb, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())

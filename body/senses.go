@@ -1,7 +1,10 @@
 package body
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -21,7 +24,7 @@ type sense struct {
 	mu      sync.Mutex
 	session string            // the open session; empty while there is none
 	at      map[string]string // what open answered: audio_in, or video_in and sight_in
-	gone    chan struct{}     // signalled when the session closed by itself
+	gone    chan struct{}     // the open session's own: signalled when it closed by itself, or was found gone
 	first   map[string]any    // what open answered before the body was made (openFirst); keep takes it
 }
 
@@ -72,20 +75,92 @@ func (s *sense) dropFirst() {
 	s.door.Close()
 }
 
-func (s *sense) address() map[string]string {
+// now is what the open session answered, and its gone.
+func (s *sense) now() (map[string]string, chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.at
+	return s.at, s.gone
+}
+
+func wake(gone chan struct{}) {
+	select {
+	case gone <- struct{}{}:
+	default:
+	}
+}
+
+// sessionGone says whether a sense's answer on a ready input is that the
+// session is not there: unknown (404, the sense restarted) or closed (410).
+// A 404 that does not say unknown_session is somebody else's.
+func sessionGone(status int, answer []byte) bool {
+	return status == http.StatusGone ||
+		(status == http.StatusNotFound && bytes.Contains(answer, []byte("unknown_session")))
+}
+
+// emptyPack is what a check posts: a SenML pack of no records, which a sense
+// refuses (400) having found the session, so nothing is perceived by it.
+var emptyPack = []byte("[]")
+
+// checkWait bounds one check of a sense.
+const checkWait = 5 * time.Second
+
+// check asks the sense whether it has the session whose ready input is url
+// (UNIT-285): a sense restarted keeps none and tells nobody. gone: it has
+// not; an error: it did not answer, so nothing is known of the session.
+func (b *Body) check(ctx context.Context, url string) (gone bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, checkWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(emptyPack))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/senml+json")
+	resp, err := b.HTTP.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+	return sessionGone(resp.StatusCode, answer), err
+}
+
+// watch waits until the session is over: ctx ended, it closed by itself (its
+// session-closed on the stream), or the sense, asked every SenseCheck or
+// answering a pack, no longer has it.
+func (b *Body) watch(ctx context.Context, s *sense, id string) {
+	at, gone := s.now()
+	tick := time.NewTicker(b.Cfg.SenseCheck)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-gone:
+			return
+		case <-tick.C:
+		}
+		if at[s.ready] == "" {
+			continue // a sense with no ready input cannot be asked
+		}
+		lost, err := b.check(ctx, at[s.ready])
+		if ctx.Err() != nil || lost {
+			return
+		}
+		if s.organ != nil && s.organ.setSilent(err != nil) {
+			if err != nil {
+				b.Log.Warn("sense: does not answer", "sense", s.channel, "session", id, "err", err.Error())
+			} else {
+				b.Log.Info("sense: answers again, its session kept", "sense", s.channel, "session", id)
+			}
+		}
+	}
 }
 
 // keep holds a session of s open until ctx ends: opens it, waits for it to
-// close by itself (a failure — its session-closed on the stream), opens
-// it again; a sense that will not open is asked again every Retry. On the
+// close by itself (a failure — its session-closed on the stream) or to be
+// found gone (the sense restarted), opens it again; a sense that will not open is asked again every Retry. On the
 // way out the session is closed.
 func (b *Body) keep(ctx context.Context, s *sense) {
-	s.mu.Lock()
-	s.gone = make(chan struct{}, 1)
-	s.mu.Unlock()
 	for ctx.Err() == nil {
 		var err error
 		out := s.takeFirst()
@@ -122,7 +197,7 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 		b.mine[id] = s
 		b.mu.Unlock()
 		s.mu.Lock()
-		s.session, s.at = id, at
+		s.session, s.at, s.gone = id, at, make(chan struct{}, 1)
 		s.mu.Unlock()
 		b.Counts.Opened.Add(1)
 		b.Log.Info("sense: opened", "sense", s.channel, "session", id, "at", at)
@@ -137,10 +212,9 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 			}
 		}
 
-		select {
-		case <-ctx.Done():
-		case <-s.gone:
-			b.Log.Info("sense: its session closed, opening again", "sense", s.channel, "session", id)
+		b.watch(ctx, s, id)
+		if ctx.Err() == nil {
+			b.over(ctx, s, id)
 		}
 		s.mu.Lock()
 		s.session, s.at = "", nil
@@ -165,6 +239,26 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 	s.dropFirst() // let go before it took the session it was made with
 }
 
+// over is a session that ended while the body lives. One that said so was
+// forgotten by its session-closed (closedBy); any other was found gone.
+func (b *Body) over(ctx context.Context, s *sense, id string) {
+	if b.senseOf(id) == nil {
+		b.Log.Info("sense: its session closed, opening again", "sense", s.channel, "session", id)
+		return
+	}
+	b.Counts.Lost.Add(1)
+	b.Log.Warn("sense: its session is gone without a word, opening again", "sense", s.channel, "session", id)
+	if s == b.hearing {
+		b.endOfInput("") // whoever was speaking on it is reported no more
+	}
+	// It stays the body's own: what it reported before it went may still be
+	// on its way. Closed all the same, so that one still held somewhere (a
+	// ready input that leads to another sense than the MCP does) is not left.
+	cctx, cancel := context.WithTimeout(ctx, checkWait)
+	defer cancel()
+	_ = s.door.Call(cctx, "close", map[string]any{"session_id": id}, "", nil)
+}
+
 // closedBy is called by the reader on a session-closed of one of the body's
 // sessions: the last event of that session, so it is forgotten, and its
 // sense opens a new one.
@@ -174,11 +268,8 @@ func (b *Body) closedBy(s *sense, id string) {
 	current := s.session == id
 	gone := s.gone
 	s.mu.Unlock()
-	if current && gone != nil {
-		select {
-		case gone <- struct{}{}:
-		default:
-		}
+	if current {
+		wake(gone)
 	}
 }
 

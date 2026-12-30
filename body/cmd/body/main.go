@@ -32,6 +32,7 @@ func main() {
 		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
 		PhraseIdle:   envDur("BODY_PHRASE_IDLE", body.DefaultPhraseIdle),
 		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
+		SenseCheck:   envDur("BODY_SENSE_CHECK", body.DefaultSenseCheck),
 		ThingCheck:   envDur("BODY_THING_CHECK", body.DefaultThingCheck),
 		OrganHost:    envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
 		OrganPortMin: envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),

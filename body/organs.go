@@ -171,6 +171,7 @@ type organ struct {
 	dest    []*net.UDPAddr    // the ear's and the eye's: their sense session's input, one per port
 	session string            // the ear's and the eye's: the id of that session; empty while there is none
 	taps    map[string]*tap   // the ear's and the eye's: id → who listens to it (taps.go)
+	silent  bool              // the ear's and the eye's: the sense did not answer its last check
 	gone    bool              // its body was let go: no tap is attached any more
 	targets map[string]target // the mouth's: id → where it sends
 	voice   voiceState        // the mouth's rewriting state
@@ -237,10 +238,13 @@ type voiceState struct {
 
 // OrganView is an organ as GET /bodies/<name>/organs and health tell it.
 type OrganView struct {
-	Address string             `json:"address"`
-	Open    bool               `json:"open"`
-	Sense   bool               `json:"sense,omitempty"`
-	Session string             `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
+	Address string `json:"address"`
+	Open    bool   `json:"open"`
+	Sense   bool   `json:"sense,omitempty"`
+	Session string `json:"session,omitempty"` // the ear's and the eye's: the sense session behind it (UNIT-223)
+	// Answers is false, and present only then, while the sense behind it does
+	// not answer: it is down, and the session may be gone with it (UNIT-285).
+	Answers *bool              `json:"answers,omitempty"`
 	Targets map[string]string  `json:"targets,omitempty"`
 	Words   map[string]string  `json:"words,omitempty"` // the mouth's: which targets are told in words, and where
 	Taps    map[string]TapView `json:"taps,omitempty"`  // the ear's and the eye's: who listens to it
@@ -253,6 +257,9 @@ func (o *organ) view() OrganView {
 	v := OrganView{Address: o.addr, Open: o.open, Sense: o.dest != nil, Counts: o.n.snapshot()}
 	if v.Sense {
 		v.Session = o.session
+		if o.silent {
+			v.Answers = new(bool)
+		}
 	}
 	if o.kind == "mouth" {
 		v.Sense = false
@@ -281,6 +288,7 @@ func (o *organ) view() OrganView {
 // the eye's RTCP goes to the port above), session the id of that session, or
 // at nothing.
 func (o *organ) attach(at, session string) error {
+	o.setSilent(false)
 	if at == "" {
 		o.mu.Lock()
 		o.dest, o.session = nil, ""
@@ -304,6 +312,15 @@ func (o *organ) attach(at, session string) error {
 	o.dest, o.session = dest, session
 	o.mu.Unlock()
 	return nil
+}
+
+// setSilent notes whether the sense behind it answers; changed: it was not so.
+func (o *organ) setSilent(silent bool) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	changed := o.silent != silent
+	o.silent = silent
+	return changed
 }
 
 // relay forwards what arrives on port i to the sense, while the organ is
@@ -655,7 +672,8 @@ func (b *Body) record(ctx context.Context, typ string, data map[string]any) {
 
 // ReadyIn is an organ's ready bus (§2.7): a SenML pack, already worded,
 // passed to its sense's ready input (hearing_in, sight_in) as it came. It
-// answers the sense's status and body; 409 closed, 503 no sense attached. The
+// answers the sense's status and body; 409 closed, 503 no sense attached, or
+// one that no longer has the session, which is then opened again. The
 // organ's taps get the pack too, whatever the sense answers.
 func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byte) (int, []byte, error) {
 	o := b.Organ(kind)
@@ -680,10 +698,14 @@ func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byt
 	for _, t := range taps {
 		t.pack(tapPack{contentType: contentType, raw: body})
 	}
-	url := s.address()[s.ready]
-	if url == "" {
+	noSense := func() (int, []byte, error) {
 		o.n.NoSense.Add(1)
 		return http.StatusServiceUnavailable, []byte("no_sense: no " + s.channel + " session with a ready input is attached\n"), nil
+	}
+	at, gone := s.now()
+	url := at[s.ready]
+	if url == "" {
+		return noSense()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -700,6 +722,10 @@ func (b *Body) ReadyIn(ctx context.Context, kind, contentType string, body []byt
 	if err != nil {
 		o.n.Errors.Add(1)
 		return 0, nil, err
+	}
+	if sessionGone(resp.StatusCode, raw) {
+		wake(gone)
+		return noSense()
 	}
 	if resp.StatusCode < 300 {
 		o.n.Out.Add(1)

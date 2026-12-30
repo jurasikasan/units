@@ -68,6 +68,7 @@ type Counts struct {
 	Unlisted atomic.Int64 // its own sessions' events of a type its manifest does not name, republished all the same
 	Opened   atomic.Int64 // sense sessions opened (reopened included)
 	OpenErrs atomic.Int64
+	Lost     atomic.Int64 // sense sessions found gone without a word: the sense restarted (UNIT-285)
 	Acts     atomic.Int64
 	ActErrs  atomic.Int64
 	Errors   atomic.Int64 // reads, publishes, acks that failed
@@ -78,7 +79,7 @@ type Counts struct {
 func (c *Counts) Snapshot() map[string]int64 {
 	return map[string]int64{
 		"relayed": c.Relayed.Load(), "unlisted": c.Unlisted.Load(),
-		"opened": c.Opened.Load(), "open_errors": c.OpenErrs.Load(),
+		"opened": c.Opened.Load(), "open_errors": c.OpenErrs.Load(), "lost": c.Lost.Load(),
 		"acts": c.Acts.Load(), "act_errors": c.ActErrs.Load(), "errors": c.Errors.Load(),
 		"barge_ins": c.BargeIns.Load(),
 	}
@@ -128,6 +129,9 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	}
 	if cfg.PhraseIdle <= 0 {
 		cfg.PhraseIdle = DefaultPhraseIdle
+	}
+	if cfg.SenseCheck <= 0 {
+		cfg.SenseCheck = DefaultSenseCheck
 	}
 	if cfg.ThingCheck <= 0 {
 		cfg.ThingCheck = DefaultThingCheck

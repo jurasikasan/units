@@ -41,6 +41,9 @@ const (
 	// piece before the body closes it (UNIT-242).
 	DefaultPhraseIdle = 10 * time.Second
 	DefaultRetry      = 2 * time.Second
+	// DefaultSenseCheck is how often a sense is asked whether it still has the
+	// body's session: how long a body may be deaf or blind after one restarted.
+	DefaultSenseCheck = 5 * time.Second
 	// The organs' ports and the host they are given out with.
 	DefaultOrganHost    = "body"
 	DefaultOrganPortMin = 46000
@@ -95,6 +98,9 @@ type Config struct {
 	// Retry is the pause before a sense that would not open is asked again,
 	// and a held thing that does not answer.
 	Retry time.Duration
+	// SenseCheck is how often a sense is asked whether it still has the
+	// body's session (UNIT-285).
+	SenseCheck time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration
 	// StreamMaxLen is about how many entries its stream keeps: each write

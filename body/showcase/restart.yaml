@@ -1,0 +1,83 @@
+name: body-restart
+
+# A sense that crashes and comes back (UNIT-285): real hearing, sight and
+# speaking, one body host; the engines behind hearing and speaking are space's
+# stand-in, a tone for a voice and fixed words for a transcription. Run by
+# restart.sh, which kills and starts the units as restart.py asks:
+#   bash body/showcase/restart.sh
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  engines:
+    image: python:3.12-alpine
+    volumes: [../../space/showcase/engines.py:/engines.py:ro]
+    command: [python3, -u, /engines.py]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/calls"]
+      interval: 1s
+      retries: 30
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      STT_URL: http://engines:8000/v1
+      HEARING_VAD: energy
+      AUDIO_IN_HOST: hearing
+    depends_on:
+      redis: {condition: service_healthy}
+      engines: {condition: service_healthy}
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  speaking:
+    build: ../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      TTS_URL: http://engines:8000/v1
+    depends_on:
+      redis: {condition: service_healthy}
+      engines: {condition: service_healthy}
+
+  bodies:
+    build: ..
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+      BODY_SPEAK_TIMEOUT: 20s
+    depends_on:
+      redis: {condition: service_healthy}
+      hearing: {condition: service_started}
+      sight: {condition: service_started}
+      speaking: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    hostname: demo
+    init: true
+    depends_on:
+      bodies: {condition: service_healthy}
+    volumes: [./restart.py:/restart.py:ro, ./lib.py:/lib.py:ro]
+    command: [sleep, infinity]

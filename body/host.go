@@ -31,6 +31,9 @@ type HostConfig struct {
 	SpeakTimeout time.Duration
 	PhraseIdle   time.Duration
 	Retry        time.Duration
+	// SenseCheck is how often a sense is asked whether it still has a body's
+	// session.
+	SenseCheck time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration
 	// OrganHost is the host the organs' addresses are given out with;
@@ -208,7 +211,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
 	}
 	cfg := Config{Name: name, Appearance: appearance, Language: spec.Language,
-		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, PhraseIdle: h.Cfg.PhraseIdle, Retry: h.Cfg.Retry, ThingCheck: h.Cfg.ThingCheck,
+		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, PhraseIdle: h.Cfg.PhraseIdle, Retry: h.Cfg.Retry, SenseCheck: h.Cfg.SenseCheck, ThingCheck: h.Cfg.ThingCheck,
 		StreamMaxLen: h.Cfg.StreamMaxLen, URL: h.Cfg.URL, pool: h.pool}
 	spec.Appearance, spec.Description = appearance, ""
 	cfg.ID = DerivedID(name)

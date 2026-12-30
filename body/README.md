@@ -49,7 +49,9 @@ working inside it.
   `bad_spec`), its organ
   pointed at it (`body.sense-attached`, with the session's id, which the organ's view
   carries too), reopened when it closes by itself
-  (`body.sense-detached` meanwhile), closed on the way out.
+  (`body.sense-detached` meanwhile), or when its sense, asked every `BODY_SENSE_CHECK` at the
+  session's ready input (`watch`, `check`) or answering a pack there, no longer has it (UNIT-285);
+  closed on the way out.
 - `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
   (and `actOn`, through a held thing) that records each on the stream — `body.act-start`
   when its turn comes, `body.act-complete` when it ends, paired by a body-made `act_id`; the barge-in
@@ -92,6 +94,9 @@ Taps (`taps_test.go`): two mouths' packets at the ear's tap byte for byte and in
 hearing gets them too; the eye's RTP, RTCP and packs; a closed organ; taps that are dead, full
 or never answer, the sense losing nothing and waiting for nothing; kept over a sense opened
 again, gone with a body made anew.
+A sense restarted (`sense_lost_test.go`): its session found gone by asking or by a pack, opened
+again, the ear's address and tap kept; `answers: false` while it is down; who was speaking on it
+holds no mouth back.
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
 A let-go body's stream (`retention_test.go`): readable, then expired; kept when the body
@@ -212,4 +217,14 @@ screen it changed comes back as A's `sightrecog.recognition-complete` with `sour
 ```bash
 docker compose -f showcase/hands.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/hands.yaml down -v
+```
+
+A sense that crashes (UNIT-285), `showcase/restart.yaml`: real hearing, sight and speaking, the
+engines behind them a stand-in (space's `engines.py`). `restart.sh` kills a unit's container and
+starts it when `restart.py` asks. One ear is told in words and tapped, one hears by the sound.
+Hearing, then sight, then speaking goes; nothing else is restarted, nobody says a word
+meanwhile, and within the bound everybody perceives again:
+
+```bash
+bash showcase/restart.sh
 ```

@@ -1,5 +1,11 @@
 # body — contract
 
+Revision 22 (UNIT-285): a sense restarted without a word is noticed, and its session opened
+again, within `BODY_SENSE_CHECK` (5 s) of its answering again (§2.1): the body asks the
+session's ready input. Until then the organ's view says `answers: false` (§2.7); each session
+found gone is counted, `lost` (§2.5). A pack posted to a session the sense no longer has is
+`503 no_sense`, as with no session, where the sense's own `404` or `410` was passed on. Nothing
+to change in the senses, nor for who plays space.
 Revision 21 (UNIT-291): the mouth has a ready bus: a target may be told what it says in words,
 `in`, beside its sound or instead of it (§2.7) — that it began, then what was spoken — so
 one body hears another with nothing recognised. A target with a `to` only is as before.
@@ -114,7 +120,8 @@ for a body made through the API.
   `video_in`/`sight_in` — is where its ear and eye pass on what reaches them; nobody
   else is told. A session is opened never to idle out:
   silence is heard and darkness seen too, so a body left in silence keeps its ear and eye
-  where they are. A session that closes by itself (a failure) is opened again; a sense that will not open is asked again every `BODY_RETRY`. On
+  where they are. A session that closes by itself (a failure), or is gone because its sense
+  restarted, is opened again; a sense that will not open is asked again every `BODY_RETRY`. On
   shutdown the body closes its sessions.
 - **Its own perception, and only its own.** Of the senses' streams the body keeps the
   events whose `ce_subject` is one of its sessions and republishes them onto its stream.
@@ -160,6 +167,29 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
   a manifest lagging behind a sense shows.
 - `*.session-closed` of its session: republished, then the session is forgotten and its
   sense opened again; its organ passes on to the new session, its own address unchanged.
+
+**A sense that restarted** (or crashed) keeps no session and says nothing of it. So every
+`BODY_SENSE_CHECK` the body asks after each session it holds, at its ready input
+(`hearing_in`, `sight_in`): it `POST`s a pack of no records, `[]`. A sense that has the session
+refuses that (`400`), and nothing is perceived or counted of it; one that has not answers `404
+unknown_session` (or `410`, closed). The same answer to any other pack tells it at once.
+
+- **Gone**: counted (`lost`), told as `body.sense-detached`, and opened again with the same
+  arguments, `body.sense-attached`. The body, its organs' addresses, their taps, whoever is
+  paired with them and the labels its percepts carry (`ce_source`, `ce_subject`) stay.
+- **How soon**: within `BODY_SENSE_CHECK` of the sense answering again, and the moment an
+  `open` takes; a `BODY_RETRY` more for each `open` that fails.
+- **No answer** (it is down, or does not say within 5 s): the session may be there yet, so it is
+  kept and what the organ takes still goes to it; the organ's view says `answers: false`
+  until it answers.
+- **What is lost**: what came to the organ since the sense went, and the end of what it was
+  hearing or seeing: a `start-of-input` of the old session may get no `recognition-complete`,
+  nor the session a `session-closed`. Such an input holds the mouth back no more (§2.3). Told
+  in words, a phrase begun meanwhile is not heard (§2.7).
+- For those seconds the sound a body takes goes to the port its old session had, which the sense may
+  already have given to another body's new one.
+- A session with no ready input in its `open`'s answer cannot be asked after, and is not. A
+  `404` that does not say `unknown_session` is not the sense's, and means nothing.
 
 | Sense | `ce_type`s its contract names today |
 |---|---|
@@ -231,7 +261,7 @@ from its stream alone:
 |---|---|---|
 | `body.made` | the host made it (§2.6): new, or anew from another spec — its organs new, the mouth paired with nobody, their addresses possibly the same as before | `{"body": <as GET /bodies/<name>, §2.4>, "anew": bool}` |
 | `body.sense-attached` | a sense's session got behind an organ: from now on what the organ takes reaches the sense, its ready bus answers. The first comes right after `body.made`, before any input: a spec's `hearing` arguments open the first hearing session inside the `PUT` (§2.6). A session opened again is a new one, with a new id | `{"organ": "ear", "sense": "hearing", "session_id": "…"}`: the session's id, as the sense's own events carry it |
-| `body.sense-detached` | that session closed by itself while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same, the session that closed |
+| `body.sense-detached` | that session closed by itself, or was found gone (§2.1), while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same, the session that closed |
 | `body.let-go` | `DELETE /bodies/<name>` let it go | `{}` |
 
 A body made anew says nothing of the old one's going but its new `body.made`; a host that
@@ -316,7 +346,7 @@ to be cut (speaking's `kill_on_barge_in: false`) is not offered.
 speaking (UNIT-231; in MRCP terms, the recogniser was in speech before SPEAK). The body
 keeps every input another opened on its ear — a `speechrecog.start-of-input` of its hearing
 session whose `source` is not its mouth's — open until the `recognition-complete` with the
-same `request_id`, or its hearing session closes, or its ear is closed, or 130 s (or `BODY_SPEAK_TIMEOUT` and 10 s, if longer) pass with no completion
+same `request_id`, or its hearing session closes or is found gone, or its ear is closed, or 130 s (or `BODY_SPEAK_TIMEOUT` and 10 s, if longer) pass with no completion
 (hearing always reports one, by its `HEARING_MAX_UTTERANCE`, or `HEARING_WORDS_TIMEOUT` for one
 begun in words; the bound is only against one lost). A
 `speak_aloud` called while one is open says nothing: nothing reaches speaking, the far end
@@ -460,7 +490,8 @@ data: {"specversion":"1.0","id":"7f1c…","source":"/bodies/b/hearing","type":"s
 - Each watcher holds one blocking read on Redis; there is no fan-out of its own.
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign",
-"errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `acts`,
+"errors"}` — a body's counts: `relayed`, `unlisted` (§2.1), `opened`, `open_errors`, `lost` (§2.1: sense
+sessions found gone), `acts`,
 `act_errors`, `errors`, `barge_ins` (§2.3: phrases cut, or not begun over another), its `organs` (§2.7) and `held` (§2.8); `foreign` and `errors` at the
 top are the host's reader's. For the
 env's body also `self` and its `counts` (with the host's `foreign` and `errors` in them), as
@@ -534,7 +565,8 @@ the same port of its sense's session input (`audio_in`; `video_in` and the one a
 the organ's own port: an RTP source keeps its SSRC, so hearing still tells sources apart.
 Their **ready bus** — `POST /bodies/{name}/ear/in`, `/eye/in`, a SenML pack — is passed as it
 came, with its `Content-Type`, to the session's `hearing_in` or `sight_in`, and the sense's
-answer is the answer. What an organ cannot pass on is dropped and counted: closed
+answer is the answer, but for one: a session the sense no longer has is no session
+(§2.1). What an organ cannot pass on is dropped and counted: closed
 (`dropped_closed`; on the ready bus `409 closed`), no session behind it (`dropped_no_sense`;
 `503 no_sense`).
 
@@ -637,6 +669,7 @@ is sent two packs of one record, `POST`ed as `application/senml+json` (hearing C
 
 `GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
 and `session` (ear, eye: the id of the sense session behind it, absent while there is none),
+`answers` (ear, eye: `false`, and there only then, while that sense does not answer, §2.1),
 `targets` and `words` (mouth), `taps` (ear, eye), `counts` (`in`, `out`, `dropped_*`, `errors`; the mouth's
 `words_out`, `words_refused`). The same is
 in `GET /health` under each body's `organs`.
@@ -693,7 +726,7 @@ counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `c
 ## 3. The log
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
-closed, opening again`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
+closed, opening again` / `its session is gone without a word, opening again` / `does not answer` / `answers again, its session kept`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
 aimed at it` / `spoken` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
 answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
@@ -730,6 +763,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
 | `BODY_PHRASE_IDLE` | how long a phrase that grows waits for its next piece before the body closes it (§2.3) | `10s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
+| `BODY_SENSE_CHECK` | how often a sense is asked whether it still has the body's session: how long a body may stay deaf or blind once a restarted sense is back (§2.1) | `5s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |
 | `BODY_STREAM_MAXLEN` | about how many entries each body's stream keeps, trimmed on every write (§2.2); `0`: no cap | `10000` |
@@ -757,5 +791,10 @@ the start.
   `PUT`, and the body keeps them in memory only.
 - **A changed spec in place** — today another spec makes the body anew (its sessions
   reopened), acceptable while bodies are few.
-- **A sense lost without a word** (it restarted) is not noticed until it sends one;
-  the ear then relays into nothing.
+- **A sense lost without a word** is noticed (§2.1, UNIT-285), at most `BODY_SENSE_CHECK` after it is
+  back; what came meanwhile is lost.
+- **Speaking lost without a word** is noticed by the next phrase: it is refused
+  (`unknown_session`), a session is opened, and it is said. One in the middle of being said
+  is not: nobody reports its end, so its act, and every act after it, waits out
+  `BODY_SPEAK_TIMEOUT`. Whoever was told in words that it began is told its end, blank, only
+  as the next phrase begins; till then, or hearing's `HEARING_WORDS_TIMEOUT`, it is open on that ear.
