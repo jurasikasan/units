@@ -170,6 +170,18 @@ func TestKeysGoWithTheirAccount(t *testing.T) {
 	}
 }
 
+func TestNotAddedUnlessCleared(t *testing.T) {
+	b := book(t, usersYML)
+	var cleared string
+	b.Clear = func(name string) error { cleared = name; return errors.New("no Redis") }
+	if err := add(b, "Dave", "d@example.com", ""); err == nil || cleared != "dave" {
+		t.Errorf("cleared %q, %v", cleared, err)
+	}
+	if got := names(t, b); strings.Contains(got, "dave") {
+		t.Errorf("added all the same: %s", got)
+	}
+}
+
 // gate-user and the door at once: each its own Book on one directory.
 func TestTogether(t *testing.T) {
 	b := book(t, usersYML)

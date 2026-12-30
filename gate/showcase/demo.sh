@@ -5,6 +5,7 @@
 #   demo.sh together an admin adds accounts over HTTP, as gate-user does beside
 #   demo.sh keys     after an admin revoked robot's ci key
 #   demo.sh accounts after an admin added and removed accounts
+#   demo.sh again    after an admin made robot again
 set -u
 B="https://gate.localhost:$GATE_PORT"
 JAR=/jar/cookies
@@ -103,6 +104,18 @@ if [ "${1:-}" = accounts ]; then
   exit $FAILED
 fi
 
+# After that, an admin ran: gate-user add robot robot@example.com < robot-again.
+if [ "${1:-}" = again ]; then
+  echo "robot made again, with nothing of the old one"
+  expect "the session the old one left open" "$(curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$pjar" \
+    -o /dev/null -w '%{http_code}' "$B/api/whoami.txt")" 401
+  expect "  … its refresh token" "$(gate-token token --refresh --file "$TOKENS" >/tmp/new 2>&1 && echo taken || echo refused)" refused
+  expect "  … its API key" "$(kcode laptop)" 401
+  expect "  … its password" "$(login robot robot-showcase)" 401
+  expect "the new password" "$(login robot robot-again)" 200
+  exit $FAILED
+fi
+
 rm -f "$JAR"
 c -o /dev/null -X DELETE "$MAIL/messages"
 
@@ -135,8 +148,12 @@ pc() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$pjar" -c
 to=$(pc -o /dev/null -w '%{redirect_url}' "$url")
 case "$to" in "$B/auth/?"*flow_id=*) expect "  … opened, it asks to log in first" ok ok ;;
   *) expect "  … opened, it asks to log in first" "$to" "$B/auth/?…flow_id=…" ;; esac
-expect "  … the person logs in as robot" "$(pc -o /dev/null -w '%{http_code}' -X POST "$B/auth/api/firstfactor" \
-  -H 'Content-Type: application/json' -d '{"username":"robot","password":"robot-showcase"}')" 200
+# What the login page sends: the password with the flow it was opened for.
+flow=$(echo "$to" | sed -n 's/.*[?&]flow_id=\([^&]*\).*/\1/p')
+expect "  … logged in as robot, sent back to consent" "$(pc -X POST "$B/auth/api/firstfactor" \
+  -H 'Content-Type: application/json' \
+  -d "{\"username\":\"robot\",\"password\":\"robot-showcase\",\"flow\":\"openid_connect\",\"flowID\":\"$flow\"}" \
+  | grep -o '/auth/api/oidc/authorization?\|/consent/openid/decision?' | head -1)" "/auth/api/oidc/authorization?"
 flow=$(pc -o /dev/null -w '%{redirect_url}' "$url" | sed -n 's/.*[?&]flow_id=\([^&]*\).*/\1/p')
 expect "  … is asked to let it in" "$(pc "$B/auth/api/oidc/consent?flow_id=$flow" | grep -o '"scopes":\[[^]]*\]')" \
   '"scopes":["offline_access","authelia.bearer.authz"]'
@@ -278,9 +295,19 @@ expect "  … removed again" "$(admin DELETE accounts/erin%40example.com/keys/ci
 admin POST accounts/erin%40example.com/keys '{"name":"laptop"}' >/dev/null
 laptop=$(said key)
 expect "another key of hers, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "200 200"
+# A second browser of hers, left open and not used while she is gone.
+erin2() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b /jar/erin2 -c /jar/erin2 -o /dev/null -w '%{http_code}' "$@"; }
+rm -f /jar/erin2
+erin2 -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
+  -d '{"username":"erin@example.com","password":"erin-own-password"}' >/dev/null
+expect "  … and one in a second browser" "$(erin2 "$B/api/whoami.txt")" 200
 expect "alice removes erin" "$(admin DELETE accounts/erin%40example.com)" 204
 sleep 1
 expect "  … her key, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "401 401"
+expect "alice adds erin again" "$(admin POST accounts '{"name":"erin@example.com"}')" 201
+sleep 1
+expect "  … the second browser's old session" "$(erin2 "$B/api/whoami.txt")" 401
+admin DELETE accounts/erin%40example.com >/dev/null
 expect "alice removes alice" "$(admin DELETE accounts/alice)" 409
 
 exit $FAILED

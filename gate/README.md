@@ -41,7 +41,7 @@ no session
 a program, robot: a person lets it in once
   the program prints an address at the gate  ok
     … opened, it asks to log in first      ok
-    … the person logs in as robot          200
+    … logged in as robot, sent back to consent /auth/api/oidc/authorization?
     … is asked to let it in                "scopes":["offline_access","authelia.bearer.authz"]
     … allows it, and the browser posts to  https://gate.localhost:8443/gate/code
     … that page, without a session: login  302
@@ -124,8 +124,11 @@ accounts and keys from the application's own page (/gate/api/)
     … it passes no more                    401
     … removed again                        404
   another key of hers, and her session       200 200
+    … and one in a second browser          200
   alice removes erin                         204
     … her key, and her session             401 401
+  alice adds erin again                      201
+    … the second browser's old session     401
   alice removes alice                        409
 ```
 
@@ -167,6 +170,22 @@ accounts an admin changed after the walk
   robot removed: the token it holds          401
     … and one refreshed after              401
     … and its API key                      401
+```
+
+And robot made again, which finds nothing of the old one alive:
+
+```bash
+docker compose exec gate sh -c 'echo robot-again | gate-user add robot robot@example.com'
+docker compose run --rm demo again
+```
+
+```
+robot made again, with nothing of the old one
+  the session the old one left open          401
+    … its refresh token                    refused
+    … its API key                          401
+    … its password                         401
+  the new password                           200
 ```
 
 In a browser: https://gate.localhost:8443/, `alice` / `alice-showcase` or
@@ -318,7 +337,11 @@ curl -H "Authorization: Bearer $(gate-token token --file ~/.config/claude-units/
 
 1. `login` prints an address at the gate and waits for a code.
 2. A person opens it in any browser, logs in **as the program's account**
-   (its password stays with the person), and allows the program in.
+   (its password stays with the person), and allows the program in. When
+   the browser is logged in as someone else already, the page greets them:
+   **Switch user** there logs in anew and comes back to the question.
+   **Logout** does not: Authelia forgets the program's request, the next
+   login ends in the application, and the address is to be opened again.
 3. The browser lands on the site's `/gate/code` (`code.conf`), a page that
    shows the code; the person pastes it to the program and logs out.
 4. The program exchanges the code for an access token and a refresh token
@@ -351,7 +374,8 @@ then speak for that person. Taking a program out is deleting its account
 (`gate-user remove`): its tokens, refreshed or not, and its keys no longer
 pass the door.
 Authelia still trades its refresh token for a new access token; that token
-is refused at the door like the old one.
+is refused at the door like the old one, and both are dropped if an account
+is ever made under that name again.
 
 Where an application names its people by address, a program's account can
 be an address too, a real one: `team+mediacore-adapter@example.com` lands in
@@ -416,6 +440,17 @@ program's tokens stop passing at the next request.
 The password an admin sets need not be told to anyone: the person clicks
 "Reset password?" on the login page, gets a link by mail, and sets their own
 (or adds a passkey once logged in). A person who forgot theirs does the same.
+
+While an account is gone nothing of it passes, but Authelia keeps by name
+what it had: open sessions, programs' OAuth tokens (renewed even then),
+passkeys and second factors, a password reset begun. All of that is dropped
+when an account is made under the name again, whoever took the old one out
+and however, so a name may be used again and starts clean. The log of logins
+stays, and so does a ban. For this gate reads Authelia's sessions in Redis
+and its database directly, as the image's version lays them out
+(`internal/leftovers`; `check.sh` holds it to them), and when it cannot, it
+makes no account and says why: past Authelia's first start, adding an
+account needs Redis up.
 
 An email that is another account's name, or a name that is another
 account's email, is refused, in any case of letters. Authelia, searching

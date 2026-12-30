@@ -27,7 +27,7 @@ provides:
     - nginx/admin.conf     # /gate/api/: accounts and API keys, for an application's own page; a session of a GATE_ADMINS account only
   health: GET :9091/auth/api/health
   client: client/gate-token  # a program's side: prints the address, takes the code, keeps and refreshes tokens
-  admin: gate-user           # in the image: add, remove, list accounts (nobody signs up); key add, list, remove API keys
+  admin: gate-user           # in the image: add, remove, list accounts (nobody signs up); a name made again starts with nothing of the old account; key add, list, remove API keys
   admin_http:                # through nginx/admin.conf; the table is in README, "Accounts from a page"
     - GET /gate/api/accounts
     - POST /gate/api/accounts

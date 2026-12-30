@@ -47,6 +47,7 @@ type Book struct {
 	Dir   string
 	Still time.Duration                // how long users.yml is to be unchanged before a write; 2 s when 0
 	Hash  func(string) (string, error) // a password's argon2 digest; Authelia's own command when nil
+	Clear func(string) error           // drops what an earlier account of the name left in Authelia
 }
 
 func (b Book) users() string { return filepath.Join(b.Dir, "users.yml") }
@@ -160,7 +161,14 @@ func (b Book) Add(a keys.Account, password string) error {
 		if err := b.Free(a); err != nil {
 			return err
 		}
-		// Keys left by an account taken out by hand are not to come alive.
+		// Nothing of an earlier account of the name is to come alive. Here
+		// and not in Remove: an account can also be taken out by hand, and
+		// while it is gone its programs' tokens are still renewed.
+		if b.Clear != nil {
+			if err := b.Clear(a.Name); err != nil {
+				return err
+			}
+		}
 		if _, err := b.Keys().Drop(a.Name); err != nil {
 			return err
 		}
