@@ -322,3 +322,32 @@ func TestPickUpDropGive(t *testing.T) {
 		t.Fatalf("acts: %v", got)
 	}
 }
+
+// UNIT-284: go is an act answered at once: the body records it, and does not
+// know what exits are around it or where they lead.
+func TestGo(t *testing.T) {
+	rdb := testRedis(t)
+	a := startBody(t, rdb, Config{Name: "a"})
+	head := client(t, a.srv.URL)
+	if out := call(t, head, "go", map[string]any{"exit": "door"}); out["exit"] != "door" || len(out) != 1 {
+		t.Fatalf("go: %v", out)
+	}
+	res, err := head.CallTool(context.Background(), &mcp.CallToolParams{Name: "go", Arguments: map[string]any{"exit": "The Door"}})
+	if err != nil || !res.IsError || !strings.HasPrefix(text(res), "bad_argument: exit:") {
+		t.Fatalf("no exit's name: %v %v", res, err)
+	}
+	var got []string
+	for _, e := range entries(t, rdb, "body_a_events") {
+		if e["ce_type"] == actComplete {
+			got = append(got, e["data"].(string))
+		}
+	}
+	var d struct {
+		Tool    string            `json:"tool"`
+		Args    map[string]string `json:"args"`
+		IsError bool              `json:"is_error"`
+	}
+	if len(got) != 1 || json.Unmarshal([]byte(got[0]), &d) != nil || d.Tool != "go" || d.Args["exit"] != "door" || d.IsError {
+		t.Fatalf("its act: %v", got)
+	}
+}

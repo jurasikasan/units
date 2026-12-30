@@ -27,6 +27,10 @@ type giveIn struct {
 	To    string `json:"to" jsonschema:"whom to give it to: another body, by its name"`
 }
 
+type goIn struct {
+	Exit string `json:"exit" jsonschema:"the exit, by its name: what space calls it, the last part of urn:space:<place>:<exit>: you perceived it by"`
+}
+
 type lookIn struct {
 	Organs []string `json:"organs,omitempty" jsonschema:"which senses to take in anew through: ear, eye; none named, all you have"`
 }
@@ -104,6 +108,18 @@ func (b *Body) MCPServer() *mcp.Server {
 		res, err := b.act(ctx, "give", in, traceparent(req), func() (any, error) { return Handed(in), nil })
 		h, _ := res.(Handed)
 		return nil, h, err
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "go",
+		Description: "Go through an exit you perceive around you, to the place it leads to, with what you hold. " +
+			"Whether it leads anywhere is the world's: when it does, you perceive that place next. Answers at once.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in goIn) (*mcp.CallToolResult, Going, error) {
+		if err := CheckExit(in.Exit); err != nil {
+			return nil, Going{}, fmt.Errorf("bad_argument: exit: %v", err)
+		}
+		res, err := b.act(ctx, "go", in, traceparent(req), func() (any, error) { return Going(in), nil })
+		g, _ := res.(Going)
+		return nil, g, err
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "skip_turn",

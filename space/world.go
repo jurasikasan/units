@@ -143,10 +143,26 @@ func (w *World) Reload(ctx context.Context) error {
 	return nil
 }
 
-// Enter is an occupant come in, or moved (its own PUT): prev is where it was.
-func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
+// PutOccupant is an occupant come in, or moved, by whoever runs the world
+// (its PUT): prev is where it was. Kept and done under the one lock, so an
+// act that moves it (go) comes before or after, never between. The same again
+// waits for nobody and does nothing.
+func (w *World) PutOccupant(ctx context.Context, o Occupant) (now Occupant, prev *Occupant, err error) {
+	if is, err := w.Store.Occupant(ctx, o.Name); err == nil && is.Location == o.Location && is.Body == o.Body {
+		return is, &is, nil
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now, prev, err = w.Store.PutOccupant(ctx, o)
+	if err == nil && (prev == nil || prev.Location != now.Location || prev.Body != now.Body) {
+		w.enter(ctx, now, prev, put)
+	}
+	return now, prev, err
+}
+
+// enter is an occupant come into a location, or moved there from prev, how it
+// went as the others see it.
+func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how going) {
 	if prev != nil && prev.Location != now.Location {
 		w.publish(ctx, TypeLeft, *prev)
 	}
@@ -166,7 +182,7 @@ func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
 	}
 	w.here[now.Name] = st
 	if was != nil && was.occ.Location != now.Location {
-		w.showLeft(ctx, was)
+		w.showDone(ctx, was, how.left)
 	}
 	w.follow(ctx, now.Name) // before asking the body: a body.made after this is read
 	if self, err := w.self(ctx, st); err == nil || errors.Is(err, errGone) {
@@ -177,14 +193,22 @@ func (w *World) Enter(ctx context.Context, now Occupant, prev *Occupant) {
 	if st.self != nil {
 		w.holdAll(ctx, st, st.self.Held)
 	}
+	if how.came != "" {
+		w.showDone(ctx, st, how.came)
+	}
 	w.arrive(ctx, st)
 }
 
-// Leave is an occupant gone out of the world (its DELETE): its mouth
-// unpaired, the others' mouths unpaired from its ear.
-func (w *World) Leave(ctx context.Context, o Occupant) {
+// DeleteOccupant is an occupant gone out of the world (its DELETE): its mouth
+// unpaired, the others' mouths unpaired from its ear. ErrNotFound when it was
+// not in it.
+func (w *World) DeleteOccupant(ctx context.Context, name string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	o, err := w.Store.DeleteOccupant(ctx, name)
+	if err != nil {
+		return err
+	}
 	w.publish(ctx, TypeLeft, o)
 	st := w.here[o.Name]
 	w.unholdAll(ctx, st) // it holds them still: they come back with it
@@ -198,16 +222,14 @@ func (w *World) Leave(ctx context.Context, o Occupant) {
 	w.Log.Info("left", "body", o.Name, "location", o.Location)
 	w.pairAll(ctx)
 	if st != nil {
-		w.showLeft(ctx, st)
+		w.showDone(ctx, st, hasLeft)
 	}
+	return nil
 }
 
-// hasLeft is what those who stay see of one who left: space's own words, the
-// same wherever it went.
+// hasLeft is what those who stay see of one taken elsewhere or out of the
+// world: space's own words, the same wherever it went.
 const hasLeft = "has left"
-
-// showLeft shows those in the location st was in that it left.
-func (w *World) showLeft(ctx context.Context, st *state) { w.showDone(ctx, st, hasLeft) }
 
 // showDone shows the others in st's location what st did, from st itself and
 // as an occurrence: to the organs that take its appearance. One not seen
@@ -289,14 +311,18 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 			return
 		}
 		switch d.Tool {
-		case "look_around", "pick_up", "drop", "give":
+		case "look_around", "pick_up", "drop", "give", "go":
 		default:
 			return
 		}
 		w.Counts.Events.Add(1)
 		if d.Tool != "look_around" {
 			w.known(ctx, st) // its eye, for a refusal
-			w.act(ctx, st, d.Tool, d.Args)
+			if d.Tool == "go" {
+				w.walk(ctx, st, d.Args)
+			} else {
+				w.act(ctx, st, d.Tool, d.Args)
+			}
 			return
 		}
 		if !w.known(ctx, st) {

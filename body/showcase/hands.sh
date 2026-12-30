@@ -1,7 +1,7 @@
 #!/bin/sh
 # Hands (UNIT-148): the demo is A's head, and space. It checks:
 #   - A is made with an eye (sight behind it); its tools are its own: pick_up,
-#     drop, give among them, nothing of a phone;
+#     drop, give, go among them, nothing of a phone;
 #   - A's pick_up("phone") answers at once and is an act on A's stream; space
 #     (the demo) reads it and puts the phone into A's hands:
 #     PUT /bodies/a/held/phone with the phone's MCP URL and its token;
@@ -39,8 +39,8 @@ check(code == 201, f"PUT /bodies/a makes A with an eye: {code}")
 wait("A's eye with sight behind it", lambda: get(H + "/bodies/a")["eyes"][0]["sense"])
 names = tools()
 print("A's tools:", names)
-check({"pick_up", "drop", "give"} <= set(names) and not [n for n in names if n.startswith("phone__")],
-      "A's tools are its own: pick_up, drop, give among them, nothing of a phone")
+check({"pick_up", "drop", "give", "go"} <= set(names) and not [n for n in names if n.startswith("phone__")],
+      "A's tools are its own: pick_up, drop, give, go among them, nothing of a phone")
 
 out = tool(MCP, "pick_up", {"thing": "phone"})
 check(out == {"thing": "phone"}, f"pick_up answers at once with what was asked: {out}")

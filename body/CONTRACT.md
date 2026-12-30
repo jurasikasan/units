@@ -1,5 +1,9 @@
 # body — contract
 
+Revision 19 (UNIT-284): a head goes through an exit of the place its body is in, `go(exit)`
+(§2.3), an act space answers as it answers `pick_up`. **Every body offers one tool more**:
+where nobody plays space, or on foot is no way to go, take it away (`tools`, `deny`). Release
+space first (its revision 12): an earlier one passes the act over, and nothing comes of it.
 Revision 18 (UNIT-277): whoever pairs the mouth may say whom it is to that target, `as`
 (§2.7): the mouth's packets there carry it, and hearing names the voice by it instead of its
 SSRC. Its own voice is known by that name too (§2.3). Without `as` nothing changes.
@@ -387,6 +391,14 @@ and answers it in the world — puts the thing into the body's hands (§2.8), ta
 into another's; the head sees it as the thing's tools appearing among the body's, or
 going. `thing` is a thing's id (§2.8), `to` a body's name; anything else is `bad_argument`.
 
+**`go(exit)`** → `{exit}` — on every body. To go through an exit of the place the body is in,
+to the place it leads to, with what it holds. A recorded act answered at once, as `pick_up`
+is: the body does not know what exits are around it, nor where it is. Whoever plays space
+reads the act and answers it in the world: the head perceives the place come to, or, from
+the place it is still in, why it did not go. `exit` is the exit's name, as space tells it (the
+last part of `urn:space:<place>:<exit>:`), of the same letters as a thing's id; anything else
+is `bad_argument`.
+
 **`skip_turn()`** → `{skipped: true}`. Does nothing, on purpose: the head waits for the
 next batch of perception. Answers at once.
 
@@ -471,7 +483,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `language` | the senses' session language, ISO 639-1 | they guess |
 | `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak, and not begun while another is speaking (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
-| `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["pick_up", "drop", "give", "look_around"]}` where nobody plays space | all it could have |
+| `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["pick_up", "drop", "give", "go", "look_around"]}` where nobody plays space | all it could have |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes, a `tools` set since through its own door (§2.3)
 included. Another

@@ -15,7 +15,7 @@ import (
 type Store interface {
 	Locations(ctx context.Context) ([]Location, error)
 	Location(ctx context.Context, name string) (Location, error)
-	// PutLocation writes it whole, its sources replaced; created says it was
+	// PutLocation writes it whole, its sources and exits replaced; created says it was
 	// not there. fresh only makes it: ErrExists when it is there.
 	PutLocation(ctx context.Context, l Location, fresh bool) (created bool, err error)
 	// DeleteLocation takes it away with its sources: ErrNotFound, or an
@@ -94,6 +94,9 @@ END $$;
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT '';
 -- UNIT-263: since when a thing lies where it lies.
 ALTER TABLE things ADD COLUMN IF NOT EXISTS lies_since timestamptz NOT NULL DEFAULT now();
+-- UNIT-284: a location's exits, as they are told. Where one leads is no
+-- reference: it may be a location not made yet, or taken away since.
+ALTER TABLE locations ADD COLUMN IF NOT EXISTS exits jsonb NOT NULL DEFAULT '[]';
 CREATE INDEX IF NOT EXISTS things_location ON things (location);
 CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
@@ -110,13 +113,13 @@ func NewPGStore(ctx context.Context, pool *pgxpool.Pool) (*PGStore, error) {
 }
 
 func (p *PGStore) Locations(ctx context.Context) ([]Location, error) {
-	rows, err := p.pool.Query(ctx, `SELECT name, title, timezone FROM locations ORDER BY name`)
+	rows, err := p.pool.Query(ctx, `SELECT name, title, timezone, exits FROM locations ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	ls, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Location, error) {
 		var l Location
-		return l, r.Scan(&l.Name, &l.Title, &l.Timezone)
+		return l, r.Scan(&l.Name, &l.Title, &l.Timezone, &l.Exits)
 	})
 	if err != nil {
 		return nil, err
@@ -136,7 +139,7 @@ func (p *PGStore) Locations(ctx context.Context) ([]Location, error) {
 
 func (p *PGStore) Location(ctx context.Context, name string) (Location, error) {
 	l := Location{Name: name}
-	err := p.pool.QueryRow(ctx, `SELECT title, timezone FROM locations WHERE name = $1`, name).Scan(&l.Title, &l.Timezone)
+	err := p.pool.QueryRow(ctx, `SELECT title, timezone, exits FROM locations WHERE name = $1`, name).Scan(&l.Title, &l.Timezone, &l.Exits)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Location{}, ErrNotFound
 	}
@@ -180,16 +183,22 @@ func (p *PGStore) PutLocation(ctx context.Context, l Location, fresh bool) (bool
 		return false, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a committed tx rolls back to nothing
+	exits := []byte("[]")
+	if len(l.Exits) > 0 {
+		if exits, err = json.Marshal(l.Exits); err != nil {
+			return false, err
+		}
+	}
 	var created bool
-	q := `INSERT INTO locations (name, title, timezone) VALUES ($1, $2, $3)
-		ON CONFLICT (name) DO UPDATE SET title = $2, timezone = $3
+	q := `INSERT INTO locations (name, title, timezone, exits) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (name) DO UPDATE SET title = $2, timezone = $3, exits = $4
 		RETURNING (xmax = 0)`
 	if fresh {
-		q = `INSERT INTO locations (name, title, timezone) VALUES ($1, $2, $3)
+		q = `INSERT INTO locations (name, title, timezone, exits) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name) DO NOTHING
 		RETURNING true`
 	}
-	err = tx.QueryRow(ctx, q, l.Name, l.Title, l.Timezone).Scan(&created)
+	err = tx.QueryRow(ctx, q, l.Name, l.Title, l.Timezone, exits).Scan(&created)
 	if fresh && errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrExists
 	}

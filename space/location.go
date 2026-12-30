@@ -29,6 +29,7 @@ type Location struct {
 	Title    string   `json:"title"`
 	Timezone string   `json:"timezone,omitempty"`
 	Sources  []Source `json:"sources"`
+	Exits    []Exit   `json:"exits,omitempty"`
 }
 
 // Source is a thing in a location that a sense takes in. Name addresses it
@@ -89,7 +90,7 @@ var (
 )
 
 // Check holds a location to the contract: names, a title, a zone that is one, each source of a
-// sense the table knows with parts that sense takes. It answers the location
+// sense the table knows with parts that sense takes, each exit leading to another place. It answers the location
 // as it is kept: title trimmed, sources never null.
 func (l Location) Check() (Location, error) {
 	l.Title = strings.TrimSpace(l.Title)
@@ -113,6 +114,15 @@ func (l Location) Check() (Location, error) {
 		seen[src.Name] = true
 		if _, err := Records(l.Name, src); err != nil {
 			return l, fmt.Errorf("%w: source %s: %v", ErrInvalid, src.Name, err)
+		}
+	}
+	for i, e := range l.Exits {
+		if !nameRule.MatchString(e.Name) || seen[e.Name] {
+			return l, fmt.Errorf("%w: exit %d: a name of its own, among the sources too, named as a location is", ErrInvalid, i)
+		}
+		seen[e.Name] = true
+		if err := e.check(l.Name); err != nil {
+			return l, fmt.Errorf("%w: exit %s: %v", ErrInvalid, e.Name, err)
 		}
 	}
 	if l.Sources == nil {

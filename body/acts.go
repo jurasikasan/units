@@ -55,6 +55,12 @@ type Handed struct {
 	To    string `json:"to,omitempty"`
 }
 
+// Going is go's answer: the exit asked, at once. Whether it led anywhere is
+// the world's: the place come to is perceived, or why it was not.
+type Going struct {
+	Exit string `json:"exit"`
+}
+
 // perceiving is the perceiving organs named, in the body's order (ear, eye),
 // each once; none named, every one the body has. A mouth perceives nothing;
 // an organ the body has not, or no organ at all, is bad_argument.
