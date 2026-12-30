@@ -41,7 +41,7 @@ provides:
       - body.act-complete       # the same act_id and started_at, its result or error, ended_at
       - body.organ-opened       # /bodies/{name}: {organ}
       - body.organ-closed
-      - body.organ-paired       # {organ: mouth, target, to}
+      - body.organ-paired       # {organ: mouth, target, to, as when named}
       - body.organ-unpaired
       - body.sense-attached     # {organ, sense, session_id}: its ready bus answers from now on
       - body.sense-detached     # {organ, sense, session_id}: the session that closed

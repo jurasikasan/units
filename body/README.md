@@ -4,7 +4,8 @@ A body (`CONTRACT.md`): one subject, a socket between the world and a head. It h
 — an ear, an eye, a mouth — each a UDP place of its own that everything passes through:
 the ear and the eye relay sound, light and ready signals (SenML) to its own hearing and
 sight sessions and can be closed; the mouth sends what `abilities/speaking` says to every
-target it is paired with, under the body's own SSRC. Who hears whom is not the body's:
+target it is paired with, under the body's own SSRC, and under the name whoever paired it
+gave (`as`, a CNAME header extension). Who hears whom is not the body's:
 whoever plays space pairs the mouth (`PUT /bodies/{name}/mouth/targets/{id}`) and points
 sources at the organs, whose addresses `GET /body` gives with its appearance — what an observer perceives of it,
 OpenAI content parts (words, pictures), carried for whoever plays space and read by nothing

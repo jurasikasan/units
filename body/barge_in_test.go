@@ -36,7 +36,7 @@ func TestBargeIn(t *testing.T) {
 		b := r.host.Body(c.name)
 		eventually(t, c.name+"'s ear", func() bool { return senseOn(b, "ear") })
 		line := newSink(t, 1)
-		do(t, http.MethodPut, r.srv.URL+"/bodies/"+c.name+"/mouth/targets/line", map[string]any{"to": line.addr()})
+		do(t, http.MethodPut, r.srv.URL+"/bodies/"+c.name+"/mouth/targets/line", map[string]any{"to": line.addr(), "as": "urn:body:" + c.name + ":"})
 		cs := clientAt(t, r.srv.URL+"/bodies/"+c.name+"/mcp")
 
 		answer := make(chan map[string]any, 1)
@@ -45,8 +45,10 @@ func TestBargeIn(t *testing.T) {
 		eventually(t, c.name+" plays", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.playing != "" })
 
 		// Its own voice, heard back on the line, is not another speaking.
-		publish(t, rdb, HearingStream, "/senses/hearing", "speechrecog.start-of-input", c.session,
-			map[string]any{"session_id": c.session, "source": b.mouthSource()})
+		for _, own := range []string{b.mouthSource(), "urn:body:" + c.name + ":"} {
+			publish(t, rdb, HearingStream, "/senses/hearing", "speechrecog.start-of-input", c.session,
+				map[string]any{"session_id": c.session, "source": own})
+		}
 		time.Sleep(200 * time.Millisecond)
 		if got := speaking.bargedIn(); len(got) != before {
 			t.Fatalf("%s: cut by its own voice: %v", c.name, got)
@@ -54,7 +56,7 @@ func TestBargeIn(t *testing.T) {
 		// The other side begins to speak, twice: one barge-in.
 		for range 2 {
 			publish(t, rdb, HearingStream, "/senses/hearing", "speechrecog.start-of-input", c.session,
-				map[string]any{"session_id": c.session, "source": "0000a11c"})
+				map[string]any{"session_id": c.session, "source": "urn:body:mira:"})
 		}
 		out := <-answer
 		if !c.bargeIn {

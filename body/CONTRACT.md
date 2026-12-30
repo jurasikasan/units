@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 18 (UNIT-277): whoever pairs the mouth may say whom it is to that target, `as`
+(§2.7): the mouth's packets there carry it, and hearing names the voice by it instead of its
+SSRC. Its own voice is known by that name too (§2.3). Without `as` nothing changes.
 Revision 17 (UNIT-258): what a held thing shows goes to the eye marked `is_state: true`
 (§2.8): an update that changed nothing on its screen is nothing new to a mind.
 Revision 16 (UNIT-255): which acts a body has, of those it could have, is its application's
@@ -285,7 +288,8 @@ handler does: a held thing's call is cancelled towards the thing. An older clien
 BARGE-IN-OCCURRED on the recogniser's START-OF-INPUT). While `speak_aloud` waits for its
 phrase (from `speak`'s answer to the phrase's `speak-complete`), a
 `speechrecog.start-of-input` of the body's hearing session whose `source` is not its own
-mouth's SSRC (§2.7, as hearing names a source: 8 lowercase hex digits) makes the body call
+mouth's — its SSRC (§2.7, as hearing names a source: 8 lowercase hex digits) or a name the
+mouth is paired as (`as`, §2.7) — makes the body call
 speaking's `barge_in_occurred {session_id}` on the phrase's session, once per phrase
 (counted, `barge_ins`). Speaking cuts the phrase and reports its `speak-complete`
 (`barge-in`, `spoken` so far), which `speak_aloud` answers and its act carries, as for any
@@ -526,12 +530,20 @@ on the body's stream: `body.organ-opened` / `body.organ-closed`, `data` `{"organ
 A closed mouth sends nothing, and `speak_aloud` says nothing through it.
 
 **Pairing the mouth** is done by whoever plays space — who hears whom is not the body's
-to know: `PUT /bodies/{name}/mouth/targets/{id}` `{"to": "host:port"}` → `201` (`200` when
-that id is moved, or already there), the mouth's view; `{id}` as a body's name; a `to` that is
+to know: `PUT /bodies/{name}/mouth/targets/{id}` `{"to": "host:port", "as": "urn:body:a:"?}` →
+`201` (`200` when that id is moved, named otherwise, or already there), the mouth's view; `{id}` as a body's name; a `to` that is
 no `host:port`, or does not resolve, is `400`. `DELETE …/targets/{id}` → `204`, or `404`. Each
 change is recorded: `body.organ-paired` / `body.organ-unpaired`, `data` `{"organ": "mouth",
-"target": id, "to": "host:port"}`. A target is another body's ear, a device's downlink (a
+"target": id, "to": "host:port"}`, and `as` when paired with one. A target is another body's ear, a device's downlink (a
 web call's `audio_in`), anything that takes speaking's L16.
+
+**`as`**, optional, is whom the mouth is to that target: a URN of a SenML name's characters
+(RFC 8428 §4.5.1), at most 255, else `400`. The body reads nothing in it: whoever plays space
+knows by what name this body is perceived. Every packet to that target carries it as its
+CNAME in an RTP header extension (RFC 7941; the form in hearing CONTRACT §4.1), so the voice
+is named from its first packet, and whoever listens needs telling nothing, nor again after a
+restart. SSRC, sequence, timestamp and sound are as ever, and so are the packets to a target
+with no `as`: a device line is paired without one.
 
 `GET /bodies/{name}/organs` — each organ the body has, by kind: `address`, `open`, `sense`
 and `session` (ear, eye: the id of the sense session behind it, absent while there is none),

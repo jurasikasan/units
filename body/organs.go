@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"sync"
@@ -175,6 +176,47 @@ type organ struct {
 type target struct {
 	to   string
 	addr *net.UDPAddr
+	as   string // whom the mouth is to that target; "" its SSRC says
+	ext  []byte // as, as the packets there carry it (cnameExt)
+}
+
+// cnameID is the local identifier of the CNAME header extension
+// (urn:ietf:params:rtp-hdrext:sdes:cname, RFC 7941) on a mouth's packets and
+// in hearing (its CONTRACT §4.1), fixed as payload type 96 is: there is no
+// signalling between them to agree on one.
+const cnameID = 1
+
+// asRule is a SenML name (RFC 8428 §4.5.1) that is a URN, as a body or a
+// thing is named to a sense.
+var asRule = regexp.MustCompile(`^urn:[A-Za-z0-9:./_-]{1,251}$`)
+
+// cnameExt is as in an RTP header extension: RFC 8285's two-byte header (a
+// name may be longer than the one-byte form's 16), one element, padded to
+// whole words.
+func cnameExt(as string) []byte {
+	if as == "" {
+		return nil
+	}
+	words := (2 + len(as) + 3) / 4
+	ext := make([]byte, 4+4*words)
+	binary.BigEndian.PutUint16(ext, 0x1000)
+	binary.BigEndian.PutUint16(ext[2:], uint16(words))
+	ext[4], ext[5] = cnameID, byte(len(as))
+	copy(ext[6:], as)
+	return ext
+}
+
+// putExt is pkt with ext in its header; pkt itself when there is none to put,
+// or it has an extension already (speaking sends none).
+func putExt(pkt, ext []byte) []byte {
+	head := 12 + 4*int(pkt[0]&0x0f)
+	if len(ext) == 0 || pkt[0]&0x10 != 0 || len(pkt) < head {
+		return pkt
+	}
+	out := make([]byte, 0, len(pkt)+len(ext))
+	out = append(append(append(out, pkt[:head]...), ext...), pkt[head:]...)
+	out[0] |= 0x10
+	return out
 }
 
 // voiceState carries the mouth's own stream across speaking's sessions: one
@@ -274,7 +316,8 @@ func (o *organ) relay(i int) {
 }
 
 // speak copies what speaking sends to every target, under the mouth's own
-// SSRC, its sequence and timestamp continuous across speaking's sessions.
+// SSRC, its sequence and timestamp continuous across speaking's sessions, and
+// to a target paired with an as, under that name too.
 func (o *organ) speak() {
 	buf := make([]byte, 65536)
 	for {
@@ -291,9 +334,9 @@ func (o *organ) speak() {
 		o.mu.Lock()
 		o.voice.rewrite(pkt, time.Now())
 		open := o.open
-		ts := make([]*net.UDPAddr, 0, len(o.targets))
+		ts := make([]target, 0, len(o.targets))
 		for _, t := range o.targets {
-			ts = append(ts, t.addr)
+			ts = append(ts, t)
 		}
 		o.mu.Unlock()
 		switch {
@@ -302,8 +345,8 @@ func (o *organ) speak() {
 		case len(ts) == 0:
 			o.n.NoTarget.Add(1)
 		default:
-			for _, to := range ts {
-				if _, err := o.conns[0].WriteToUDP(pkt, to); err != nil {
+			for _, t := range ts {
+				if _, err := o.conns[0].WriteToUDP(putExt(pkt, t.ext), t.addr); err != nil {
 					o.n.Errors.Add(1)
 				} else {
 					o.n.Out.Add(1)
@@ -456,14 +499,19 @@ func (b *Body) SetOpen(ctx context.Context, kind string, open bool) (bool, error
 }
 
 // Pair aims the mouth at one more target (host:port), or moves the target
-// of that id. created: there was none of that id.
-func (b *Body) Pair(ctx context.Context, id, to string) (bool, error) {
+// of that id. as, when not empty, is whom the mouth is to that target: said
+// by whoever plays space, carried on every packet there. created: there was
+// none of that id.
+func (b *Body) Pair(ctx context.Context, id, to, as string) (bool, error) {
 	o := b.organs.mouth
 	if o == nil {
 		return false, errors.New("not_found: this body has no mouth")
 	}
 	if err := CheckName(id); err != nil {
 		return false, fmt.Errorf("bad_argument: target id: %v", err)
+	}
+	if as != "" && !asRule.MatchString(as) {
+		return false, fmt.Errorf("bad_argument: as %q: a URN like urn:body:a: is wanted, of a SenML name's characters", as)
 	}
 	host, port, err := net.SplitHostPort(to)
 	if err != nil || host == "" || port == "" {
@@ -475,13 +523,17 @@ func (b *Body) Pair(ctx context.Context, id, to string) (bool, error) {
 	}
 	o.mu.Lock()
 	old, had := o.targets[id]
-	o.targets[id] = target{to: to, addr: addr}
+	o.targets[id] = target{to: to, addr: addr, as: as, ext: cnameExt(as)}
 	o.mu.Unlock()
-	if had && old.to == to {
+	if had && old.to == to && old.as == as {
 		return false, nil
 	}
-	b.record(ctx, organPaired, map[string]any{"organ": "mouth", "target": id, "to": to})
-	b.Log.Info("organ: paired", "organ", "mouth", "target", id, "to", to)
+	data := map[string]any{"organ": "mouth", "target": id, "to": to}
+	if as != "" {
+		data["as"] = as
+	}
+	b.record(ctx, organPaired, data)
+	b.Log.Info("organ: paired", "organ", "mouth", "target", id, "to", to, "as", as)
 	return !had, nil
 }
 
