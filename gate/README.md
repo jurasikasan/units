@@ -387,6 +387,13 @@ The password an admin sets need not be told to anyone: the person clicks
 "Reset password?" on the login page, gets a link by mail, and sets their own
 (or adds a passkey once logged in). A person who forgot theirs does the same.
 
+An email that is another account's name, or a name that is another
+account's email, is refused, in any case of letters. Authelia, searching
+names case-insensitively, does not start on such a `users.yml`, and it reads
+the file for that only when it starts: the mistake would sleep until the
+next restart and then take the door down. Two accounts may share an email
+that is no one's name.
+
 Authelia writes `/data/users.yml` too, whenever someone changes their
 password, in its own layout; `gate-user` reads the file as it finds it.
 Authelia also misses a change that comes within half a second or so of the

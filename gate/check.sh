@@ -65,6 +65,13 @@ run "up again" compose up -d --wait
 run "session and a program's refresh token survive" compose run --rm demo session
 run "gate on a new address" env COMPOSE_FILE=showcase/compose.yaml ../scripts/move_address.sh gate
 run "nginx finds it there" compose run --rm demo session
+# What Authelia would refuse at its next start is refused when it is made.
+clash() {
+  compose exec -T gate sh -c '
+    ! echo pw | gate-user add adapter Carol.Smith@Example.com 2>/tmp/said && grep -q "another account, carol.smith@example.com" /tmp/said &&
+    ! echo pw | gate-user add Alice@example.com other@example.com 2>/tmp/said && grep -q "another account, alice" /tmp/said'
+}
+run "an email that is another's name, a name that is another's email: refused" clash
 # An admin's keys: none for an account that is not there, the list never
 # shows a key, and one revoked leaves robot's other key, token and session.
 keys_admin() {

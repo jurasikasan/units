@@ -1,20 +1,19 @@
-// gate-keys is gate's API keys: the checker nginx's auth_request asks, and
-// the admin's commands behind `gate-user key`.
+// gate-keys is gate's own code: the checker of API keys that nginx's
+// auth_request asks, and gate-user, the admin's commands.
 //
 //	gate-keys serve [--listen :9092] [--authelia 127.0.0.1:9091] [--data /data] [-- command…]
-//	gate-keys add <account> <name> [--days N]   prints the key, once
-//	gate-keys list [<account>]                  account, name, made, ends; never the key
-//	gate-keys remove <account> <name>           revokes that key
-//	gate-keys drop <account>                    revokes all of an account's keys
+//	gate-keys user …   what `gate-user …` runs; see usage below
 //
 // serve with a command runs it as its child (Authelia, in the image) and
 // lives as long as it does: one container, and if either stops, both do.
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -28,13 +27,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jurasikasan/units/gate/internal/accounts"
 	"github.com/jurasikasan/units/gate/internal/keys"
 )
 
-const (
-	dataDir     = "/data"
-	defaultDays = 90
-)
+const dataDir = "/data"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -45,14 +42,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		os.Exit(serve(args))
-	case "add":
-		err = add(args)
-	case "list":
-		err = list(args)
-	case "remove":
-		err = remove(args)
-	case "drop":
-		err = drop(args)
+	case "user":
+		err = user(args)
 	default:
 		usage()
 	}
@@ -62,6 +53,10 @@ func main() {
 			usage()
 		}
 		fmt.Fprintf(os.Stderr, "gate-user: %v\n", err)
+		var refused *keys.Error
+		if errors.As(err, &refused) && refused.Kind == keys.Invalid {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -71,29 +66,132 @@ type usageError struct{}
 func (usageError) Error() string { return "usage" }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage: gate-user key add <account> <name> [--days N]
+	fmt.Fprintln(os.Stderr, `usage: gate-user add <name> [email] [display name] < password
+       gate-user remove <name>
+       gate-user list
+       gate-user key add <account> <name> [--days N]
        gate-user key list [<account>]
-       gate-user key remove <account> <name>`)
+       gate-user key remove <account> <name>
+A name is lowercase letters, digits, '.', '_', '+', '-', or an address: then
+the email may be left out, it is the name. list gives name, email and display
+name, one account a line. A key is printed once and kept only as its hash; it
+ends in N days, 90 unless said. Removing an account revokes its keys.`)
 	os.Exit(2)
 }
 
-func store() keys.Store { return keys.Store{Path: filepath.Join(dataDir, "keys.json")} }
+func book() accounts.Book { return accounts.Book{Dir: dataDir} }
 
-func add(args []string) error {
-	days := float64(defaultDays)
+// user is gate-user.
+func user(args []string) error {
+	if len(args) == 0 {
+		return usageError{}
+	}
+	switch args[0] {
+	case "add":
+		return addAccount(args[1:])
+	case "remove":
+		return removeAccount(args[1:])
+	case "list":
+		return listAccounts(args[1:])
+	case "key":
+		if len(args) < 2 {
+			return usageError{}
+		}
+		switch args[1] {
+		case "add":
+			return addKey(args[2:])
+		case "remove":
+			return removeKey(args[2:])
+		case "list":
+			return listKeys(args[2:])
+		}
+	}
+	return usageError{}
+}
+
+// add <name> [email] [display name], the password on stdin.
+func addAccount(args []string) error {
+	if len(args) < 1 || len(args) > 3 {
+		return usageError{}
+	}
+	name, rest := args[0], args[1:]
+	email, display := "", ""
+	if len(rest) > 0 && strings.Contains(rest[0], "@") {
+		email, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 {
+		display, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 {
+		return usageError{}
+	}
+	a, err := accounts.New(name, email, display)
+	if err != nil {
+		return err
+	}
+	if err := book().Free(a); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	password := strings.TrimSuffix(line, "\n")
+	if password == "" {
+		return keys.Errorf(keys.Invalid, "no password on stdin")
+	}
+	if err := book().Add(a, password); err != nil {
+		return err
+	}
+	fmt.Printf("gate-user: %s added\n", a.Name)
+	return nil
+}
+
+func removeAccount(args []string) error {
+	if len(args) != 1 {
+		return usageError{}
+	}
+	name := strings.ToLower(args[0])
+	n, err := book().Remove(name)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("gate-user: %s removed\n", name)
+	if n > 0 {
+		fmt.Fprintf(os.Stderr, "gate-user: %d key(s) of %s removed\n", n, name)
+	}
+	return nil
+}
+
+func listAccounts(args []string) error {
+	if len(args) != 0 {
+		return usageError{}
+	}
+	as, err := book().List()
+	if err != nil {
+		return err
+	}
+	for _, a := range as {
+		fmt.Printf("%s\t%s\t%s\n", a.Name, a.Email, a.DisplayName)
+	}
+	return nil
+}
+
+func addKey(args []string) error {
+	days := float64(accounts.DefaultDays)
 	var pos []string
 	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--days" && i+1 < len(args):
-			d, err := strconv.ParseFloat(args[i+1], 64)
-			if err != nil || d <= 0 {
-				return fmt.Errorf("--days takes a number above 0, not %q", args[i+1])
-			}
-			days, i = d, i+1
-		case strings.HasPrefix(a, "--days="):
-			d, err := strconv.ParseFloat(strings.TrimPrefix(a, "--days="), 64)
-			if err != nil || d <= 0 {
-				return fmt.Errorf("--days takes a number above 0, not %q", a)
+		a := args[i]
+		v, isDays := strings.CutPrefix(a, "--days=")
+		if a == "--days" && i+1 < len(args) {
+			i++
+			v, isDays = args[i], true
+		}
+		switch {
+		case isDays:
+			d, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				return keys.Errorf(keys.Invalid, "--days takes a number above 0, not %q", v)
 			}
 			days = d
 		case strings.HasPrefix(a, "-"):
@@ -105,30 +203,21 @@ func add(args []string) error {
 	if len(pos) != 2 {
 		return usageError{}
 	}
-	account, name := strings.ToLower(pos[0]), pos[1]
-	users, err := keys.LoadUsers(filepath.Join(dataDir, "users.yml"))
-	if err != nil {
-		return err
-	}
-	if _, ok := users[account]; !ok {
-		return fmt.Errorf("no account %s", account)
-	}
-	life := time.Duration(days * float64(24*time.Hour))
-	key, err := store().Add(account, name, time.Now(), life)
+	key, kept, err := book().AddKey(pos[0], pos[1], days)
 	if err != nil {
 		return err
 	}
 	fmt.Println(key)
 	fmt.Fprintf(os.Stderr, "gate-user: key %s for %s, until %s; shown this once, kept only as its hash\n",
-		name, account, time.Now().Add(life).UTC().Format(time.RFC3339))
+		kept.Name, kept.Account, kept.Ends.Format(time.RFC3339))
 	return nil
 }
 
-func list(args []string) error {
+func listKeys(args []string) error {
 	if len(args) > 1 {
 		return usageError{}
 	}
-	ks, err := store().Load()
+	ks, err := book().Keys().Load()
 	if err != nil {
 		return err
 	}
@@ -141,30 +230,15 @@ func list(args []string) error {
 	return nil
 }
 
-func remove(args []string) error {
+func removeKey(args []string) error {
 	if len(args) != 2 {
 		return usageError{}
 	}
 	account, name := strings.ToLower(args[0]), args[1]
-	if err := store().Remove(account, name); err != nil {
+	if err := book().Keys().Remove(account, name); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "gate-user: key %s of %s removed\n", name, account)
-	return nil
-}
-
-func drop(args []string) error {
-	if len(args) != 1 {
-		return usageError{}
-	}
-	account := strings.ToLower(args[0])
-	n, err := store().Drop(account)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		fmt.Fprintf(os.Stderr, "gate-user: %d key(s) of %s removed\n", n, account)
-	}
 	return nil
 }
 

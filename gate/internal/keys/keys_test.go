@@ -69,7 +69,7 @@ func (f *fixture) ask(t *testing.T, auth string) (int, string) {
 
 func (f *fixture) add(t *testing.T, account, name string, life time.Duration) string {
 	t.Helper()
-	k, err := f.store.Add(account, name, f.now, life)
+	k, _, err := f.store.Add(account, name, f.now, life)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,10 +195,10 @@ func TestUnreadableUsersPassesNoKey(t *testing.T) {
 func TestStore(t *testing.T) {
 	f := newFixture(t)
 	f.add(t, "robot", "laptop", time.Hour)
-	if _, err := f.store.Add("robot", "laptop", f.now, time.Hour); err == nil {
+	if _, _, err := f.store.Add("robot", "laptop", f.now, time.Hour); err == nil {
 		t.Error("a second key of the same name was made")
 	}
-	if _, err := f.store.Add("robot", "Bad Name", f.now, time.Hour); err == nil {
+	if _, _, err := f.store.Add("robot", "Bad Name", f.now, time.Hour); err == nil {
 		t.Error("a name with a space was taken")
 	}
 	if err := f.store.Remove("robot", "nothing"); err == nil {
@@ -221,7 +221,7 @@ func BenchmarkCheck(b *testing.B) {
 	dir := b.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "users.yml"), []byte(usersYML), 0o600)
 	s := Store{Path: filepath.Join(dir, "keys.json")}
-	k, _ := s.Add("robot", "laptop", time.Now(), time.Hour)
+	k, _, _ := s.Add("robot", "laptop", time.Now(), time.Hour)
 	c := &Checker{Keys: s.Path, Users: filepath.Join(dir, "users.yml")}
 	for b.Loop() {
 		if _, ok := c.Check(k); !ok {
