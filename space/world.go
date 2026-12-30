@@ -59,6 +59,7 @@ type World struct {
 	Follow  Follower
 	Client  *http.Client
 	Log     *slog.Logger
+	Hands   int // how many things one picks up or is given; 0: no bound
 	Counts  Counts
 	mu      sync.Mutex
 	here    map[string]*state
@@ -89,9 +90,12 @@ func (st *state) seen() json.RawMessage {
 	return st.looks
 }
 
+// DefaultHands is how many things one holds by its own acts: two hands.
+const DefaultHands = 2
+
 // NewWorld is a world with nobody in it until Reload.
 func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
-	return &World{Store: st, Pub: pub, Follow: f, Log: log,
+	return &World{Store: st, Pub: pub, Follow: f, Log: log, Hands: DefaultHands,
 		Client: &http.Client{Timeout: 10 * time.Second}, here: map[string]*state{}}
 }
 

@@ -69,4 +69,5 @@ config:
     SEED_FILE: ""                 # locations made at start when not there yet (a JSON array); one there is left alone
     SPACE_RECONCILE: 30s          # how often every body is asked anew and the pairings fixed
     SPACE_GROUP: space            # the consumer group on the bodies' streams
+    SPACE_HANDS: "2"              # how many things one holds by pick_up and give; 0: no bound
   secrets: {}

@@ -1,5 +1,9 @@
 # space — contract
 
+Revision 9 (UNIT-276): one holds no more than two things by its own acts, `SPACE_HANDS`
+(§5, §6.2): **a behaviour that changes for a world already running**; `0` keeps it as it
+was. What is held over the bound stays held. A `pick_up` refused says what is true whether
+or not the place's words name the thing: other words than before, for whoever compared them.
 Revision 8 (UNIT-275): a location can be taken away, `DELETE /locations/{name}` (§1), when
 nobody is in it and nothing lies in it.
 Revision 7 (UNIT-265): those who stay see that somebody left, `has left`, an occurrence from
@@ -228,6 +232,7 @@ failure with its `err` — never a thing's header values.
 | `SEED_FILE` | locations made at start when not there | none |
 | `SPACE_RECONCILE` | how often bodies are asked anew and pairings fixed | `30s` |
 | `SPACE_GROUP` | the consumer group on the bodies' streams | `space` |
+| `SPACE_HANDS` | how many things one holds by its own acts (§6.2); `0`: no bound | `2` |
 
 ## 6. Things
 
@@ -277,9 +282,19 @@ Space answers a body's acts (body CONTRACT §2.3), read off its stream as `look_
 
 | Act | Done when | Then | Refused with |
 |---|---|---|---|
-| `pick_up(thing)` | the thing lies in the actor's location | held by the actor; `space.thing-picked-up` | `There is no <thing> here.` |
+| `pick_up(thing)` | the thing lies in the actor's location, and its hands are not full | held by the actor; `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source of the location, by its name), `You hold the <thing> already.`, `Nothing called <thing> can be picked up here.` (anything else), `Your hands are full: you hold <thing>, <thing>.` |
 | `drop(thing)` | the actor holds it | lies in the actor's location, seen there; `space.thing-dropped` | `You hold no <thing>.` |
-| `give(thing, to)` | the actor holds it, and `to` is another occupant in its location | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.` |
+| `give(thing, to)` | the actor holds it, and `to` is another occupant in its location whose hands are not full | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.`, `The hands of <to> are full.` |
+
+Space does not know what a source's words name: a kettle its description puts on the stove
+is no thing, and yet the actor has just seen it. So the refusal does not say that it is not
+there, only that it is not to be had.
+
+**Hands are full** at `SPACE_HANDS` things held (default 2, whole or broken, with a server
+or without; `0`: never). The bound is on acts: whoever runs the world puts into anybody's
+hands what it will (`held_by`), and what is held over the bound — put there, or before
+there was one — stays held; its holder takes no more until it holds fewer. Weight and bags
+are not here.
 
 The body answers its act at once and knows nothing of what is around (body CONTRACT
 §2.3), so a refusal can only be perceived: a record

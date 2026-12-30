@@ -55,7 +55,7 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 
 	r.act("c", "pick_up", map[string]string{"thing": "phone"})
 	same(t, "c in the square cannot pick up the phone in the tavern: refused to its eye", r.bodies.taken(), []packet{
-		{"c", "eye", []Record{{BaseName: "urn:space:square:", Name: "description", String: "There is no phone here."}}}})
+		{"c", "eye", []Record{{BaseName: "urn:space:square:", Name: "description", String: "Nothing called phone can be picked up here."}}}})
 
 	r.act("a", "pick_up", map[string]string{"thing": "phone"})
 	same(t, "a picks it up: mounted on a with its url and header", r.bodies.held("a"), map[string]Hold{
@@ -121,6 +121,79 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 		"space.thing-dropped phone square", "space.thing-picked-up phone held:c",
 		"space.thing-broken phone held:c", "space.thing-mended phone held:c",
 		"space.thing-removed phone held:c"})
+}
+
+// UNIT-276: what cannot be taken is refused in words that are true, and one
+// takes no more than its hands hold.
+func TestRefusedTruthfullyAndTwoHands(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "a tall woman", true)
+	r.bodies.make("b", "a short man", true)
+	r.put("a", "tavern")
+	r.put("b", "tavern")
+	put := func(id string, where map[string]any) {
+		where["description"] = "a " + id
+		if code, out := r.do(http.MethodPut, "/things/"+id, where); code >= 300 {
+			t.Fatalf("PUT %s: %d %s", id, code, out)
+		}
+	}
+	for _, id := range []string{"cup", "key", "lamp", "rope"} {
+		put(id, map[string]any{"location": "tavern"})
+	}
+	r.bodies.taken()
+	// told is what a's eye was told of an act, refused by the place itself.
+	told := func() string {
+		t.Helper()
+		ps := r.bodies.taken()
+		if len(ps) == 0 {
+			return ""
+		}
+		same(t, "one refusal, to the actor alone, from the place", got(ps), []string{"a eye: urn:space:tavern:description"})
+		return ps[0].Pack[0].String
+	}
+	holds := func(who string) string {
+		ts, _ := r.store.Things(context.Background(), ThingFilter{HeldBy: who})
+		var ids []string
+		for _, th := range ts {
+			ids = append(ids, th.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+
+	r.act("a", "pick_up", map[string]string{"thing": "ship"}) // the painting's words name one
+	same(t, "what a source's words name", told(), "Nothing called ship can be picked up here.")
+	r.act("a", "pick_up", map[string]string{"thing": "painting"})
+	same(t, "a source by its name", told(), "The painting is part of the place and cannot be picked up.")
+
+	r.act("a", "pick_up", map[string]string{"thing": "cup"})
+	r.act("a", "pick_up", map[string]string{"thing": "cup"})
+	r.bodies.mu.Lock()
+	last := r.bodies.got[len(r.bodies.got)-1].Pack[0].String
+	r.bodies.got = nil
+	r.bodies.mu.Unlock()
+	same(t, "its own again", last, "You hold the cup already.")
+	r.act("a", "pick_up", map[string]string{"thing": "key"})
+	r.bodies.taken()
+	r.act("a", "pick_up", map[string]string{"thing": "lamp"})
+	same(t, "a third: whose hands, and with what", told(), "Your hands are full: you hold cup, key.")
+	lamp, _ := r.store.Thing(context.Background(), "lamp")
+	same(t, "nothing changed hands", []string{holds("a"), lamp.Location}, []string{"cup key", "tavern"})
+
+	put("rope", map[string]any{"held_by": "b"})
+	put("lamp", map[string]any{"held_by": "b"})
+	put("rock", map[string]any{"held_by": "b"})
+	same(t, "the world's own PUT is bound by nothing, and what is held over the bound stays held", holds("b"), "lamp rock rope")
+	r.bodies.taken()
+	r.act("a", "give", map[string]string{"thing": "cup", "to": "b"})
+	same(t, "given to full hands", told(), "The hands of b are full.")
+	same(t, "nothing changed hands", []string{holds("a"), holds("b")}, []string{"cup key", "lamp rock rope"})
+
+	r.world.Hands = 4
+	r.act("a", "give", map[string]string{"thing": "cup", "to": "b"})
+	same(t, "a wider bound", holds("b"), "cup lamp rock rope")
+	r.world.Hands = 0
+	r.act("a", "give", map[string]string{"thing": "key", "to": "b"})
+	same(t, "none", holds("b"), "cup key lamp rock rope")
 }
 
 func TestThingsAPI(t *testing.T) {

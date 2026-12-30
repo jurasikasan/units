@@ -8,8 +8,11 @@
 #   - a picks it up: the phone's tools appear on a's MCP, a dials through it
 #     (space's kept token reached the phone), and sees the phone's screen;
 #   - a gives it to b in the tavern: gone from a's MCP, on b's;
-#   - b asks to pick up a lamp that is not there: refused, b's eye sees
-#     "There is no lamp here." from urn:space:tavern:;
+#   - b asks to pick up a ship, which the painting's words name: refused in
+#     words that are true all the same, from urn:space:tavern:; and the
+#     painting, part of the place (UNIT-276);
+#   - two hands (UNIT-276): b, holding the phone and a cup, picks up no key,
+#     and a, holding nothing, is given none of b's when its hands are full;
 #   - b moves to the square, carrying it, and drops it there: gone from both
 #     a and b, and c in the square sees it lie there;
 #   - c picks it up; the world breaks it (PUT state broken, said the older
@@ -123,9 +126,33 @@ check(thing()["held_by"] == "b", "given: gone from a's MCP, on b's, held by b")
 
 # --- a refusal, seen by the actor's eye -------------------------------------
 mark = last_id("body_b_events")
-act("b", "pick_up", {"thing": "lamp"})
-wait("b to see the refusal", lambda: seen_after("b", mark, "urn:space:tavern:", "There is no lamp here."), seconds=30)
-check(True, "b's pick_up(lamp) refused: b's eye sees \"There is no lamp here.\" from urn:space:tavern:")
+act("b", "pick_up", {"thing": "ship"})
+WHY = "Nothing called ship can be picked up here."
+wait("b to see the refusal", lambda: seen_after("b", mark, "urn:space:tavern:", WHY), seconds=30)
+check(True, f"b's pick_up of the ship on the painting: b's eye sees {WHY!r} from urn:space:tavern:")
+act("b", "pick_up", {"thing": "painting"})
+wait("b to see that the painting stays", lambda: seen_after("b", mark, "urn:space:tavern:",
+     "The painting is part of the place and cannot be picked up."), seconds=30)
+check(True, "and its pick_up of the painting: part of the place")
+
+# --- two hands (UNIT-276) -----------------------------------------------------
+for t in ("cup", "key", "rope"):
+    send("PUT", f"{S}/things/{t}", {"description": f"a {t}", "location": "tavern"})
+act("b", "pick_up", {"thing": "cup"})
+wait("the cup in b's hands", lambda: get(f"{S}/things/cup").get("held_by") == "b", seconds=30)
+mark = last_id("body_b_events")
+act("b", "pick_up", {"thing": "key"})
+wait("b to see its hands are full", lambda: seen_after("b", mark, "urn:space:tavern:", "Your hands are full: you hold cup, phone."), seconds=30)
+check(get(f"{S}/things/key").get("location") == "tavern", "b holds two things and picks up no third: the key lies there still")
+for t in ("key", "rope"):
+    act("a", "pick_up", {"thing": t})
+    wait(f"the {t} in a's hands", lambda: get(f"{S}/things/{t}").get("held_by") == "a", seconds=30)
+mark = last_id("body_b_events")
+act("b", "give", {"thing": "cup", "to": "a"})
+wait("b to see a's hands are full", lambda: seen_after("b", mark, "urn:space:tavern:", "The hands of a are full."), seconds=30)
+check(get(f"{S}/things/cup")["held_by"] == "b", "a's hands are full: the cup stays b's")
+for t in ("cup", "key", "rope"):
+    send("DELETE", f"{S}/things/{t}")
 
 # --- b carries it to the square and drops it there ---------------------------
 code, _ = send("PUT", f"{S}/occupants/b", {"location": "square", "body": f"{H}/bodies/b"})
@@ -154,13 +181,13 @@ check(out == {"calling": "911"}, "mended: mounted again with the token kept, c d
 got = []
 for _, fields in r.command("XRANGE", "space_events", "(" + space0, "+") or []:
     e = dict(zip(fields[::2], fields[1::2]))
-    if e["ce_type"].startswith("space.thing-"):
+    if e["ce_type"].startswith("space.thing-") and e["ce_subject"] == "phone":
         got.append(e["ce_type"] + " " + e["ce_subject"])
         check(e["ce_source"] == "/space" and "showcase-token" not in e["data"], "a CloudEvent from /space, no token in it")
 print("space_events:", got)
 check(got == ["space.thing-made phone", "space.thing-picked-up phone", "space.thing-given phone",
               "space.thing-dropped phone", "space.thing-picked-up phone", "space.thing-broken phone",
               "space.thing-mended phone"], "space.thing-* for each, the thing's id as subject")
-check(get(f"{S}/health")["counts"]["refused"] == 1, "space counted one refusal")
+check(get(f"{S}/health")["counts"]["refused"] == 4, "space counted the four refusals")
 print("PASS: things")
 PY

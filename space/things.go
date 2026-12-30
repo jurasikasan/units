@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/jurasikasan/units/shared/events"
 )
@@ -114,7 +115,15 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 	switch tool {
 	case "pick_up":
 		if !found || t.Location != loc {
-			w.refuse(ctx, st, "There is no "+a.Thing+" here.")
+			w.refuse(ctx, st, w.notTaken(ctx, st, a.Thing, found && t.HeldBy == st.occ.Name))
+			return
+		}
+		held, full, ok := w.handsFull(ctx, st)
+		if !ok {
+			return
+		}
+		if full {
+			w.refuse(ctx, st, "Your hands are full: you hold "+strings.Join(held, ", ")+".")
 			return
 		}
 		prev := t
@@ -148,6 +157,14 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 			w.refuse(ctx, st, "There is no "+a.To+" here.")
 			return
 		}
+		_, full, ok := w.handsFull(ctx, to)
+		if !ok {
+			return
+		}
+		if full {
+			w.refuse(ctx, st, "The hands of "+a.To+" are full.")
+			return
+		}
 		prev := t
 		t.HeldBy = a.To
 		if w.write(ctx, &t) {
@@ -155,6 +172,40 @@ func (w *World) act(ctx context.Context, st *state, tool string, args json.RawMe
 			w.rehold(ctx, &prev, t)
 		}
 	}
+}
+
+// notTaken is why st picks up no thing: its own already, a source of the
+// place by its name, or anything else. Space does not know what a source's
+// words name — a kettle on the stove —, so of the last it says only that it
+// is not to be had, which is true whether st has just seen one or not.
+func (w *World) notTaken(ctx context.Context, st *state, thing string, holds bool) string {
+	if holds {
+		return "You hold the " + thing + " already."
+	}
+	loc, err := w.Store.Location(ctx, st.occ.Location)
+	if err != nil {
+		w.fail("location unread", err, "location", st.occ.Location)
+	}
+	for _, src := range loc.Sources {
+		if src.Name == thing {
+			return "The " + thing + " is part of the place and cannot be picked up."
+		}
+	}
+	return "Nothing called " + thing + " can be picked up here."
+}
+
+// handsFull is what st holds and whether it takes no more by an act; ok
+// false when it could not be read, and then nothing is done.
+func (w *World) handsFull(ctx context.Context, st *state) (held []string, full, ok bool) {
+	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: st.occ.Name})
+	if err != nil {
+		w.fail("things unread", err, "body", st.occ.Name)
+		return nil, false, false
+	}
+	for _, t := range ts {
+		held = append(held, t.ID)
+	}
+	return held, w.Hands > 0 && len(held) >= w.Hands, true
 }
 
 // write keeps t as an act left it, its headers as they were.
