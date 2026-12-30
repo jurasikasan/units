@@ -65,6 +65,32 @@ run "up again" compose up -d --wait
 run "session and a program's refresh token survive" compose run --rm demo session
 run "gate on a new address" env COMPOSE_FILE=showcase/compose.yaml ../scripts/move_address.sh gate
 run "nginx finds it there" compose run --rm demo session
+# The door and gate-user write users.yml at once: three accounts each, all
+# there after.
+together() {
+  compose exec -T gate sh -c 'for n in c1 c2 c3; do echo pw | gate-user add $n@example.com || exit 1; done' &
+  local cli=$!
+  compose run --rm demo together || { wait $cli; return 1; }
+  wait $cli || return 1
+  local n
+  n=$(compose exec -T gate gate-user list | grep -Ec '^[cd][123]@') || true
+  [ "$n" = 6 ] || { echo "$n of 6 accounts"; return 1; }
+  compose exec -T gate sh -c 'for n in c1 c2 c3 d1 d2 d3; do gate-user remove $n@example.com || exit 1; done'
+}
+run "the door and gate-user at once lose nothing" together
+# What Authelia would refuse at its next start is refused when it is made.
+clash() {
+  compose exec -T gate sh -c '
+    ! echo pw | gate-user add adapter Carol.Smith@Example.com 2>/tmp/said && grep -q "another account, carol.smith@example.com" /tmp/said &&
+    ! echo pw | gate-user add Alice@example.com other@example.com 2>/tmp/said && grep -q "another account, alice" /tmp/said'
+}
+run "an email that is another's name, a name that is another's email: refused" clash
+no_secret_logged() {
+  local n
+  n=$(compose logs gate 2>&1 | grep -Ec 'argon2id|gate_[A-Za-z0-9_-]{20}|[a-z]+-own-password') || true
+  [ "$n" = 0 ] || { echo "$n lines of the log hold a key, a hash or a password"; return 1; }
+}
+run "no key, hash or password in the log" no_secret_logged
 # An admin's keys: none for an account that is not there, the list never
 # shows a key, and one revoked leaves robot's other key, token and session.
 keys_admin() {

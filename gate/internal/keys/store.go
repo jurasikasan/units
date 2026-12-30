@@ -123,31 +123,32 @@ func (s Store) change(fn func([]Key) ([]Key, error)) error {
 }
 
 // Add makes a key for an account and keeps its hash; the key is returned
-// once and kept nowhere.
-func (s Store) Add(account, name string, made time.Time, life time.Duration) (string, error) {
+// once, beside what is kept of it, and kept nowhere.
+func (s Store) Add(account, name string, made time.Time, life time.Duration) (string, Key, error) {
 	if !nameRE.MatchString(name) {
-		return "", fmt.Errorf("a key's name is lowercase letters, digits, '.', '_', '-', up to 64")
+		return "", Key{}, Errorf(Invalid, "a key's name is lowercase letters, digits, '.', '_', '-', up to 64")
 	}
 	if life <= 0 {
-		return "", fmt.Errorf("a key lives some time")
+		return "", Key{}, Errorf(Invalid, "a key lives some time")
 	}
 	key, err := NewKey()
 	if err != nil {
-		return "", err
+		return "", Key{}, err
 	}
+	made = made.UTC().Truncate(time.Second)
+	kept := Key{Account: account, Name: name, SHA256: Hash(key), Made: made, Ends: made.Add(life)}
 	err = s.change(func(ks []Key) ([]Key, error) {
 		for _, k := range ks {
 			if k.Account == account && k.Name == name {
-				return nil, fmt.Errorf("%s has a key named %s", account, name)
+				return nil, Errorf(Taken, "%s has a key named %s", account, name)
 			}
 		}
-		made := made.UTC().Truncate(time.Second)
-		return append(ks, Key{Account: account, Name: name, SHA256: Hash(key), Made: made, Ends: made.Add(life)}), nil
+		return append(ks, kept), nil
 	})
 	if err != nil {
-		return "", err
+		return "", Key{}, err
 	}
-	return key, nil
+	return key, kept, nil
 }
 
 // Remove revokes one key of an account.
@@ -158,7 +159,7 @@ func (s Store) Remove(account, name string) error {
 				return append(ks[:i:i], ks[i+1:]...), nil
 			}
 		}
-		return nil, fmt.Errorf("%s has no key named %s", account, name)
+		return nil, Errorf(Missing, "%s has no key named %s", account, name)
 	})
 }
 

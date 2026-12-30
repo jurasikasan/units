@@ -2,6 +2,7 @@
 # Walks through the gate with curl, the way a browser and a program would.
 #   demo.sh          the whole walk; it ends logged in, the session kept in /jar
 #   demo.sh session  that session still opens the page (after gate restarts)
+#   demo.sh together an admin adds accounts over HTTP, as gate-user does beside
 #   demo.sh keys     after an admin revoked robot's ci key
 #   demo.sh accounts after an admin added and removed accounts
 set -u
@@ -33,6 +34,26 @@ login() {
   code -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
     -d "{\"username\":\"$1\",\"password\":\"$2\",\"keepMeLoggedIn\":false}"
 }
+# The admin's door, as the browser at $JAR: method, path, body; the status, the answer in /tmp/said.
+admin() {
+  curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$JAR" -o /tmp/said -w '%{http_code}' \
+    -X "$1" -H 'Content-Type: application/json' ${3:+-d "$3"} "$B/gate/api/$2"
+}
+said() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" /tmp/said; }
+# Follows the link mailed to an address and sets a new password: the status.
+mails() { c "$MAIL/search?query=to:$1" | grep -o '"ID":"[^"]*"' | cut -d'"' -f4; }
+reset_link() {
+  before=$(mails "$1" | wc -l)
+  c -o /dev/null -X POST "$B/auth/api/reset-password/identity/start" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$1\"}"
+  for _ in $(seq 50); do [ "$(mails "$1" | wc -l)" -gt "$before" ] && break; sleep 0.1; done
+  c "$MAIL/message/$(mails "$1" | head -1)" | grep -o "$B/auth/reset-password/step2?token=[^\"<\\\\ ]*" | head -1
+}
+set_password() {
+  c -o /dev/null -X POST "$B/auth/api/reset-password/identity/finish" -H 'Content-Type: application/json' \
+    -d "{\"token\":\"${1#*token=}\"}"
+  code -X POST "$B/auth/api/reset-password" -H 'Content-Type: application/json' -d "{\"password\":\"$2\"}"
+}
 
 if [ "${1:-}" = session ]; then
   echo "the session kept before"
@@ -42,6 +63,16 @@ if [ "${1:-}" = session ]; then
     "$B/api/whoami.txt" | sed -n 's/^principal=//p')" robot
   echo "the program's API key made before"
   expect "still passes as robot" "$(kwho laptop)" robot
+  exit $FAILED
+fi
+
+# While this runs, gate-user adds accounts too; none is to be lost.
+if [ "${1:-}" = together ]; then
+  login alice alice-showcase >/dev/null
+  echo "the door and gate-user at the same time"
+  for n in d1 d2 d3; do
+    expect "$n over HTTP" "$(admin POST accounts "{\"name\":\"$n@example.com\"}")" 201
+  done
   exit $FAILED
 fi
 
@@ -202,17 +233,9 @@ logout
 echo "a person sets her own password, by mail"
 # The way an account made by an admin becomes the person's own: the admin's
 # password is never told, the person resets it from the login page.
-mails() { c "$MAIL/search?query=to:carol.smith@example.com" | grep -o '"ID":"[^"]*"' | cut -d'"' -f4; }
-before=$(mails | wc -l)
-c -o /dev/null -X POST "$B/auth/api/reset-password/identity/start" -H 'Content-Type: application/json' \
-  -d '{"username":"carol.smith@example.com"}'
-for _ in $(seq 50); do [ "$(mails | wc -l)" -gt "$before" ] && break; sleep 0.1; done
-link=$(c "$MAIL/message/$(mails | head -1)" | grep -o "$B/auth/reset-password/step2?token=[^\"<\\\\ ]*" | head -1)
+link=$(reset_link carol.smith@example.com)
 expect "a link mailed to her" "$(echo "$link" | grep -o '/auth/reset-password/step2?token=' )" /auth/reset-password/step2?token=
-c -o /dev/null -X POST "$B/auth/api/reset-password/identity/finish" -H 'Content-Type: application/json' \
-  -d "{\"token\":\"${link#*token=}\"}"
-expect "  … followed, she sets a new one" "$(code -X POST "$B/auth/api/reset-password" -H 'Content-Type: application/json' \
-  -d '{"password":"carol-own-password"}')" 200
+expect "  … followed, she sets a new one" "$(set_password "$link" carol-own-password)" 200
 expect "  … the old one no longer opens" "$(login carol.smith@example.com carol-showcase)" 401
 expect "  … her own does" "$(login carol.smith@example.com carol-own-password)" 200
 logout
@@ -221,6 +244,43 @@ rm -f /jar/carol
 expect "  … a session kept open" "$(carol -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
   -d '{"username":"carol.smith@example.com","password":"carol-own-password"}')" 200
 
+echo "accounts and keys from the application's own page (/gate/api/)"
+expect "without a session" "$(pcode "$B/gate/api/accounts")" 401
+expect "  … with X-Principal-Id and Remote-User forged" "$(pcode -H 'X-Principal-Id: alice' -H 'Remote-User: alice' "$B/gate/api/accounts")" 401
+expect "  … with robot's API key" "$(pcode -H "Authorization: Bearer $(key laptop)" "$B/gate/api/accounts")" 401
+expect "  … with robot's OAuth token" "$(pcode -H "Authorization: Bearer $(gate-token token --file "$TOKENS")" "$B/gate/api/accounts")" 401
+login bob bob-showcase >/dev/null
+expect "bob, who is no admin" "$(admin GET accounts)" 403
+logout
 login alice alice-showcase >/dev/null
+expect "alice, who is one, lists the accounts" "$(admin GET accounts)" 200
+expect "  … by name" "$(grep -o '"name":"[^"]*","email"' /tmp/said | cut -d'"' -f4 | tr '\n' ' ')" "alice bob carol.smith@example.com robot "
+expect "  … a key's name and end, no hash" "$(grep -c '"name":"laptop","made":' /tmp/said) $(grep -Ec 'argon2|sha256|gate_' /tmp/said)" "1 0"
+expect "adds Erin@Example.com" "$(admin POST accounts '{"name":"Erin@Example.com","display_name":"Erin"}')" 201
+expect "  … again" "$(admin POST accounts '{"name":"erin@example.com"}')" 409
+expect "  … bob's email as a name" "$(admin POST accounts '{"name":"bob@example.com"}')" 409
+expect "    … says why" "$(said detail | grep -o 'the email of another account, bob')" "the email of another account, bob"
+expect "  … a name with a space" "$(admin POST accounts '{"name":"e rin","email":"e@example.com"}')" 400
+expect "  … as a form from another site would" "$(code -X POST -H 'Content-Type: text/plain' -d '{"name":"x@example.com"}' "$B/gate/api/accounts")" 415
+link=$(reset_link erin@example.com)
+expect "erin sets her password from the mail" "$(set_password "$link" erin-own-password)" 200
+rm -f /jar/erin
+erin() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b /jar/erin -c /jar/erin -o /dev/null -w '%{http_code}' "$@"; }
+expect "  … and logs in" "$(erin -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
+  -d '{"username":"erin@example.com","password":"erin-own-password"}')" 200
+expect "alice makes her a key, ci" "$(admin POST accounts/erin%40example.com/keys '{"name":"ci","days":30}')" 201
+ci=$(said key)
+bearer() { pcode -H "Authorization: Bearer $1" "$B/api/whoami.txt"; }
+expect "  … it passes an API" "$(bearer "$ci")" 200
+expect "  … removed" "$(admin DELETE accounts/erin%40example.com/keys/ci)" 204
+expect "  … it passes no more" "$(bearer "$ci")" 401
+expect "  … removed again" "$(admin DELETE accounts/erin%40example.com/keys/ci)" 404
+admin POST accounts/erin%40example.com/keys '{"name":"laptop"}' >/dev/null
+laptop=$(said key)
+expect "another key of hers, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "200 200"
+expect "alice removes erin" "$(admin DELETE accounts/erin%40example.com)" 204
+sleep 1
+expect "  … her key, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "401 401"
+expect "alice removes alice" "$(admin DELETE accounts/alice)" 409
 
 exit $FAILED

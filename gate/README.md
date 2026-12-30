@@ -11,7 +11,8 @@ the asking is nginx `auth_request`. The unit is the configuration that makes
 the two one contract: an image with Authelia's configuration rendered from
 the environment, and nginx snippets a site includes. Ours is a small client
 for programs, `client/gate-token`, and `gate-keys`, which checks programs'
-API keys, a thing Authelia has not (see [API keys](#api-keys)).
+API keys and lets an admin make and remove accounts and keys, things
+Authelia has not (see [API keys](#api-keys) and [Accounts](#accounts)).
 
 ## Showcase
 
@@ -100,6 +101,32 @@ a person sets her own password, by mail
     … the old one no longer opens          401
     … her own does                         200
     … a session kept open                  200
+accounts and keys from the application's own page (/gate/api/)
+  without a session                          401
+    … with X-Principal-Id and Remote-User forged 401
+    … with robot's API key                 401
+    … with robot's OAuth token             401
+  bob, who is no admin                       403
+  alice, who is one, lists the accounts      200
+    … by name                              alice bob carol.smith@example.com robot
+    … a key's name and end, no hash        1 0
+  adds Erin@Example.com                      201
+    … again                                409
+    … bob's email as a name                409
+      … says why                         the email of another account, bob
+    … a name with a space                  400
+    … as a form from another site would    415
+  erin sets her password from the mail       200
+    … and logs in                          200
+  alice makes her a key, ci                  201
+    … it passes an API                     200
+    … removed                              204
+    … it passes no more                    401
+    … removed again                        404
+  another key of hers, and her session       200 200
+  alice removes erin                         204
+    … her key, and her session             401 401
+  alice removes alice                        409
 ```
 
 It ends logged in again; `docker compose restart gate` and then
@@ -149,7 +176,8 @@ http://localhost:8025. `GATE_PORT` and `MAILPIT_PORT` move the ports.
 
 `./check.sh` builds, vets and tests `gate-keys`, validates the
 configuration, holds `unit.yaml`, and runs the demo, the restart, the
-admin's keys and accounts on free ports.
+admin's keys and accounts, and `gate-user` beside the HTTP door, on free
+ports.
 
 ## The contract
 
@@ -179,7 +207,7 @@ admin's keys and accounts on free ports.
 The site's nginx includes the snippets in `nginx/` (mounted at, say,
 `/etc/nginx/gate/`) and reaches the unit as `gate`: the login page and
 pages' check at `:9091` (Authelia), an API's check at `:9092` (`gate-keys`,
-which passes all but API keys on to Authelia):
+which passes all but API keys on to Authelia, and answers `/gate/api/`):
 
 ```nginx
 server {
@@ -190,6 +218,7 @@ server {
     location /auth { include /etc/nginx/gate/portal.conf; }
     location = /gate/code { include /etc/nginx/gate/code.conf; }
     location = /api/v1/userinfo { include /etc/nginx/gate/userinfo.conf; }
+    location /gate/api/ { include /etc/nginx/gate/admin.conf; }   # optional: an admin's page
     location /api/ { include /etc/nginx/gate/api.conf;  set $app app; proxy_pass http://$app; }
     location /     { include /etc/nginx/gate/page.conf; set $app app; proxy_pass http://$app; }
 }
@@ -354,6 +383,7 @@ nothing expires. Pages never take it.
 | `GATE_SMTP_USERNAME`, `GATE_SMTP_PASSWORD` | the relay's login, when it asks for one |
 | `GATE_TOKEN_LIFESPAN` | a program's access token, `10m` unless said |
 | `GATE_REFRESH_LIFESPAN` | a program's refresh token, `30d` unless said |
+| `GATE_ADMINS` | account names, comma separated, who may manage accounts and keys [over HTTP](#accounts-from-a-page); unset, nobody |
 | `GATE_API_BASIC` | `true`: programs may also pass APIs with a password as HTTP Basic; off unless said |
 
 API keys need no variable: they are made by an admin, with their end date,
@@ -387,11 +417,54 @@ The password an admin sets need not be told to anyone: the person clicks
 "Reset password?" on the login page, gets a link by mail, and sets their own
 (or adds a passkey once logged in). A person who forgot theirs does the same.
 
+An email that is another account's name, or a name that is another
+account's email, is refused, in any case of letters. Authelia, searching
+names case-insensitively, does not start on such a `users.yml`, and it reads
+the file for that only when it starts: the mistake would sleep until the
+next restart and then take the door down. Two accounts may share an email
+that is no one's name.
+
 Authelia writes `/data/users.yml` too, whenever someone changes their
 password, in its own layout; `gate-user` reads the file as it finds it.
 Authelia also misses a change that comes within half a second or so of the
 one before, so `gate-user` waits until the file has been still for two
-seconds before it writes; a hand edit should wait as well.
+seconds before it writes; a hand edit should wait as well. Changes take
+turns under a lock (`users.yml.lock`), `gate-user`'s and the page's alike, so
+one made right after another takes some two seconds.
+
+### Accounts from a page
+
+What `gate-user` does, over HTTP, for a page the application draws itself.
+The site includes `admin.conf` at `/gate/api/`, that path and no other:
+
+| Request | Answer |
+|---|---|
+| `GET /gate/api/accounts` | 200 `{"accounts":[{"name","email","display_name","keys":[{"name","made","ends"}]}]}`, sorted by name |
+| `POST /gate/api/accounts` `{"name","email"?,"display_name"?}` | 201, the account; the email may be left out when the name is an address |
+| `DELETE /gate/api/accounts/{name}` | 204; its keys go with it |
+| `POST /gate/api/accounts/{name}/keys` `{"name","days"?}` | 201 `{"name","made","ends","key"}`, the one time the key is shown; 90 days unless said |
+| `DELETE /gate/api/accounts/{name}/keys/{key}` | 204; that key and no other |
+
+`{name}` is percent-encoded (`carol.smith%40example.com`). An account is
+made with a random password nobody sees; the person sets theirs by "Reset
+password?". No password and no hash is in any answer, and nothing is
+cached (`no-store`).
+
+A refusal is `application/problem+json`, its `detail` for a person to read:
+400 a field is wrong (one not in the table, too, such as a password), 401 no
+session, 403 not an admin, 404 no such account or key, 409 the name is
+taken, or clashes with another account's email, 415 a body that is not
+`application/json`, 502 Authelia could not be asked.
+
+Who may is `GATE_ADMINS`, names of accounts, and nothing else; unset, the
+door is closed to everyone. Only a session counts: an API key or a token
+does not pass, so a leaked key cannot make itself another. gate asks
+Authelia about the session itself and takes no header's word for it, since
+its port is open to every container on its network. An admin cannot remove
+their own account (409), and nobody the last one. Another site cannot post
+here from an admin's browser: a POST is `application/json` only, and a
+browser asks before sending that, or a DELETE, across sites, and is not
+allowed.
 
 ## State
 
