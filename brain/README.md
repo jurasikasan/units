@@ -21,8 +21,9 @@ else did through its body is perceived on the channel `body` and remembered as t
 
 **Several steps at one go**: `"acts_in_row": 4` in a brain's spec (`BRAIN_ACTS_IN_ROW=4` for
 the env's) lets it read a chat and then answer it, or promise aloud and then set the alarm.
-A small number is right for a weak model, which seldom stops by itself: it is the most acts,
-and calls, for one thing perceived. Each act gone on from is one call more, a spoken reply
+`acts_in_row` in the policy goes over the spec's and changes alive: `1` for a person at a
+seat, who then keeps their mouth after each phrase. A small number is right for a weak model, which seldom stops by itself: it is the most acts,
+and calls, for one thing perceived; the same act answered the same ends the row sooner. Each act gone on from is one call more, a spoken reply
 too when the body has other tools; a row takes two entries of `recall` an act. Whoever writes the prompt may say
 that after an act its answer comes, and `skip_turn` is for being done.
 
@@ -62,8 +63,9 @@ working inside it.
   `critical`, which overtakes the thought in flight and passes the phrases open before it
   (`urgency_test.go`: each row of CONTRACT §3.2's table, one channel, one source).
 - `row.go` — acts in a row (`BRAIN_ACTS_IN_ROW`, CONTRACT §2.5): whether an act's answer
-  starts the next thought, the bound and what begins its count anew (`news`), the mouth
-  withheld once it has spoken (`row_test.go`).
+  starts the next thought, the bound, the same act done again, what begins the count anew (`begins`,
+  and `brings`: what an act may have brought about, by what a percept is and who tells it), the
+  mouth withheld once it has spoken (`row_test.go`).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words; `ActWith` adds to a call's `_meta` (a phrase's id).
 - `streamed.go` — a thought under a policy that streams (UNIT-243): the chunks watched as

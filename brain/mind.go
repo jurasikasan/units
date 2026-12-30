@@ -108,6 +108,9 @@ type Policy struct {
 	// Stream: the completion is streamed and speak_aloud's text handed to
 	// the body as it is written (UNIT-243); never at a seat.
 	Stream bool
+	// ActsInRow is Config's for this policy, over it (UNIT-278); nil: the
+	// config's.
+	ActsInRow *int
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -205,7 +208,7 @@ var errReframed = errors.New("new percepts, framed anew")
 // policy was: its request is withdrawn, its percepts go back to their
 // buffers, and the next thought goes to the new policy (CONTRACT §2.7). The
 // same policy again is no change, and so is one that differs only in
-// Reframe or Images (they apply from now on). Memory is not touched.
+// Reframe, Images or ActsInRow (they apply from now on). Memory is not touched.
 func (m *Mind) SetPolicy(p *Policy) {
 	m.thoughtMu.Lock()
 	defer m.thoughtMu.Unlock()
@@ -290,6 +293,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.att.end()
 			m.heard = nil
 			m.unpass()
+			m.readRow()
 			m.rowAfter(e.on, e.act, e.back != nil)
 			if e.reframed {
 				m.carry(e.back)
@@ -301,6 +305,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 		if thinking {
 			m.judge()
 		}
+		m.readRow()
 		if !thinking && m.due() {
 			ps := m.bufs.Take()
 			if len(m.carried) > 0 {
