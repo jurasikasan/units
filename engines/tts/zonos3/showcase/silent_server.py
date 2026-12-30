@@ -2,7 +2,7 @@
 """zonos3-server's place taken by one that is silent on demand (UNIT-269): the
 input says what comes. "always silent": full length, all but zeros. "always
 short": 0.13 s. "silent once ...": silent the first time a text is asked, speech
-after. "fails once ...": a 500 the first time. "only alone ...": silent
+after. "noise once ...": a rumble the first time. "fails once ...": a 500 the first time. "only alone ...": silent
 in the short-text mode; "only with it ...": silent without. Anything else: a tone. Started by server.py itself (ZONOS3_SERVER_BIN),
 with zonos3-server's own arguments."""
 import array
@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import random
 import sys
 import wave
 
@@ -31,6 +32,21 @@ def clip(seconds, peak):
         w.setframerate(44100)
         w.writeframes(array.array("h", [int(peak * math.sin(i / 20)) for i in range(int(seconds * 44100))]).tobytes())
     return b.getvalue()
+
+
+def rumble(seconds):
+    r, a, b, out = random.Random(254), 0.0, 0.0, array.array("h")
+    for _ in range(int(seconds * 44100)):
+        a += 0.03 * (r.gauss(0, 1) - a)
+        b += 0.03 * (a - b)
+        out.append(int(max(-32000, min(32000, 90000 * b))))
+    o = io.BytesIO()
+    with wave.open(o, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(out.tobytes())
+    return o.getvalue()
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -59,6 +75,8 @@ class H(http.server.BaseHTTPRequestHandler):
             wav = clip(0.07, 0)
         elif text.startswith("only alone") and body["short_text"] != "off":
             wav = clip(0.07, 0)
+        elif text.startswith("always noise") or (text.startswith("noise once") and asked[text] == 1):
+            wav = rumble(1.4)
         elif text.startswith("always short"):
             wav = clip(0.13, 9000)
         elif text.startswith("always silent") or (text.startswith("silent once") and asked[text] == 1):
