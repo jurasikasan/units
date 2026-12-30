@@ -3,7 +3,7 @@
 
 unit: devices/communications/web_audio_call
 kind: device
-summary: "A line to a browser: WebRTC (Opus 48 kHz) uplink, L16/48 kHz RTP audio_in and listen, MCP tools listen/hangup, call events on Redis."
+summary: "A line to a browser: WebRTC (Opus 48 kHz) uplink, L16/48 kHz RTP audio_in (several senders at once, mixed) and listen, a browser that only listens taken too, MCP tools listen/hangup, call events on Redis."
 contract: CONTRACT.md
 maturity: probe
 provides:

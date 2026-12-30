@@ -1,0 +1,110 @@
+name: web-audio-call-room
+
+# What a character hears, heard in a browser (UNIT-288, UNIT-289): three
+# bodies in one location of space, real hearing (silero VAD, whisper) and real
+# speaking (piper), the line, and a browser stand-in that only listens. The
+# third body's ear is tapped to the call's audio_in; the other two speak,
+# alone and at once. room.py is the application, the page and the judge.
+#   docker compose -f room.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f room.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 1s, retries: 30}
+
+  space_db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: space, POSTGRES_PASSWORD: space, POSTGRES_DB: space}
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "space"], interval: 1s, retries: 30}
+
+  vad:
+    build: ../../../../engines/vad/silero
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8096/health')"]
+      interval: 3s
+      start_period: 60s
+
+  whisper:
+    build: ../../../../engines/stt/whisper
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_VAD_FILTER: "false"   # hearing has cut the clip with its own VAD
+    volumes: [hf-cache:/root/.cache/huggingface]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      start_period: 600s
+
+  piper:
+    build: ../../../../engines/tts/piper
+
+  hearing:
+    build: ../../../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      STT_URL: http://whisper:8001/v1
+      STT_MODEL: whisper
+      VAD_URL: http://vad:8096
+      AUDIO_IN_HOST: hearing
+    depends_on:
+      redis: {condition: service_healthy}
+      vad: {condition: service_healthy}
+      whisper: {condition: service_healthy}
+
+  speaking:
+    build: ../../../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379", TTS_URL: "http://piper:8000/v1"}
+    depends_on:
+      redis: {condition: service_healthy}
+      piper: {condition: service_healthy}
+
+  bodies:
+    build: ../../../../body
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+    depends_on:
+      redis: {condition: service_healthy}
+      hearing: {condition: service_started}
+      speaking: {condition: service_started}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  space:
+    build: ../../../../space
+    image: units-space:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://space:space@space_db:5432/space?sslmode=disable
+      REDIS_ADDR: redis:6379
+      SPACE_RECONCILE: 2s   # short, so room.py sees it leave the tap alone
+    depends_on:
+      redis: {condition: service_healthy}
+      space_db: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  line:
+    build: ..
+    image: units-web-audio-call:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379", WEBRTC_AUDIO_IN_HOST: line}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  demo:
+    image: python:3.12-slim
+    depends_on:
+      space: {condition: service_healthy}
+      line: {condition: service_started}
+    volumes:
+      - ./room.py:/room.py:ro
+      - ./caller.py:/caller.py:ro
+      - ../../../../body/showcase/lib.py:/lib.py:ro
+    command: ["sh", "-c", "pip install -q --root-user-action=ignore --disable-pip-version-check aiortc==1.9.0 numpy==2.1.3 && PYTHONPATH=/ python3 -u /room.py"]
+
+volumes:
+  hf-cache:

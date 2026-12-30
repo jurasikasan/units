@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"log/slog"
 	"net"
 	"sync"
@@ -21,11 +20,6 @@ const (
 	samplesPerFrame = 960
 )
 
-// frameDuration converts a 48 kHz sample count to a duration.
-func frameDuration(n int) time.Duration {
-	return time.Duration(float64(n) / 48000 * float64(time.Second))
-}
-
 // Call is one live browser line: the WebRTC peer connection, the per-call
 // audio_in UDP socket, and the optional RTP stream toward a listen target.
 type Call struct {
@@ -40,6 +34,10 @@ type Call struct {
 	ssrc      uint32 // one SSRC per call, used on the listen output
 	startedAt time.Time
 
+	listenOnly bool          // the offer only receives audio: no microphone comes, a quiet room is no end (§5)
+	mix        *mixer        // audio_in's senders, into one
+	done       chan struct{} // closed in finish(): play stops
+
 	active        atomic.Bool // true once the call is live; gates finish()
 	connectedOnce atomic.Bool
 	connectedAt   time.Time
@@ -53,8 +51,6 @@ type Call struct {
 	mu         sync.Mutex
 	track      *webrtc.TrackRemote
 	trackPT    uint8
-	haveInSSRC bool // first SSRC with PT 96 owns audio_in
-	inSSRC     uint32
 	unattended *time.Timer
 	outConn    *net.UDPConn // current listen destination, nil = not listening
 	outBuf     []byte       // decoded L16 bytes awaiting a full 20 ms frame
@@ -62,9 +58,9 @@ type Call struct {
 	outTS      uint32
 }
 
-// audioInLoop drains the call's audio_in UDP socket: it keeps the first SSRC
-// with payload type 96, drops everything else, encodes each frame to Opus and
-// writes it to the browser track. It exits when the socket closes with the call.
+// audioInLoop drains the call's audio_in UDP socket into the mixer: every
+// sender with payload type 96, everything else dropped. It exits when the
+// socket closes with the call.
 func (c *Call) audioInLoop() {
 	buf := make([]byte, 65536)
 	for {
@@ -73,46 +69,42 @@ func (c *Call) audioInLoop() {
 			return
 		}
 		pkt := &rtp.Packet{}
-		if err := pkt.Unmarshal(buf[:n]); err != nil {
+		if err := pkt.Unmarshal(buf[:n]); err != nil || pkt.PayloadType != l16PT {
 			continue
 		}
-		if pkt.PayloadType != l16PT {
-			continue
+		if !c.connectedOnce.Load() {
+			continue // nobody to play it to yet
 		}
-		c.mu.Lock()
-		if c.ended.Load() {
-			c.mu.Unlock()
-			return
-		}
-		if !c.haveInSSRC {
-			c.haveInSSRC = true
-			c.inSSRC = pkt.SSRC
-		} else if pkt.SSRC != c.inSSRC {
-			c.mu.Unlock()
-			continue
-		}
-		c.mu.Unlock()
+		c.mix.put(pkt)
+		c.noteActivity()
+	}
+}
 
-		if len(pkt.Payload) == 0 || len(pkt.Payload)%2 != 0 {
-			continue
+// play is the browser's track from connected to the call's end: 20 ms of the
+// mixer every 20 ms, silence when nobody sends, so its clock never stops.
+func (c *Call) play() {
+	const tick = 20 * time.Millisecond
+	frame := make([]byte, 2*1024)
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for next := time.Now(); ; next = next.Add(tick) {
+		if behind := time.Since(next); behind > 10*tick {
+			next = time.Now() // the process stood still: go on from now, not in a rush
 		}
-		nSamples := len(pkt.Payload) / 2
-		samples := make([]int16, nSamples)
-		for i := range samples {
-			samples[i] = int16(binary.BigEndian.Uint16(pkt.Payload[2*i:]))
+		timer.Reset(time.Until(next))
+		select {
+		case <-c.done:
+			return
+		case <-timer.C:
 		}
-		frame := make([]byte, 2*1024)
-		nBytes, err := c.enc.Encode(samples, frame)
+		n, err := c.enc.Encode(c.mix.next(), frame)
 		if err != nil {
 			c.log.Warn("audio_in encode failed", "err", err)
 			continue
 		}
-		if nBytes > 0 {
-			if err := c.outTrack.WriteSample(media.Sample{Data: frame[:nBytes], Duration: frameDuration(nSamples)}); err != nil {
-				c.log.Warn("audio_in write to browser failed", "err", err)
-			}
+		if err := c.outTrack.WriteSample(media.Sample{Data: frame[:n], Duration: tick}); err != nil {
+			c.log.Warn("audio_in write to browser failed", "err", err)
 		}
-		c.noteActivity()
 	}
 }
 
@@ -228,9 +220,10 @@ func (c *Call) setDestination(conn *net.UDPConn) {
 }
 
 // noteActivity re-arms the unattended timer. It only counts once the call is
-// connected; a finished call ignores it.
+// connected; a finished call ignores it, and so does one that only listens:
+// it is attended by its browser, whatever is heard.
 func (c *Call) noteActivity() {
-	if !c.connectedOnce.Load() || c.ended.Load() {
+	if c.listenOnly || !c.connectedOnce.Load() || c.ended.Load() {
 		return
 	}
 	c.mu.Lock()
@@ -260,6 +253,7 @@ func (c *Call) onState(s webrtc.PeerConnectionState) {
 				"connected_at": c.connectedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 			})
 			c.noteActivity()
+			go c.play()
 		}
 	case webrtc.PeerConnectionStateFailed:
 		c.finish("failed")
@@ -291,6 +285,7 @@ func (c *Call) finish(reason string) {
 	if !c.ended.CompareAndSwap(false, true) {
 		return
 	}
+	close(c.done)
 	if !c.active.Load() {
 		return
 	}

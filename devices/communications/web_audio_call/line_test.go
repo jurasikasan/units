@@ -27,6 +27,25 @@ import (
 	"gopkg.in/hraban/opus.v2"
 )
 
+// oneInterface keeps both ends to one network interface: on a machine with
+// docker's bridges by the dozen, ICE would try each address against each and
+// not be through in time.
+var oneInterface = sync.OnceValue(func() func(string) bool {
+	all, _ := net.Interfaces()
+	for _, i := range all {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil {
+				return func(name string) bool { return name == i.Name }
+			}
+		}
+	}
+	return nil
+})
+
 // startLine runs the full service against miniredis and returns it plus the
 // base URL of an httptest server on its handler.
 func startLine(t *testing.T, mut func(*Config)) (*Line, string) {
@@ -41,6 +60,7 @@ func startLine(t *testing.T, mut func(*Config)) (*Line, string) {
 		AudioInHost:       "127.0.0.1",
 		AudioInPortMin:    45100,
 		AudioInPortMax:    45199,
+		interfaces:        oneInterface(),
 	}
 	if mut != nil {
 		mut(&cfg)
@@ -62,10 +82,20 @@ type standIn struct {
 
 func makeOffer(t *testing.T, withAudio bool) (*standIn, string) {
 	t.Helper()
+	return makeOfferOf(t, withAudio, false)
+}
+
+// makeOfferOf is makeOffer, or with listenOnly the offer of a page that asks
+// for no microphone: its audio is recvonly.
+func makeOfferOf(t *testing.T, withAudio, listenOnly bool) (*standIn, string) {
+	t.Helper()
 	se := webrtc.SettingEngine{}
 	// Browsers fire ontrack as soon as the answer's m-lines are known; pion's
 	// offerer only does so on the first packet by default.
 	se.SetFireOnTrackBeforeFirstRTP(true)
+	if one := oneInterface(); one != nil {
+		se.SetInterfaceFilter(one)
+	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -83,6 +113,12 @@ func makeOffer(t *testing.T, withAudio bool) (*standIn, string) {
 		si.out = tr
 		if _, err := pc.AddTrack(tr); err != nil {
 			t.Fatalf("stand-in AddTrack: %v", err)
+		}
+	}
+	if listenOnly {
+		if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio,
+			webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+			t.Fatalf("stand-in transceiver: %v", err)
 		}
 	}
 	pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) { si.trackCh <- tr })
@@ -136,6 +172,11 @@ func postOffer(t *testing.T, url, sdp, principal string) (int, []byte) {
 func connectStandIn(t *testing.T, base string) *standIn {
 	t.Helper()
 	si, sdp := makeOffer(t, true)
+	return si.connect(t, base, sdp)
+}
+
+func (si *standIn) connect(t *testing.T, base, sdp string) *standIn {
+	t.Helper()
 	code, body := postOffer(t, base, sdp, "test-user")
 	if code != http.StatusOK {
 		t.Fatalf("offer: got %d: %s", code, body)
@@ -228,65 +269,6 @@ func toBE(samples []int16) []byte {
 	out := make([]byte, 2*len(samples))
 	for i, s := range samples {
 		binary.BigEndian.PutUint16(out[2*i:], uint16(s))
-	}
-	return out
-}
-
-// decodeStandInAudio reads and Opus-decodes wantPackets worth of the stand-in's
-// inbound track.
-func decodeStandInAudio(t *testing.T, si *standIn, wantPackets int, timeout time.Duration) []int16 {
-	t.Helper()
-	dec, err := opus.NewDecoder(48000, 1)
-	if err != nil {
-		t.Fatalf("stand-in decoder: %v", err)
-	}
-	var (
-		mu  sync.Mutex
-		out []int16
-		got int
-	)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		pcm := make([]int16, 1152)
-		for {
-			pkt, _, err := si.in.ReadRTP()
-			if err != nil {
-				return
-			}
-			// Read the codec per packet: with FireOnTrackBeforeFirstRTP the track
-			// fires before its first packet, while its payload type is still 0.
-			if pkt.PayloadType != uint8(si.in.Codec().PayloadType) {
-				continue
-			}
-			n, err := dec.Decode(pkt.Payload, pcm)
-			if err != nil {
-				continue
-			}
-			mu.Lock()
-			got++
-			if n > 0 {
-				out = append(out, pcm[:n]...)
-			}
-			stop := got >= wantPackets
-			mu.Unlock()
-			if stop {
-				return
-			}
-		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(timeout):
-		mu.Lock()
-		g := got
-		mu.Unlock()
-		t.Fatalf("timed out decoding stand-in audio (want %d packets, got %d)", wantPackets, g)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if got < wantPackets {
-		t.Fatalf("got %d packets, want %d", got, wantPackets)
 	}
 	return out
 }
@@ -459,7 +441,7 @@ func TestConnectedAndAudioInToBrowser(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	// A wrong payload type is dropped and does not claim the socket.
+	// A wrong payload type is dropped and is not heard.
 	stray := rtp.Packet{Version: 2, PayloadType: 97, SequenceNumber: 1, SSRC: 0xBAD, Payload: make([]byte, 1920)}
 	mStray, err := stray.Marshal()
 	if err != nil {
@@ -469,40 +451,17 @@ func TestConnectedAndAudioInToBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	owner := uint32(0x12345678)
-	snd := func(seq uint16, ts uint32, ssrc uint32, samples []int16) {
-		t.Helper()
-		p := rtp.Packet{Version: 2, PayloadType: 96, SequenceNumber: seq, Timestamp: ts, SSRC: ssrc, Payload: toBE(samples)}
-		m, err := p.Marshal()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Write(m); err != nil {
-			t.Fatal(err)
-		}
-		// The sender sets the pace (C6): the line has no queue, a burst is dropped.
-		time.Sleep(20 * time.Millisecond)
+	// One sender sounds as it was sent: its tone, whole.
+	heard := listenTo(t, si)
+	tone := &talker{conn: conn, ssrc: 0x12345678, hz: 440}
+	together(t, 50, tone)
+	time.Sleep(200 * time.Millisecond)
+	out := sounding(heard())
+	if d := float64(len(out)) / 48000; math.Abs(d-1) > 0.05 {
+		t.Fatalf("a second of tone came out %.2f s long", d)
 	}
-
-	frames := sineFrames(t, 55)
-	// The first SSRC with PT 96 owns the socket: 0x12345678.
-	for i := 0; i < 50; i++ {
-		snd(uint16(i), uint32(i)*samplesPerFrame, owner, frames[i])
-	}
-	// 20 silent frames from a different SSRC must be dropped.
-	silent := make([]int16, samplesPerFrame)
-	for i := 0; i < 20; i++ {
-		snd(uint16(50+i), uint32(50+i)*samplesPerFrame, 0xBAD, silent)
-	}
-	// The owner keeps flowing.
-	for i := 50; i < 55; i++ {
-		snd(uint16(70+i-50+20), uint32(i)*samplesPerFrame, owner, frames[i])
-	}
-
-	out := decodeStandInAudio(t, si, 55, 8*time.Second)
-	rate := zeroCrossRate(out)
-	if math.Abs(rate-880) > 44 {
-		t.Fatalf("decoded stand-in audio zero-crossing rate %v, want 880±44 (got %d samples)", rate, len(out))
+	if rate := zeroCrossRate(out); math.Abs(rate-880) > 10 {
+		t.Fatalf("decoded zero-crossing rate %v, want 880±10", rate)
 	}
 }
 

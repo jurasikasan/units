@@ -1,6 +1,7 @@
 """A browser stand-in: calls the line over WebRTC with a 440 Hz tone, has the
-line send what it hears to this script, sends audio back through audio_in,
-and counts both ways."""
+line send what it hears to this script, sends two voices back through audio_in
+at once, and checks both ways; then calls again only to listen, through a quiet
+room."""
 
 import asyncio, fractions, json, math, socket, struct, urllib.request as u
 
@@ -10,6 +11,13 @@ from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame
 
 LINE = "http://line:8080"
+QUIET = 5  # s: longer than the line's unattended timeout (compose.yaml)
+
+
+def check(ok, what):
+    if not ok:
+        raise SystemExit("FAIL: " + what)
+    print("ok:", what, flush=True)
 
 
 class Tone(MediaStreamTrack):
@@ -29,28 +37,10 @@ class Tone(MediaStreamTrack):
         return f
 
 
-sessions = {}
-
-
-def post(msg, sid=None):
-    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-    if sid:
-        h["Mcp-Session-Id"] = sid
-    resp = u.urlopen(u.Request(f"{LINE}/mcp", data=json.dumps(msg).encode(), headers=h))
-    body = resp.read().decode()
-    data = [l[5:] for l in body.splitlines() if l.startswith("data:")] or [body]
-    return resp.headers.get("Mcp-Session-Id"), (json.loads(data[0]) if data[0].strip() else None)
-
-
 def tool(name, args):
-    if "sid" not in sessions:
-        sid, _ = post({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "showcase", "version": "0"}}})
-        post({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
-        sessions["sid"] = sid
-    _, res = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": name, "arguments": args}}, sessions["sid"])
-    return res["result"]
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}).encode()
+    return json.load(u.urlopen(u.Request(f"{LINE}/mcp", data=body, headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})))["result"]
 
 
 def events():
@@ -66,62 +56,98 @@ def events():
     return [dict(zip(f[::2], f[1::2])) for _, f in read()]
 
 
-async def main():
-    pc = RTCPeerConnection()
-    pc.addTrack(Tone())
-    heard = {"frames": 0}
+def of(call_id, what):
+    return [json.loads(e["data"]) for e in events() if e["ce_type"] == "webrtc_line.call." + what and e["ce_subject"] == call_id]
 
-    @pc.on("track")
-    def on_track(track):
-        async def drain():
+
+class Call:
+    """One call: what the browser hears is kept, mono at 48 kHz."""
+
+    async def dial(self, microphone):
+        self.pc, self.heard = RTCPeerConnection(), []
+        if microphone:
+            self.pc.addTrack(microphone)
+        else:
+            self.pc.addTransceiver("audio", direction="recvonly")
+
+        @self.pc.on("track")
+        def on_track(track):
+            async def keep():
+                try:
+                    while True:
+                        f = await track.recv()
+                        self.heard.append(f.to_ndarray().reshape(-1, len(f.layout.channels))[:, 0])
+                except MediaStreamError:
+                    pass
+            asyncio.ensure_future(keep())
+
+        await self.pc.setLocalDescription(await self.pc.createOffer())
+        for _ in range(30):
             try:
-                while True:
-                    await track.recv()
-                    heard["frames"] += 1
-            except MediaStreamError:
-                pass
-        asyncio.ensure_future(drain())
+                req = u.Request(f"{LINE}/offer", data=json.dumps({"sdp": self.pc.localDescription.sdp, "type": "offer"}).encode(),
+                                headers={"Content-Type": "application/json", "X-Principal-Id": "showcase"})
+                answer = json.load(u.urlopen(req)); break
+            except OSError:
+                await asyncio.sleep(1)
+        await self.pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
+        self.id = answer["call_id"]
+        while not (up := of(self.id, "connected")):
+            await asyncio.sleep(0.1)
+        host, port = up[0]["audio_in"].rsplit(":", 1)
+        self.audio_in = (host, int(port))
+        return self
 
-    await pc.setLocalDescription(await pc.createOffer())
-    for _ in range(30):
-        try:
-            req = u.Request(f"{LINE}/offer", data=json.dumps({"sdp": pc.localDescription.sdp, "type": "offer"}).encode(),
-                            headers={"Content-Type": "application/json", "X-Principal-Id": "showcase"})
-            answer = json.load(u.urlopen(req)); break
-        except Exception:
-            await asyncio.sleep(1)
-    await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
-    call_id = answer["call_id"]
+    def level(self, hz, since=0):
+        """The amplitude of hz in what was heard from the since-th frame on."""
+        pcm = np.concatenate(self.heard[since:]).astype(float)
+        return 2 * abs(np.mean(pcm * np.exp(-2j * math.pi * hz * np.arange(len(pcm)) / 48000)))
 
-    for _ in range(100):
-        connected = [e for e in events() if e["ce_type"].endswith("call.connected")]
-        if connected: break
-        await asyncio.sleep(0.1)
-    audio_in = json.loads(connected[0]["data"])["audio_in"]
 
+def packet(hz, ssrc, n):
+    """20 ms of a tone: L16, network byte order, 48 kHz."""
+    pcm = (8000 * np.sin(2 * math.pi * hz * (np.arange(960) + n * 960) / 48000)).astype(">i2").tobytes()
+    return struct.pack("!BBHII", 0x80, 96, n, n * 960, ssrc) + pcm
+
+
+async def main():
+    call = await Call().dial(Tone())
     ear = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); ear.bind(("0.0.0.0", 47000)); ear.setblocking(False)
-    tool("listen", {"call_id": call_id, "to": f"{socket.gethostbyname(socket.gethostname())}:47000"})
-
-    host, port = audio_in.rsplit(":", 1)
+    tool("listen", {"call_id": call.id, "to": f"{socket.gethostbyname(socket.gethostname())}:47000"})
     mouth = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    got, before = 0, heard["frames"]
-    for n in range(100):  # 2 s of L16 (little-endian) 48 kHz into audio_in
-        pcm = struct.pack("<960h", *(int(8000 * math.sin(2 * math.pi * 220 * (n * 960 + i) / 48000)) for i in range(960)))
-        mouth.sendto(struct.pack("!BBHII", 0x80, 96, n, n * 960, 0x5EED) + pcm, (host, int(port)))
+    got, before = 0, len(call.heard) + 5
+    for n in range(100):  # 2 s of two voices at once
+        mouth.sendto(packet(220, 0x5EED, n), call.audio_in)
+        mouth.sendto(packet(1000, 0xF00D, n), call.audio_in)
         await asyncio.sleep(0.02)
         while True:
             try:
                 ear.recv(4096); got += 1
             except BlockingIOError:
                 break
-    tool("hangup", {"call_id": call_id})
-    await asyncio.sleep(0.5)
-    await pc.close()
+    low, high, none = (call.level(hz, before) for hz in (220, 1000, 600))
+    check(got > 60, f"browser -> line -> listen: {got} RTP packets of the caller's tone in 2 s")
+    check(low > 4000 and high > 4000 and none < 500,
+          f"audio_in -> line -> browser: both voices in the one track, 220 Hz at {low:.0f} and 1000 Hz at {high:.0f} of 8000")
+    tool("hangup", {"call_id": call.id})
+    await call.pc.close()
 
-    print(f"browser -> line -> listen: {got} RTP packets of the caller's tone in 2 s")
-    print(f"audio_in -> line -> browser: {heard['frames'] - before} audio frames played to the caller in 2 s")
+    call = await Call().dial(None)
+    check("a=sendonly" in call.pc.remoteDescription.sdp, "a call that only listens is answered: the line sends only")
+    await asyncio.sleep(QUIET)
+    check(not of(call.id, "ended"), f"{QUIET} s of a quiet room, past the unattended timeout, and the call is there")
+    before = len(call.heard) + 5
+    for n in range(50):
+        mouth.sendto(packet(220, 0x5EED, n), call.audio_in)
+        await asyncio.sleep(0.02)
+    check(call.level(220, before) > 4000, "whoever speaks then is heard")
+    await call.pc.close()
+    for _ in range(100):
+        if of(call.id, "ended"): break
+        await asyncio.sleep(0.1)
     for e in events():
         print(f"{e['ce_type']:28} {e['data']}")
+    print("PASS")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -18,6 +18,7 @@ import (
 	sharedevents "github.com/jurasikasan/units/shared/events"
 	shhttp "github.com/jurasikasan/units/shared/http"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 	"gopkg.in/hraban/opus.v2"
 )
@@ -39,6 +40,8 @@ type Config struct {
 	AudioInHost       string // WEBRTC_AUDIO_IN_HOST
 	AudioInPortMin    int    // WEBRTC_AUDIO_IN_PORT_MIN
 	AudioInPortMax    int    // WEBRTC_AUDIO_IN_PORT_MAX
+
+	interfaces func(string) bool // the network interfaces media goes by; nil: all. The tests' own.
 }
 
 func (c *Config) withDefaults() *Config {
@@ -93,6 +96,10 @@ func NewLine(cfg Config, rdb *redis.Client, log *slog.Logger) *Line {
 	se := webrtc.SettingEngine{}
 	if err := se.SetEphemeralUDPPortRange(uint16(cfg.PortMin), uint16(cfg.PortMax)); err != nil {
 		log.Error("invalid media port range", "min", cfg.PortMin, "max", cfg.PortMax, "err", err)
+	}
+
+	if cfg.interfaces != nil {
+		se.SetInterfaceFilter(cfg.interfaces)
 	}
 
 	impl := &mcp.Implementation{Name: "webrtc_line", Version: "0.1.0"}
@@ -253,6 +260,8 @@ func (l *Line) newCall(ctx context.Context, principal, offerSDP string) (*Call, 
 		audioIn:   l.cfg.AudioInHost + ":" + strconv.Itoa(port),
 		ssrc:      randomSSRC(),
 		startedAt: time.Now(),
+		mix:       newMixer(),
+		done:      make(chan struct{}),
 		enc:       enc,
 		dec:       dec,
 		log:       l.log,
@@ -272,6 +281,10 @@ func (l *Line) newCall(ctx context.Context, principal, offerSDP string) (*Call, 
 		return nil, "", err
 	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
+		abort()
+		return nil, "", err
+	}
+	if call.listenOnly, err = onlyReceives(offerSDP); err != nil {
 		abort()
 		return nil, "", err
 	}
@@ -306,6 +319,38 @@ func (l *Line) newCall(ctx context.Context, principal, offerSDP string) (*Call, 
 	call.active.Store(true)
 	go call.audioInLoop()
 	return call, answer, nil
+}
+
+// onlyReceives is whether an offer gives no microphone: every audio line of it
+// is recvonly (RFC 4566 §6: a line without a direction takes the session's,
+// and sendrecv when that says none either).
+func onlyReceives(offer string) (bool, error) {
+	var d sdp.SessionDescription
+	if err := d.UnmarshalString(offer); err != nil {
+		return false, err
+	}
+	whole := direction(d.Attributes, sdp.AttrKeySendRecv)
+	audio := false
+	for _, m := range d.MediaDescriptions {
+		if m.MediaName.Media != "audio" {
+			continue
+		}
+		audio = true
+		if direction(m.Attributes, whole) != sdp.AttrKeyRecvOnly {
+			return false, nil
+		}
+	}
+	return audio, nil
+}
+
+func direction(attrs []sdp.Attribute, otherwise string) string {
+	for _, a := range attrs {
+		switch a.Key {
+		case sdp.AttrKeySendRecv, sdp.AttrKeySendOnly, sdp.AttrKeyRecvOnly, sdp.AttrKeyInactive:
+			return a.Key
+		}
+	}
+	return otherwise
 }
 
 // rewriteCandidateIPs replaces the address in host UDP candidate lines.
