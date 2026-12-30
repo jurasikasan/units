@@ -18,6 +18,10 @@ type Store interface {
 	// PutLocation writes it whole, its sources replaced; created says it was
 	// not there. fresh only makes it: ErrExists when it is there.
 	PutLocation(ctx context.Context, l Location, fresh bool) (created bool, err error)
+	// DeleteLocation takes it away with its sources: ErrNotFound, or an
+	// InUse when an occupant is in it or a thing lies in it. Nobody comes
+	// into it between the look and its going.
+	DeleteLocation(ctx context.Context, name string) error
 
 	Occupants(ctx context.Context) ([]Occupant, error)
 	Occupant(ctx context.Context, name string) (Occupant, error)
@@ -202,6 +206,37 @@ func (p *PGStore) PutLocation(ctx context.Context, l Location, fresh bool) (bool
 		}
 	}
 	return created, tx.Commit(ctx)
+}
+
+func (p *PGStore) DeleteLocation(ctx context.Context, name string) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a committed tx rolls back to nothing
+	// The row locked, a PUT that puts somebody or something in it waits (its
+	// foreign key wants the row) and then finds no such location.
+	var title string
+	err = tx.QueryRow(ctx, `SELECT title FROM locations WHERE name = $1 FOR UPDATE`, name).Scan(&title)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var in InUse
+	if err := tx.QueryRow(ctx, `SELECT
+		ARRAY(SELECT body FROM occupants WHERE location = $1 ORDER BY body),
+		ARRAY(SELECT id FROM things WHERE location = $1 ORDER BY id)`, name).Scan(&in.Occupants, &in.Things); err != nil {
+		return err
+	}
+	if len(in.Occupants)+len(in.Things) > 0 {
+		return in
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM locations WHERE name = $1`, name); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 const occupantCols = `body, location, url, entered_at`

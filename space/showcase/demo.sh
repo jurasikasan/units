@@ -11,6 +11,8 @@
 #   - c is made anew on its host (another spec): paired again without a PUT,
 #     and b sees it as it is now;
 #   - space.entered / space.left on space_events for every move;
+#   - UNIT-275: the tavern is not taken away from under a and b; an empty
+#     attic is, and is still gone after the restart;
 #   - UNIT-155: a spec with both appearance and description is bad_spec; b's
 #     description-only spec comes back as one text part; olaf is made with an
 #     appearance of words and a picture and comes into the tavern: a, there,
@@ -98,6 +100,8 @@ if sys.argv[1:] == ["restarted"]:
     marks = dict(m.split("=") for m in mark.split(","))
     for n, loc in (("a", "tavern"), ("b", "square"), ("c", "square")):
         check(get(f"{S}/occupants/{n}")["location"] == loc, f"space kept {n} in the {loc} across its restart")
+    check([l["name"] for l in get(f"{S}/locations")] == ["square", "tavern"],
+          "the attic taken away before the restart is still gone (UNIT-275)")
     wait("a to take the tavern in again", lambda: (lambda es: es if speech_from(es, "urn:space:tavern:bard:", BARD)
              and seen(es, PAINTING) else None)(entries_after("a", marks["a"])), seconds=60)
     check(True, "restarted, space sent what is there to a's ear and eye again: the bard and the painting")
@@ -132,6 +136,14 @@ check(loc["occupants"] == ["a", "b"] and [s["name"] for s in loc["sources"]] == 
       "GET /locations/tavern: the bard, the painting, a and b there")
 code, _ = occupy("c", "attic")
 check(code == 400, "an unknown location is 400")
+
+# --- UNIT-275: a location taken away, never from under somebody -------------
+code, out = send("DELETE", f"{S}/locations/tavern")
+check(code == 409 and "in it: a, b" in out, f"the tavern is not taken away from under a and b: {code} {out.strip()}")
+code, _ = send("PUT", f"{S}/locations/attic", {"title": "Attic"})
+check(code == 201 and send("DELETE", f"{S}/locations/attic")[0] == 204, "an empty attic, made and taken away")
+check(send("GET", f"{S}/locations/attic")[0] == 404 and send("DELETE", f"{S}/locations/attic")[0] == 404
+      and occupy("c", "attic")[0] == 400, "it is gone, and nobody can come into it")
 
 A, B, C = body("a"), body("b"), body("c")
 check(A["mouth"]["targets"] == {"b": B["ears"][0]["audio_in"]} and B["mouth"]["targets"] == {"a": A["ears"][0]["audio_in"]},

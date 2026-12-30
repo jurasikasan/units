@@ -68,6 +68,21 @@ var (
 	ErrUnknownLocation = errors.New("no such location")
 )
 
+// InUse is a location that is not taken away: an occupant is in it, or a thing
+// lies in it.
+type InUse struct{ Occupants, Things []string }
+
+func (e InUse) Error() string {
+	var why []string
+	if len(e.Occupants) > 0 {
+		why = append(why, "in it: "+strings.Join(e.Occupants, ", "))
+	}
+	if len(e.Things) > 0 {
+		why = append(why, "lying in it: "+strings.Join(e.Things, ", "))
+	}
+	return strings.Join(why, "; ")
+}
+
 var (
 	nameRule = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 	bodyRule = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`) // as the body host names a body

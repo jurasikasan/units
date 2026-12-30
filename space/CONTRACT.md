@@ -1,5 +1,7 @@
 # space — contract
 
+Revision 8 (UNIT-275): a location can be taken away, `DELETE /locations/{name}` (§1), when
+nobody is in it and nothing lies in it.
 Revision 7 (UNIT-265): those who stay see that somebody left, `has left`, an occurrence from
 the one who left (§3.1).
 Revision 6 (UNIT-264): a body is told under `urn:body:<name>:` wherever it is, as a thing is
@@ -65,17 +67,24 @@ what moves, is held and may be an MCP server is a thing (§6).
 
 `SEED_FILE`, a JSON array of locations, is read at start: a location not there is made
 from it, one there is left as it is, whatever was changed in it since — and whatever was
-added to the seed since, a `timezone` too: that takes a PUT. A seed the contract
-refuses stops the start.
+added to the seed since, a `timezone` too: that takes a PUT. So one taken away that the
+seed still names is made again at the next start: take it out of the seed too. A seed the
+contract refuses stops the start.
 
 | Call | |
 |---|---|
 | `GET /locations` | every location by name, with its sources and `occupants` (body names) |
 | `GET /locations/{name}` | one, with who is there; `404` |
 | `PUT /locations/{name}` | `{title, timezone, sources}`, written whole (one without `timezone` clears it): `201` made, `200` written anew; with `If-None-Match: *` only made, `412` if it is there; `400` a name or a source against §1/§3, no title, a `timezone` that is not an IANA name (`Local` is not one). At most 8 MiB |
+| `DELETE /locations/{name}` | taken away with its sources: `204`; `404`; `409` when an occupant is in it (its body made or not) or a thing lies in it, `error` naming them: `in_use: in it: a, b; lying in it: rock` |
 
 A source written anew is taken in by whoever comes in, is made anew or looks around next,
-not by who is there already. There is no taking a location away.
+not by who is there already.
+
+A location is never taken from under somebody: move them, move or remove the things, then
+take it away. A thing held by somebody who left the world while in it lies nowhere and
+keeps no location. Once gone, nobody can be put into it and nothing laid there (`400`), until
+a PUT makes one of that name anew. No event tells it.
 
 ## 2. Occupants
 

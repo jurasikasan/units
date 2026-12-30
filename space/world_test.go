@@ -478,6 +478,41 @@ func TestLocationsAPI(t *testing.T) {
 	same(t, "GET /locations", []any{code, len(ls), ls[0].Name, ls[0].Occupants}, []any{200, 3, "attic", []string{}})
 }
 
+// UNIT-275: a location is taken away when nobody is in it and nothing lies
+// in it, and not before.
+func TestLocationTakenAway(t *testing.T) {
+	r := newRig(t)
+	r.bodies.make("a", "a tall woman", true)
+	r.bodies.make("b", "a short man", true)
+	r.do(http.MethodPut, "/locations/attic", map[string]any{"title": "Attic"})
+	r.put("a", "attic")
+	r.put("b", "attic")
+	r.do(http.MethodPut, "/things/rock", map[string]any{"description": "a rock", "location": "attic"})
+	r.do(http.MethodPut, "/things/key", map[string]any{"description": "a key", "held_by": "a"})
+	del := func(name string) []any {
+		code, out := r.do(http.MethodDelete, "/locations/"+name, nil)
+		var e struct{ Error string }
+		_ = json.Unmarshal(out, &e)
+		return []any{code, e.Error}
+	}
+
+	same(t, "somebody in it, something lying in it: 409, both named", del("attic"),
+		[]any{http.StatusConflict, "in_use: in it: a, b; lying in it: rock"})
+	r.put("b", "tavern")
+	r.do(http.MethodDelete, "/occupants/a", nil) // holding the key still
+	same(t, "a thing lying in it: 409", del("attic"), []any{http.StatusConflict, "in_use: lying in it: rock"})
+	r.do(http.MethodDelete, "/things/rock", nil)
+	same(t, "what one who left the world in it holds is not there: 204", del("attic"), []any{http.StatusNoContent, ""})
+	code, _ := r.do(http.MethodGet, "/locations/attic", nil)
+	same(t, "gone", []any{code, del("attic")[0]}, []any{http.StatusNotFound, http.StatusNotFound})
+	same(t, "nobody can come into it", r.put("b", "attic"), http.StatusBadRequest)
+	code, _ = r.do(http.MethodPut, "/things/rock", map[string]any{"description": "a rock", "location": "attic"})
+	same(t, "nor anything be put there", code, http.StatusBadRequest)
+	r.put("a", "tavern")
+	_, out := r.do(http.MethodGet, "/things/key", nil)
+	same(t, "back in the world elsewhere, it holds the key", bytes.Contains(out, []byte(`"held_by":"a"`)), true)
+}
+
 func TestSeed(t *testing.T) {
 	st := newMemStore()
 	ctx := context.Background()

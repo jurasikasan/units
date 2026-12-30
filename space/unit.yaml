@@ -14,6 +14,7 @@ provides:
       - GET /locations
       - GET /locations/{name}          # with who is there
       - PUT /locations/{name}          # {title, timezone, sources}; If-None-Match: * only makes
+      - DELETE /locations/{name}       # when nobody is in it and nothing lies in it, else 409
       - GET /occupants
       - GET /occupants/{body}
       - PUT /occupants/{body}          # {location, body: the body's URL}: came in, or moved

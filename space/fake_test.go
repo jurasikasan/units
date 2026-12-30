@@ -64,6 +64,30 @@ func (m *memStore) PutLocation(_ context.Context, l Location, fresh bool) (bool,
 	return !there, nil
 }
 
+func (m *memStore) DeleteLocation(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.locs[name]; !ok {
+		return ErrNotFound
+	}
+	var in InUse
+	for _, n := range sortedKeys(m.occ) {
+		if m.occ[n].Location == name {
+			in.Occupants = append(in.Occupants, n)
+		}
+	}
+	for _, id := range sortedKeys(m.th) {
+		if m.th[id].Location == name {
+			in.Things = append(in.Things, id)
+		}
+	}
+	if len(in.Occupants)+len(in.Things) > 0 {
+		return in
+	}
+	delete(m.locs, name)
+	return nil
+}
+
 func (m *memStore) Occupants(context.Context) ([]Occupant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

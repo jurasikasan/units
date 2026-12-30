@@ -1,7 +1,7 @@
 # space
 
 Knows where bodies are and makes them perceive by it: locations with their
-sources, occupants put in them, mouths paired within a location, and what is
+sources (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location, and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
 the others' appearances (content parts, as sources') to the eyes; things lying about or held, the
 bodies' `pick_up`, `drop`, `give` answered, a held thing's MCP put into its
