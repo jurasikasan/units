@@ -31,6 +31,7 @@ import (
 	"github.com/jurasikasan/units/gate/internal/accounts"
 	"github.com/jurasikasan/units/gate/internal/admin"
 	"github.com/jurasikasan/units/gate/internal/keys"
+	"github.com/jurasikasan/units/gate/internal/leftovers"
 )
 
 const dataDir = "/data"
@@ -81,7 +82,13 @@ ends in N days, 90 unless said. Removing an account revokes its keys.`)
 	os.Exit(2)
 }
 
-func book() accounts.Book { return accounts.Book{Dir: dataDir} }
+func book(data string) accounts.Book {
+	return accounts.Book{Dir: data, Clear: leftovers.Stores{
+		DB:         filepath.Join(data, "db.sqlite3"),
+		Redis:      net.JoinHostPort(os.Getenv("GATE_REDIS_HOST"), "6379"),
+		SecretFile: "/secrets/session",
+	}.Clear}
+}
 
 // user is gate-user.
 func user(args []string) error {
@@ -131,7 +138,7 @@ func addAccount(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := book().Free(a); err != nil {
+	if err := book(dataDir).Free(a); err != nil {
 		return err
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -142,7 +149,7 @@ func addAccount(args []string) error {
 	if password == "" {
 		return keys.Errorf(keys.Invalid, "no password on stdin")
 	}
-	if err := book().Add(a, password); err != nil {
+	if err := book(dataDir).Add(a, password); err != nil {
 		return err
 	}
 	fmt.Printf("gate-user: %s added\n", a.Name)
@@ -154,7 +161,7 @@ func removeAccount(args []string) error {
 		return usageError{}
 	}
 	name := strings.ToLower(args[0])
-	n, err := book().Remove(name)
+	n, err := book(dataDir).Remove(name)
 	if err != nil {
 		return err
 	}
@@ -169,7 +176,7 @@ func listAccounts(args []string) error {
 	if len(args) != 0 {
 		return usageError{}
 	}
-	as, err := book().List()
+	as, err := book(dataDir).List()
 	if err != nil {
 		return err
 	}
@@ -205,7 +212,7 @@ func addKey(args []string) error {
 	if len(pos) != 2 {
 		return usageError{}
 	}
-	key, kept, err := book().AddKey(pos[0], pos[1], days)
+	key, kept, err := book(dataDir).AddKey(pos[0], pos[1], days)
 	if err != nil {
 		return err
 	}
@@ -219,7 +226,7 @@ func listKeys(args []string) error {
 	if len(args) > 1 {
 		return usageError{}
 	}
-	ks, err := book().Keys().Load()
+	ks, err := book(dataDir).Keys().Load()
 	if err != nil {
 		return err
 	}
@@ -237,7 +244,7 @@ func removeKey(args []string) error {
 		return usageError{}
 	}
 	account, name := strings.ToLower(args[0]), args[1]
-	if err := book().Keys().Remove(account, name); err != nil {
+	if err := book(dataDir).Keys().Remove(account, name); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "gate-user: key %s of %s removed\n", name, account)
@@ -270,7 +277,7 @@ func serve(args []string) int {
 		Users: filepath.Join(*data, "users.yml"),
 		Next:  proxy,
 	}
-	door := admin.New(accounts.Book{Dir: *data}, "http://"+*authelia, os.Getenv("GATE_URL"), os.Getenv("GATE_ADMINS"))
+	door := admin.New(book(*data), "http://"+*authelia, os.Getenv("GATE_URL"), os.Getenv("GATE_ADMINS"))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, admin.Path) {
 			door.ServeHTTP(w, r)

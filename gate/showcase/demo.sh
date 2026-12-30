@@ -5,6 +5,7 @@
 #   demo.sh together an admin adds accounts over HTTP, as gate-user does beside
 #   demo.sh keys     after an admin revoked robot's ci key
 #   demo.sh accounts after an admin added and removed accounts
+#   demo.sh again    after an admin made robot again
 set -u
 B="https://gate.localhost:$GATE_PORT"
 JAR=/jar/cookies
@@ -100,6 +101,18 @@ if [ "${1:-}" = accounts ]; then
   # Authelia still trades the refresh token; what it gives passes no door.
   expect "  … and one refreshed after" "$(pcode -H "Authorization: Bearer $(gate-token token --refresh --file "$TOKENS")" "$B/api/whoami.txt")" 401
   expect "  … and its API key" "$(kcode laptop)" 401
+  exit $FAILED
+fi
+
+# After that, an admin ran: gate-user add robot robot@example.com < robot-again.
+if [ "${1:-}" = again ]; then
+  echo "robot made again, with nothing of the old one"
+  expect "the session the old one left open" "$(curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b "$pjar" \
+    -o /dev/null -w '%{http_code}' "$B/api/whoami.txt")" 401
+  expect "  … its refresh token" "$(gate-token token --refresh --file "$TOKENS" >/tmp/new 2>&1 && echo taken || echo refused)" refused
+  expect "  … its API key" "$(kcode laptop)" 401
+  expect "  … its password" "$(login robot robot-showcase)" 401
+  expect "the new password" "$(login robot robot-again)" 200
   exit $FAILED
 fi
 
@@ -278,9 +291,19 @@ expect "  … removed again" "$(admin DELETE accounts/erin%40example.com/keys/ci
 admin POST accounts/erin%40example.com/keys '{"name":"laptop"}' >/dev/null
 laptop=$(said key)
 expect "another key of hers, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "200 200"
+# A second browser of hers, left open and not used while she is gone.
+erin2() { curl -sk --connect-to "gate.localhost:$GATE_PORT:nginx:443" -b /jar/erin2 -c /jar/erin2 -o /dev/null -w '%{http_code}' "$@"; }
+rm -f /jar/erin2
+erin2 -X POST "$B/auth/api/firstfactor" -H 'Content-Type: application/json' \
+  -d '{"username":"erin@example.com","password":"erin-own-password"}' >/dev/null
+expect "  … and one in a second browser" "$(erin2 "$B/api/whoami.txt")" 200
 expect "alice removes erin" "$(admin DELETE accounts/erin%40example.com)" 204
 sleep 1
 expect "  … her key, and her session" "$(bearer "$laptop") $(erin "$B/api/whoami.txt")" "401 401"
+expect "alice adds erin again" "$(admin POST accounts '{"name":"erin@example.com"}')" 201
+sleep 1
+expect "  … the second browser's old session" "$(erin2 "$B/api/whoami.txt")" 401
+admin DELETE accounts/erin%40example.com >/dev/null
 expect "alice removes alice" "$(admin DELETE accounts/alice)" 409
 
 exit $FAILED

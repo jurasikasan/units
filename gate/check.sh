@@ -110,6 +110,19 @@ admin() {
 }
 run "an admin adds dave, removes carol and robot" admin
 run "and gate sees it" compose run --rm demo accounts
+# What the old robot left is still in Authelia's stores, and is to go when
+# robot is made again.
+again() {
+  compose exec -T gate sh -c 'echo robot-again | gate-user add robot robot@example.com' && sleep 2 &&
+    compose run --rm demo again
+}
+run "robot made again has nothing of the old one" again
+# Not sure that all is cleared, it makes no account.
+no_redis() {
+  compose exec -T gate sh -c '! echo pw | GATE_REDIS_HOST=nowhere gate-user add frank@example.com 2>/tmp/said &&
+    grep -q "old sessions" /tmp/said && ! gate-user list | grep -q frank'
+}
+run "no Redis, no account made" no_redis
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then
