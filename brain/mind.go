@@ -57,6 +57,11 @@ type Config struct {
 	ModelTimeout time.Duration
 	// ActTimeout bounds one act on the body.
 	ActTimeout time.Duration
+	// ActsInRow is how many acts the brain may do with nothing new perceived
+	// in between (BRAIN_ACTS_IN_ROW, CONTRACT §2.5): over 1, an act's answer
+	// starts the next thought. 0 or 1: one act, and the next thought waits
+	// for a percept.
+	ActsInRow int
 	// Attention is each channel's level (BRAIN_ATTENTION), keyed by
 	// channel or channel.input_type; a channel not named is at next (or at
 	// reframe under a policy that reframes).
@@ -166,6 +171,9 @@ type Mind struct {
 	// flight, read by the next: one thought at a time.
 	lastAct     *doneAct
 	lastThought struct{ start, end time.Time }
+
+	// row is the acts in a row, the loop's own (row.go).
+	row row
 }
 
 // doneAct is the last act as a percept's overlap tells it: its span, its
@@ -253,10 +261,13 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	// A thought ends by giving back the percepts it did not think: those of
-	// a thought withdrawn by a policy change, or to be framed anew.
+	// a thought withdrawn by a policy change, or to be framed anew (back is
+	// nil when it was thought). act is what it did, on its turn in a row.
 	type ended struct {
 		back     []Percept
 		reframed bool
+		act      *Act
+		on       turn
 	}
 	done := make(chan ended, 1)
 	thinking := false
@@ -279,6 +290,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.att.end()
 			m.heard = nil
 			m.unpass()
+			m.rowAfter(e.on, e.act, e.back != nil)
 			if e.reframed {
 				m.carry(e.back)
 			} else {
@@ -297,8 +309,12 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}
 			m.buffered.Store(0)
 			m.recognized, m.waiting = false, time.Time{}
+			on := m.nextTurn(ps)
 			if len(ps) == 0 {
-				continue
+				if on.from == nil {
+					continue
+				}
+				ps = []Percept{} // not nil: given back, it is still a thought withdrawn
 			}
 			m.thoughtMu.Lock()
 			p := m.Policy()
@@ -326,13 +342,13 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.onset(tr.level, p)
 			}
 			go func() {
-				back := m.think(tctx, ctx, ps, p)
+				back, act := m.think(tctx, ctx, ps, p, &on)
 				m.thoughtMu.Lock()
 				m.withdraw = nil
 				m.thoughtMu.Unlock()
 				reframed := back != nil && (errors.Is(context.Cause(tctx), errReframed) || m.att.withdrawn())
 				withdraw(nil)
-				done <- ended{back, reframed}
+				done <- ended{back, reframed, act, on}
 			}()
 		}
 	}
@@ -362,6 +378,9 @@ func (m *Mind) giveBack(ps []Percept) {
 // already, so their channel's lifetime no longer drops them — a seat may
 // have held them for a minute.
 func (m *Mind) carry(ps []Percept) {
+	if len(ps) == 0 { // it went on from an act: rowAfter keeps that
+		return
+	}
 	if len(m.carried) == 0 && !m.bufs.Any(m.starts) {
 		m.waiting = m.now()
 	}
@@ -579,7 +598,10 @@ func (m *Mind) due() bool {
 		}
 	}
 	if !m.bufs.Any(m.starts) && len(m.carried) == 0 {
-		return false
+		// An act's answer to go on from settles as a percept does, so that
+		// what the act brought is in the same thought; it waits for whoever
+		// is speaking, for no longer than a start is believed.
+		return m.row.from != nil && len(m.opens) == 0 && now.Sub(m.lastEvent) >= m.Cfg.Settle
 	}
 	if now.Sub(m.waiting) >= m.Cfg.MaxWait || m.anyCritical() {
 		return true
@@ -591,10 +613,15 @@ func (m *Mind) due() bool {
 // the model has answered the thought runs on thought, which a policy change
 // ends: then nothing is remembered, and the percepts are given back for the
 // next thought. The act and memory run on ctx, the brain's: an answer in is
-// acted on and remembered whatever happens to the policy after it.
-func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (back []Percept) {
+// acted on and remembered whatever happens to the policy after it. on is its
+// place in a row of acts: with on.from it goes on from that act's answer, and
+// ps may be empty. did is its act, nil for none.
+func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on *turn) (back []Percept, did *Act) {
 	ticked := m.now()
 	start, end := Span(ps)
+	if len(ps) == 0 { // about what came of the act it goes on from
+		start, end = on.from.Started, on.from.Ended
+	}
 	// asked is when the model was asked, zero until it is: a thought that
 	// did not happen tells what it cost (brain.no-thought, §2.8).
 	var asked time.Time
@@ -609,6 +636,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		if m.att.wasHeld() {
 			data["held_ms"] = m.att.heldMs()
 		}
+		on.tell(data)
 		m.publish(ctx, TypeNoThought, "", data)
 	}
 	reframed := func(usage map[string]int64) {
@@ -637,10 +665,14 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 	recall, err := m.Memory.Recall(thought, m.Cfg.Recall)
 	if err != nil {
 		if withdrawn() {
-			return ps
+			return ps, nil
 		}
 		m.Counts.MemoryErrs.Add(1)
 		m.Log.Warn("memory: recall failed, thinking without it", "err", err.Error())
+	}
+	if on.from != nil && !endsWith(recall, m.Cfg.Self.String(), on.from.ID) {
+		m.still("the act's answer is not in memory", on)
+		return ps, nil
 	}
 	msgs = append(msgs, m.recallMessages(recall)...)
 	m.sources.Recalled(sendersOf(recall, m.Cfg.Self.String()))
@@ -674,7 +706,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 			raw, err := m.Store.Fetch(thought, p.Frame.SHA256)
 			if err != nil {
 				if withdrawn() {
-					return ps
+					return ps, nil
 				}
 				m.Counts.FrameErrors.Add(1)
 				m.Log.Warn("frame: not fetched, text only", "channel", p.Channel, "request_id", p.RequestID, "err", err.Error())
@@ -690,7 +722,17 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 
 	tools := m.tools(thought)
 	if withdrawn() {
-		return ps
+		return ps, nil
+	}
+	if on.from != nil {
+		if on.mute {
+			tools = without(tools, Mouth)
+		}
+		if len(without(tools, SkipTurn)) == 0 {
+			m.still("nothing is left to do", on)
+			return ps, nil
+		}
+		m.Counts.WentOn.Add(1)
 	}
 	timeout := pol.Timeout
 	if timeout <= 0 {
@@ -718,14 +760,14 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		streamedAct = sp.end(answer)
 		if sp.withdrawn {
 			if ctx.Err() != nil { // the brain let go
-				return nil
+				return nil, nil
 			}
 			reframed(answer.Usage)
-			return ps
+			return ps, nil
 		}
 	}
 	if streamedAct == nil && err != nil && withdrawn() {
-		return ps
+		return ps, nil
 	}
 	answered := m.now()
 	sentFirst, sentLast := sentSpan(ps)
@@ -735,6 +777,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		"percepts", len(ps), "moments", len(moments), "images", images, "images_withheld", withheld, "channels", channels(ps),
 		"ce_time_first", sentFirst, "ce_time_last", sentLast, "tools", len(tools), "calls", len(answer.Calls),
 	}
+	attrs = append(attrs, on.attrs()...)
 	if sp != nil {
 		if !sp.firstToken.IsZero() {
 			attrs = append(attrs, "first_token_ms", sp.firstToken.Sub(ticked).Milliseconds())
@@ -773,10 +816,10 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 		// it, and nothing of it is acted or remembered (§3, Attention).
 		if !m.att.mayAct(ctx, answer.Text) {
 			if ctx.Err() != nil { // the brain let go
-				return nil
+				return nil, nil
 			}
 			reframed(answer.Usage)
-			return ps
+			return ps, nil
 		}
 		m.Counts.Thoughts.Add(1)
 		m.lastThought.start, m.lastThought.end = ticked, answered
@@ -784,7 +827,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 			attrs = append(attrs, "held_ms", m.att.heldMs())
 		}
 		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
-		act = m.actOn(ctx, answer, tools)
+		act = m.actOn(ctx, answer, tools, on.mute)
 	}
 
 	words := answer.Text
@@ -824,13 +867,14 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy) (b
 				data["traceparent"] = tp
 			}
 		}
+		on.tell(data)
 		if thread != "" {
 			data["thread"] = thread
 			data["entries"] = written
 		}
 		m.publish(ctx, TypeThought, tp, data)
 	}
-	return nil
+	return nil, act
 }
 
 // tools lists the body's tools for this thought: listed each time, so a
@@ -886,8 +930,15 @@ const Mouth = "speak_aloud"
 // like any other; with no mouth, or no words either, it is a skip. What the
 // body answers is logged and remembered, never sent back to the model within
 // this thought: the next turn sees what came of it through the senses, and
-// through memory.
-func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam) *Act {
+// through memory. mute: the mouth was withheld, and a call of it all the same
+// is no act.
+func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam, mute bool) *Act {
+	if mute && len(a.Calls) > 0 && a.Calls[0].Function.Name == Mouth {
+		// It has spoken and nobody answered: the mouth was not offered.
+		m.Counts.IgnoredCalls.Add(int64(len(a.Calls)))
+		m.Log.Info("act: none, it has spoken and the floor is the others'")
+		return nil
+	}
 	if len(tools) == 0 { // no tools were given: a call is the model's own invention, not an act
 		m.Counts.IgnoredCalls.Add(int64(len(a.Calls)))
 		return nil

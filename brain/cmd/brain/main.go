@@ -56,7 +56,7 @@ func main() {
 			Timezone:  envStr("BRAIN_TIMEZONE", ""),
 			BufferMax: envInt("BRAIN_BUFFER_MAX", brain.DefaultBufferMax),
 			Settle:    envStr("BRAIN_SETTLE", ""), MaxWait: envStr("BRAIN_MAX_WAIT", ""), Bind: envStr("BRAIN_BIND", ""),
-			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""),
+			ActTimeout: envStr("BRAIN_ACT_TIMEOUT", ""), ActsInRow: envInt("BRAIN_ACTS_IN_ROW", brain.DefaultActsInRow),
 			Policy: &brain.PolicySpec{ModelURL: envStr("MODEL_URL", brain.DefaultModelURL),
 				Model: envStr("MODEL", brain.DefaultModel), Key: envStr("MODEL_KEY", ""),
 				Reframe: envBool("BRAIN_REFRAME"), Seat: envBool("BRAIN_SEAT"), Images: envOptBool("BRAIN_MODEL_IMAGES"),
