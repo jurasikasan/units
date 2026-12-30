@@ -55,6 +55,9 @@ type PolicySpec struct {
 	// ActsInRow is the spec's acts_in_row for this policy, over it, changed
 	// alive as the policy is (CONTRACT §2.5); absent: the spec's.
 	ActsInRow *int `json:"acts_in_row,omitempty"`
+	// Realtime: the person at the seat lives there as it goes (CONTRACT §2.9);
+	// it says Seat too.
+	Realtime bool `json:"realtime,omitempty"`
 }
 
 // PolicyView is a policy as the host answers it: its key left out, images
@@ -239,7 +242,8 @@ func BuildPolicy(p *PolicySpec) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe, Seat: p.Seat, Stream: p.Stream && !p.Seat}
+	pol := &Policy{Model: Model{URL: p.ModelURL, Key: p.Key, Name: p.Model, Client: &http.Client{}}, Timeout: timeout, Reframe: p.Reframe,
+		Seat: p.Seat || p.Realtime, Realtime: p.Realtime, Stream: p.Stream && !p.Seat && !p.Realtime}
 	if p.ActsInRow != nil {
 		if *p.ActsInRow < 0 {
 			return nil, fmt.Errorf("%w: policy: acts_in_row is negative", ErrSpec)

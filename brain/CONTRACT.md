@@ -1,5 +1,10 @@
 # brain — contract
 
+Revision 30 (UNIT-165): a policy may be a **realtime seat** (`realtime: true`,
+`BRAIN_REALTIME`; default: no): a person there lives as it goes. A turn is always held for
+them, with what there is now; what is perceived is told within a moment and remembered as it
+comes, answered or not; they act whenever they like (§2.9). A call is recalled with its answer
+though something perceived stands between them (§2.3). The slow seat is as it was.
 Revision 29 (UNIT-282): a state told again unchanged is a repeat only while the mind still has
 the telling before it: in the recall of its next request, or waiting for it. Out of it, the
 same state is told again (§3; count `told_again`). Before, "however long ago" hid from a
@@ -243,8 +248,8 @@ default, `auto`) — some models hang on `required`, some ignore it:
   only (a recalled frame is its line of words, not its picture); `join` and the like skipped.
   An act comes back as OpenAI has it: the thought's `assistant` message with its
   `tool_calls` (the `tool_call` block: id, name, args as the JSON string), then a `tool`
-  message (`tool_call_id`, the `tool_result`'s text) — when the result is the next entry,
-  as the brain writes it. A call whose result is not recalled (the window cut it, or it was
+  message (`tool_call_id`, the `tool_result`'s text), and after them what was perceived while
+  the act was done, if it was written in between (§2.9). A call whose result is not recalled (the window cut it, or it was
   never written), or a result whose call is not, is said in words in the `assistant`
   message instead — `(did speak_aloud {"text":"hi"}; what came of it is not remembered)`,
   `(what came of an act: …)` — since the API refuses a tool message without its call and a
@@ -511,7 +516,8 @@ the brain had then. A brain that moved to another zone recalls what it perceived
 the time of the place it was in, so lines may seem to go back in time; a form with `%Z`
 says which zone each is in. The entry's `occurred` is the instant, whatever the writing.
 The `data` block is the brain's own note of whom a line names, read back to call it so again and to go on numbering;
-the model never sees it. An entry without one (written before revision 23) is read by the
+the model never sees it. What was shown at a realtime seat, the brain's own words and acts too, has an
+`id` there (§2.9). An entry without one (written before revision 23) is read by the
 head of its line.
 
 **A thought cannot pass for a percept.** A model copies the shape of the lines it is
@@ -676,7 +682,7 @@ source, dropped, §3), `told_again` (states equal to the last, told again since 
 out of the recall, §3), `event_errors` (the brain's own events not published, §2.8),
 `held` (thoughts held by an onset, §3.1), `released` (holds released: only backchannels
 came), `backchannels` (inputs the judge took for one), `interrupted` (acts cancelled), `went_on` (thoughts asked for that an act's answer started,
-§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached), `rows_repeated` (acts not gone on from, the same call answered the same). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`; a state told again: `msg: "percept: a state told again, …"`.
+§2.5), `rows_bounded` (acts not gone on from, `acts_in_row` reached), `rows_repeated` (acts not gone on from, the same call answered the same), `turns` (framed for a realtime seat, §2.9). A repeat is logged at debug only: `msg: "percept: a repeat, dropped"`; a state told again: `msg: "percept: a state told again, …"`.
 
 ### 2.7 The host: `/brains`
 
@@ -690,7 +696,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 
 ```json
 {"subject": "0f6b…", "body": "http://bodies:8080/bodies/alice",
- "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "stream": false, "acts_in_row": 1},
+ "policy": {"model_url": "http://litellm:4000/v1", "model": "brain", "key": "…", "timeout": "60s", "reframe": false, "images": true, "seat": false, "realtime": false, "stream": false, "acts_in_row": 1},
  "timezone": "Europe/Kyiv", "form": {"time": "%a %H:%M", "channels": {…}},
  "self": "You are Ann, …", "prompt": "…", "senses": ["body_alice_events"], "thread": "…",
  "gate": "sight:closed", "tick": "hearing:yes", "keep": "4s,sight:1s", "senders": "hearing:<uuid>",
@@ -704,7 +710,7 @@ letters, digits, `_`, `-`; it names the group `brain_<name>`.
 | `subject` | the character's subject id: memory is found by it (§2.4) | derived: uuid v5 of `urn:units:brain:<name>` |
 | `body` | the body's URL; its MCP is `{body}/mcp`; at `…/bodies/<n>` its stream `body_<n>_events` is read | no body: it only thinks |
 | `senses` | the streams to read | the body's stream; without a body at `…/bodies/<n>` it is required |
-| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below); `stream` true: the completion is streamed and `speak_aloud`'s text handed to the body as it is written (§2.3) — not at a seat; `acts_in_row` over the spec's while this policy answers (§2.5), absent: the spec's | nobody: it perceives and does not think |
+| `policy` | who answers; `timeout` a duration; `reframe` true: every channel not named in `attention` is at `reframe` (below, §3.1); `images` whether its model takes pictures (§2.3) — absent, the router is asked; `seat` true: a person at a seat answers — `reframe` is `next` for it, `interrupt` stops acts only (below); `realtime` true: the person at the seat lives there as it goes (§2.9; it says `seat` too); `stream` true: the completion is streamed and `speak_aloud`'s text handed to the body as it is written (§2.3) — not at a seat; `acts_in_row` over the spec's while this policy answers (§2.5), absent: the spec's | nobody: it perceives and does not think |
 | `attention` | each channel's level, `<channel>[.<input_type>]:next\|reframe\|interrupt`, comma-separated (§3.1) | every channel `next` (or `reframe` under a policy that reframes) |
 | `backchannel` | what the judge takes for a backchannel (§3.1): `max` a duration, `words` a count, `list` words by language (`*` for any) | `700ms`, `2`, no list: nothing is one |
 | `self` | who the mind is (name, looks, language): put first in the system prompt, a blank line, then the prompt | nothing before the prompt |
@@ -748,7 +754,7 @@ back to their buffers as if just perceived: those still within their channel's l
 dropped and counted (`expired`, `overflow`) — logged once as
 `msg: "percepts given back"` with `percepts`, `dropped`, `buffered`. The next thought goes
 to the new policy (with `null`, its percepts are `unthought`). A policy equal to the one
-in place (same `model_url`, `model`, `key`, `timeout`) is no change; one that differs only
+in place (same `model_url`, `model`, `key`, `timeout`, `realtime`) is no change; one that differs only
 in `reframe`, `images`, `seat` or `acts_in_row` changes that from now on and does not end the thought in flight. A thought
 whose answer is already in is not withdrawn by it: its act and memory go on (a hold, §3.1,
 still decides whether it is acted).
@@ -772,7 +778,7 @@ Without the knob and with no `attention` (the default) nothing of this happens: 
 thought in flight is answered and acted as framed, and what came meanwhile is the next
 thought.
 
-**A seat does not take `reframe`, for now.** A seat (seat CONTRACT §1) is a debug mode, as
+**A seat does not take `reframe`.** A seat (seat CONTRACT §1) is a debug mode, as
 close as it can be to what a model gets: a person answering as a model would, only slower.
 A reframe would withdraw the turn under the person's fingers — what they read and half
 typed — every time something new arrived; a model loses nothing by it, a person loses
@@ -782,8 +788,8 @@ the policy's `reframe` say, and `interrupt` stops an act in flight but never hol
 (§3.1). So a policy at a seat is a slow model: no `reframe`, a long `timeout`
 (`10m`), and what arrives while the turn is held waits for the next thought, as for any
 model without the knob. A turn left open past the timeout is a model that did not answer
-(§2.3): no thought, the percepts remembered. A realtime seat — a person cutting in
-whenever, the turn showing what arrived since — is its own task, UNIT-165.
+(§2.3): no thought, the percepts remembered. A person who is to
+cut in whenever, and see what comes as it comes, sits at a realtime seat (§2.9).
 - **`GET /brains/{name}/policy`** — the policy, or `null`.
 - **`GET /brains/{name}`** — the brain as above, with its `counts`.
 - **`DELETE /brains/{name}`** — lets it go: its reading stops, its thought in flight ends;
@@ -831,6 +837,7 @@ lines, the thought, the call and its result); its act stays the body's
 | `percepts`, `moments` | how many of each (§3) |
 | `span_start`, `span_end` | the perception time the thought is about |
 | `row`, `went_on` | with acts in a row (§2.5): which act in the row this thought's is, from 1; whether an act's answer started it. `started_by` is then empty, or quiet channels' only, and the span, with no percept, the act's. Absent at `acts_in_row: 1` |
+| `realtime` | `true` at a realtime seat (§2.9); absent otherwise |
 | `held_ms` | how long the thought was held by onsets (§3.1); absent when it was not held |
 | `first_token_ms` | under a policy that streams (§2.3): from the tick to the model's first word or call; absent otherwise |
 | `first_spoken_ms` | from the tick to the first words handed to the body while the model wrote them (§2.3); absent when none were |
@@ -850,6 +857,53 @@ nothing.
 Nothing else is published: no texts, no act results. The log and memory are as ever. A
 publish that fails is logged (`msg: "events: not published"`) and counted
 (`event_errors`), and stops nothing.
+
+### 2.9 A realtime seat
+
+`{"model_url": "http://seat:8080/v1", "model": "alice", "timeout": "10m", "images": true,
+"realtime": true}`: a person lives in the body, in real time. Not the default: Claude over MCP,
+and whoever wants to see what a model sees, take the slow seat (§2.7). It is the policy's, so
+`PUT /brains/{name}/policy` turns it on and off alive. While it is in place it stands instead
+of the loop's thoughts (§3, 4–7); the gate, repeats and labels are as ever.
+
+- **A turn is always held**: a standing turn (seat CONTRACT §1.1), there from the start, with
+  nothing perceived, and at once after an answer. It is asked for anew, whole, when something is
+  perceived, and when an act begins or ends; the seat puts each request in the place of the last.
+  Framed anew rather than added to, and replaced by the seat rather than withdrawn by the brain,
+  for the reasons told there: every turn is whole, and no answer falls between two.
+- **What is perceived** is in the turn some 150 ms after it reaches the brain, with what came
+  beside it: `settle`, `max_wait`, an open start-of-input, a quiet channel (`tick`) and urgency
+  hold nothing back. Nothing is let go: no lifetime (`keep`) and no `buffer_max`. Each percept
+  is one message, its line (§2.3) written once, in the order it came.
+- **Memory** gets each as it comes, whether anybody answers or not, beside the turn and not
+  before it: threads down, the turn goes on, and what was not written is written in its order
+  when threads is back. An entry whose write was not answered is looked for before it is written
+  again. So whoever takes the policy over recalls it all, and what the person had before them is
+  not told to the next one as new. What had not been taken yet when the policy changed is.
+- **What a turn holds**: the system prompt, then the recall window (`recall`, `recall_low`),
+  from the process's own copy of it, and whatever no turn has shown yet, however much. Pictures
+  go with a percept when it is first shown, and while nobody has answered since, the last four.
+- **Ids**: `realtime.ids` names each message: `""` the system prompt; a percept, a thought and an
+  act by an id that memory keeps (the note beside the line, `id`; made of the event's `ce_source`
+  and `ce_id` for a percept), a call and its answer by the same; an entry from before by its
+  `seq`. The same in every turn, of a brain made anew too.
+- **Acts**: an answer is done as a model's (§2.5), one at a time in the order they were given;
+  the turn is held meanwhile, and another may be given at any moment. The call is remembered as
+  it begins, its answer when it is over, what was perceived in between between them. A call
+  still being done stands in the turn with no answer after it, which no model is ever sent; one
+  that waits is in the turn once it begins. `acts_in_row` has nothing to do here. An input at
+  `interrupt` (§3.1) stops the act being done; it holds and withdraws no turn.
+- **The policy changed** or the brain let go: the turn is withdrawn (counted `withdrawn` for a
+  change). What was answered before a change is still done; then the next policy thinks.
+- **A quiet room** asks for nothing and writes nothing. A turn is asked for anew only as it
+  grows old, at nine tenths of the policy's `timeout`. A door that fails is asked again after 1 s,
+  then 2, 4… 10 s at most (`model_errors`), and what is perceived meanwhile is remembered.
+- **What it costs**: a request per thing perceived, each with the whole window (and pictures).
+  It goes to a seat and not to a model: bytes on the network and in the page, no tokens.
+- **Told**: `turns` counts those framed (§2.6); a thought's log line has `realtime: true`; so has
+  its `brain.thought`, published when its act is over: `percepts` and `started_by` are what was
+  perceived since the last answer (the first 64 named), and there is no `model_ms`, `moments`,
+  `thread` or `entries`.
 
 ## 3. The loop
 
@@ -1093,6 +1147,7 @@ grows).
 | `BRAIN_MODEL_IMAGES` | `true` / `false`: whether the env's model takes pictures (§2.3) | — (asked of the router; unknown is `false`) |
 | `BRAIN_REFRAME` | `true`: every channel not named in `BRAIN_ATTENTION` is at `reframe` (§2.7, §3.1) | `false` |
 | `BRAIN_SEAT` | `true`: the env's policy is a person at a seat: no `reframe`, `interrupt` stops acts only (§2.7) | `false` |
+| `BRAIN_REALTIME` | `true`: that person lives there in real time (§2.9; says `BRAIN_SEAT` too) | `false` |
 | `BRAIN_MODEL_STREAM` | `true`: the env's policy streams, `speak_aloud`'s text handed to the body as it is written (§2.3); never at a seat | `false` |
 | `THREADS_URL` | threads' base | `http://threads:8085` |
 | `ARTIFACT_URL` | artifact_store's base | `http://artifact_store:8094` |

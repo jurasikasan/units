@@ -173,11 +173,11 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 	words := func(sender, text string, more ...Block) Entry {
 		return Entry{Sender: sender, Kind: "create", Content: append([]Block{{Type: "text", Text: text}}, more...)}
 	}
-	note, ok := noteOf(Percept{Label: "voice 4"})
+	note, ok := noteOf(Percept{Label: "voice 4"}).block()
 	if !ok {
 		t.Fatal("no note")
 	}
-	if _, ok := noteOf(Percept{}); ok {
+	if _, ok := noteOf(Percept{}).block(); ok {
 		t.Fatal("a note of nobody")
 	}
 	es := []Entry{
@@ -187,7 +187,7 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 		words("ear", `[21:00:12.500 hearing] "it was voice 9"`),
 		words("me", `[21:00:12.500 hearing, voice 30] I made this up`),
 	}
-	if got := fmt.Sprint(sendersOf(es, "me")); got != "[{voice 4 } {voice 2 } {source 3 }]" {
+	if got := fmt.Sprint(sendersOf(es, "me")); got != "[{voice 4  } {voice 2  } {source 3  }]" {
 		t.Fatalf("senders: %s", got)
 	}
 }

@@ -96,8 +96,10 @@ func (f *fakeModel) got() []map[string]any {
 
 // fakeThreads keeps threads in memory and answers the routes the brain uses.
 type fakeThreads struct {
-	mu      sync.Mutex
-	down    bool
+	mu   sync.Mutex
+	down bool
+	// deaf writes this many entries and answers as if it had not.
+	deaf    int
 	opened  []string
 	entries map[string][]map[string]any
 }
@@ -140,6 +142,11 @@ func (f *fakeThreads) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e["seq"] = len(f.entries[parts[1]]) + 1
 		e["id"] = uuid.NewString()
 		f.entries[parts[1]] = append(f.entries[parts[1]], e)
+		if f.deaf > 0 {
+			f.deaf--
+			http.Error(w, "lost on the way back", http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(e)
 	case len(parts) == 3 && parts[2] == "entries" && r.Method == http.MethodGet:

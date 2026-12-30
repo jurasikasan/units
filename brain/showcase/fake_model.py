@@ -26,6 +26,7 @@ began with are cached."""
 import base64
 import hashlib
 import json
+import os
 import select
 import socket
 import threading
@@ -38,7 +39,7 @@ HANDS_REQUESTS = []
 SLOW = 6
 ACTS = []       # {"id", "text", "done", "cancelled"}
 CANCELS = {}    # an act's JSON-RPC id -> the event that stops it
-SPEAK = 30
+SPEAK = float(os.environ.get("SPEAK", "30"))
 
 
 def summary(body):

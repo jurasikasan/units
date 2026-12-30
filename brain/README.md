@@ -70,6 +70,10 @@ working inside it.
   starts the next thought, the bound, the same act done again, what begins the count anew (`begins`,
   and `brings`: what an act may have brought about, by what a percept is and who tells it), the
   mouth withheld once it has spoken (`row_test.go`).
+- `realtime.go` — a realtime seat (UNIT-165, CONTRACT §2.9), which stands instead of the loop's
+  thoughts while the policy is one: the loop hands it percepts through a `passage`, `seated`
+  holds the standing turn and does the acts, its `scribe` writes to memory beside it
+  (`realtime_test.go`, with a door that holds the latest request as seat does).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words; `ActWith` adds to a call's `_meta` (a phrase's id).
 - `streamed.go` — a thought under a policy that streams (UNIT-243): the chunks watched as
@@ -134,6 +138,14 @@ as `bard` and `bard 2`, before and after it is made anew:
 ```bash
 docker compose -f showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/compose.yaml down -v
+```
+
+Somebody living at the seat is shown on top of it, with a real seat and a scripted page: things
+happening while a turn is held, acts made with nothing new, a model taking over:
+
+```bash
+docker compose -f showcase/compose.yaml -f showcase/realtime.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/compose.yaml -f showcase/realtime.yaml down -v
 ```
 
 Acting is shown in the body's "nowhere" showcase, its second step: two bodies, a brain

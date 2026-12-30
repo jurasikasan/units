@@ -219,7 +219,7 @@ func TestLabelsOutliveTheBrain(t *testing.T) {
 	perceive := func(s *Sources, from string) string {
 		p := Percept{Channel: "sight", From: from, InputType: "description"}
 		p.Label = s.Label(p)
-		note, _ := noteOf(p)
+		note, _ := noteOf(p).block()
 		memory = append(memory, Entry{Content: []Block{{Type: "text", Text: "x"}, note}})
 		return p.Label
 	}

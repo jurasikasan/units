@@ -1,0 +1,23 @@
+# Somebody lives at the seat (UNIT-165), on top of compose.yaml: a brain whose
+# policy is a realtime seat, and a scripted page there (realtime.sh). Percepts
+# come while a turn is held and nobody answers; an act is made with nothing new.
+#   docker compose -f brain/showcase/compose.yaml -f brain/showcase/realtime.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f brain/showcase/compose.yaml -f brain/showcase/realtime.yaml down -v
+services:
+  seat:
+    build: ../../seat
+    image: units-seat:${UNITS_TAG:-local}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  fake_model:
+    environment:
+      SPEAK: "3"          # how long the body speaks a phrase
+
+  demo:
+    depends_on:
+      seat: {condition: service_healthy}
+    volumes: [./realtime.sh:/realtime.sh:ro]
+    entrypoint: ["sh", "/realtime.sh"]

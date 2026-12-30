@@ -117,6 +117,10 @@ type Policy struct {
 	// ActsInRow is Config's for this policy, over it (UNIT-278); nil: the
 	// config's.
 	ActsInRow *int
+	// Realtime: the person at the seat lives there as it goes (UNIT-165,
+	// realtime.go): a turn is always held for them, what is perceived is
+	// remembered as it comes. It is a seat's.
+	Realtime bool
 }
 
 // Mind is the loop: events in, gate, buffers, tick, one thought at a time.
@@ -188,6 +192,10 @@ type Mind struct {
 
 	// row is the acts in a row, the loop's own (row.go).
 	row row
+
+	// live is what passes between the loop and a realtime seat, nil under any
+	// other policy (realtime.go).
+	live *passage
 }
 
 // doneAct is the last act as a percept's overlap tells it: its span, its
@@ -235,7 +243,7 @@ func samePolicy(a, b *Policy) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Model.URL == b.Model.URL && a.Model.Key == b.Model.Key && a.Model.Name == b.Model.Name && a.Timeout == b.Timeout
+	return a.Model.URL == b.Model.URL && a.Model.Key == b.Model.Key && a.Model.Name == b.Model.Name && a.Timeout == b.Timeout && a.Realtime == b.Realtime
 }
 
 // SetZone changes the time zone percepts are written in; nil: UTC. It
@@ -302,6 +310,10 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.take(ev)
 		case e := <-done:
 			thinking = false
+			if m.live != nil {
+				m.liveOver()
+				continue
+			}
 			m.att.end()
 			m.heard = nil
 			m.unpass()
@@ -310,7 +322,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}
 			m.readRow()
 			m.rowAfter(e.on, e.act, e.back != nil)
-			if e.reframed {
+			if p := m.Policy(); e.reframed || p != nil && p.Realtime { // nothing is let go for who lives there
 				m.carry(e.back)
 			} else {
 				m.giveBack(e.back)
@@ -321,6 +333,16 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.judge()
 		}
 		m.readRow()
+		m.liveWrote()
+		if !thinking {
+			if tctx, p := m.liveBegins(ctx); p != nil {
+				thinking = true
+				go func() {
+					m.liveAt(tctx, ctx, p)
+					done <- ended{}
+				}()
+			}
+		}
 		if !thinking && m.due() {
 			ps := m.bufs.Take()
 			if len(m.carried) > 0 {
@@ -511,6 +533,11 @@ func (m *Mind) take(ev Event) {
 			heard := p
 			m.heard = append(m.heard, &heard)
 		}
+	}
+	if m.live != nil {
+		m.live.put(p)
+		m.buffered.Store(int64(m.live.waiting()))
+		return
 	}
 	if starts {
 		if !m.bufs.Any(m.starts) {
@@ -947,9 +974,24 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		m.Log.Info("act: none, it has spoken and the floor is the others'")
 		return nil
 	}
+	act, args := m.choose(a, tools)
+	if act == nil {
+		return nil
+	}
+	m.perform(ctx, act, args, max(len(a.Calls)-1, 0))
+	if act.Traceparent != "" { // done on the body: what came meanwhile is told against it
+		m.lastAct = actDone(act)
+	}
+	return act
+}
+
+// choose is the one act an answer asks for, not yet done, and its arguments:
+// its first call, or its words with no call, said aloud; nil: none. Arguments
+// that are no JSON object are nil, and the act's result already.
+func (m *Mind) choose(a Answer, tools []openai.ChatCompletionToolUnionParam) (*Act, map[string]any) {
 	if len(tools) == 0 { // no tools were given: a call is the model's own invention, not an act
 		m.Counts.IgnoredCalls.Add(int64(len(a.Calls)))
-		return nil
+		return nil, nil
 	}
 	var id, name, raw string
 	spoken := false
@@ -966,7 +1008,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 	default:
 		m.Counts.Skips.Add(1)
 		m.Log.Info("act: none, the model called no tool")
-		return nil
+		return nil, nil
 	}
 	act := &Act{ID: id, Name: name, Args: json.RawMessage("{}"), Started: m.now(), Spoken: spoken}
 	if act.ID == "" {
@@ -976,11 +1018,18 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 	if raw == "" {
 		raw = "{}"
 	}
-	switch {
-	case json.Unmarshal([]byte(raw), &args) != nil || args == nil:
+	if json.Unmarshal([]byte(raw), &args) != nil || args == nil {
 		act.Result, act.IsError = "bad_arguments: not a JSON object: "+truncate(raw, 200), true
-	default:
-		act.Args = json.RawMessage(raw)
+		return act, nil
+	}
+	act.Args = json.RawMessage(raw)
+	return act, args
+}
+
+// perform does an act chosen on the body and fills in what came of it; one
+// with no arguments (nil) is not done.
+func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignored int) {
+	if args != nil {
 		timeout := m.Cfg.ActTimeout
 		if timeout <= 0 {
 			timeout = DefaultActTimeout
@@ -1005,17 +1054,13 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		act.Result, act.IsError = result, isError
 	}
 	act.Ended = m.now()
-	if act.Traceparent != "" { // done on the body: what came meanwhile is told against it
-		m.lastAct = actDone(act)
-	}
 	m.Counts.Acts.Add(1)
 	if act.IsError && !act.Interrupted {
 		m.Counts.ActErrors.Add(1)
 	}
 	m.Log.Info("act", "tool", act.Name, "call_id", act.ID, "args", string(act.Args), "result", act.Result,
-		"is_error", act.IsError, "act_ms", act.Ended.Sub(act.Started).Milliseconds(), "ignored_calls", max(len(a.Calls)-1, 0),
-		"words_spoken", spoken, "interrupted", act.Interrupted)
-	return act
+		"is_error", act.IsError, "act_ms", act.Ended.Sub(act.Started).Milliseconds(), "ignored_calls", ignored,
+		"words_spoken", act.Spoken, "interrupted", act.Interrupted)
 }
 
 // actDone is an act as an overlap tells it.
@@ -1116,17 +1161,7 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 	}
 	var entries []Entry
 	for _, p := range ps {
-		content := []Block{{Type: "text", Text: p.Line}}
-		if note, ok := noteOf(p); ok {
-			content = append(content, note)
-		}
-		if p.Frame != nil {
-			content = append(content, Block{Type: "image", URL: m.Store.RefURL(p.Frame.SHA256),
-				MediaType: p.Frame.ContentType, SHA256: p.Frame.SHA256})
-		}
-		pend := p.Ended
-		entries = append(entries, Entry{Sender: m.Cfg.SubjectFor(p.Channel).String(), Kind: "create",
-			Content: content, Occurred: &Occurred{Start: p.Started, End: &pend}})
+		entries = append(entries, m.perceptEntry(p, noteOf(p)))
 	}
 	var mine []Block
 	if thought != "" {
@@ -1140,10 +1175,7 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 			Content: mine, Occurred: &Occurred{Start: start, End: &end}})
 	}
 	if act != nil {
-		ended := act.Ended
-		entries = append(entries, Entry{Sender: m.Cfg.Self.String(), Kind: "create",
-			Content:  []Block{{Type: "tool_result", CallID: act.ID, Text: act.Result, IsError: act.IsError}},
-			Occurred: &Occurred{Start: act.Started, End: &ended}})
+		entries = append(entries, m.answerEntry(act))
 	}
 	written = []string{}
 	for _, e := range entries {
@@ -1158,22 +1190,58 @@ func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *
 	return id, written, seqs
 }
 
+// perceptEntry is a percept as memory keeps it: its line, the brain's note
+// beside it, its frame.
+func (m *Mind) perceptEntry(p Percept, note perceptNote) Entry {
+	content := []Block{{Type: "text", Text: p.Line}}
+	if b, ok := note.block(); ok {
+		content = append(content, b)
+	}
+	if p.Frame != nil {
+		content = append(content, Block{Type: "image", URL: m.Store.RefURL(p.Frame.SHA256),
+			MediaType: p.Frame.ContentType, SHA256: p.Frame.SHA256})
+	}
+	end := p.Ended
+	return Entry{Sender: m.Cfg.SubjectFor(p.Channel).String(), Kind: "create",
+		Content: content, Occurred: &Occurred{Start: p.Started, End: &end}}
+}
+
+// answerEntry is what came of an act, as memory keeps it.
+func (m *Mind) answerEntry(act *Act) Entry {
+	end := act.Ended
+	return Entry{Sender: m.Cfg.Self.String(), Kind: "create",
+		Content:  []Block{{Type: "tool_result", CallID: act.ID, Text: act.Result, IsError: act.IsError}},
+		Occurred: &Occurred{Start: act.Started, End: &end}}
+}
+
 // recallMessages: the brain's own entries are what it thought and did
 // (assistant), every other entry what it perceived (user). Only words come
 // back: a recalled frame is its line of words, not its picture.
 //
 // An act is recalled as OpenAI has it: the assistant's message with its
-// tool call, then the tool's message with what the body answered — when the
-// answer is the next entry, as the brain writes it. A call whose answer was
+// tool call, then the tool's message with what the body answered — whatever was
+// perceived in between (at a realtime seat) after them. A call whose answer was
 // not recalled (cut by the recall window, or never written) is said in
 // words instead, and so is an answer whose call was not: a tool message
 // without its call, or a call without its answer, is refused by the API.
 func (m *Mind) recallMessages(es []Entry) []openai.ChatCompletionMessageParamUnion {
+	msgs, _ := m.messagesOf(es, "")
+	return msgs
+}
+
+// messagesOf is recallMessages with, for each message, the entry it is of. A
+// call still being done (doing, its id) stands as a call with no answer yet:
+// only a seat is shown one.
+func (m *Mind) messagesOf(es []Entry, doing string) (out []openai.ChatCompletionMessageParamUnion, of []int) {
 	self := m.Cfg.Self.String()
-	var out []openai.ChatCompletionMessageParamUnion
-	for i := 0; i < len(es); i++ {
-		e := es[i]
-		if e.Kind != "create" {
+	paired := map[int]bool{} // answers told beside their calls
+	say := func(i int, msgs ...openai.ChatCompletionMessageParamUnion) {
+		for _, msg := range msgs {
+			out, of = append(out, msg), append(of, i)
+		}
+	}
+	for i, e := range es {
+		if e.Kind != "create" || paired[i] {
 			continue
 		}
 		var texts []string
@@ -1192,15 +1260,19 @@ func (m *Mind) recallMessages(es []Entry) []openai.ChatCompletionMessageParamUni
 		}
 		text := strings.Join(texts, "\n")
 		if call != nil {
-			if res := resultFor(es, i+1, call.ID, self); res != nil {
+			at := answerAt(es, i+1, call.ID, self)
+			if res := resultFor(es, at, call.ID, self); res != nil || call.ID == doing {
 				msg := openai.ChatCompletionAssistantMessageParam{ToolCalls: []openai.ChatCompletionMessageToolCallUnionParam{{
 					OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{ID: call.ID,
 						Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{Name: call.Name, Arguments: argsText(call.Args)}}}}}
 				if text != "" {
 					msg.Content.OfString = openai.String(text)
 				}
-				out = append(out, openai.ChatCompletionMessageParamUnion{OfAssistant: &msg}, openai.ToolMessage(res.Text, call.ID))
-				i++
+				say(i, openai.ChatCompletionMessageParamUnion{OfAssistant: &msg})
+				if res != nil {
+					say(i, openai.ToolMessage(res.Text, call.ID))
+					paired[at] = true
+				}
 				continue
 			}
 			text = strings.TrimSpace(text + "\n(did " + call.Name + " " + argsText(call.Args) + "; what came of it is not remembered)")
@@ -1209,12 +1281,29 @@ func (m *Mind) recallMessages(es []Entry) []openai.ChatCompletionMessageParamUni
 			continue
 		}
 		if e.Sender == self {
-			out = append(out, openai.AssistantMessage(text))
+			say(i, openai.AssistantMessage(text))
 		} else {
-			out = append(out, openai.UserMessage(text))
+			say(i, openai.UserMessage(text))
 		}
 	}
-	return out
+	return out, of
+}
+
+// answerAt is where the answer to callID is from i on, len(es) for nowhere. A
+// later call of the same id has it for its own: not every model's ids are
+// unique.
+func answerAt(es []Entry, i int, callID, self string) int {
+	for ; i < len(es); i++ {
+		if resultFor(es, i, callID, self) != nil {
+			return i
+		}
+		for _, b := range es[i].Content {
+			if b.Type == "tool_call" && b.ID == callID {
+				return len(es)
+			}
+		}
+	}
+	return len(es)
 }
 
 // resultFor is the tool_result answering callID when the entry at i is the
@@ -1233,22 +1322,32 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 
 // Memory's note of a percept for the brain itself, beside its line: a data
 // block (threads CONTRACT §1) with the sender as the line names it, and, for a
-// named sender, its source: whom that label names. It is never told to the model.
+// named sender, its source: whom that label names. What a realtime seat was
+// shown carries its id there too (realtime.go). It is never told to the model.
 const perceptSchema = "urn:units:brain:percept:1"
 
 type perceptNote struct {
-	Sender string `json:"sender"`
+	Sender string `json:"sender,omitempty"`
 	Source string `json:"source,omitempty"`
+	ID     string `json:"id,omitempty"`
 }
 
 // noteOf is a percept's note, for one whose sender is labelled.
-func noteOf(p Percept) (Block, bool) {
+func noteOf(p Percept) perceptNote {
 	if p.Label == "" {
-		return Block{}, false
+		return perceptNote{}
 	}
 	note := perceptNote{Sender: p.Label}
 	if senderName(p.From) != "" {
 		note.Source = p.From
+	}
+	return note
+}
+
+// block is the note as an entry holds it; false when it says nothing.
+func (note perceptNote) block() (Block, bool) {
+	if note == (perceptNote{}) {
+		return Block{}, false
 	}
 	raw, err := json.Marshal(note)
 	return Block{Type: "data", Schema: perceptSchema, Data: raw}, err == nil

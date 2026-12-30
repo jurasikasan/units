@@ -354,6 +354,17 @@ func (a *attention) mayAct(ctx context.Context, saying string) bool {
 	}
 }
 
+// busy is a realtime seat's phase: acting while its act is done, else idle,
+// so that nothing holds or withdraws a turn there and an input at interrupt
+// still stops an act.
+func (a *attention) busy(acting bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.phase, a.held, a.withdraw = phaseIdle, false, false; acting {
+		a.phase = phaseActing
+	}
+}
+
 // acting sets how to cancel the act in flight; nil when it is over.
 func (a *attention) acting(cancel context.CancelCauseFunc) {
 	a.mu.Lock()

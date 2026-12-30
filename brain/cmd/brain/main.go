@@ -60,7 +60,7 @@ func main() {
 			Policy: &brain.PolicySpec{ModelURL: envStr("MODEL_URL", brain.DefaultModelURL),
 				Model: envStr("MODEL", brain.DefaultModel), Key: envStr("MODEL_KEY", ""),
 				Reframe: envBool("BRAIN_REFRAME"), Seat: envBool("BRAIN_SEAT"), Images: envOptBool("BRAIN_MODEL_IMAGES"),
-				Stream: envBool("BRAIN_MODEL_STREAM")},
+				Stream: envBool("BRAIN_MODEL_STREAM"), Realtime: envBool("BRAIN_REALTIME")},
 		}
 		bc, err := brain.ParseBackchannelEnv(os.Getenv("BRAIN_BACKCHANNEL"))
 		must(err, "BRAIN_BACKCHANNEL")

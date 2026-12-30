@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,8 +44,42 @@ type Answer struct {
 // words without a call are read by the brain instead (CONTRACT §2.5). The
 // SDK does not retry: a thought that failed is the tick's to report.
 func (m Model) Think(ctx context.Context, msgs []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolUnionParam) (Answer, error) {
+	return m.think(ctx, m.params(msgs, tools))
+}
+
+// Standing is what a request to a realtime seat says of itself beside
+// OpenAI's fields, as `realtime` (seat CONTRACT §1.1): of the requests with
+// one ID the seat holds the one with the highest N. IDs names each message,
+// for whoever keeps a feed; the seat passes them on.
+type Standing struct {
+	ID  string   `json:"id"`
+	N   int64    `json:"n"`
+	IDs []string `json:"ids"`
+}
+
+// ThinkStanding is Think for a realtime seat.
+func (m Model) ThinkStanding(ctx context.Context, msgs []openai.ChatCompletionMessageParamUnion, tools []openai.ChatCompletionToolUnionParam, s Standing) (Answer, error) {
+	params := m.params(msgs, tools)
+	params.SetExtraFields(map[string]any{"realtime": s})
+	return m.think(ctx, params)
+}
+
+// replaced: the seat held a later request in this one's place; nobody
+// answered it.
+func replaced(err error) bool {
+	var e *openai.Error
+	return errors.As(err, &e) && e.StatusCode == http.StatusConflict && e.Type == "replaced"
+}
+
+// heldOut: the seat let the turn go, its time run out.
+func heldOut(err error) bool {
+	var e *openai.Error
+	return errors.As(err, &e) && e.StatusCode == http.StatusGatewayTimeout
+}
+
+func (m Model) think(ctx context.Context, params openai.ChatCompletionNewParams) (Answer, error) {
 	client := openai.NewClient(m.options()...)
-	resp, err := client.Chat.Completions.New(ctx, m.params(msgs, tools))
+	resp, err := client.Chat.Completions.New(ctx, params)
 	if err != nil {
 		return Answer{}, fmt.Errorf("model %s: %w", m.Name, err)
 	}
