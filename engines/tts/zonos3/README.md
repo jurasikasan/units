@@ -41,7 +41,11 @@ GET  /health → {"status","engine","voices","upstream"}
   three tries in all (`ZONOS3_TRIES`), sampling differs each time; silent to the
   last, it is a 502 the caller can fall back on, not a 200 a cache would keep.
   Three tries may take three times as long, against the caller's own timeout.
-  Each silent try is a line in the log. A text without a letter or a digit
+  Once it made a loud low rumble instead, no voice in it (UNIT-254; the cause
+  is not known, and it did not come back in 24 tries of the same phrase): a clip
+  both without a pitch and dull is made again in the same way. Either alone is
+  not enough, since a hushed "Shh" has no pitch and a deep voice is dull.
+  Each such try is a line in the log. A text without a letter or a digit
   ("…") has nothing to say and is given as it came out.
 - **A text of one or two words** is made in upstream's short-text mode: with a
   pause and a sentence after it, cut before that sentence (`docs/features.md`
