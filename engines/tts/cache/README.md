@@ -6,6 +6,11 @@ here instead of at the engine and changes nothing else. A phrase asked
 again is answered from what was kept, in a millisecond, without reaching the
 upstream; a scenario's phrases can be made ahead at start.
 
+`CACHE_UPSTREAM_TIMEOUT` (nginx's time, `60s`) bounds one synthesis upstream, and the wait of identical
+requests for it; past it the answer is a 504. Set it longer than the caller waits: speaking's
+`SPEECH_SYNTHESIS_TIMEOUT` counts from when a piece is due, this from when it was asked for, which
+may be a whole sentence earlier.
+
 For callers that say the same phrases again and again (route_tester's
 scripted lines): synthesis takes seconds and grows with calls in parallel.
 
