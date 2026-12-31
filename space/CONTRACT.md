@@ -1,5 +1,9 @@
 # space — contract
 
+Revision 15 (UNIT-274): a holder's body is told all its hands hold, by id and in the words of
+its appearance, a thing with no server too (§6.3), so its head sees what it holds and need not
+remember it. In any order of release: a body host before its revision 26 is not told, and is
+otherwise as before.
 Revision 14 (UNIT-292): in a world in words an ear may be given the sound only while somebody
 taps it for the sound (§4.2), `SPACE_SOUND=tapped` (§5), so that a body host with a silent voice
 (its revision 24) has nothing synthesised that nobody listens to. Not said, everything is as before.
@@ -231,7 +235,7 @@ it carried goes with it unsaid.
 
 | Happened | Space does |
 |---|---|
-| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
+| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands, and tells it what they hold (§6.3); sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
 | `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.organ-tapped`, `body.organ-untapped` `{organ, tap, to?}` | with `SPACE_SOUND=tapped`: pairs the mouths there with that ear in sound, or in words only again (§4.2) |
@@ -307,7 +311,7 @@ A space started with the other setting mends every pairing at its start.
 `GET /health`: `{"status": "ok", "occupants": n, "counts": {paired, unpaired, sent, owed,
 dropped, events, errors, mounted, unmounted, refused}, "last_error"?}`. The log is JSON
 lines on stdout: `entered`, `left`, `made`, `let go`, `looks around`, `paired`, `unpaired`,
-`sent`, `thing put`, `thing removed`, `acts`, `refused`, `mounted`, `unmounted`, and every
+`sent`, `thing put`, `thing removed`, `acts`, `refused`, `mounted`, `unmounted`, `hands told`, and every
 failure with its `err` — never a thing's header values.
 
 | Variable | Meaning | Default |
@@ -361,7 +365,7 @@ A thing lying in a location is perceived there by its appearance, under
 eye, a part no organ takes skipped): in what is there (§3), and on coming to lie there —
 made there, put there, dropped there — sent at once to those there, the dropper too, as a
 newcomer's appearance is. A thing held is not seen
-lying anywhere (what a held thing shows is the body's own, body CONTRACT §2.8). A thing
+lying anywhere: that it is held, its holder's body is told (§6.3; what a held thing shows is the body's own, body CONTRACT §2.8). A thing
 going sends nothing of itself: who picked it up is seen (§6.2), and a look around shows it
 gone.
 
@@ -414,6 +418,17 @@ go or made anew holds nothing: on its `body.made` space puts back what it holds;
 `body.let-go` takes nothing out on space's side. A holder not made yet is mounted on its
 `body.made`. An occupant whose body's URL changed has its things taken out at the old URL
 and put in at the new one.
+
+**The holder is told what it holds** (UNIT-274): `PUT {holder's body}/hands`
+`{"things": [{"id", "description"}]}` (body CONTRACT §2.8), everything it holds, by id — whole or
+broken, with a server or without — and `[]` for nothing, so empty hands are known to be empty.
+`description` is the text parts of its appearance on one line; a picture is not told, and a
+thing with only a picture goes by its id. Told when it changes, whatever changed it: a
+`pick_up`, a `drop`, a `give` (both), a PUT that puts it there, takes it away or describes it
+anew, a DELETE; when an occupant comes in and when its body is made; and by a reconcile when the
+body has it otherwise. One who leaves the world is told nothing more (`DELETE …/hands`). A `404`
+is a body host that is not told such things: nothing is wrong. An act is told of in the hands
+before those there see it done (§6.2).
 
 ### 6.4 `space_events`
 

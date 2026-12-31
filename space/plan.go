@@ -22,6 +22,21 @@ type Self struct {
 	// Held is what its hands carry (body CONTRACT §2.8); nil when the body
 	// does not say.
 	Held []Held `json:"held"`
+	// Hands is all they hold as space told it; nil when it told nothing, or
+	// the body host is one that is not told.
+	Hands *Hands `json:"hands,omitempty"`
+}
+
+// Hands is all a body's hands hold, told to it whole (body CONTRACT §2.8).
+type Hands struct {
+	Things []InHand `json:"things"`
+}
+
+// InHand is a held thing as its holder is told it: its id, and what it looks
+// like in words.
+type InHand struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
 }
 
 // Held is a thing in a body's hands, as far as space reads it.

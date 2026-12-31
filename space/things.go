@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jurasikasan/units/shared/events"
@@ -93,6 +94,7 @@ func (w *World) DeleteThing(ctx context.Context, id string) error {
 	if _, ok := t.Mountable(); ok {
 		w.unmount(ctx, w.here[t.HeldBy], t.ID)
 	}
+	w.tellHands(ctx, w.here[t.HeldBy])
 	return nil
 }
 
@@ -247,7 +249,8 @@ func (w *World) showThing(ctx context.Context, t Thing) {
 
 // rehold makes the hands fit a thing changed from prev to now: out of the
 // old holder's hands when it is no longer mounted there, into the new
-// holder's when it is to be (a hold the same again is nothing to a body).
+// holder's when it is to be (a hold the same again is nothing to a body); and
+// tells each what its hands hold now.
 func (w *World) rehold(ctx context.Context, prev *Thing, now Thing) {
 	hold, mount := now.Mountable()
 	if prev != nil {
@@ -258,6 +261,56 @@ func (w *World) rehold(ctx context.Context, prev *Thing, now Thing) {
 	if mount {
 		w.mount(ctx, w.here[now.HeldBy], now.ID, hold)
 	}
+	if prev != nil && prev.HeldBy != now.HeldBy {
+		w.tellHands(ctx, w.here[prev.HeldBy])
+	}
+	w.tellHands(ctx, w.here[now.HeldBy])
+}
+
+// tellHands tells st's body all that it holds, a thing with no server too,
+// unless it was told just that (UNIT-274): its head is to see what it holds,
+// not remember it. A body host that is not told such things answers 404, and
+// is left as it was.
+func (w *World) tellHands(ctx context.Context, st *state) {
+	if st == nil || st.self == nil {
+		return // as mount: its coming in or body.made tells it
+	}
+	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: st.occ.Name})
+	if err != nil {
+		w.fail("things unread", err, "body", st.occ.Name)
+		return
+	}
+	now := Hands{Things: make([]InHand, 0, len(ts))}
+	for _, t := range ts {
+		now.Things = append(now.Things, InHand{ID: t.ID, Description: inWords(t.Appearance)})
+	}
+	if was := st.self.Hands; was != nil && slices.Equal(was.Things, now.Things) {
+		return
+	}
+	switch err := w.call(ctx, http.MethodPut, st.occ.Body+"/hands", now, nil); {
+	case errors.Is(err, errGone):
+	case err != nil:
+		w.fail("hands not told", err, "body", st.occ.Name)
+	default:
+		st.self.Hands = &now
+		w.Log.Info("hands told", "body", st.occ.Name, "things", len(now.Things))
+	}
+}
+
+// inWords is an appearance's words, its text parts one after another on one
+// line; "" when it has only pictures.
+func inWords(appearance json.RawMessage) string {
+	var parts []Part
+	if json.Unmarshal(appearance, &parts) != nil {
+		return ""
+	}
+	var words []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			words = append(words, strings.Fields(p.Text)...)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // holdAll puts into st's hands every thing it holds that is to be mounted,
@@ -293,10 +346,12 @@ func (w *World) holdAll(ctx context.Context, st *state, have []Held) {
 			w.unmount(ctx, st, id)
 		}
 	}
+	w.tellHands(ctx, st)
 }
 
 // unholdAll takes every thing st holds out of its hands: it left the world,
-// holding them still.
+// holding them still. What they hold is told no more: out of the world, that
+// is nobody's to say.
 func (w *World) unholdAll(ctx context.Context, st *state) {
 	if st == nil || st.self == nil {
 		return
@@ -311,6 +366,11 @@ func (w *World) unholdAll(ctx context.Context, st *state) {
 			w.unmount(ctx, st, t.ID)
 		}
 	}
+	if err := w.call(ctx, http.MethodDelete, st.occ.Body+"/hands", nil, nil); err != nil && !errors.Is(err, errGone) {
+		w.fail("hands not untold", err, "body", st.occ.Name)
+		return
+	}
+	st.self.Hands = nil
 }
 
 func (w *World) mount(ctx context.Context, st *state, id string, h Hold) {

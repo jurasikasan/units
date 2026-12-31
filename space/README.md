@@ -29,7 +29,7 @@ holder's hands. What it promises is
   the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye, in words
   that are true whatever the place's description names; `World.Hands` bounds what
   one holds; one done is shown to the others there, `World.showDone`), and
-  the hands kept fitting (mounted, unmounted).
+  the hands kept fitting (mounted, unmounted) and the holder told all it holds (`tellHands`).
 - `world.go` — who is where in memory, and what each happening does: `PutOccupant`,
   `DeleteOccupant`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
   one lock. What an organ with no sense behind it could not take is owed to it.
@@ -42,7 +42,7 @@ holder's hands. What it promises is
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
 `fake_test.go`), `exits_test.go` (gone through, refused, seen), `things_test.go` (things seen, carried, given, broken,
-mounted; the API's refusals), `live_test.go` (the SQL on a real Postgres, the streams on a
+mounted; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
 ```bash

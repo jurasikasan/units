@@ -24,6 +24,10 @@
 #     by the arch, a sees it come in by the door, each once; c sees what place
 #     it is; entered_at is the walk's and an equal PUT leaves it; a wrong exit
 #     and one that leads nowhere are refused and c stays;
+#   - what the hands hold (UNIT-274): a body's head reads each thing by its id
+#     and what it looks like, the cup, which has no server, and the broken
+#     phone too, and empty hands as empty; true after pick_up, give, being
+#     given one, drop and a walk; look_around answers it;
 #   - space.thing-* on space_events, one for each of these.
 set -eu
 exec python3 -u - <<'PY'
@@ -51,6 +55,20 @@ def tools(name):
     req = u.Request(f"{H}/bodies/{name}/mcp", data=body,
                     headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     return sorted(t["name"] for t in json.load(u.urlopen(req, timeout=10))["result"]["tools"])
+
+
+def hands(name):
+    """What name's head reads that its hands hold: {id: what it looks like}, None when nobody tells it."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "body://hands"}}).encode()
+    req = u.Request(f"{H}/bodies/{name}/mcp", data=body,
+                    headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    told = json.loads(json.load(u.urlopen(req, timeout=10))["result"]["contents"][0]["text"])
+    return None if told is None else {t["id"]: t.get("description") for t in told["things"]}
+
+
+def holds(name, want, when):
+    wait(f"{name}'s head to be told it holds {want}", lambda: hands(name) == want, seconds=10)
+    check(True, f"{when}: {name}'s head reads that its hands hold {want or 'nothing'}")
 
 
 def has_phone(name):
@@ -94,6 +112,7 @@ for n in "abc":
 for n, loc in (("a", "tavern"), ("b", "tavern"), ("c", "square")):
     code, _ = send("PUT", f"{S}/occupants/{n}", {"location": loc, "body": f"{H}/bodies/{n}"})
     check(code == 201, f"{n} in the {loc}")
+    holds(n, {}, "come in")
 marks = {n: last_id(f"body_{n}_events") for n in "abc"}
 
 # --- the phone, registered by its server.json, lies in the tavern -----------
@@ -128,6 +147,7 @@ check(thing()["held_by"] == "a" and [t["id"] for t in get(f"{S}/things?held_by=a
 held = get(f"{H}/bodies/a")["held"]
 check(held[0]["id"] == "phone" and held[0]["mcp"] == "http://phone:8080/mcp" and held[0]["answers"],
       "a's body holds it, the url from the server.json's streamable-http remote, and it answers")
+holds("a", {"phone": PHONE_DESC}, "picked up")
 mark = last_id("body_a_events")
 out = tool(f"{H}/bodies/a/mcp", "phone__dial", {"number": "112"})
 check(out == {"calling": "112"}, "a dials through it: the token space kept reached the phone")
@@ -141,6 +161,8 @@ did("b", mark, "a", "gives phone to b")
 wait("the phone in b's hands", lambda: has_phone("b"), seconds=30)
 wait("the phone out of a's", lambda: not has_phone("a"), seconds=30)
 check(thing()["held_by"] == "b", "given: gone from a's MCP, on b's, held by b")
+holds("a", {}, "given away")
+holds("b", {"phone": PHONE_DESC}, "given one")
 
 # --- a refusal, seen by the actor's eye -------------------------------------
 mark, others = last_id("body_b_events"), last_id("body_a_events")
@@ -158,6 +180,11 @@ for t in ("cup", "key", "rope"):
     send("PUT", f"{S}/things/{t}", {"description": f"a {t}", "location": "tavern"})
 act("b", "pick_up", {"thing": "cup"})
 wait("the cup in b's hands", lambda: get(f"{S}/things/cup").get("held_by") == "b", seconds=30)
+holds("b", {"cup": "a cup", "phone": PHONE_DESC}, "a cup, which has no server, picked up")
+check([h["id"] for h in get(f"{H}/bodies/b")["held"]] == ["phone"], "the cup is told, not mounted")
+out = tool(f"{H}/bodies/b/mcp", "look_around", {})
+check(out == {"asked": ["eye"], "hands": [{"id": "cup", "description": "a cup"}, {"id": "phone", "description": PHONE_DESC}]},
+      f"b looks around: {out}")
 mark = last_id("body_b_events")
 act("b", "pick_up", {"thing": "key"})
 wait("b to see its hands are full", lambda: seen_after("b", mark, "urn:space:tavern:", "Your hands are full: you hold cup, phone."), seconds=30)
@@ -171,6 +198,8 @@ wait("b to see a's hands are full", lambda: seen_after("b", mark, "urn:space:tav
 check(get(f"{S}/things/cup")["held_by"] == "b", "a's hands are full: the cup stays b's")
 for t in ("cup", "key", "rope"):
     send("DELETE", f"{S}/things/{t}")
+holds("a", {}, "taken out of the world")
+holds("b", {"phone": PHONE_DESC}, "taken out of the world")
 
 # --- b carries it to the square and drops it there ---------------------------
 code, _ = send("PUT", f"{S}/occupants/b", {"location": "square", "body": f"{H}/bodies/b"})
@@ -183,6 +212,7 @@ check(not has_phone("a") and thing()["location"] == "square" and "held_by" not i
       "dropped in the square: gone from both a and b, lying in the square")
 wait("c to see it lie there", lambda: seen_after("c", mark, "urn:thing:phone:", PHONE_DESC), seconds=30)
 check(True, "c in the square sees it lie there")
+holds("b", {}, "dropped")
 
 # --- c picks it up; the world breaks it, and mends it ------------------------
 act("c", "pick_up", {"thing": "phone"})
@@ -191,6 +221,7 @@ code, out = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_b
 check(code == 200 and out["state"] == "broken", "whoever runs the world breaks it: PUT state broken, headers left as kept")
 wait("the broken phone out of c's hands", lambda: not has_phone("c"), seconds=30)
 check(get(f"{H}/bodies/c")["held"] == [] and thing()["held_by"] == "c", "broken: still c's, not mounted, its tools gone")
+holds("c", {"phone": PHONE_DESC}, "broken")
 code, _ = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_by": "c", "server": SERVER, "state": "whole"})
 wait("the mended phone in c's hands", lambda: has_phone("c"), seconds=30)
 out = tool(f"{H}/bodies/c/mcp", "phone__dial", {"number": "911"})
@@ -226,6 +257,7 @@ check(True, "c sees the tavern's door and a there")
 now = get(f"{S}/occupants/c")
 check(now["location"] == "tavern" and now["entered_at"] > was["entered_at"], "c is in the tavern since the walk")
 check(thing()["held_by"] == "c" and has_phone("c"), "with the phone in its hands")
+holds("c", {"phone": PHONE_DESC}, "gone through the arch")
 code, _ = send("PUT", f"{S}/occupants/c", {"location": "tavern", "body": f"{H}/bodies/c"})
 check(code == 200 and get(f"{S}/occupants/c") == now, "an equal PUT leaves entered_at as it was")
 check(len(seen_after("b", marks["b"], "urn:body:c:")) == 1 and len(seen_after("a", marks["a"], "urn:body:c:")) == 2

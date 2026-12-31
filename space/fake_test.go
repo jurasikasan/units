@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -291,6 +292,28 @@ type bodies struct {
 	puts int
 	got  []packet
 	port int
+	// told is what each body was told its hands hold, in order; older: a
+	// body host of before, which is not told.
+	told  []string
+	older bool
+}
+
+// inHands is what hands hold, in short: "cup (a white cup), key (…)".
+func inHands(h *Hands) string {
+	out := []string{}
+	for _, t := range h.Things {
+		out = append(out, t.ID+" ("+t.Description+")")
+	}
+	return strings.Join(out, ", ")
+}
+
+// handsTold is what was told since the last call.
+func (b *bodies) handsTold() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.told
+	b.told = nil
+	return out
 }
 
 func newBodies(t *testing.T) *bodies {
@@ -410,6 +433,34 @@ func newBodies(t *testing.T) *bodies {
 			}
 		}
 		s.Held = held
+		w.WriteHeader(http.StatusNoContent)
+	})
+	m.HandleFunc("PUT /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil || b.older {
+			http.Error(w, "404 page not found", http.StatusNotFound)
+			return
+		}
+		var h Hands
+		if err := json.NewDecoder(r.Body).Decode(&h); err != nil || h.Things == nil {
+			t.Errorf("PUT hands: %v %v", h, err)
+		}
+		s.Hands = &h
+		b.told = append(b.told, r.PathValue("name")+": "+inHands(&h))
+		writeJSON(w, http.StatusOK, h)
+	})
+	m.HandleFunc("DELETE /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s := b.self[r.PathValue("name")]
+		if s == nil || s.Hands == nil {
+			http.Error(w, "404", http.StatusNotFound)
+			return
+		}
+		s.Hands = nil
+		b.told = append(b.told, r.PathValue("name")+": untold")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	b.srv = httptest.NewServer(m)
