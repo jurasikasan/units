@@ -1,0 +1,29 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in README.md; this is what a validator and an assembler read.
+
+unit: engines/tts/silent
+kind: service
+summary: A voice that makes no sound. POST /v1/audio/speech answered at once with a WAV of silence as long as the text takes to say, so that a phrase nobody listens to keeps the pace, the pauses and the cuts of speech without being synthesised. One voice, any, for every language.
+contract: README.md
+maturity: probe
+
+provides:
+  http:
+    port: 8000
+    calls:
+      - POST /v1/audio/speech         # OpenAI's; voice any, wav only
+      - GET /v1/audio/voices
+  health: GET :8000/health
+
+consumes:
+  units: []
+  infra: []
+  outside: []
+
+wire: []
+
+config:
+  required: {}
+  optional:
+    PORT: "8000"
+  secrets: {}
