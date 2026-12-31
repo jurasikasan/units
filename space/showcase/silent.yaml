@@ -1,0 +1,116 @@
+name: space-silent
+
+# A silent voice (UNIT-292): bodies talk in words, and nothing is synthesised
+# until somebody taps an ear for its sound. As words.yaml, with
+# SPACE_SOUND=tapped at space, BODY_SILENT_VOICE at the body host, and
+# engines/tts/silent behind the stand-in, which routes to it as LiteLLM would.
+# The stand-in's own voice takes 4 s over every text, as a slow engine does.
+#
+# silent.sh is the application, the heads and the listener.
+#   docker compose -f space/showcase/silent.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f space/showcase/silent.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  space_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: space
+      POSTGRES_PASSWORD: space
+      POSTGRES_DB: space
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "space"]
+      interval: 1s
+      retries: 30
+
+  engines:
+    image: python:3.12-alpine
+    volumes: [./engines.py:/engines.py:ro]
+    command: [python3, -u, /engines.py]
+    environment:
+      DELAY: "4"
+      SILENT_URL: http://silent:8000/v1
+    depends_on: [silent]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/calls"]
+      interval: 1s
+      retries: 30
+
+  silent:
+    build: ../../engines/tts/silent
+    image: units-engines-tts-silent:${UNITS_TAG:-local}
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      STT_URL: http://engines:8000/v1
+      HEARING_VAD: energy
+      HEARING_MAX_SESSIONS: "8"
+      AUDIO_IN_HOST: hearing
+    depends_on:
+      redis: {condition: service_healthy}
+      engines: {condition: service_healthy}
+
+  speaking:
+    build: ../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      TTS_URL: http://engines:8000/v1
+      SPEECH_MAX_SESSIONS: "8"
+    depends_on:
+      redis: {condition: service_healthy}
+      engines: {condition: service_healthy}
+
+  bodies:
+    build: ../../body
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_SILENT_VOICE: silent_any
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+    depends_on:
+      redis: {condition: service_healthy}
+      hearing: {condition: service_started}
+      speaking: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  space:
+    build: ..
+    image: units-space:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://space:space@space_db:5432/space?sslmode=disable
+      REDIS_ADDR: redis:6379
+      SPACE_SPEECH: words
+      SPACE_SOUND: tapped
+      SPACE_RECONCILE: 5s
+    depends_on:
+      redis: {condition: service_healthy}
+      space_db: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    hostname: demo
+    depends_on:
+      space: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    volumes: [./silent.sh:/silent.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/silent.sh"]

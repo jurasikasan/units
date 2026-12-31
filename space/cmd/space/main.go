@@ -43,6 +43,14 @@ func main() {
 		die(log, "SPACE_SPEECH is sound or words, not "+speech, nil)
 	}
 
+	sound := envOr("SPACE_SOUND", "always")
+	if sound != "always" && sound != "tapped" {
+		die(log, "SPACE_SOUND is always or tapped, not "+sound, nil)
+	}
+	if sound == "tapped" && speech != "words" {
+		die(log, "SPACE_SOUND=tapped needs SPACE_SPEECH=words: with neither sound nor words nobody hears anybody", nil)
+	}
+
 	pool, err := pgxpool.New(ctx, mustEnv("DATABASE_URL"))
 	if err != nil {
 		die(log, "postgres", err)
@@ -67,6 +75,7 @@ func main() {
 	world := space.NewWorld(store, pub, streams, log)
 	world.Hands = hands
 	world.InWords = speech == "words"
+	world.SoundTapped = sound == "tapped"
 
 	go func() {
 		// A restart is a hard reload: everything paired, what is there sent
@@ -90,7 +99,7 @@ func main() {
 	srv := &http.Server{Addr: ":" + envOr("PORT", "8080"), Handler: (&space.Server{Store: store, World: world}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Shutdown(context.Background()) }()
-	log.Info("space listening", "addr", srv.Addr, "reconcile", every.String(), "hands", hands, "speech", speech)
+	log.Info("space listening", "addr", srv.Addr, "reconcile", every.String(), "hands", hands, "speech", speech, "sound", sound)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		die(log, "http", err)
 	}

@@ -63,10 +63,13 @@ type World struct {
 	// InWords: what is said is told to an ear in words beside its sound
 	// (SPACE_SPEECH=words).
 	InWords bool
-	Counts  Counts
-	mu      sync.Mutex
-	here    map[string]*state
-	errLast atomic.Value // string
+	// SoundTapped: beside the words an ear is given the sound only while
+	// somebody taps it for the sound (SPACE_SOUND=tapped).
+	SoundTapped bool
+	Counts      Counts
+	mu          sync.Mutex
+	here        map[string]*state
+	errLast     atomic.Value // string
 }
 
 // state is one occupant: where, its body as last known (nil: not made, or
@@ -130,6 +133,7 @@ func (w *World) Reload(ctx context.Context) error {
 			for id := range st.self.Mouth.Targets {
 				st.self.Mouth.Targets[id] = ""
 			}
+			st.self.Mouth.Words = nil
 		}
 	}
 	w.pairAll(ctx)
@@ -303,6 +307,33 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		if st.owed[d.Organ] {
 			w.deliver(ctx, st, d.Organ)
 		}
+	case "body.organ-tapped", "body.organ-untapped":
+		var d struct {
+			Organ string `json:"organ"`
+			ID    string `json:"tap"`
+			Tap
+		}
+		if err := json.Unmarshal(data, &d); err != nil {
+			w.fail(typ+" unread", err, "body", body)
+			return
+		}
+		if d.Organ != "ear" || !w.SoundTapped || !w.known(ctx, st) {
+			return
+		}
+		o := st.self.organ(d.Organ)
+		if o == nil {
+			return
+		}
+		w.Counts.Events.Add(1)
+		if typ == "body.organ-untapped" {
+			delete(o.Taps, d.ID)
+		} else {
+			if o.Taps == nil {
+				o.Taps = map[string]Tap{}
+			}
+			o.Taps[d.ID] = d.Tap
+		}
+		w.pairAll(ctx)
 	case "body.act-complete":
 		var d struct {
 			Thing   string          `json:"thing"` // a call through a held thing: not the body's own act
@@ -491,13 +522,16 @@ func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Reco
 // no other: undone first, then made. A mouth is paired as its body, under the
 // name its appearance is seen by, so who is seen and heard is one source.
 func (w *World) pairAll(ctx context.Context) {
-	pair, unpair := Plan(w.hereList(), w.InWords)
+	pair, unpair := Plan(w.hereList(), w.InWords, w.SoundTapped)
 	for _, p := range unpair {
 		w.unpair(ctx, w.here[p.Mouth], p.Target)
 	}
 	for _, p := range pair {
 		st := w.here[p.Mouth]
-		aim := map[string]string{"to": p.To, "as": bodySender(p.Mouth)}
+		aim := map[string]string{"as": bodySender(p.Mouth)}
+		if p.To != "" {
+			aim["to"] = p.To
+		}
 		if p.In != "" {
 			aim["in"] = p.In
 		}

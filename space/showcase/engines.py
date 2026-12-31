@@ -1,20 +1,26 @@
 """A stand-in for the engines behind speaking and hearing, OpenAI-shaped:
 /v1/audio/speech answers a tone as long as the text would take to say,
 /v1/audio/transcriptions the same words whatever it is given. GET /calls says
-how often each was asked."""
+how often each was asked. With SILENT_URL it is a router too, as LiteLLM would be:
+the model silent is passed on there (engines/tts/silent), counted apart.
+DELAY is how many seconds a voice takes over each text before it answers."""
 
 import io
 import json
 import math
+import os
 import struct
 import time
+import urllib.request
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RATE = 24000
 PER_CHAR = 0.06  # seconds
 SLOW = 35  # seconds a text that begins with "Slowly" takes to be made, for who needs a slow voice
-calls = {"speech": 0, "transcriptions": 0}
+DELAY = float(os.environ.get("DELAY", "0"))
+SILENT_URL = os.environ.get("SILENT_URL")
+calls = {"speech": 0, "transcriptions": 0, "silent": 0}
 
 
 def tone(seconds):
@@ -42,8 +48,16 @@ class Engines(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/v1/audio/speech":
+            asked = json.loads(body)
+            if SILENT_URL and asked["model"] == "silent":
+                calls["silent"] += 1
+                req = urllib.request.Request(SILENT_URL + "/audio/speech", body, {"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=10) as res:
+                    self.answer("audio/wav", res.read())
+                return
             calls["speech"] += 1
-            text = json.loads(body)["input"]
+            text = asked["input"]
+            time.sleep(DELAY)
             if text.startswith("Slowly"):
                 time.sleep(SLOW)
             self.answer("audio/wav", tone(PER_CHAR * len(text)))

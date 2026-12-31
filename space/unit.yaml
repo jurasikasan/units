@@ -55,7 +55,7 @@ consumes:
     - unit: body
       via: events
       stream: body_{name}_events  # each occupant's, read with SPACE_GROUP from when it came in
-      types: [body.made, body.let-go, body.sense-attached, body.sense-detached, body.act-complete]
+      types: [body.made, body.let-go, body.sense-attached, body.sense-detached, body.organ-tapped, body.organ-untapped, body.act-complete]
   infra: [postgres, redis]        # its own Postgres; REDIS_ADDR through units/shared/redis
 
 wire: []
@@ -70,5 +70,6 @@ config:
     SPACE_RECONCILE: 30s          # how often every body is asked anew and the pairings fixed
     SPACE_GROUP: space            # the consumer group on the bodies' streams
     SPACE_SPEECH: sound           # sound | words: words beside the sound; then the ears are opened with nothing of speech to recognise
+    SPACE_SOUND: always           # always | tapped: beside the words, an ear gets the sound only while somebody taps it for the sound; tapped needs SPACE_SPEECH=words
     SPACE_HANDS: "2"              # how many things one holds by pick_up and give; 0: no bound
   secrets: {}

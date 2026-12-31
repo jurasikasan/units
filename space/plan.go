@@ -39,6 +39,24 @@ type Organ struct {
 	VideoIn   string `json:"video_in,omitempty"`
 	Open      bool   `json:"open"`
 	Sense     bool   `json:"sense"`
+	// Taps is who listens to it beside its sense (body CONTRACT §2.7), by id.
+	Taps map[string]Tap `json:"taps,omitempty"`
+}
+
+// Tap is a listener at an organ, as far as space reads it: To is where it
+// takes the sound, empty when it takes only words.
+type Tap struct {
+	To string `json:"to"`
+}
+
+// tappedForSound is whether somebody takes the organ's sound from it.
+func (o *Organ) tappedForSound() bool {
+	for _, t := range o.Taps {
+		if t.To != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Mouth is whom it is paired with, by name, and which of them are told in
@@ -107,15 +125,16 @@ type Here struct {
 	Entered        time.Time // since when it is in Location
 }
 
-// Pair is a mouth to pair with an ear (To its sound, In its words, empty when
-// it is not told in them), or, with To empty, to unpair.
+// Pair is a mouth to pair with an ear: To takes its sound, In its words, each
+// empty when the ear is not given that; both empty, to unpair.
 type Pair struct{ Mouth, Target, To, In string }
 
 // Plan is who hears whom: in a location every mouth paired with every other
 // ear there, and with no ear elsewhere. pair are the pairs to make, unpair
 // those to undo, each sorted by mouth, then target. inWords: an ear that has a
-// ready bus is told what is said in words too.
-func Plan(here []Here, inWords bool) (pair, unpair []Pair) {
+// ready bus is told what is said in words too; soundTapped: such an ear is given
+// the sound only while it is tapped for it.
+func Plan(here []Here, inWords, soundTapped bool) (pair, unpair []Pair) {
 	hs := append([]Here(nil), here...)
 	sort.Slice(hs, func(i, j int) bool { return hs[i].Name < hs[j].Name })
 	for _, a := range hs {
@@ -130,6 +149,9 @@ func Plan(here []Here, inWords bool) (pair, unpair []Pair) {
 			if to, in := b.Self.ear(); to != "" {
 				if !inWords {
 					in = ""
+				}
+				if in != "" && soundTapped && !b.Self.organ("ear").tappedForSound() {
+					to = ""
 				}
 				want[b.Name] = Pair{Mouth: a.Name, Target: b.Name, To: to, In: in}
 			}

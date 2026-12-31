@@ -361,7 +361,11 @@ func newBodies(t *testing.T) *bodies {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		s := b.self[r.PathValue("name")]
-		if s == nil || s.Mouth == nil || s.Mouth.Targets[r.PathValue("id")] == "" {
+		if s == nil || s.Mouth == nil {
+			http.Error(w, "no mouth", http.StatusNotFound)
+			return
+		}
+		if _, there := s.Mouth.Targets[r.PathValue("id")]; !there {
 			http.Error(w, "no such target", http.StatusNotFound)
 			return
 		}
@@ -451,6 +455,13 @@ func (b *bodies) attach(name, organ string, on bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.self[name].organ(organ).Sense = on
+}
+
+// tap is who listens to its ear from now on, with no event of it.
+func (b *bodies) tap(name string, taps map[string]Tap) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.self[name].Ears[0].Taps = taps
 }
 
 func (b *bodies) url(name string) string { return b.srv.URL + "/bodies/" + name }

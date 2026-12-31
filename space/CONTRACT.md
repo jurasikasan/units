@@ -1,5 +1,8 @@
 # space — contract
 
+Revision 14 (UNIT-292): in a world in words an ear may be given the sound only while somebody
+taps it for the sound (§4.2), `SPACE_SOUND=tapped` (§5), so that a body host with a silent voice
+(its revision 24) has nothing synthesised that nobody listens to. Not said, everything is as before.
 Revision 13 (UNIT-291): a mouth may be paired with an ear in words beside its sound (§4.2),
 when the deployment says so: `SPACE_SPEECH=words` (§5). Not said, everything is as before.
 **Before turning it on** release hearing (its revision 20) and the body host (its revision
@@ -231,6 +234,7 @@ it carried goes with it unsaid.
 | an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands; sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
 | `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
+| `body.organ-tapped`, `body.organ-untapped` `{organ, tap, to?}` | with `SPACE_SOUND=tapped`: pairs the mouths there with that ear in sound, or in words only again (§4.2) |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
 | `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world, and shows it to the others there (§6.2) |
@@ -280,6 +284,22 @@ is opened by its application with nothing of speech to recognise (the body spec'
 **who comes in sound only**: a person at a microphone, a phone line. Where they are to be
 heard, the world stays on `sound`.
 
+**The sound where it is listened to** (UNIT-292). With `SPACE_SOUND=tapped` beside
+`SPACE_SPEECH=words`, an ear told in words is paired with no `to` while nobody taps it for its sound:
+the words come alone, and a body host with a silent voice makes no other (body CONTRACT §2.7). An ear
+with a tap that has a `to` (somebody listens, a recorder records) is paired in sound as well, and
+the taps are read off the body's own: `body.organ-tapped` and `body.organ-untapped` on its stream,
+`taps` in its `GET`. So:
+
+- the sound is there from the phrase after the tap. One begun before the pairing reached the mouth,
+  some milliseconds after the tap, is told in words and stays silent;
+- while one ear is tapped, every mouth in its location speaks in its own voice, and with a slow one
+  all who are there wait for its phrases, those told in words too;
+- a tap for words only (`in`) and one on the eye are nobody listening; a tap on a closed ear is
+  somebody. The same tap put again changes nothing;
+- an ear with no `hearing_in` is paired by sound, tapped or not. One opened to recognise something
+  else in the sound (its levels, music) has none of a voice to recognise it in until it is tapped.
+
 A space started with the other setting mends every pairing at its start.
 
 ## 5. Health and config
@@ -299,6 +319,7 @@ failure with its `err` — never a thing's header values.
 | `SPACE_RECONCILE` | how often bodies are asked anew and pairings fixed | `30s` |
 | `SPACE_GROUP` | the consumer group on the bodies' streams | `space` |
 | `SPACE_SPEECH` | how a mouth is paired with an ear (§4.2): `sound`, or `words`, in words beside the sound. Another value stops the start | `sound` |
+| `SPACE_SOUND` | whether an ear told in words is given the sound too (§4.2): `always`, or `tapped`, only while somebody taps it for the sound. `tapped` without `SPACE_SPEECH=words`, or another value, stops the start | `always` |
 | `SPACE_HANDS` | how many things one holds by its own acts (§6.2); `0`: no bound | `2` |
 
 ## 6. Things
