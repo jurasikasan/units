@@ -174,7 +174,11 @@ What a page does whose character's brain has a realtime policy (`request.realtim
 **A message has one id**, the same in every turn it is in: a percept's, a thought's, an act's
 (its call and its answer share one). A brain made anew or restarted names them the same. The
 first sight of a percept is the one to keep: its picture is sent while it is new, and only its
-words after. A turn holds the last of the feed, not all of it (brain CONTRACT §2.9): what is
+words after. **One id is of a state, not of something that happened**: `hands-…`, what the
+character's hands hold now, always the last message (brain CONTRACT §2.9). It has another id each
+time it changes: a page shows the one in the turn it holds, in the place of the one before; one that
+does not know it keeps a line in the feed for each change, true when it was put there. A turn with
+none says nothing of the hands. A turn holds the last of the feed, not all of it (brain CONTRACT §2.9): what is
 not in a turn has not been taken back.
 
 **An answer goes to the turn the page holds**, one answer to a turn, and the next words wait
