@@ -43,6 +43,15 @@ func main() {
 	if v := hc.SilentVoice; v != "" {
 		must(body.CheckVoice(v), "BODY_SILENT_VOICE")
 	}
+	// 0: a phrase called while another is speaking is not said.
+	hc.PauseWait = body.DefaultPauseWait
+	if v := envStr("BODY_PAUSE_WAIT", ""); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			log.Fatalf("body: BODY_PAUSE_WAIT=%q is not a duration, 0 or more", v)
+		}
+		hc.PauseWait = d
+	}
 	// 0 keeps a let-go body's stream for ever.
 	hc.StreamRetention = body.DefaultStreamRetention
 	if v := envStr("BODY_STREAM_RETENTION", ""); v != "" {
@@ -123,7 +132,7 @@ func main() {
 		h.Overrides = func(c *body.Config) { c.Stream = stream }
 	}
 	logger.Info("body: up", "version", body.Version, "group", hc.Group, "hearing", hc.HearingURL != "",
-		"sight", hc.SightURL != "", "speaking", hc.SpeakingURL != "", "silent_voice", hc.SilentVoice, "default", name)
+		"sight", hc.SightURL != "", "speaking", hc.SpeakingURL != "", "silent_voice", hc.SilentVoice, "pause_wait", hc.PauseWait.String(), "default", name)
 
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()

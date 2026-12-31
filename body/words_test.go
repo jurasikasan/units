@@ -258,11 +258,11 @@ func TestAClosedEarHoldsNoMouthBack(t *testing.T) {
 // Another's phrase is taken to last as long as one of this host's may.
 func TestAnInputIsOpenAsLongAsAPhrase(t *testing.T) {
 	b := &Body{Cfg: Config{BargeIn: true, SpeakTimeout: 3 * time.Minute}}
-	b.talking = map[string]time.Time{"utt-1": time.Now().Add(-3 * time.Minute)}
+	b.talking = map[string]openInput{"utt-1": {since: time.Now().Add(-3 * time.Minute)}}
 	if !b.othersTalking() {
 		t.Error("forgotten while it may still be said")
 	}
-	b.talking["utt-1"] = time.Now().Add(-4 * time.Minute)
+	b.talking["utt-1"] = openInput{since: time.Now().Add(-4 * time.Minute)}
 	if b.othersTalking() {
 		t.Error("held for ever")
 	}

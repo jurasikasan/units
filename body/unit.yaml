@@ -52,7 +52,7 @@ provides:
   http:
     port: 8080
     calls:
-      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given), barge_in, tools (allow, deny); declarative, kept nowhere
+      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given), barge_in, pause_wait, tools (allow, deny); declarative, kept nowhere
       - GET /bodies
       - DELETE /bodies/{name}     # let go; its stream expires after BODY_STREAM_RETENTION unless it is PUT again
       - GET /bodies/{name}        # who it is, its appearance, its ears and eyes now
@@ -152,6 +152,7 @@ config:
     BODY_ORGAN_PORT_MAX: "46199"
     BODY_URL: http://body:8080    # the base the organs' ready buses are given out with in GET /body
     BODY_SPEAK_TIMEOUT: 60s       # how long speak_aloud waits for its phrase to be spoken
+    BODY_PAUSE_WAIT: "0"          # how long a phrase called while another is speaking waits for a pause, on a body with barge_in whose spec (pause_wait) does not say; 0: it is not said
     BODY_PHRASE_IDLE: 10s         # how long a phrase that grows (_meta.phrase) waits for its next piece before the body closes it
     BODY_RETRY: 2s                # the pause before a sense that would not open, or a held thing that does not answer, is asked again
     BODY_SENSE_CHECK: 5s          # how often a sense is asked whether it still has the body's session: how soon one restarted is noticed; and speaking, while it says a phrase

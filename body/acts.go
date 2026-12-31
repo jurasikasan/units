@@ -27,6 +27,9 @@ type Spoken struct {
 	// CompletionCause is speaking's for that phrase: normal when all of it
 	// went out; absent when the mouth was paired with nobody.
 	CompletionCause string `json:"completion_cause,omitempty"`
+	// CompletionReason is why nothing was said, in plain words, when no pause
+	// came for it in time (UNIT-295).
+	CompletionReason string `json:"completion_reason,omitempty"`
 	// Listeners is how many targets the mouth sent it to.
 	Listeners int `json:"listeners"`
 	// Open is true, and present only then, in the answer to a call of a
@@ -140,49 +143,107 @@ func (b *Body) SpeakAloud(ctx context.Context, text, traceparent string) (Spoken
 	return b.sayPhrase(ctx, wholePhrase(text), traceparent)
 }
 
-// sayPhrase says a phrase whose text may still be coming (UNIT-242): it is
-// opened at speaking once it has a word (or is closed), with speak's more
-// while it is open; what comes after is handed on by append as it comes, the
-// close by the append without more. Answered as SpeakAloud is, once the
-// phrase is spoken. A phrase with no piece for PhraseIdle is closed by the
-// body, as if its last piece had come.
+// sayPhrase says a phrase whose text may still be coming (UNIT-242), when
+// it may begin (begin). One cut before anything of it went out, on a body
+// that waits for a pause, waits for another within the same bound: another
+// began just as it did (UNIT-295).
 func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Spoken, error) {
-	n := b.listeners()
-	if n == 0 {
-		b.Log.Info("mouth: paired with nobody, nothing said")
-		return Spoken{}, nil
+	t := b.newTurn()
+	for {
+		n, over := b.begin(ctx, p, t)
+		if over != nil {
+			return *over, nil
+		}
+		said, err := b.utter(ctx, p, n, traceparent)
+		if t.wait == 0 || err != nil || said.CompletionCause != "barge-in" || said.Spoken != "" {
+			return said, err
+		}
+		if who, _, _ := b.inputs(); len(who) > 0 {
+			t.who = who
+		}
+		if !t.collided() {
+			said.CompletionReason = t.noPause()
+			return said, nil
+		}
+		b.Log.Info("mouth: another began as the phrase did, nothing of it was heard")
+		p.rewind()
 	}
-	if ctx.Err() != nil {
-		// Cancelled before its turn came: nothing said (UNIT-232).
-		b.Log.Info("mouth: the phrase was cancelled before it began")
-		return Spoken{CompletionCause: "cancelled", Listeners: n}, nil
+}
+
+// begin waits until the phrase may be opened at speaking: somebody is there
+// to hear it, nobody else is speaking, and it has a word (or is closed).
+// How many hear it, or its answer when it is over before it began. A phrase
+// with no piece for PhraseIdle is closed by the body, as if its last piece
+// had come.
+func (b *Body) begin(ctx context.Context, p *phrase, t *turn) (int, *Spoken) {
+	for {
+		n := b.listeners()
+		if n == 0 {
+			b.Log.Info("mouth: paired with nobody, nothing said")
+			return 0, &Spoken{}
+		}
+		if ctx.Err() != nil {
+			// Cancelled before its turn came: nothing said (UNIT-232).
+			b.Log.Info("mouth: the phrase was cancelled before it began")
+			return 0, &Spoken{CompletionCause: "cancelled", Listeners: n}
+		}
+		if t.again || b.othersTalking() {
+			if t.wait == 0 {
+				// Someone else began to speak and has not finished: the phrase is
+				// not said, as one queued behind a barge-in is not (UNIT-231).
+				b.Counts.BargeIns.Add(1)
+				b.Log.Info("mouth: another is speaking, the phrase is not said")
+				return 0, &Spoken{CompletionCause: "barge-in", Listeners: n}
+			}
+			t.again = false
+			switch cause := b.awaitPause(ctx, t); cause {
+			case "":
+				continue // who is there to hear it may have changed meanwhile
+			case "barge-in":
+				b.Counts.BargeIns.Add(1)
+				return 0, &Spoken{CompletionCause: cause, CompletionReason: t.noPause(), Listeners: n}
+			default:
+				return 0, &Spoken{CompletionCause: cause, Listeners: n}
+			}
+		}
+		if !b.awaitWord(ctx, p) {
+			b.Log.Info("mouth: the phrase was cancelled before it began")
+			return 0, &Spoken{CompletionCause: "cancelled", Listeners: n}
+		}
+		if t.wait > 0 && b.othersTalking() {
+			continue // somebody began while its first word was awaited
+		}
+		return n, nil
 	}
-	if b.othersTalking() {
-		// Someone else began to speak and has not finished: the phrase is
-		// not said, as one queued behind a barge-in is not (UNIT-231).
-		b.Counts.BargeIns.Add(1)
-		b.Log.Info("mouth: another is speaking, the phrase is not said")
-		return Spoken{CompletionCause: "barge-in", Listeners: n}, nil
-	}
-	// A phrase still open waits for a word before it is opened at speaking.
+}
+
+// awaitWord waits until a phrase still open has a word to open it with at
+// speaking; false: its caller cancelled it.
+func (b *Body) awaitWord(ctx context.Context, p *phrase) bool {
 	idle := time.NewTimer(b.Cfg.PhraseIdle)
 	defer idle.Stop()
 	for {
 		text, closed, changed := p.peek()
 		if closed || sayable(text) {
-			break
+			return true
 		}
 		select {
 		case <-changed:
 			idle.Reset(b.Cfg.PhraseIdle)
 		case <-ctx.Done():
-			b.Log.Info("mouth: the phrase was cancelled before it began")
-			return Spoken{CompletionCause: "cancelled", Listeners: n}, nil
+			return false
 		case <-idle.C:
 			b.Log.Info("mouth: no piece of the phrase within the idle bound, closed", "idle", b.Cfg.PhraseIdle)
 			p.add("", false)
 		}
 	}
+}
+
+// utter says the phrase to its end: opened at speaking with speak's more
+// while its text is still coming; what comes after is handed on by append
+// as it comes, the close by the append without more. Answered as SpeakAloud
+// is, once the phrase is spoken.
+func (b *Body) utter(ctx context.Context, p *phrase, n int, traceparent string) (Spoken, error) {
 	text, closed, changed := p.take()
 	var done chan map[string]any
 	var session, requestID string
@@ -254,7 +315,8 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 	defer voice.stop()
 	deadline := time.NewTimer(b.Cfg.SpeakTimeout)
 	defer deadline.Stop()
-	idle.Reset(b.Cfg.PhraseIdle)
+	idle := time.NewTimer(b.Cfg.PhraseIdle)
+	defer idle.Stop()
 	cancelled := ctx.Done()
 	// feeding is what to wait on for more text; nil once the phrase is closed
 	// at speaking, or speaking took no more of it.
@@ -455,9 +517,10 @@ func (b *Body) startOfInput(data string) {
 	b.mu.Lock()
 	if d.RequestID != "" {
 		if b.talking == nil {
-			b.talking = map[string]time.Time{}
+			b.talking = map[string]openInput{}
 		}
-		b.talking[d.RequestID] = time.Now()
+		b.talking[d.RequestID] = openInput{source: d.Source, since: time.Now()}
+		b.inputsTurned()
 	}
 	b.mu.Unlock()
 	b.bargeIn("source " + d.Source)
@@ -477,9 +540,13 @@ func (b *Body) endOfInput(data string) {
 	defer b.mu.Unlock()
 	if data == "" {
 		b.talking = nil
+		b.inputsTurned()
 		return
 	}
-	delete(b.talking, d.RequestID)
+	if _, open := b.talking[d.RequestID]; open {
+		delete(b.talking, d.RequestID)
+		b.inputsTurned()
+	}
 }
 
 // othersTalking says whether another's speech input is open on the ear of a
@@ -488,16 +555,8 @@ func (b *Body) othersTalking() bool {
 	if !b.Cfg.BargeIn {
 		return false
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for id, since := range b.talking {
-		if time.Since(since) > b.inputBound() {
-			delete(b.talking, id)
-			continue
-		}
-		return true
-	}
-	return false
+	who, _, _ := b.inputs()
+	return len(who) > 0
 }
 
 // bargeIn calls speaking's barge_in_occurred on the phrase playing, once

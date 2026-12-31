@@ -102,6 +102,14 @@ func (p *phrase) take() (string, bool, <-chan struct{}) {
 	return s, p.closed, p.changed
 }
 
+// rewind is the phrase not begun after all: its text is to be handed to
+// speaking from the start.
+func (p *phrase) rewind() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = 0
+}
+
 // peek is the text so far, whether it is closed, and what to wait on.
 func (p *phrase) peek() (string, bool, <-chan struct{}) {
 	p.mu.Lock()

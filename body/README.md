@@ -59,11 +59,16 @@ working inside it.
   reflex (`startOfInput`): another's start-of-input while a phrase plays calls speaking's
   `barge_in_occurred`; it stays open (`talking`) until its recognition-complete
   (`endOfInput`), and `speak_aloud` begins no phrase while one is (`othersTalking`).
+  With a `pause_wait` it waits for a pause instead (`pause.go`).
   A `speak_aloud` its caller cancels calls speaking's `stop` on the phrase's session
   (`stopPhrase`) and answers its `speak-complete` (`cancelled`, spoken so far); the MCP
   handler propagates the request's cancel to the call (`server.go`). A phrase whose text
-  may still be coming is one path (`sayPhrase`): one call's text is a phrase already
-  closed.
+  may still be coming is one path (`sayPhrase`: `begin`, when it may; `utter`, to its end):
+  one call's text is a phrase already closed.
+- `pause.go` — waiting for a pause (UNIT-295): a phrase called while another is speaking waits for
+  their end and a pause with a random part, at most `pause_wait` (`BODY_PAUSE_WAIT`, off by default);
+  one cut before a word of it went out waits again, so two who began together part; no pause in
+  time is said in words (`completion_reason`).
 - `voice.go` — speaking asked, while it says a phrase, whether it still has the session (UNIT-293):
   gone, the phrase is given up, with what its markers say was spoken.
 - `phrase.go` — a phrase that grows (UNIT-242): `speak_aloud` calls under one
@@ -115,6 +120,10 @@ mouth's own SSRC, once; a body without `barge_in` talks on. Not over another
 (`barge-in`, `spoken` empty, nothing reaches speaking), one asked after its
 recognition-complete plays, the mouth's own onset holds nothing back, a body without
 `barge_in` talks on.
+Waiting for a pause (`pause_test.go`): through one speaker and the next, then said whole; no pause in
+time, told with who was speaking; off, as before; cancelled, its body let go, the speaker gone with
+no end, everybody gone; cut before a word, said again, after a word, not; a phrase that grows; three
+that begin at one moment, heard 50 ms late, all said whole.
 Cancelled (`cancel_test.go`): a head cancels its `speak_aloud` mid-phrase; speaking's fake
 gets `stop` on the phrase's session, the act says `cancelled` and the part spoken; a phrase
 nobody cancels plays out.
@@ -234,4 +243,15 @@ longer in synthesis (35 s) than speaking may stay unanswering is waited for:
 
 ```bash
 bash showcase/restart.sh
+```
+
+Three at a table (UNIT-295), `showcase/pause.yaml`: real hearing and speaking, words between the
+bodies and the silent voice. Pasha talks at length and two speak up in the middle: with no
+`pause_wait` the phrase is lost at once; with one both are said whole, one after the other. Then all
+three begin at the same moment, twice; a wait of 2 s runs out and says who was speaking; a phrase
+is taken back while it waits; a phrase already sounding is cut as ever:
+
+```bash
+docker compose -f showcase/pause.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/pause.yaml down -v
 ```

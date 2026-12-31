@@ -1,5 +1,11 @@
 # body — contract
 
+Revision 25 (UNIT-295): a body with `barge_in` may wait for a pause: a `speak_aloud` called while
+somebody else is speaking waits for them to finish, for at most `pause_wait` (a spec's, §2.6;
+`BODY_PAUSE_WAIT` for the host, §5), and is then said whole (§2.3). One that found no pause says
+so in words, `completion_reason`, beside the `completion_cause` and `spoken` it always had. Not
+set, or `0`: as before, not begun and answered at once. Whoever sets it keeps it, with
+`BODY_SPEAK_TIMEOUT`, under its heads' own act timeout.
 Revision 24 (UNIT-292): a phrase whose mouth has no target of sound, only of words, may be said in a
 voice that makes none, `BODY_SILENT_VOICE` (§2.7, §5): nobody listens, nothing is synthesised. Not
 set, every phrase is in its body's own voice, as before. Nothing to change for a head or in speaking.
@@ -305,7 +311,7 @@ A head that lists before each thought offers its model the new list at the next 
 stand at the head of a model's prompt, so a changed list likely costs that request its
 prompt cache.
 
-**`speak_aloud(text)`** → `{spoken, completion_cause?, listeners}` — only on a body with a
+**`speak_aloud(text)`** → `{spoken, completion_cause?, completion_reason?, listeners}` — only on a body with a
 mouth (a voice). The body says it through its mouth (§2.7):
 
 1. Nobody paired with the mouth, or the mouth closed: nothing is said, nothing opened —
@@ -362,6 +368,62 @@ hears nothing, and it answers at once as a phrase cut before it played —
 `{spoken: "", completion_cause: "barge-in", listeners}` — which its act carries (counted,
 `barge_ins`). After that input's `recognition-complete`, a phrase plays as before. An input
 that opens between the look and `speak`'s answer cuts the phrase as one during it does.
+That is a body with no `pause_wait`; one with it waits first:
+
+**Waiting for a pause** (UNIT-295), on a body with `barge_in` and a `pause_wait` over `0`
+(§2.6, §5). A head cannot know that somebody is speaking: words come to it when they are over.
+So the body waits, as a person at a table does, and nothing is asked of the head.
+
+- **The wait.** Called while an input is open, `speak_aloud` waits until none is, and then for
+  a pause: 0.3 s and a random part of up to 1 s more, with nobody beginning. Somebody begins:
+  it waits for them too, and for a new pause. Then the phrase is said, whole, to whoever
+  is paired with the mouth by then (nobody: step 1). With nobody speaking when it is called,
+  it begins at once, as before.
+- **The bound** is `pause_wait` from when the act's turn came, for all of it, however many
+  spoke meanwhile. At the bound with nobody speaking the phrase begins, its pause cut short.
+- **Two waiting for one pause.** The random part sets them apart: the first to begin is heard by
+  the other, which waits on. The body looks once more right before it begins. Two that
+  begin too close to hear each other are both cut; a phrase cut with **nothing of it
+  spoken** (`barge-in`, `spoken` empty) is not over: it waits again within the same bound, the
+  random part twice as long each time, up to 4 s. So they part, and
+  past the bound none begins again.
+  Who listens may hear such a start as an input that ended with no words. A voice slow
+  to be made parts them worse: a phrase is heard only once it sounds.
+- **A phrase already sounding is cut as ever**, once a word of it went out: it is answered
+  `barge-in` with what was spoken and not said again. That is the head's to decide.
+- **No pause in time**: nothing is said, and the answer is not an error but the shape it had, with
+  the reason in plain words (MRCP's Completion-Reason, RFC 6787 §8.4.5, beside its cause):
+
+  ```json
+  {"spoken": "", "completion_cause": "barge-in", "listeners": 2,
+   "completion_reason": "not said, nobody heard it: urn:body:pasha was speaking, and no pause came in 20s"}
+  ```
+
+  Who was speaking is the input's `source` as the ear names it, its closing separator left off;
+  one that is only a number on the line (an SSRC) is `somebody`. Counted once in `barge_ins`;
+  each start cut before a word is one more.
+- **Cancelled** while it waits (its caller cancels or goes away, as above; a `stop` of a phrase
+  that grows): it ends at once, `cancelled`, `spoken` empty, nothing said. A body let go or made
+  anew ends its wait the same way. A caller on an older protocol that goes away cancels nothing,
+  as ever: its phrase waits on and is said.
+- **A speaker who leaves** ends its input like anyone: a mouth taken from the ear, or a body let go,
+  sends its end (§2.7), and sound that stops is ended by hearing. If no end comes at all, the wait
+  ends at its bound, and the input is forgotten as above (130 s); the ear closed or its
+  session gone frees the wait at once.
+- **What is heard while waiting does not stop the phrase.** Somebody was speaking, so something
+  is always heard: to stop for it would be to lose the phrase again, and to ask a weak model to notice
+  that and say it anew. The bound keeps a phrase from being old when it is said. What was
+  heard is on the stream before the act's end, and a brain tells it as heard while it was
+  saying this; a head that would rather take its words back cancels.
+- **Acts wait behind it**, as behind any phrase: the act has its turn, its `body.act-start` is
+  told when the wait begins, and one asked after it (`go`, `look_around`) is done after it, so
+  nobody says goodbye from the next room. Each phrase's wait is its own, from its own turn.
+- **Whoever calls** waits so much longer: keep `pause_wait` + `BODY_SPEAK_TIMEOUT` under the
+  caller's own bound (the brain's `BRAIN_ACT_TIMEOUT`, `90s`), or it gives up on a phrase
+  about to be said (which cancels it). `20s` with the default `60s` fits, and is two or three
+  phrases of somebody else's.
+- **One who speaks on and on** keeps the floor: a phrase called right after one's own, with nobody
+  speaking, begins at once, before the pause of those who wait. They wait for that one too, to their bound.
 
 Open, with UNIT-226: on a phone our own voice comes back under the line's SSRC, not the
 mouth's, so the echo of the tail of our previous phrase opens an input like anyone's and
@@ -413,7 +475,7 @@ the call's `_meta`, beside `traceparent`:
 
 - **Opened** by the first call with an id not seen: the phrase is one act. It waits for the
   body's one-act turn as any act does, then goes as above — nobody paired, not over
-  another, the session — and is opened at speaking (`speak` with `more`) once its text has
+  another, or waiting for a pause, the session — and is opened at speaking (`speak` with `more`) once its text has
   a letter or digit (speaking refuses a phrase with none). Its calls do not wait for the
   turn: what they bring is kept until speaking has the phrase, and handed on then.
 - **Fed** by calls with the same id and `"more": true`: their text is handed on by
@@ -434,7 +496,9 @@ the call's `_meta`, beside `traceparent`:
   if its last piece had come, and what came of it is said.
 - **One act on the stream**: its `body.act-start` when its turn comes, `args.text` the text
   so far; its `body.act-complete` with `args.text` all of the text brought.
-- Barge-in and not-over-another hold for the phrase's whole life, as for one call.
+- Barge-in and not-over-another hold for the phrase's whole life, as for one call. While it waits
+  for a pause its pieces are taken, answered `open`, and said together once it begins;
+  `BODY_PHRASE_IDLE` counts from there.
 - A call with the id unseen and no `more` is an ordinary `speak_aloud`.
 - When `speak_aloud` grows arguments beyond `text` (a voice, …), `text` stays last in its
   `inputSchema`: a model writes arguments in the schema's order, and a streamed `text`
@@ -550,6 +614,7 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
 | `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak, and not begun while another is speaking (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
+| `pause_wait` | with `barge_in`: how long a phrase called while another is speaking waits for a pause (§2.3), a Go duration, `"20s"`; `"0s"`: not at all; over 0 without `barge_in`, or no duration, is refused | the host's `BODY_PAUSE_WAIT` |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
 | `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["pick_up", "drop", "give", "go", "look_around"]}` where nobody plays space | all it could have |
 
@@ -762,7 +827,7 @@ counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `c
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
 closed, opening again` / `its session is gone without a word, opening again` / `does not answer` / `answers again, its session kept`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
-aimed at it` / `spoken` / `speaking is gone in the middle of a phrase` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
+aimed at it` / `waits for a pause` / `a pause` / `no pause in time` / `spoken` / `speaking is gone in the middle of a phrase` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
 answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
 
@@ -797,6 +862,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_ORGAN_PORT_MIN`, `BODY_ORGAN_PORT_MAX` | the organs' UDP ports, for every body here (4 a body with all its organs) | `46000`, `46199` |
 | `BODY_URL` | the base the organs' ready buses are given out with in `GET /body` | `http://body:<PORT>` |
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
+| `BODY_PAUSE_WAIT` | how long a phrase called while another is speaking waits for a pause (§2.3), for every body here with `barge_in` whose spec has no `pause_wait`; a Go duration, `0`: it is not said, answered at once | `0` |
 | `BODY_PHRASE_IDLE` | how long a phrase that grows waits for its next piece before the body closes it (§2.3) | `10s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
 | `BODY_SENSE_CHECK` | how often a sense is asked whether it still has the body's session: how long a body may stay deaf or blind once a restarted sense is back (§2.1); and speaking, while it says a phrase (§2.3) | `5s` |

@@ -1,0 +1,68 @@
+name: body-pause
+
+# Three at a table (UNIT-295): each waits for a pause and is said whole. Real
+# hearing and speaking, one body host; words between the bodies and
+# engines/tts/silent for a voice, as the lab runs them: nothing is synthesised
+# or recognised, and a phrase takes the time it would take aloud.
+#
+# pause.py is the heads, and space.
+#   docker compose -f body/showcase/pause.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f body/showcase/pause.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  silent:
+    build: ../../engines/tts/silent
+    image: units-engines-tts-silent:${UNITS_TAG:-local}
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      STT_URL: http://silent:8000/v1   # never asked: nothing is recognised
+      HEARING_VAD: energy
+      AUDIO_IN_HOST: hearing
+    depends_on:
+      redis: {condition: service_healthy}
+
+  speaking:
+    build: ../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      TTS_URL: http://silent:8000/v1
+    depends_on:
+      redis: {condition: service_healthy}
+      silent: {condition: service_started}
+
+  bodies:
+    build: ..
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_PAUSE_WAIT: 30s
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+    depends_on:
+      redis: {condition: service_healthy}
+      hearing: {condition: service_started}
+      speaking: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      bodies: {condition: service_healthy}
+    volumes: [./pause.py:/pause.py:ro, ./lib.py:/lib.py:ro]
+    command: [python3, -u, /pause.py]

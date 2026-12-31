@@ -32,8 +32,12 @@ type HostConfig struct {
 	// sound of (UNIT-292); empty: every phrase in its body's own voice.
 	SilentVoice  string
 	SpeakTimeout time.Duration
-	PhraseIdle   time.Duration
-	Retry        time.Duration
+	// PauseWait is how long a phrase called while another is speaking waits
+	// for a pause (UNIT-295), for a body with barge_in whose spec does not
+	// say; 0: it is not said.
+	PauseWait  time.Duration
+	PhraseIdle time.Duration
+	Retry      time.Duration
 	// SenseCheck is how often a sense is asked whether it still has a body's
 	// session, and speaking while it says a phrase.
 	SenseCheck time.Duration
@@ -79,6 +83,9 @@ type Spec struct {
 	// BargeIn: while a phrase plays, its ear hearing another start speaking
 	// cuts it (UNIT-218); off by default.
 	BargeIn bool `json:"barge_in,omitempty"`
+	// PauseWait: with barge_in, how long a phrase called while another is
+	// speaking waits for a pause (UNIT-295), a Go duration; empty: the host's.
+	PauseWait string `json:"pause_wait,omitempty"`
 	// Tools is which acts it has, of those it could have, when it is made
 	// (UNIT-255); absent: all. PUT /bodies/{name}/tools changes it after.
 	Tools *ToolFilter `json:"tools,omitempty"`
@@ -262,7 +269,17 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		if cfg.SpeakingURL == "" || cfg.HearingURL == "" {
 			return Config{}, spec, fmt.Errorf("%w: barge_in: a phrase is cut by what its ear hears, so a body with a voice and hearing", ErrSpec)
 		}
-		cfg.BargeIn = true
+		cfg.BargeIn, cfg.PauseWait = true, h.Cfg.PauseWait
+	}
+	if spec.PauseWait != "" {
+		d, err := time.ParseDuration(spec.PauseWait)
+		if err != nil || d < 0 {
+			return Config{}, spec, fmt.Errorf("%w: pause_wait: %q is not a duration, 0 or more", ErrSpec, spec.PauseWait)
+		}
+		if d > 0 && !spec.BargeIn {
+			return Config{}, spec, fmt.Errorf("%w: pause_wait: only a body with barge_in waits, any other talks on", ErrSpec)
+		}
+		cfg.PauseWait = d
 	}
 	if spec.Tools != nil {
 		if err := spec.Tools.check(); err != nil {

@@ -274,18 +274,23 @@ type fakeSpeaking struct {
 	// unset); barge_in_occurred cuts it, as speaking does (its §2.4).
 	speakFor time.Duration
 	playing  map[string]string // session → the request playing now
-	barges   []string          // the sessions barge_in_occurred was called on
-	stops    []string          // the sessions stop was called on
-	growing  map[string]string // a request opened with more → its text so far (speaking's §2.2)
-	appends  []map[string]any
-	asked    int  // appends to no request: the body asking after its session
-	down     bool // it answers nobody
+	// wordAfter is how long a phrase plays before a word of it is out: cut
+	// sooner, its spoken is empty.
+	wordAfter time.Duration
+	since     map[string]time.Time // session → when what plays began
+	barges    []string             // the sessions barge_in_occurred was called on
+	stops     []string             // the sessions stop was called on
+	growing   map[string]string    // a request opened with more → its text so far (speaking's §2.2)
+	appends   []map[string]any
+	asked     int  // appends to no request: the body asking after its session
+	down      bool // it answers nobody
 }
 
 func (f *fakeSpeaking) server() *httptest.Server {
 	f.sessions = map[string]string{}
 	f.playing = map[string]string{}
 	f.growing = map[string]string{}
+	f.since = map[string]time.Time{}
 	pub := events.Redis{Client: f.rdb, Stream: SpeechStream, Source: "/abilities/speaking"}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "speech", Version: "0"}, nil)
 	mcp.AddTool(srv, &mcp.Tool{Name: "open"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -311,7 +316,7 @@ func (f *fakeSpeaking) server() *httptest.Server {
 			return nil, nil, fmt.Errorf("unknown_session: %s", id)
 		}
 		f.mu.Lock()
-		f.playing[id] = rid
+		f.playing[id], f.since[id] = rid, time.Now()
 		f.mu.Unlock()
 		if more, _ := in["more"].(bool); more {
 			f.mu.Lock()
@@ -359,11 +364,15 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		id, _ := in["session_id"].(string)
 		f.barges = append(f.barges, id)
 		rid, playing := f.playing[id]
+		spoken := "hello,"
+		if time.Since(f.since[id]) < f.wordAfter {
+			spoken = ""
+		}
 		delete(f.playing, id)
 		f.mu.Unlock()
 		if playing { // cut where it was: its first word said
 			_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
-				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "barge-in", "spoken": "hello,"}})
+				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "barge-in", "spoken": spoken}})
 		}
 		return nil, map[string]any{"ok": true}, nil
 	})

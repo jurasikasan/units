@@ -72,7 +72,7 @@ type Counts struct {
 	Acts     atomic.Int64
 	ActErrs  atomic.Int64
 	Errors   atomic.Int64 // reads, publishes, acks that failed
-	BargeIns atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent)
+	BargeIns atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent), or not begun over another
 }
 
 // Snapshot is the counts as JSON.
@@ -103,7 +103,8 @@ type Body struct {
 	spoken  map[string]chan map[string]any // a speaking session id → its speak-completes, while an act waits
 	playing string                         // the speaking session whose phrase speak_aloud waits for; empty while none
 	cut     bool                           // barge_in_occurred already sent for that phrase
-	talking map[string]time.Time           // with barge_in: another's speech inputs open on its ear, request_id → when its start came (UNIT-231)
+	talking map[string]openInput           // with barge_in: another's speech inputs open on its ear, by request_id (UNIT-231)
+	turned  chan struct{}                  // closed when one of them opens or ends; nil while nobody waits (UNIT-295)
 	actLock sync.Mutex                     // one act at a time: one body, one mouth
 	phrases map[string]*phrase             // phrases that grow, by their _meta.phrase id, while open and a while after (UNIT-242)
 	words   phraseWords                    // the phrase told in words, and to whom (UNIT-291)

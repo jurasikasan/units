@@ -41,6 +41,9 @@ const (
 	// piece before the body closes it (UNIT-242).
 	DefaultPhraseIdle = 10 * time.Second
 	DefaultRetry      = 2 * time.Second
+	// DefaultPauseWait: a phrase called while another is speaking is not said,
+	// as before UNIT-295; a host or a spec says how long one waits for a pause.
+	DefaultPauseWait = 0
 	// DefaultSenseCheck is how often a sense is asked whether it still has the
 	// body's session: how long a body may be deaf or blind after one restarted.
 	DefaultSenseCheck = 5 * time.Second
@@ -86,6 +89,9 @@ type Config struct {
 	// BargeIn: a phrase is cut when its ear hears another start speaking
 	// (UNIT-218); needs a mouth and an ear.
 	BargeIn bool
+	// PauseWait is how long a phrase called while another is speaking waits
+	// for a pause (UNIT-295); 0: it is not said. Only with BargeIn.
+	PauseWait time.Duration
 	// Tools is which acts it has at first, of those it could have.
 	Tools ToolFilter
 	// URL is the base its host is reached by from outside, for the organs'
