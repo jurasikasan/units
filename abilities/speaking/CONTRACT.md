@@ -1,6 +1,7 @@
 # abilities/speaking — contract (C4)
 
-Revision 10. Revision 10 lets a phrase grow (UNIT-241): `speak` with `more` leaves it open,
+Revision 11. Revision 11 (UNIT-294) makes the synthesis timeout the only bound on a piece's
+synthesis (§2.2): a fixed 30 s of speech's own cut a slower one whatever the setting said. Revision 10 lets a phrase grow (UNIT-241): `speak` with `more` leaves it open,
 `append` feeds it (§2.2), its sentences playing as each is complete — for text a model is
 still writing. Revision 9 names who said each sentence: `model` (and `cached`) on
 `speech-marker`, `models` on `speak-complete` (§3), so behind a router with providers in
@@ -102,6 +103,13 @@ cause `error`, `spoken` up to the piece, its synthesis abandoned, and the next p
 plays. It bounds silence, not length: a long phrase whose pieces come in time plays to
 the end. A stalled engine silences the call for at most this long per phrase; what to
 do then (a filler, another voice, giving up) is the driver's.
+
+It is the only bound speech puts on a piece's synthesis: the request to the engine has none
+of its own and is dropped when the phrase ends, by this deadline or cut. What stands between
+speech and the engine has its own (a router's timeout; `CACHE_UPSTREAM_TIMEOUT` of
+`engines/tts/cache`, 60 s by default), counted from when the request is made — which, a piece
+ahead, is before the piece is due. Set those longer than this one, or they fail the phrase
+first, cause `error`.
 
 **Whether a barge-in cuts it.** `kill_on_barge_in` (optional, default `true`; MRCP's
 Kill-On-Barge-In, RFC 6787 §8.4.2): `false` keeps the phrase playing through
@@ -288,7 +296,7 @@ when that matters.
 | `TTS_KEY` | its bearer (a router's key); empty for an engine |
 | `SPEECH_MAX_SESSIONS` | sessions at once; default 4 |
 | `SPEECH_IDLE_TIMEOUT` | an idle session closes by itself; default `2m` |
-| `SPEECH_SYNTHESIS_TIMEOUT` | a phrase's deadline when its `speak` names none (§2.2); default `10s` |
+| `SPEECH_SYNTHESIS_TIMEOUT` | a phrase's deadline when its `speak` names none (§2.2), and the only bound on synthesis here; a router's or a cache's in front of the engine must be longer; default `10s` |
 | `SPEECH_APPEND_TIMEOUT` | how long a phrase that grows waits for its next `append` before it is closed (§2.2); default `10s` |
 | `REDIS_ADDR` | where `speech_events` goes |
 | `PORT` | MCP and `GET /health`; default 8080 |

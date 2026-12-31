@@ -17,7 +17,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 )
 
 const sampleRate = 48000
@@ -47,8 +46,10 @@ type Client struct {
 	HTTP *http.Client
 }
 
+// New is a client with no timeout of its own: how long a sentence may take is
+// its phrase's (C4 §2.2), and the caller's ctx ends the request with it.
 func New(url, key string) *Client {
-	return &Client{URL: strings.TrimRight(url, "/"), Key: key, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{URL: strings.TrimRight(url, "/"), Key: key, HTTP: &http.Client{}}
 }
 
 // ModelVoice splits a stored voice name into OpenAI's model and voice.

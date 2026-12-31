@@ -43,7 +43,7 @@ config:
     REDIS_ADDR: localhost:6379
     SPEECH_MAX_SESSIONS: "4"
     SPEECH_IDLE_TIMEOUT: 2m
-    SPEECH_SYNTHESIS_TIMEOUT: 10s   # a phrase's deadline when its speak names none
+    SPEECH_SYNTHESIS_TIMEOUT: 10s   # a phrase's deadline when its speak names none; the only bound on synthesis here
     SPEECH_APPEND_TIMEOUT: 10s      # a growing phrase's wait for its next append
     PORT: "8080"
   secrets: {}

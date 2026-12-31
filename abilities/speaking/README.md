@@ -78,7 +78,7 @@ On the Redis stream `speech_events`, CloudEvents envelope (C0 §5),
 | `REDIS_ADDR`          | `localhost:6379`           | event stream, through `units/shared/redis`          |
 | `SPEECH_MAX_SESSIONS` | `4`                        | how many sessions at once                     |
 | `SPEECH_IDLE_TIMEOUT` | `2m`                       | quiet time that ends a session by itself      |
-| `SPEECH_SYNTHESIS_TIMEOUT` | `10s`                 | a phrase's wait for its audio when `speak` names none |
+| `SPEECH_SYNTHESIS_TIMEOUT` | `10s`                 | a phrase's wait for its audio when `speak` names none; the only bound on synthesis here, so those of a router or a cache at `TTS_URL` must be longer |
 | `SPEECH_APPEND_TIMEOUT` | `10s`                   | a growing phrase's wait for its next `append` |
 | `PORT`                | `8080`                     | MCP and `/health` (`{"status":"ok"}`)         |
 
@@ -99,7 +99,8 @@ RTP shape and pace, two says in order, the timestamp jump over a gap, a
 mid-utterance close (cut + drop + cancellation), a mid-utterance stop (the
 same cut, the session and its RTP stream going on), a TTS failure ending one
 utterance while the session goes on, a stalled engine failing the phrase
-within its `synthesis_timeout_ms`, a `kill_on_barge_in: false` phrase finishing
+within its `synthesis_timeout_ms` and by nothing sooner (a door slower than 30 s, on
+`testing/synctest`'s clock), a `kill_on_barge_in: false` phrase finishing
 after `barge_in_occurred` while the one behind it is cut, each sentence naming the
 model that said it (the door answering `x-litellm-model-id` and `X-Cache`), every
 error code, the idle timeout, and a phrase that grows: fed in pieces, its first
