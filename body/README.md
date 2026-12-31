@@ -79,6 +79,8 @@ working inside it.
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
   subscribed, an updated one read and posted to the eye's ready bus as SenML.
+- `holding.go` — all the hands hold, as whoever plays space tells it (`PUT …/hands`, UNIT-274):
+  kept, read by the head (`body://hands`, `look_around`), a change told on the stream.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished, every type (one its manifest does not name counted `unlisted`); speaking's `speak-complete` to the act waiting.
   `xadd` is every write to the body's stream (percepts, acts, its life), each trimming it to
@@ -137,7 +139,9 @@ phrase begun is finished.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
-and a closed eye dropped, the thing taken down and back up.
+and a closed eye dropped, the thing taken down and back up. What they hold as told
+(`holding_test.go`): read, answered by `look_around`, each change on the stream once, a body
+nobody told as before.
 
 ```bash
 bash check.sh

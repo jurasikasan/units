@@ -739,6 +739,36 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("PUT /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in struct {
+			Things []InHand `json:"things"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		now, err := b.TellHands(r.Context(), in.Things)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, now)
+	})
+	mux.HandleFunc("DELETE /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil || !b.UntellHands(r.Context()) {
+			http.Error(w, "not_found: no such body here, or nobody tells what its hands hold", http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		bodies := map[string]map[string]any{}
 		for _, l := range h.List() {

@@ -60,6 +60,9 @@ type Self struct {
 	Mouth      *Mouth          `json:"mouth,omitempty"`
 	// Held is what is in its hands (§2.8): by id, never its headers.
 	Held []Held `json:"held"`
+	// Hands is all they hold, a thing with no MCP too, as whoever plays space
+	// told it (UNIT-274); nobody told: absent.
+	Hands *Hands `json:"hands,omitempty"`
 }
 
 // Counts are what GET /health reports.
@@ -115,6 +118,9 @@ type Body struct {
 	lifeCtx context.Context
 	handsMu sync.Mutex
 	held    map[string]*thing // what is in its hands, by id
+
+	tellMu sync.Mutex            // one telling of what they hold at a time
+	hands  atomic.Pointer[Hands] // all they hold as told; nil: nobody told (UNIT-274)
 }
 
 // New builds a body from its config; Run brings it to life.
@@ -181,7 +187,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
 	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Appearance: b.Cfg.Appearance, Ears: []Ear{}, Eyes: []Eye{},
-		Held: b.HeldThings()}
+		Held: b.HeldThings(), Hands: b.hands.Load()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
 		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})

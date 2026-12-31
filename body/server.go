@@ -70,7 +70,7 @@ func (b *Body) MCPServer() *mcp.Server {
 			if err != nil {
 				return nil, Looked{}, err
 			}
-			res, err := b.act(ctx, "look_around", lookIn{Organs: asked}, traceparent(req), func() (any, error) { return Looked{Asked: asked}, nil })
+			res, err := b.act(ctx, "look_around", lookIn{Organs: asked}, traceparent(req), func() (any, error) { return Looked{Asked: asked, Hands: b.inHands()}, nil })
 			l, _ := res.(Looked)
 			return nil, l, err
 		})
@@ -137,6 +137,16 @@ func (b *Body) MCPServer() *mcp.Server {
 			return nil, err
 		}
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: SelfURI, MIMEType: "application/json", Text: string(raw)}}}, nil
+	})
+	srv.AddResource(&mcp.Resource{
+		URI: HandsURI, Name: "hands", MIMEType: "application/json",
+		Description: "What this body's hands hold now, each thing by the id drop and give take; null when nobody tells it.",
+	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		raw, err := json.Marshal(b.hands.Load())
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: HandsURI, MIMEType: "application/json", Text: string(raw)}}}, nil
 	})
 	return srv
 }
