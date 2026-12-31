@@ -459,6 +459,13 @@ func (m *Mind) take(ev Event) {
 		m.Counts.Ignored.Add(1)
 		return
 	}
+	if ev.Kind == HandsChanged {
+		// Read with each thought; only a turn that stands has to be told.
+		if m.live != nil {
+			m.live.handsChanged()
+		}
+		return
+	}
 	if ev.Kind == BodyAct && m.isOwn(ev.Traceparent) {
 		// The brain's own act: it remembers it itself (§2.4).
 		m.Counts.OwnActs.Add(1)
@@ -748,7 +755,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		msgs = append(msgs, openai.UserMessage(parts))
 	}
 
-	tools := m.tools(thought)
+	tools, answers := m.tools(thought)
 	if withdrawn() {
 		return ps, nil
 	}
@@ -761,6 +768,17 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			return ps, nil
 		}
 		m.Counts.WentOn.Add(1)
+	}
+	hands := ""
+	if answers {
+		hands = m.hands(thought).Line()
+	}
+	if withdrawn() {
+		return ps, nil
+	}
+	if hands != "" {
+		// Last, so that all before it begins as the last request did.
+		msgs = append(msgs, openai.UserMessage(hands))
 	}
 	timeout := pol.Timeout
 	if timeout <= 0 {
@@ -810,6 +828,9 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		if n, told := answer.Usage[k]; told {
 			attrs = append(attrs, k, n)
 		}
+	}
+	if hands != "" {
+		attrs = append(attrs, "hands", hands)
 	}
 	attrs = append(attrs, on.attrs()...)
 	if sp != nil {
@@ -914,23 +935,23 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 
 // tools lists the body's tools for this thought: listed each time, so a
 // body whose list changed is seen as it is now. A body that does not answer
-// leaves the thought without acts.
-func (m *Mind) tools(ctx context.Context) []openai.ChatCompletionToolUnionParam {
+// leaves the thought without acts; answers: it did.
+func (m *Mind) tools(ctx context.Context) (tools []openai.ChatCompletionToolUnionParam, answers bool) {
 	if m.Body == nil {
-		return nil
+		return nil, false
 	}
 	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tools, err := m.Body.Tools(lctx)
 	if err != nil {
 		if ctx.Err() != nil { // the thought ended, not the body
-			return nil
+			return nil, false
 		}
 		m.Counts.BodyErrors.Add(1)
 		m.Log.Warn("body: tools not listed, thinking without acting", "err", err.Error())
-		return nil
+		return nil, false
 	}
-	return tools
+	return tools, true
 }
 
 // Act is one act on the body: the call the model made, and what came back.

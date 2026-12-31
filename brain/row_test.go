@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,7 +29,11 @@ type handyBody struct {
 	answer func(tool string) string
 	// only, when set, is the tools it has.
 	only []string
+	// hands, when set, is what its resource body://hands reads.
+	hands atomic.Pointer[string]
 }
+
+func (f *handyBody) holds(hands string) { f.hands.Store(&hands) }
 
 func (f *handyBody) url(t *testing.T) string {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Version: "0"}, nil)
@@ -54,6 +59,11 @@ func (f *handyBody) url(t *testing.T) string {
 				}
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out}}}, nil
 			})
+	}
+	if f.hands.Load() != nil {
+		srv.AddResource(&mcp.Resource{URI: handsURI, Name: "hands"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: handsURI, Text: *f.hands.Load()}}}, nil
+		})
 	}
 	s := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))

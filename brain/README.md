@@ -76,6 +76,8 @@ working inside it.
   (`realtime_test.go`, with a door that holds the latest request as seat does).
 - `body.go` — the body (MCP through the official Go SDK): its tools as openai-go function
   tools, one call, its answer in words; `ActWith` adds to a call's `_meta` (a phrase's id).
+- `holding.go` — what the body's hands hold (UNIT-274): read of the body before each thought, told
+  as the request's last message, remembered nowhere (`holding_test.go`).
 - `streamed.go` — a thought under a policy that streams (UNIT-243): the chunks watched as
   they come, the first call's `speak_aloud` text handed to the body as a phrase that grows
   (pieces with `more`, the close, a `stop` on interrupt), the thought acting from its first
