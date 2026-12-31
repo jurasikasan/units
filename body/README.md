@@ -229,7 +229,7 @@ starts it when `restart.py` asks. One ear is told in words and tapped, one hears
 Hearing, then sight goes; nothing else is restarted, nobody says a word meanwhile, and within the
 bound everybody perceives again. Then speaking, between phrases, and in the middle of one, back at
 once or staying away (UNIT-293): the act ends within the bound, the next is said; a phrase
-longer in synthesis (25 s) than speaking may stay unanswering is waited for:
+longer in synthesis (35 s) than speaking may stay unanswering is waited for:
 
 ```bash
 bash showcase/restart.sh

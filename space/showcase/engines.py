@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RATE = 24000
 PER_CHAR = 0.06  # seconds
-SLOW = 25  # seconds a text that begins with "Slowly" takes to be made, for who needs a slow voice
+SLOW = 35  # seconds a text that begins with "Slowly" takes to be made, for who needs a slow voice
 calls = {"speech": 0, "transcriptions": 0}
 
 
