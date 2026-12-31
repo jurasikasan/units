@@ -278,6 +278,8 @@ type fakeSpeaking struct {
 	stops    []string          // the sessions stop was called on
 	growing  map[string]string // a request opened with more → its text so far (speaking's §2.2)
 	appends  []map[string]any
+	asked    int  // appends to no request: the body asking after its session
+	down     bool // it answers nobody
 }
 
 func (f *fakeSpeaking) server() *httptest.Server {
@@ -323,9 +325,17 @@ func (f *fakeSpeaking) server() *httptest.Server {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: "append"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, map[string]any, error) {
 		f.mu.Lock()
-		f.appends = append(f.appends, in)
 		id, _ := in["session_id"].(string)
 		rid, _ := in["request_id"].(string)
+		if rid == "" {
+			f.asked++
+		} else {
+			f.appends = append(f.appends, in)
+		}
+		if _, there := f.sessions[id]; !there {
+			f.mu.Unlock()
+			return nil, nil, fmt.Errorf("unknown_session: %s", id)
+		}
 		text, open := f.growing[rid]
 		if !open || f.playing[id] != rid {
 			f.mu.Unlock()
@@ -378,7 +388,18 @@ func (f *fakeSpeaking) server() *httptest.Server {
 		f.closes = append(f.closes, id)
 		return nil, map[string]any{"ok": true}, nil
 	})
-	return serve(srv)
+	up := serve(srv)
+	inner := up.Config.Handler
+	up.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		down := f.down
+		f.mu.Unlock()
+		if down {
+			panic(http.ErrAbortHandler)
+		}
+		inner.ServeHTTP(w, r)
+	})
+	return up
 }
 
 // complete plays a request's text for speakFor, then reports it spoken
@@ -414,6 +435,15 @@ func (f *fakeSpeaking) forget(id string) {
 	f.mu.Lock()
 	delete(f.sessions, id)
 	f.mu.Unlock()
+}
+
+// die is speaking killed: no session, nothing playing, nothing reported; back
+// at once, or down.
+func (f *fakeSpeaking) die(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+	f.sessions, f.playing, f.growing = map[string]string{}, map[string]string{}, map[string]string{}
 }
 
 func (f *fakeSpeaking) stopped() []string {

@@ -63,6 +63,8 @@ working inside it.
   handler propagates the request's cancel to the call (`server.go`). A phrase whose text
   may still be coming is one path (`sayPhrase`): one call's text is a phrase already
   closed.
+- `voice.go` — speaking asked, while it says a phrase, whether it still has the session (UNIT-293):
+  gone, the phrase is given up, with what its markers say was spoken.
 - `phrase.go` — a phrase that grows (UNIT-242): `speak_aloud` calls under one
   `_meta.phrase` id are one act, opened at speaking with `more` and fed by `append`;
   pieces answered at once, the closing call once it is spoken, a stop or a cancel stops
@@ -96,7 +98,9 @@ or never answer, the sense losing nothing and waiting for nothing; kept over a s
 again, gone with a body made anew.
 A sense restarted (`sense_lost_test.go`): its session found gone by asking or by a pack, opened
 again, the ear's address and tap kept; `answers: false` while it is down; who was speaking on it
-holds no mouth back.
+holds no mouth back. Speaking killed in a phrase (`voice_lost_test.go`): the act ends with what is
+known to have been spoken, those told in words are told the same, the next act is said; a long
+phrase, one question unanswered, or a `speak-complete` still on its way is no such end.
 Hearing's arguments (`hearing_args_test.go`): passed as given on open and reopen, refused
 ones a `bad_spec` that leaves nothing open, every type of the session republished.
 A let-go body's stream (`retention_test.go`): readable, then expired; kept when the body
@@ -222,8 +226,10 @@ docker compose -f showcase/hands.yaml down -v
 A sense that crashes (UNIT-285), `showcase/restart.yaml`: real hearing, sight and speaking, the
 engines behind them a stand-in (space's `engines.py`). `restart.sh` kills a unit's container and
 starts it when `restart.py` asks. One ear is told in words and tapped, one hears by the sound.
-Hearing, then sight, then speaking goes; nothing else is restarted, nobody says a word
-meanwhile, and within the bound everybody perceives again:
+Hearing, then sight goes; nothing else is restarted, nobody says a word meanwhile, and within the
+bound everybody perceives again. Then speaking, between phrases, and in the middle of one, back at
+once or staying away (UNIT-293): the act ends within the bound, the next is said; a phrase
+longer in synthesis (25 s) than speaking may stay unanswering is waited for:
 
 ```bash
 bash showcase/restart.sh

@@ -99,7 +99,8 @@ type Config struct {
 	// and a held thing that does not answer.
 	Retry time.Duration
 	// SenseCheck is how often a sense is asked whether it still has the
-	// body's session (UNIT-285).
+	// body's session (UNIT-285), and speaking, while it says a phrase
+	// (UNIT-293).
 	SenseCheck time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration

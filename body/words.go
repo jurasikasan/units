@@ -37,6 +37,8 @@ const wordsLeft = 2 * time.Second
 type phraseWords struct {
 	mu               sync.Mutex
 	session, request string
+	said, sentence   string                   // of it: the sentences whose sound all went out, and the one going out
+	lost             string                   // the last request given up (wordsLost): what comes of it late begins nothing
 	to               map[string]*telling      // by target id
 	last             map[string]chan struct{} // by in: closed when its last telling is over
 	running          sync.WaitGroup
@@ -68,8 +70,9 @@ func checkIn(in, as string) error {
 }
 
 // wordsBegin is the mouth's phrase beginning to sound: its targets of words
-// now are told so. A marker of a phrase already begun is its next sentence.
-func (b *Body) wordsBegin(session, request string, at time.Time) {
+// now are told so. A marker of a phrase already begun is its next sentence,
+// and says that the one before it all went out.
+func (b *Body) wordsBegin(session, request, sentence string, at time.Time) {
 	o := b.organs.mouth
 	w := &b.words
 	if o == nil || request == "" {
@@ -77,11 +80,16 @@ func (b *Body) wordsBegin(session, request string, at time.Time) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.gone || (w.session == session && w.request == request) {
+	if w.gone || request == w.lost {
+		return
+	}
+	if w.session == session && w.request == request {
+		w.said, w.sentence = strings.TrimSpace(w.said+" "+w.sentence), sentence
 		return
 	}
 	w.endAll("", at) // one left open: its speak-complete was lost
 	w.session, w.request, w.to = session, request, map[string]*telling{}
+	w.said, w.sentence = "", sentence
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if !o.open {
@@ -125,6 +133,21 @@ func (b *Body) wordsEnd(session, request, spoken string, at time.Time) {
 	}
 	w.endAll(spoken, at)
 	w.session, w.request = "", ""
+}
+
+// wordsLost is the phrase given up with nobody to report its end: what is
+// known to have been spoken of it, which is what those told it began are told.
+func (b *Body) wordsLost(session, request string, at time.Time) string {
+	w := &b.words
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lost = request
+	if w.session != session || w.request != request {
+		return "" // it had not begun to sound
+	}
+	w.endAll(w.said, at)
+	w.session, w.request = "", ""
+	return w.said
 }
 
 // wordsCut ends the phrase for all who hear it, with no words: they heard a

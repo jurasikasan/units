@@ -243,6 +243,8 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 			return Spoken{}, fmt.Errorf("speaking: %w", err)
 		}
 	}
+	voice := b.watchVoice(session)
+	defer voice.stop()
 	deadline := time.NewTimer(b.Cfg.SpeakTimeout)
 	defer deadline.Stop()
 	idle.Reset(b.Cfg.PhraseIdle)
@@ -287,6 +289,7 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 				// says how. Anything else: the phrase is left to end as it
 				// does, its speak-complete awaited all the same.
 				feeding = nil
+				voice.heard(err)
 				if !IsCode(err, "not_open") {
 					b.Counts.Errors.Add(1)
 					b.Log.Warn("mouth: append failed", "session", session, "request_id", requestID, "err", err.Error())
@@ -298,6 +301,12 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 			b.Log.Info("mouth: no piece of the phrase within the idle bound, closed", "idle", b.Cfg.PhraseIdle,
 				"session", session, "request_id", requestID)
 			p.add("", false)
+		case <-voice.tick.C:
+			voice.ask()
+		case err := <-voice.answers:
+			voice.answered(err)
+		case <-voice.over:
+			return Spoken{Listeners: n}, b.voiceLost(session, requestID, voice.why)
 		case <-deadline.C:
 			return Spoken{Listeners: n}, fmt.Errorf("timeout: the phrase was not reported spoken within %s", b.Cfg.SpeakTimeout)
 		case <-cancelled:
@@ -308,7 +317,7 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 			// act on the stream says what was said.
 			cancelled = nil
 			feeding = nil
-			b.stopPhrase(session)
+			voice.heard(b.stopPhrase(session))
 		}
 	}
 }
@@ -390,14 +399,16 @@ func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z
 
 // stopPhrase calls speaking's stop on the phrase's session: what plays is
 // cut, and its speak-complete says cancelled and how much was spoken.
-func (b *Body) stopPhrase(session string) {
+func (b *Body) stopPhrase(session string) error {
 	b.Log.Info("mouth: the phrase is cancelled, stopped", "session", session)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := b.speaking.Call(ctx, "stop", map[string]any{"session_id": session}, "", nil); err != nil {
+	err := b.speaking.Call(ctx, "stop", map[string]any{"session_id": session}, "", nil)
+	if err != nil {
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("mouth: stop failed", "session", session, "err", err.Error())
 	}
+	return err
 }
 
 // openInputBound is how long a start-of-input of another is taken as open

@@ -48,6 +48,7 @@ services:
     environment:
       REDIS_ADDR: redis:6379
       TTS_URL: http://engines:8000/v1
+      SPEECH_SYNTHESIS_TIMEOUT: 60s
     depends_on:
       redis: {condition: service_healthy}
       engines: {condition: service_healthy}
@@ -62,7 +63,7 @@ services:
       SPEAKING_MCP_URL: http://speaking:8080/
       BODY_ORGAN_HOST: bodies
       BODY_URL: http://bodies:8080
-      BODY_SPEAK_TIMEOUT: 20s
+      BODY_SPEAK_TIMEOUT: 180s   # as long as slow voices need: no act may wait it out
     depends_on:
       redis: {condition: service_healthy}
       hearing: {condition: service_started}

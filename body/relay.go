@@ -152,9 +152,10 @@ func (b *Body) heardFromMouth(typ, session, data string) {
 	case speechMarker:
 		var d struct {
 			RequestID string `json:"request_id"`
+			Text      string `json:"text"`
 		}
 		_ = json.Unmarshal([]byte(data), &d)
-		b.wordsBegin(session, d.RequestID, time.Now())
+		b.wordsBegin(session, d.RequestID, d.Text, time.Now())
 	case speakComplete:
 		var said struct {
 			RequestID string `json:"request_id"`

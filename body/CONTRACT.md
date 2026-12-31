@@ -1,5 +1,10 @@
 # body — contract
 
+Revision 23 (UNIT-293): speaking that died in the middle of a phrase is noticed (§2.3): the act ends
+with an error, `speaking: gone in the middle of the phrase …`, within `BODY_SENSE_CHECK` and a second
+of its answering again, or of some 20 s of its not answering, where it waited out
+`BODY_SPEAK_TIMEOUT`; who was told in words that the phrase began is told what is known to have been
+spoken (§2.7). Slow synthesis is not taken for it. Nothing to change in speaking, nor for a head.
 Revision 22 (UNIT-285): a sense restarted without a word is noticed, and its session opened
 again, within `BODY_SENSE_CHECK` (5 s) of its answering again (§2.1): the body asks the
 session's ready input. Until then the organ's view says `answers: false` (§2.7); each session
@@ -365,6 +370,25 @@ excused.
 
 Speaking failing is `speaking: …`; no phrase reported in time is `timeout: …`.
 
+**Speaking gone in the middle of a phrase** (killed, restarted) reports its end no more. So from
+`speak`'s answer to the `speak-complete` the body asks it every `BODY_SENSE_CHECK`: an `append` to
+the session with an empty `request_id`, which changes nothing. Speaking that has the session
+refuses it as `not_open`; one that has not says `unknown_session`. It answers at once whatever it is
+synthesising, so a slow voice is not taken for a dead one: how long the phrase takes is bounded by
+`BODY_SPEAK_TIMEOUT` alone.
+
+- **The session is gone** (`unknown_session`, to the question, an `append` or a `stop`): the phrase
+  has 1 s more for a `speak-complete` already on its way, then the act ends:
+  `is_error`, `speaking: gone in the middle of the phrase (it no longer has the session); known to
+  have been spoken: "…"`. So within `BODY_SENSE_CHECK` and 1 s of speaking answering again.
+- **No answer** three times running is the same, `(it does not answer)`: at most 16 s after it
+  went at the default, 21 s when each question waits out its 5 s. Fewer is nothing.
+- **Known to have been spoken**: the sentences all of whose sound went out, by speaking's
+  `speech-marker`s (its `text`): each but the last begun. Of that last one nobody knows how
+  much, and it is not told; a phrase of one sentence has nothing known, `""`.
+- The body does not say the phrase again: that is the head's to decide. The next act runs as
+  any; its phrase finds the session gone and opens another (step 2).
+
 Text with nothing a voice says — no letter or digit: `"?"`, `"..."`, `""` — is not said.
 Speaking refuses it (its `nothing_to_say`, speaking's §2.2), and the body passes that on as
 the act's own error, as it is: `nothing_to_say: nothing to say aloud`, `is_error`, no
@@ -647,7 +671,7 @@ is sent two packs of one record, `POST`ed as `application/senml+json` (hearing C
 | When | Record |
 |---|---|
 | the first of its sound goes out (speaking's first `speech-marker` of the phrase) — not when the act starts, which may be long before with a slow voice, or for nothing | `{"bn": as, "bt": now, "n": "start-of-input", "vs": "speech"}` |
-| it is over (`speak-complete`) | `{"bn": as, "bt": now, "n": "speech", "vs": spoken}`: what was spoken, so of a phrase cut only what went out, and blank when that is not a word |
+| it is over (`speak-complete`, or speaking gone in the middle of it, §2.3) | `{"bn": as, "bt": now, "n": "speech", "vs": spoken}`: what was spoken, so of a phrase cut only what went out, and blank when that is not a word; with speaking gone, what is known to have been: its sentences before the one that was sounding, blank when that was the first |
 
 - **Who was there when it began** is told the words. A target paired while a phrase plays
   hears of the next one; one that refused the beginning (a closed ear, `409`; no sense behind it,
@@ -727,7 +751,7 @@ counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `c
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
 closed, opening again` / `its session is gone without a word, opening again` / `does not answer` / `answers again, its session kept`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
-aimed at it` / `spoken` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
+aimed at it` / `spoken` / `speaking is gone in the middle of a phrase` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
 answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
 
@@ -763,7 +787,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_SPEAK_TIMEOUT` | how long `speak_aloud` waits for its phrase, for every body here | `60s` |
 | `BODY_PHRASE_IDLE` | how long a phrase that grows waits for its next piece before the body closes it (§2.3) | `10s` |
 | `BODY_RETRY` | the pause before a sense is asked to open again, and a held thing that does not answer | `2s` |
-| `BODY_SENSE_CHECK` | how often a sense is asked whether it still has the body's session: how long a body may stay deaf or blind once a restarted sense is back (§2.1) | `5s` |
+| `BODY_SENSE_CHECK` | how often a sense is asked whether it still has the body's session: how long a body may stay deaf or blind once a restarted sense is back (§2.1); and speaking, while it says a phrase (§2.3) | `5s` |
 | `BODY_THING_CHECK` | how often a held thing is asked for its tools (§2.8) | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays (§2.6), a Go duration; `0`: for ever | `24h` |
 | `BODY_STREAM_MAXLEN` | about how many entries each body's stream keeps, trimmed on every write (§2.2); `0`: no cap | `10000` |
@@ -793,8 +817,3 @@ the start.
   reopened), acceptable while bodies are few.
 - **A sense lost without a word** is noticed (§2.1, UNIT-285), at most `BODY_SENSE_CHECK` after it is
   back; what came meanwhile is lost.
-- **Speaking lost without a word** is noticed by the next phrase: it is refused
-  (`unknown_session`), a session is opened, and it is said. One in the middle of being said
-  is not: nobody reports its end, so its act, and every act after it, waits out
-  `BODY_SPEAK_TIMEOUT`. Whoever was told in words that it began is told its end, blank, only
-  as the next phrase begins; till then, or hearing's `HEARING_WORDS_TIMEOUT`, it is open on that ear.

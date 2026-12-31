@@ -32,7 +32,7 @@ type HostConfig struct {
 	PhraseIdle   time.Duration
 	Retry        time.Duration
 	// SenseCheck is how often a sense is asked whether it still has a body's
-	// session.
+	// session, and speaking while it says a phrase.
 	SenseCheck time.Duration
 	// ThingCheck is how often a held thing is asked for its tools.
 	ThingCheck time.Duration

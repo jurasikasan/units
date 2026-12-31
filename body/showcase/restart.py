@@ -116,18 +116,50 @@ do("start", "speaking")
 wait("speaking", lambda: get("http://speaking:8080/health"), seconds=20)
 say_and_hear("And I have a voice as well.")
 
-# What is not noticed (CONTRACT §6): speaking gone in the middle of a phrase.
-began = time.monotonic()
-code = []
-line = "This is a long phrase, and speaking will not live to see the end of it, so nobody will say how much was said."
-t = threading.Thread(target=lambda: code.append(send("POST", f"{H}/bodies/mira/mcp", {
-    "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "speak_aloud", "arguments": {"text": line}}},
-    {"Accept": "application/json, text/event-stream"})))
-t.start()
-time.sleep(2)
-do("kill", "speaking")
-do("start", "speaking")
-t.join()
-print(f"as known: speaking gone in the middle of a phrase, the act ended after {time.monotonic() - began:.0f} s:", code[0])
+
+# --- speaking gone in the middle of a phrase (UNIT-293) ------------------------
+LONG = "This much was said. Speaking will not live to see the end of this sentence, which is a long one, so that it is caught in it."
+
+
+def caught(what, back, bound):
+    """speaking killed while Mira is in LONG's second sentence, and started
+    again if back; her act ends within the bound, Olaf is told the first."""
+    had = len(percepts("olaf", END))
+    got = []
+    t = threading.Thread(target=lambda: got.append(send("POST", f"{H}/bodies/mira/mcp", {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "speak_aloud", "arguments": {"text": LONG}}},
+        {"Accept": "application/json, text/event-stream"})))
+    marks = len(r.entries("speech_events"))
+    t.start()
+    wait("her second sentence", lambda: [e for e in r.entries("speech_events")[marks:]
+                                         if e["ce_type"] == "speechsynth.speech-marker" and e["data"]["text"].startswith("Speaking")], seconds=20)
+    do("kill", "speaking")
+    if back:
+        do("start", "speaking")
+    since = time.monotonic()
+    t.join(timeout=60)
+    took = time.monotonic() - since
+    check(got and took < bound, f"{what}: her act ended {took:.1f} s later, within {bound}")
+    out = got[0][1]["result"]
+    check(out.get("isError") and out["content"][0]["text"].startswith("speaking: gone in the middle of the phrase")
+          and out["content"][0]["text"].endswith('"This much was said."'), f"and says so: {out['content'][0]['text']}")
+    heard = wait("Olaf to be told its end", lambda: percepts("olaf", END)[had:], seconds=5)
+    check([e["data"]["text"] for e in heard] == ["This much was said."], "Olaf is told what is known to have been said")
+
+
+caught("speaking killed and back", True, 5 + 1 + 3)  # BODY_SENSE_CHECK, the last word's second, its start
 say_and_hear("Now I can speak again.")
+caught("speaking killed and away", False, 4 * 5 + 1 + 3)  # up to 5 s to the first question, three of 5 s unanswered
+since = time.monotonic()
+code, out = send("POST", f"{H}/bodies/mira/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "speak_aloud", "arguments": {"text": "Is it still away?"}}},
+                 {"Accept": "application/json, text/event-stream"})
+took = time.monotonic() - since
+check(out["result"].get("isError") and took < 15, f"the next act, speaking still away, fails after {took:.1f} s: {out['result']['content'][0]['text'][:90]}")
+do("start", "speaking")
+wait("speaking", lambda: get("http://speaking:8080/health"), seconds=20)
+say_and_hear("And again, as if nothing had been.")
+began = time.monotonic()
+say_and_hear("Slowly does it, there is no hurry.")
+check(time.monotonic() - began > 25, f"a voice {time.monotonic() - began:.0f} s in the making is waited for")
 print("PASS")

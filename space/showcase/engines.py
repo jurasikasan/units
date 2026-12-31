@@ -7,11 +7,13 @@ import io
 import json
 import math
 import struct
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RATE = 24000
 PER_CHAR = 0.06  # seconds
+SLOW = 25  # seconds a text that begins with "Slowly" takes to be made, for who needs a slow voice
 calls = {"speech": 0, "transcriptions": 0}
 
 
@@ -41,7 +43,10 @@ class Engines(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/v1/audio/speech":
             calls["speech"] += 1
-            self.answer("audio/wav", tone(PER_CHAR * len(json.loads(body)["input"])))
+            text = json.loads(body)["input"]
+            if text.startswith("Slowly"):
+                time.sleep(SLOW)
+            self.answer("audio/wav", tone(PER_CHAR * len(text)))
         elif self.path == "/v1/audio/transcriptions":
             calls["transcriptions"] += 1
             self.answer("application/json", b'{"text": "as the recogniser heard it", "language": "en"}')

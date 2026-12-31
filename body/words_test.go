@@ -180,7 +180,7 @@ func TestWordsKeepTheirOrder(t *testing.T) {
 	}
 	b := a.body
 	for _, p := range []string{"one", "two", "three"} {
-		b.wordsBegin("s", p, time.Now())
+		b.wordsBegin("s", p, "x", time.Now())
 		b.wordsEnd("s", p, p, time.Now())
 	}
 	want := ""
@@ -205,7 +205,7 @@ func TestAMouthPairedBySoundOnlyIsAsItWas(t *testing.T) {
 	line := newSink(t, 1)
 	do(t, http.MethodPut, a.srv.URL+"/bodies/a/mouth/targets/call", map[string]any{"to": line.addr()})
 	marker(t, rdb, "s", "r")
-	a.body.wordsBegin("s", "r", time.Now())
+	a.body.wordsBegin("s", "r", "x", time.Now())
 	if n := len(a.body.words.to); n != 0 {
 		t.Errorf("%d told in words", n)
 	}
