@@ -650,6 +650,18 @@ func (b *Body) listeners() int {
 	return len(o.targets)
 }
 
+// heardInSound is whether any target takes the mouth's sound.
+func (o *organ) heardInSound() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, t := range o.targets {
+		if t.addr != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // targetIDs is the mouth's targets, sorted, for the log.
 func (o *organ) targetIDs() []string {
 	o.mu.Lock()

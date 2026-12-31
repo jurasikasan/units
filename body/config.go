@@ -80,6 +80,9 @@ type Config struct {
 	HearingArgs map[string]any
 	// Voice is speaking's voice_name; required with a mouth.
 	Voice string
+	// SilentVoice is the voice_name of a phrase no target takes the sound of
+	// (UNIT-292): silence as long as the words take; empty: its own, always.
+	SilentVoice string
 	// BargeIn: a phrase is cut when its ear hears another start speaking
 	// (UNIT-218); needs a mouth and an ear.
 	BargeIn bool
@@ -116,6 +119,15 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 func CheckName(name string) error {
 	if !namePattern.MatchString(name) {
 		return fmt.Errorf("%q: a name is lower-case letters, digits, '_' and '-', at most 63", name)
+	}
+	return nil
+}
+
+// CheckVoice: speaking's voice_name is <engine>_<voice>, and speaking refuses
+// a phrase in one that is not.
+func CheckVoice(v string) error {
+	if engine, voice, _ := strings.Cut(v, "_"); engine == "" || voice == "" {
+		return fmt.Errorf("%q is not <engine>_<voice>", v)
 	}
 	return nil
 }

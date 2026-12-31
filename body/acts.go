@@ -186,6 +186,7 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 	text, closed, changed := p.take()
 	var done chan map[string]any
 	var session, requestID string
+	var silent bool
 	defer func() {
 		if session != "" {
 			b.mu.Lock()
@@ -215,6 +216,12 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 		args := map[string]any{"session_id": session, "text": text}
 		if !closed {
 			args["more"] = true
+		}
+		// Settled for the whole phrase: a listener that comes in the middle of
+		// a silent one hears the next.
+		silent = b.Cfg.SilentVoice != "" && !b.organs.mouth.heardInSound()
+		if silent {
+			args["voice_name"] = b.Cfg.SilentVoice
 		}
 		err = b.speaking.Call(sctx, "speak", args, traceparent, &out)
 		if err == nil {
@@ -264,7 +271,7 @@ func (b *Body) sayPhrase(ctx context.Context, p *phrase, traceparent string) (Sp
 			spoken, _ := d["spoken"].(string)
 			cause, _ := d["completion_cause"].(string)
 			b.Log.Info("mouth: spoken", "session", session, "request_id", requestID, "spoken", spoken,
-				"completion_cause", cause, "targets", b.organs.mouth.targetIDs())
+				"completion_cause", cause, "targets", b.organs.mouth.targetIDs(), "silent", silent)
 			return Spoken{Spoken: spoken, CompletionCause: cause, Listeners: n}, nil
 		case <-feeding:
 			var more string

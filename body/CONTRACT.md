@@ -1,5 +1,8 @@
 # body — contract
 
+Revision 24 (UNIT-292): a phrase whose mouth has no target of sound, only of words, may be said in a
+voice that makes none, `BODY_SILENT_VOICE` (§2.7, §5): nobody listens, nothing is synthesised. Not
+set, every phrase is in its body's own voice, as before. Nothing to change for a head or in speaking.
 Revision 23 (UNIT-293): speaking that died in the middle of a phrase is noticed (§2.3): the act ends
 with an error, `speaking: gone in the middle of the phrase …`, within `BODY_SENSE_CHECK` and a second
 of its answering again, or of some 20 s of its not answering, where it waited out
@@ -630,7 +633,7 @@ each; one of the two at least:
 
 **Who may attach** is not the body's to know: whoever reaches this API may, as with everything
 in it, and the caller checks it. Whoever plays space need not know of taps: pairing leaves them
-alone. A chain of taps that comes back to its own organ goes round for ever; not making one is
+alone. One that gives an ear the sound only while it is tapped reads them here (space CONTRACT §4.2). A chain of taps that comes back to its own organ goes round for ever; not making one is
 the caller's.
 
 **The mouth sends.** Speaking's session sends into the mouth's port; the mouth sends each
@@ -680,6 +683,14 @@ is sent two packs of one record, `POST`ed as `application/senml+json` (hearing C
   closed, or its body let go. The same `PUT` again changes nothing, in the middle of a phrase too.
 - **The pace is the sound's.** The phrase is synthesised and played as ever, whoever listens;
   the body reckons no time of its own.
+- **Nobody takes the sound.** With `BODY_SILENT_VOICE` set, a phrase begun while no target has a
+  `to` is asked of speaking in that voice (`speak`'s `voice_name`), which is to answer silence as
+  long as the words take (`engines/tts/silent`). All else is as with sound: the markers, the pace,
+  the cut, `spoken`, the act. Settled once for a phrase, as it is opened at speaking: a target
+  that takes the sound from the middle of a silent one gets silence, and the next phrase in the
+  body's own voice; the last one gone, the phrase under way stays as it is. The body does not ask
+  who listens behind a `to`: whoever plays space gives it where the sound is wanted. An engine
+  behind that voice that fails, fails the phrase, as any does.
 - Each target is told its phrases in order and waits for no other; the mouth waits for none.
   A record is sent once, with 5 s to be taken. What was taken counts as `words_out`, what was
   refused as `words_refused`, what got no answer in `errors`.
@@ -780,6 +791,7 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `SIGHT_MCP_URL` | sight's MCP, for every body here | — (no eyes) |
 | `SPEAKING_MCP_URL` | speaking's MCP, for every body here | — (no mouth, no `speak_aloud`) |
 | `BODY_VOICE` | speaking's `voice_name` | — (required with a mouth) |
+| `BODY_SILENT_VOICE` | speaking's `voice_name` for a phrase no target takes the sound of (§2.7), as `silent_any`, for every body here; `<engine>_<voice>`, else the start stops | — (every phrase in its body's own) |
 | `BODY_LANGUAGE` | the senses' session language, ISO 639-1 | — (they guess) |
 | `BODY_ORGAN_HOST` | the host the organs' addresses are given out with | `body` |
 | `BODY_ORGAN_PORT_MIN`, `BODY_ORGAN_PORT_MAX` | the organs' UDP ports, for every body here (4 a body with all its organs) | `46000`, `46199` |
@@ -804,8 +816,6 @@ the start.
   body (`appearance`) to other bodies' senses.
 - **Organs for the head**: opening, closing and pairing as MCP tools (close the eyes,
   pick up a phone).
-- **Words without the sound's cost** (UNIT-292): every phrase is synthesised though all who hear
-  it are told in words.
 - **A thing's output to other organs**: skin (vibration); audio to the ear (hearing takes
   words only today); a raw device stream to an organ (a web call's audio).
 - **A tap by a head's own word**: taps are the API's only, no MCP tool attaches one.

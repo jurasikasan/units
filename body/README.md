@@ -41,7 +41,8 @@ working inside it.
   pairing, the ready buses, the organs' events.
 - `words.go` — the mouth's ready bus (UNIT-291): a phrase told in words to the targets with an
   `in`, begun by speaking's first marker, ended by its speak-complete; who was not there at the
-  beginning is not told;
+  beginning is not told; with `BODY_SILENT_VOICE`, a phrase nobody takes the sound of is asked of
+  speaking in that voice (`acts.go`, UNIT-292);
 - `taps.go` — taps on the ear and the eye (UNIT-288): each with its own queues, connected
   sockets and senders, fed by the relay and the ready bus without waiting.
 - `senses.go` — one session per sense, kept open: opened (never to idle out; hearing with

@@ -29,6 +29,7 @@ func main() {
 		SightURL:     envStr("SIGHT_MCP_URL", ""),
 		SpeakingURL:  envStr("SPEAKING_MCP_URL", ""),
 		Group:        envStr("BODY_GROUP", body.DefaultHostGroup),
+		SilentVoice:  envStr("BODY_SILENT_VOICE", ""),
 		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
 		PhraseIdle:   envDur("BODY_PHRASE_IDLE", body.DefaultPhraseIdle),
 		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
@@ -38,6 +39,9 @@ func main() {
 		OrganPortMin: envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),
 		OrganPortMax: envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),
 		URL:          envStr("BODY_URL", "http://body:"+strconv.Itoa(envInt("PORT", body.DefaultPort))),
+	}
+	if v := hc.SilentVoice; v != "" {
+		must(body.CheckVoice(v), "BODY_SILENT_VOICE")
 	}
 	// 0 keeps a let-go body's stream for ever.
 	hc.StreamRetention = body.DefaultStreamRetention
@@ -119,7 +123,7 @@ func main() {
 		h.Overrides = func(c *body.Config) { c.Stream = stream }
 	}
 	logger.Info("body: up", "version", body.Version, "group", hc.Group, "hearing", hc.HearingURL != "",
-		"sight", hc.SightURL != "", "speaking", hc.SpeakingURL != "", "default", name)
+		"sight", hc.SightURL != "", "speaking", hc.SpeakingURL != "", "silent_voice", hc.SilentVoice, "default", name)
 
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()

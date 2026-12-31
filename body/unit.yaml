@@ -106,7 +106,7 @@ consumes:
     - unit: abilities/speaking
       via: mcp
       env: SPEAKING_MCP_URL
-      tools: [open, speak, append, stop, barge_in_occurred, close]   # speak with more and append: a phrase that grows (UNIT-242); stop: a speak_aloud its caller cancelled; barge_in_occurred: a body with barge_in, its ear hearing another while a phrase plays
+      tools: [open, speak, append, stop, barge_in_occurred, close]   # speak with voice_name: a phrase nobody takes the sound of (UNIT-292); with more and append: a phrase that grows (UNIT-242); stop: a speak_aloud its caller cancelled; barge_in_occurred: a body with barge_in, its ear hearing another while a phrase plays
     - unit: abilities/speaking
       via: events
       stream: speech_events
@@ -145,6 +145,7 @@ config:
     SIGHT_MCP_URL: ""             # sight's MCP, e.g. http://sight:8080/mcp; empty: no eyes
     SPEAKING_MCP_URL: ""          # speaking's MCP, e.g. http://speaking:8080/; empty: no mouth, no speak_aloud
     BODY_VOICE: ""                # speaking's voice_name, e.g. piper_ljspeech; required with a mouth
+    BODY_SILENT_VOICE: ""         # speaking's voice_name of a phrase no target takes the sound of, e.g. silent_any (engines/tts/silent); empty: every phrase in its body's own
     BODY_LANGUAGE: ""             # ISO 639-1, the senses' session language; empty: they guess
     BODY_ORGAN_HOST: body         # the host the organs' addresses are given out with
     BODY_ORGAN_PORT_MIN: "46000"  # the organs' UDP ports: an ear 1, an eye 2, a mouth 1 per body

@@ -27,7 +27,10 @@ type HostConfig struct {
 	HearingURL, SightURL, SpeakingURL string
 	// Group is the host's consumer group on the senses' and speaking's
 	// streams: one per running host, never shared by two.
-	Group        string
+	Group string
+	// SilentVoice is speaking's voice_name for a phrase no target takes the
+	// sound of (UNIT-292); empty: every phrase in its body's own voice.
+	SilentVoice  string
 	SpeakTimeout time.Duration
 	PhraseIdle   time.Duration
 	Retry        time.Duration
@@ -253,7 +256,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		if h.Cfg.SpeakingURL == "" {
 			return Config{}, spec, fmt.Errorf("%w: voice: this host has no speaking, so no mouth", ErrSpec)
 		}
-		cfg.SpeakingURL, cfg.Voice = h.Cfg.SpeakingURL, spec.Voice
+		cfg.SpeakingURL, cfg.Voice, cfg.SilentVoice = h.Cfg.SpeakingURL, spec.Voice, h.Cfg.SilentVoice
 	}
 	if spec.BargeIn {
 		if cfg.SpeakingURL == "" || cfg.HearingURL == "" {
