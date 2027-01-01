@@ -1,0 +1,28 @@
+name: proprioception
+
+# The sense a body has of itself, on its own: no body, no model. demo.sh is
+# the body: it opens a session, tells how it is, and reads the words off the
+# stream.
+#   docker compose -f senses/proprioception/showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f senses/proprioception/showcase/compose.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  proprioception:
+    build: ..
+    image: units-senses-proprioception:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
+  demo:
+    image: redis:7-alpine       # sh, wget and redis-cli: all the demo needs
+    depends_on: [proprioception]
+    volumes: [./demo.sh:/demo.sh:ro]
+    entrypoint: ["sh", "/demo.sh"]
