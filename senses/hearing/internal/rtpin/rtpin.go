@@ -29,6 +29,7 @@
 package rtpin
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"regexp"
@@ -385,7 +386,9 @@ func (in *In) place(pkt *rtp.Packet, now time.Time) (Frame, bool) {
 		st.nextOffset++
 		st.drainPending()
 	} else if _, exists := st.pending[offset]; !exists {
-		st.pending[offset] = &pend{pt: pkt.PayloadType, payload: pkt.Payload, ts: ts, t: now}
+		// Its own copy: the payload is a slice of readLoop's buffer, which
+		// the next packet is read into.
+		st.pending[offset] = &pend{pt: pkt.PayloadType, payload: bytes.Clone(pkt.Payload), ts: ts, t: now}
 		st.flushStale(now)
 	}
 
