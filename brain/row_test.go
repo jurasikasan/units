@@ -30,6 +30,10 @@ type handyBody struct {
 	answer func(tool string) string
 	// only, when set, is the tools it has.
 	only []string
+	// srv is the body's MCP once it has a URL: tools may come and go.
+	srv *mcp.Server
+	// gone: it does not answer.
+	gone atomic.Bool
 	// now, when set, is what its resource body://now reads.
 	now atomic.Pointer[string]
 }
@@ -38,6 +42,7 @@ func (f *handyBody) says(now string) { f.now.Store(&now) }
 
 func (f *handyBody) url(t *testing.T) string {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Version: "0"}, nil)
+	f.srv = srv
 	names := f.only
 	if names == nil {
 		names = []string{"speak_aloud", "skip_turn", "phone__read", "phone__send", "phone__set_alarm", "look_around", "pick_up"}
@@ -66,8 +71,15 @@ func (f *handyBody) url(t *testing.T) string {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: nowURI, Text: *f.now.Load()}}}, nil
 		})
 	}
-	s := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
+	door := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.gone.Load() {
+			http.Error(w, "gone", http.StatusServiceUnavailable)
+			return
+		}
+		door.ServeHTTP(w, r)
+	}))
 	t.Cleanup(s.Close)
 	return s.URL
 }

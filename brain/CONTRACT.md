@@ -95,8 +95,8 @@ and after it for whoever is still recalled:
 
 **What it overlapped** is said before the line: `(while you were saying "<text>")`, with
 `, cut after "<spoken>"` when the phrase was cut, `(while you were doing <tool>)`, `(while you were
-deciding what to do)`. The act's span is the brain's clock, the percept's the sense's: one host, or
-clocks that agree.
+deciding what to do)`. The act's span is the brain's clock, the percept's the sense's: they have to
+agree.
 
 **`timezone` and `form`** change how a line is written:
 
@@ -146,7 +146,7 @@ The body's MCP. Without one, or when it does not list its tools, a thought does 
   object are not sent: the result is `bad_arguments: …`.
 - **Words with no call are said aloud** through `speak_aloud`, the one tool known by name; with no
   such tool, or no words, nothing is done. Words beside a call are thought, heard by nobody.
-- **The answer** is remembered, and reaches the model by recall with the next thought, not in this one.
+- **The answer** is remembered, and reaches the model by recall with the next thought.
 - Each call carries a W3C `_meta.traceparent` of the brain's own and may take `act_timeout`. An act
   cancelled (§3.1) is cancelled over MCP; its result is `cancelled` unless the body answered first.
 
@@ -252,9 +252,9 @@ A field with nothing to say is absent.
 thoughts:
 
 - **A turn is always held**, and asked for anew, whole, 150 ms after something is perceived, what is
-  so now changes, or an act begins or ends. The seat puts each request in the place of the last.
-  Settling, `tick`, `keep`, `buffer_max`, urgency and `acts_in_row` hold and drop nothing here; the
-  gate and repeats do.
+  so now changes, an act begins or ends, or the body, asked every second, lists other tools. The seat
+  puts each request in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency and
+  `acts_in_row` hold and drop nothing here; the gate and repeats do.
 - **Memory** gets each percept as it comes, answered or not; with threads down, when it is back.
 - **Acts** are done one at a time in the order they were given, the turn held meanwhile; a call being
   done stands in it with no answer yet. An input at `interrupt` stops the act.

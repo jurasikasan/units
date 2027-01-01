@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // UNIT-165: somebody lives at the seat. The door here is as seat CONTRACT
@@ -485,5 +487,65 @@ func TestLiveAnActIsInterrupted(t *testing.T) {
 	r.turn(door, "and the next is done", func(t *seatTurn) bool { return t.has(`{"done":"pick_up"}`) })
 	if c := r.mind.Counts.Snapshot(); c["interrupted"] != 1 || c["held"] != 0 {
 		t.Fatalf("counts: %v", c)
+	}
+}
+
+// A thing's tools come to the hands a while after it is taken, and go when it
+// is dropped, given away or dead, with nothing perceived: the held turn offers
+// what the body has within two seconds, and there is nothing else new in it.
+func TestLiveTheToolsChange(t *testing.T) {
+	body := &handyBody{only: []string{"skip_turn"}}
+	r, door := liveRig(t, body, nil)
+	offers := func(want string) func(*seatTurn) bool {
+		return func(t *seatTurn) bool { return toolNames(t.req) == want }
+	}
+	within := func(what, want string, sent time.Time) *seatTurn {
+		t.Helper()
+		got := r.turn(door, what, offers(want))
+		if took := got.at.Sub(sent); took > 2*time.Second {
+			t.Fatalf("%s: after %v", what, took)
+		}
+		return got
+	}
+	r.turn(door, "a turn", offers("skip_turn"))
+	r.hearNow("u1", "take the phone")
+	first := r.turn(door, "words", func(t *seatTurn) bool { return t.has("take the phone") })
+
+	sent := time.Now()
+	body.srv.AddTool(&mcp.Tool{Name: "phone__send", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "sent"}}}, nil
+		})
+	taken := within("the phone's tools", "phone__send skip_turn", sent)
+	if !slices.Equal(taken.ids, first.ids) || !slices.Equal(taken.lines(), first.lines()) {
+		t.Fatalf("the feed: %q %q, was %q %q", taken.ids, taken.lines(), first.ids, first.lines())
+	}
+	turns := len(door.all())
+	time.Sleep(2500 * time.Millisecond)
+	if n := len(door.all()); n != turns {
+		t.Fatalf("%d turns more with the same tools", n-turns)
+	}
+	door.says("phone__send", "hello")
+	r.turn(door, "it is done", func(t *seatTurn) bool { return t.has("tool: sent") })
+
+	sent = time.Now()
+	body.srv.RemoveTools("phone__send")
+	within("no phone", "skip_turn", sent)
+}
+
+// A body that does not answer changes nothing; one that answers again, or for
+// the first time, has its tools offered.
+func TestLiveTheBodyIsGoneAndBack(t *testing.T) {
+	body := &handyBody{only: []string{"skip_turn"}}
+	body.gone.Store(true)
+	r, door := liveRig(t, body, nil)
+	r.turn(door, "a turn with no tools", func(t *seatTurn) bool { return toolNames(t.req) == "" })
+	body.gone.Store(false)
+	r.turn(door, "its tools", func(t *seatTurn) bool { return toolNames(t.req) == "skip_turn" })
+	body.gone.Store(true)
+	turns := len(door.all())
+	time.Sleep(1500 * time.Millisecond)
+	if n := len(door.all()); n != turns {
+		t.Fatalf("%d turns more of a body that is gone", n-turns)
 	}
 }
