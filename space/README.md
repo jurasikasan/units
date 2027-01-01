@@ -18,6 +18,8 @@ what it holds; the bodies' `go` answered. What it promises is
   row here.
 - `exits.go` — an exit and its rules, and `go`: `World.walk` moves the actor through one, or
   refuses, and says how the others see it go and come (`going`).
+- `doing.go` — what a body is doing (its state): a change shown once (`stateChanged`), what goes on
+  in the location's own record (`place`), which is why no appearance is told anew for it.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
   (what is there for one organ of one body, exits and things lying there included).
 - `thing.go` — a thing and its rules: `server` is the MCP Registry's
@@ -39,7 +41,7 @@ what it holds; the bodies' `go` answered. What it promises is
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `exits_test.go` (gone through, refused, seen), `things_test.go` (things seen, carried, given, broken;
+`fake_test.go`), `exits_test.go` (gone through, refused, seen), `doing_test.go` (what others do, seen once and on a look around), `things_test.go` (things seen, carried, given, broken;
 two who reach for the same; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
@@ -63,6 +65,13 @@ no hearing or speaking, no model; one goes on foot through an exit in it too:
 
 ```bash
 docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f space/showcase/things.yaml down -v
+```
+
+On the same stack one dozes off at a desk in front of another (`dozing.sh`):
+
+```bash
+SCENE=dozing docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f space/showcase/things.yaml down -v
 ```
 

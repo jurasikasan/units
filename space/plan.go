@@ -19,6 +19,8 @@ type Self struct {
 	Ears        []Organ `json:"ears"`
 	Eyes        []Organ `json:"eyes"`
 	Mouth       *Mouth  `json:"mouth"`
+	// State is what it is doing now; nil: nothing said.
+	State *Doing `json:"state,omitempty"`
 	// Held is what it holds as it knows it (body CONTRACT §2.8), by id; nil
 	// when nobody told it.
 	Held []Held `json:"held"`
@@ -136,8 +138,7 @@ type Pair struct{ Mouth, Target, To, In string }
 // ready bus is told what is said in words too; soundTapped: such an ear is given
 // the sound only while it is tapped for it.
 func Plan(here []Here, inWords, soundTapped bool) (pair, unpair []Pair) {
-	hs := append([]Here(nil), here...)
-	sort.Slice(hs, func(i, j int) bool { return hs[i].Name < hs[j].Name })
+	hs := byName(here)
 	for _, a := range hs {
 		if a.Self == nil || a.Self.Mouth == nil {
 			continue
@@ -173,7 +174,7 @@ func Plan(here []Here, inWords, soundTapped bool) (pair, unpair []Pair) {
 
 // Scene is what is there for one organ of me: each source of the organ's
 // sense in its location, and, for a sense that observes, each exit (and
-// before all, in a location with exits, what place it is), each thing lying
+// before all the location as a whole, place), each thing lying
 // there (by id) and every other occupant there (by name), as much of their
 // appearance as the organ takes; every record marked with the visit it is
 // seen on (visitOf). Nothing there is an empty pack.
@@ -189,8 +190,8 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		}
 	}
 	var out []Record
-	if s.Observes && len(loc.Exits) > 0 {
-		out = on(visitOf(mine, time.Time{}), Observed(organ, placeSender(loc.Name), Words("This is "+loc.Title+".")))
+	if s.Observes {
+		out = place(loc, organ, me, mine, here)
 	}
 	for _, src := range loc.Sources {
 		if src.Sense != sense {
@@ -213,15 +214,19 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 				out = append(out, on(visitOf(mine, t.Lies), ThingSeen(organ, t))...)
 			}
 		}
-		others := append([]Here(nil), here...)
-		sort.Slice(others, func(i, j int) bool { return others[i].Name < others[j].Name })
-		for _, o := range others {
+		for _, o := range byName(here) {
 			if o.Name == me || o.Location != loc.Name || o.Self == nil {
 				continue
 			}
 			out = append(out, on(visitOf(mine, o.Entered), Seen(organ, o.Name, o.Self.Looks()))...)
 		}
 	}
+	return out
+}
+
+func byName(here []Here) []Here {
+	out := append([]Here(nil), here...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
