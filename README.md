@@ -43,10 +43,20 @@ lands here.
 
 - [`contracts/events.md`](contracts/events.md): how a unit publishes events, as
   CloudEvents on a Redis stream.
+- [`contracts/README.md`](contracts/README.md): how a unit's `CONTRACT.md` is
+  written: how it works now, for who uses it, small enough to be read whole.
+  `scripts/check_contract.py` holds them to it.
 - A unit that is a service carries a `unit.yaml`: what it provides (tools,
   events, HTTP calls), what it consumes, its config. `scripts/check_unit.py` holds
   each manifest to its unit's code and to the manifests of the units it
   consumes; each such unit's `check.sh` runs it.
+
+## Working on one unit
+
+`scripts/open_unit.sh <unit>` opens a worktree with that unit, what is everybody's
+and the contracts of the units it consumes; the other units' code is not in it.
+The hooks (`git config core.hooksPath scripts/hooks`) refuse a commit that changes
+the code of several units without saying why.
 
 ## License
 
