@@ -774,6 +774,38 @@ func (h *Host) Handler() *http.ServeMux {
 		b.Untell()
 		return nil
 	})
+	// What the body is doing, said by whoever runs the host (CONTRACT §2.9).
+	mux.HandleFunc("PUT /bodies/{name}/state", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in struct {
+			Text string `json:"text"`
+		}
+		err := read(r, &in)
+		if err == nil {
+			in.Text, err = CheckState(in.Text)
+		}
+		if err == nil && in.Text == "" {
+			err = errors.New(`bad_argument: {"text": what the body is doing}; DELETE clears it`)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, b.SetState(r.Context(), in.Text))
+	})
+	mux.HandleFunc("DELETE /bodies/{name}/state", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		b.SetState(r.Context(), "")
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		bodies := map[string]map[string]any{}
 		for _, l := range h.List() {

@@ -134,6 +134,26 @@ func TestHowTheBodyIsInWords(t *testing.T) {
 		}
 	}
 
+	// What it is doing stands beside the hands; the side a pack does not tell is
+	// as it was told last, and what was felt moves neither.
+	for _, c := range []struct{ pack, said string }{
+		{`[` + at + `"v": 0}, {"bn": "urn:body:a:", "n": "state", "vs": " asleep, her head\n on the desk. "}]`,
+			"current-state: Others see you now: asleep, her head on the desk. Your hands are empty now."},
+		{`[` + at + `"v": 1}, {"bn": "urn:thing:rock:", "n": "held"}]`,
+			"current-state: Others see you now: asleep, her head on the desk. In your hands now: rock."},
+		{`[{"bn": "urn:dev:narrator:", "n": "description", "vs": "Cold."}]`, "recognition-complete: Cold."},
+		{`[{"bn": "urn:body:a:", "n": "state", "vs": "writing"}]`, "current-state: Others see you now: writing. In your hands now: rock."},
+		{`[` + at + `"vb": false}]`, "current-state: Others see you now: writing."},
+		{`[{"bn": "urn:body:a:", "n": "state", "vs": ""}]`, "current-state: "},
+	} {
+		if code, raw := post(t, in, c.pack); code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", c.pack, code, raw)
+		}
+		if got := pub.said(); !reflect.DeepEqual(got, []string{c.said}) {
+			t.Fatalf("%s:\n got %q\nwant %q", c.pack, got, c.said)
+		}
+	}
+
 	// Of what was done: the thing is its source, words that came as words keep theirs.
 	if code, _ := post(t, in, `[{"bn": "urn:thing:cup:", "n": "put", "t": -2}, {"bn": "urn:dev:narrator:", "n": "description", "vs": "Cold."}]`); code != http.StatusAccepted {
 		t.Fatal(code)
@@ -157,7 +177,8 @@ func TestWhatIsNotTaken(t *testing.T) {
 	for _, bad := range []string{`[]`, `{}`, `nonsense`, `[{"n": "feet", "v": 2}]`, `[{"n": "hands"}]`, `[{"n": "hands", "vb": true}]`,
 		`[{"n": "hands", "v": 1}]`, `[{"bn": "urn:thing:cup:", "n": "held"}]`, `[{"n": "hands", "v": 0}, {"n": "hands", "v": 0}]`,
 		`[{"n": "hands", "v": 1}, {"n": "held"}]`, `[{"n": "put"}]`, `[{"bn": "urn:dev:x:", "n": "description"}]`,
-		`[{"bn": "urn:dev:x:", "n": "description", "vs": "You sit.", "is_state": true}]`, `[{"n": "hands", "v": 0, "new_": 1}]`} {
+		`[{"bn": "urn:dev:x:", "n": "description", "vs": "You sit.", "is_state": true}]`, `[{"n": "hands", "v": 0, "new_": 1}]`,
+		`[{"n": "state"}]`, `[{"n": "state", "vs": "a"}, {"n": "state", "vs": "b"}]`} {
 		if code, raw := post(t, in, bad); code != http.StatusBadRequest || !strings.Contains(raw, "bad_input") {
 			t.Fatalf("%s: %d %s", bad, code, raw)
 		}

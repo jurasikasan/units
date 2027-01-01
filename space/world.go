@@ -297,6 +297,8 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		if st.owed[d.Organ] {
 			w.deliver(ctx, st, d.Organ)
 		}
+	case "body.state-changed":
+		w.stateChanged(ctx, st, data)
 	case "body.organ-tapped", "body.organ-untapped":
 		var d struct {
 			Organ string `json:"organ"`
@@ -397,7 +399,7 @@ func (w *World) Reconcile(ctx context.Context) {
 
 // arrive is st come into its location (or made anew there): what is there
 // owed to its every perceiving organ, and its appearance shown to the
-// others there.
+// others there, with who is doing what there when it comes doing something.
 func (w *World) arrive(ctx context.Context, st *state) {
 	if st.self == nil {
 		return // not made yet: its body.made brings it in
@@ -407,8 +409,21 @@ func (w *World) arrive(ctx context.Context, st *state) {
 		w.deliver(ctx, st, organ)
 	}
 	looks := st.self.Looks()
+	var loc *Location
+	if st.self.doing() != "" {
+		l, err := w.Store.Location(ctx, st.occ.Location)
+		if err != nil {
+			w.fail("location unread", err, "location", st.occ.Location)
+		} else {
+			loc = &l
+		}
+	}
 	w.show(ctx, st.occ.Location, st, func(o *state, organ string) []Record {
-		return on(visitOf(o.occ.Entered, st.occ.Entered), Seen(organ, st.occ.Name, looks))
+		recs := on(visitOf(o.occ.Entered, st.occ.Entered), Seen(organ, st.occ.Name, looks))
+		if loc != nil && len(recs) > 0 {
+			recs = append(recs, place(*loc, organ, o.occ.Name, o.occ.Entered, w.hereList())...)
+		}
+		return recs
 	})
 }
 

@@ -13,14 +13,16 @@ sources at the organs, whose addresses `GET /body` gives with its appearance —
 OpenAI content parts (words, pictures), carried for whoever plays space and read by nothing
 here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
-tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give`, `go` and
-`skip_turn`, and the tools of the things it holds — of all these, the ones its application leaves it
+tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give`, `go`,
+`set_state` and `skip_turn`, and the tools of the things it holds — of all these, the ones its application leaves it
 (the spec's `tools`, `PUT /bodies/{name}/tools`); each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
 whoever plays space read over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
+What it is doing now it has in words beside its appearance, set by its head or through
+`/bodies/{name}/state` (`state.go`).
 What it holds is its own (`BODY_HANDS`): it picks up, drops and gives by asking space
 (`SPACE_URL`), and refuses a gift it has no room for; space tells it what it holds otherwise
 (`PUT /bodies/{name}/held`, `…/held/{thing}`). A held thing that is an MCP server has its tools
@@ -85,6 +87,7 @@ working inside it.
   subscribed, an updated one read and posted to the eye's ready bus as SenML.
 - `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
   space. What space tells meanwhile of the same thing is newer than its answer, and holds.
+- `state.go` — what it is doing now: `SetState`, each change one `body.state-changed`; a `go` clears it (`server.go`).
 - `within.go` — the body told to its own sense, whole, as SenML, with what changed by no act of its own;
   and `body://now`, what the senses say is so now, never older than the body's last change.
 - `relay.go` — what the host's reader hands a body: its own sessions' events

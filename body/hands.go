@@ -249,9 +249,9 @@ func (b *Body) Put(g Given) (fresh bool, err error) {
 	}
 	b.meanwhile(g.ID, true)
 	if fresh {
-		b.handsChanged(change{What: "put", Thing: inHand{ID: g.ID, Description: g.Description}, By: g.By})
+		b.changed(change{What: "put", Thing: inHand{ID: g.ID, Description: g.Description}, By: g.By})
 	} else {
-		b.handsChanged()
+		b.changed()
 	}
 	return fresh, nil
 }
@@ -280,7 +280,7 @@ func (b *Body) Take(id string) bool {
 	looks := t.described()
 	b.release(t)
 	b.Log.Info("hands: taken", "thing", id)
-	b.handsChanged(change{What: "taken", Thing: inHand{ID: id, Description: looks}})
+	b.changed(change{What: "taken", Thing: inHand{ID: id, Description: looks}})
 	return true
 }
 
@@ -316,7 +316,7 @@ func (b *Body) PutAll(gs []Given) error {
 	b.told = true
 	if !told || !slices.Equal(was, b.inHands()) {
 		b.Log.Info("hands: told all they hold", "things", b.heldIDs())
-		b.handsChanged()
+		b.changed()
 	}
 	return nil
 }
@@ -331,7 +331,7 @@ func (b *Body) Untell() {
 	b.meanwhile("", false)
 	b.told = false
 	b.Log.Info("hands: nobody tells what they hold")
-	b.handsChanged()
+	b.changed()
 }
 
 // release stops a thing's client and forgets it; under handsMu.

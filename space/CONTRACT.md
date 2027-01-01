@@ -27,7 +27,7 @@ A PUT answers what is kept.
 | `exits` | ways out on foot (§6.5): `{name, to, appearance}`. `to` is another location's name, which **need not be there**; `appearance` is required, content parts that `sight` takes (§3). Absent when there are none |
 
 A source's and an exit's name is unique among both. An exit leads one way: the way back is the
-other location's own. A perceiver is told only its appearance, so say there that it is a way out.
+other location's own. Say in its appearance that it is a way out.
 
 | Call | |
 |---|---|
@@ -39,19 +39,18 @@ What is written anew is perceived by whoever comes in or looks around next, not 
 tells of a location.
 
 `SEED_FILE`, a JSON array of locations with their `name`, is read at start: one not there is made, one
-there is left as it is. So one deleted comes back at the next start while the seed names it. A seed
-that is refused stops the start.
+there is left as it is; one deleted comes back. A seed that is refused stops the start.
 
 ## 2. Occupants
 
-An occupant is a body in a location, `{name, location, body, entered_at}`. `name` is the body's on its
+An occupant is `{name, location, body, entered_at}`. `name` is the body's on its
 host, 1 to 64 of `a-z`, `0-9`, `_`, `-`; its stream is `body_<name>_events` (body CONTRACT §2.2). `body`
 is its `http(s)` URL there, `http://bodies:8080/bodies/a`.
 
 | Call | |
 |---|---|
 | `GET /occupants`, `GET /occupants/{body}` | |
-| `PUT /occupants/{body}` `{"location", "body"}` | `201` came in; `200` moved, or its URL changed; the same again is `200` and nothing happens. `400` `unknown_location`. Answers once all of §4 is done |
+| `PUT /occupants/{body}` `{"location", "body"}` | `201` came in; `200` moved, or its URL changed; the same again: `200`, nothing happens. `400` `unknown_location`. Answers once all of §4 is done |
 | `DELETE /occupants/{body}` | left the world: `204`. It goes on holding what it held (§6.3) |
 
 `entered_at` is when it came into its location, by a PUT or on foot. A PUT naming a place the body has
@@ -85,27 +84,30 @@ What a content part becomes on an organ's ready bus, `POST {body}/<organ>/in`, a
 
 | What | `bn` | To |
 |---|---|---|
-| in a location with exits, `This is <title>.` | `urn:space:<location>:` | eye |
+| in a location with exits, or with others doing something: `This is <title>.`, then for each of them, by name, `<name>: <state>.` | `urn:space:<location>:` | eye |
 | sources of its sense, as written | `urn:space:<location>:<source>:` | ear, eye |
 | exits, as written | `urn:space:<location>:<exit>:` | eye |
 | things lying there, by id | `urn:thing:<id>:` | eye |
 | the other bodies, by name | `urn:body:<name>:` | eye |
 
-A body's or a thing's `bn` is the same wherever it is. A body looks as its host tells
-(`appearance`, body CONTRACT §2.4; a host's older `description` is read as one text part). Of a body's
-or a thing's appearance, a part the eye does not take, an image by link too, is skipped. A body with
-none is not seen. Words beside one picture are its description, and no model is asked (sight §4.2).
+A body's or a thing's `bn` is the same wherever it is. A body looks as its host tells (`appearance`, body
+CONTRACT §2.4; a host's older `description` is read as one text part). Of a body's or a thing's appearance,
+a part the eye does not take, an image by link too, is skipped. A body with none is not seen, nor what it
+does. Words beside one picture are its description, and no model is asked (sight §4.2).
 
 Each of these records is a state, and carries two fields beside SenML's:
 
 - `is_state: true`: sent again unchanged, it is nothing new.
-- `visit`: a string to compare, nothing else. It is another when the one who looks came into the
-  location again, or what is seen came there again. It stays through a look around, a body made anew, a
-  thing changed where it lies, and a restart of space.
+- `visit`: a string to compare, nothing else. It is another when the one who looks, or what is seen, came
+  into the location again, and only then.
 
 What happened (§3.1, §6.2, §6.5) is an occurrence: one `description` record with neither field, told
 each time, to eyes that are open with sight behind them, and owed to nobody (§4.1). A body with no
 appearance does unseen what it does.
+
+**What a body is doing**, its state (body CONTRACT §2.9), is in the location's record, so that the
+appearance with its pictures is not told anew. A change is an occurrence from `urn:body:<name>:`, `is now:
+<state>`, or `is no longer: <state>` when none follows.
 
 ### 3.1 Leaving
 
@@ -116,13 +118,14 @@ When a PUT moves an occupant elsewhere, or it leaves the world, those who stay s
 
 | Happened | Space |
 |---|---|
-| an occupant came in, moved, or its URL changed | reads its stream from now and asks its body (`GET {body}`); pairs anew (§4.2); tells it what it holds (§6.3); sends its ear and eye what is there, and the others there its appearance |
+| an occupant came in, moved, or its URL changed | reads its stream from now and asks its body (`GET {body}`); pairs anew (§4.2); tells it what it holds (§6.3); sends its ear and eye what is there, and the others there its appearance and, when it is doing something, the location's record |
 | `body.made` | the same, its body taken from the event |
 | `body.sense-attached` | sends that organ what it is owed |
 | `body.sense-detached` | that organ is owed what is there |
 | `body.organ-tapped`, `body.organ-untapped` | pairs anew, with `SPACE_SOUND=tapped` |
 | `body.act-complete` of `look_around` | sends what is there to the organs in `args.organs` |
 | `body.act-complete` of `go` | §6.5 |
+| `body.state-changed` | shows the change to the others there |
 | `body.let-go` | unpairs it; it is still an occupant, and its next `body.made` brings it back |
 | an occupant's DELETE | unpairs it, tells its body that nobody says what it holds, reads its stream no more |
 | space's start | for every occupant as if it came in, every pairing made again; no leaving, coming or event is told |
@@ -157,9 +160,9 @@ other ear's `audio_in`, the sound; `in` its `hearing_in`, the words as they are 
 
 An ear with no `hearing_in` is always paired by sound alone.
 
-**In a world of `words`** whoever makes the bodies opens their ears with no speech to recognise
-(`"hearing": {"recognize": []}`), or every phrase is heard twice; space does not check. Such ears do not
-hear who comes in sound only: a person at a microphone, a phone line.
+**In a world of `words`** the ears are to be opened with no speech to recognise (`"hearing":
+{"recognize": []}`), or every phrase is heard twice. Such ears do not hear who comes in sound only: a
+person at a microphone, a phone line.
 
 **With `tapped`**, for a body host with a silent voice, a tap gets the sound from the next phrase on.
 While one ear is tapped, every mouth there speaks aloud, and all there wait for a slow voice. An ear
@@ -196,7 +199,7 @@ one can hold, and what a held thing lets it do, is the body's (body CONTRACT §2
 | `state` | `whole` (the default) or `broken` |
 | `location` \| `held_by` | exactly one |
 | `server` | optional: an MCP Registry [`server.json`](https://github.com/modelcontextprotocol/registry). Its first `remotes[]` of type `streamable-http` is the MCP, required, an `http(s)` URL |
-| `headers` | optional, `{name: value}`: values of the headers that remote declares, else its own `value`, else its `default`. Secret: sent to the holder's body, never returned or logged |
+| `headers` | optional, `{name: value}`: values of the headers that remote declares, else its own `value`, else its `default`. Secret: told to the holder's body only |
 | `made_at` | told only |
 
 Refused: a `required` header with no value, one the remote does not declare, `headers` with no `server`, and
@@ -213,9 +216,9 @@ told no MCP of it.
 
 ### 6.1 Seen
 
-A thing that comes to lie in a location, made, put or dropped, is shown to all there at once, and after
-that is part of what is there (§3). A held thing is not seen. One changed where it lies is seen at the
-next look around; where one lay that the world took away or moved, nobody sees it go.
+A thing that comes to lie in a location, made, put or dropped, is shown to all there at once. A held thing
+is not seen. One changed where it lies is seen at the next look around; where one lay that the world took
+away or moved, nobody sees it go.
 
 ### 6.2 Moved by a body
 
@@ -244,8 +247,7 @@ remote while it is whole.
 | it came in, was made anew, or at a reconcile, and has it otherwise | `PUT {body}/held` `{"things": [{"id", …}]}`, all of it |
 | it left the world, or its URL changed (told at the old one) | `DELETE {body}/held`: nobody says now |
 
-What a body did itself it has from the answer. One who leaves the world keeps its things, and is told
-of them when it is back.
+What a body did itself it has from the answer.
 
 ### 6.4 `space_events`
 

@@ -59,18 +59,23 @@ type felt struct {
 	By       string  `json:"by,omitempty"`
 }
 
-// howItIs is the pack that says what the hands hold since at, nil when nobody
-// told the body, and what changed by no act of its own.
-func (b *Body) howItIs(at time.Time, held []inHand, changes []change) []felt {
+// howItIs is the pack that says what the body is doing and what the hands hold
+// since at, nil when nobody told the body, and what changed by no act of its own.
+func (b *Body) howItIs(at time.Time, state *State, held []inHand, changes []change) []felt {
 	when := func(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
-	hands := felt{BaseName: "urn:body:" + b.Cfg.Name + ":", BaseTime: when(at), Name: "hands"}
+	doing := ""
+	if state != nil {
+		doing = state.Text
+	}
+	self := "urn:body:" + b.Cfg.Name + ":"
+	hands := felt{BaseName: self, BaseTime: when(at), Name: "hands"}
 	if held == nil {
 		hands.VB = new(bool)
 	} else {
 		n := len(held)
 		hands.V = &n
 	}
-	pack := []felt{hands}
+	pack := []felt{{BaseName: self, BaseTime: when(at), Name: "state", VS: &doing}, hands}
 	for _, h := range held {
 		pack = append(pack, felt{BaseName: ThingURN(h.ID), BaseTime: when(at), Name: "held", VS: &h.Description})
 	}
@@ -80,10 +85,10 @@ func (b *Body) howItIs(at time.Time, held []inHand, changes []change) []felt {
 	return pack
 }
 
-// handsChanged marks what the hands hold as new, for the body's own sense;
-// with changes, those not of its own doing. Under handsMu. Each marking has a
+// changed marks what the hands hold, or what the body is doing, as new, for
+// its own sense; with changes, those not of its own doing. Under handsMu. Each marking has a
 // time of its own, by which what the sense says is known to be of it.
-func (b *Body) handsChanged(cs ...change) {
+func (b *Body) changed(cs ...change) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if !now.After(b.changedAt) {
 		now = b.changedAt.Add(time.Millisecond)
@@ -118,7 +123,7 @@ func (b *Body) feeling(ctx context.Context) {
 		}
 		b.handsMu.Lock()
 		sent := b.changes
-		pack := b.howItIs(b.changedAt, b.inHands(), sent)
+		pack := b.howItIs(b.changedAt, b.state, b.inHands(), sent)
 		b.changes = nil
 		b.handsMu.Unlock()
 		lost, err := b.tellWithin(ctx, url, pack)
