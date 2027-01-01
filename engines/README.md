@@ -1,7 +1,7 @@
 # engines
 
-Speech engines behind OpenAI's audio API, and picture engines behind its
-Images API, one image each. Any OpenAI client, or
+Speech engines behind OpenAI's audio API, picture engines behind its Images
+API and text embeddings behind its Embeddings API, one image each. Any OpenAI client, or
 a router such as LiteLLM, talks to them as models; none of them knows about the
 others or about a router.
 
@@ -19,6 +19,7 @@ others or about a router.
 | [`vad/silero`](vad/silero/) | `POST /vad/{session}` | Silero VAD: speech probability per 32 ms window; its own API, OpenAI has none for this |
 | [`sound/sherpa`](sound/sherpa/) | `POST /v1/audio/classifications` | the sound classes in a clip (AudioSet's 527): CED-tiny on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as Hugging Face's audio-classification `{label, score}` items |
 | [`voice/sherpa`](voice/sherpa/) | `POST /v1/audio/embeddings` | a speaker embedding of a clip: 3D-Speaker's CAM++ on sherpa-onnx, CPU; asked as OpenAI's transcriptions, answered as its embeddings, since OpenAI has no audio embeddings |
+| [`text/tei`](text/tei/) | `POST /v1/embeddings` | a text's embedding, Russian and English: Hugging Face's text-embeddings-inference as it comes, paraphrase-multilingual-mpnet-base-v2 baked in, CPU, AVX is enough; nine models compared on likeness of a scene and of a deed |
 
 What TTS exists beyond these — open models and cloud voices by language, licence and whether they plug in as config — is mapped in [`tts/SURVEY.md`](tts/SURVEY.md) (2026-12-06); it also flags which of our own voices are not commercially usable.
 

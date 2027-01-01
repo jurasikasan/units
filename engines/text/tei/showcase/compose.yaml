@@ -1,0 +1,20 @@
+name: text-showcase
+
+services:
+  text:
+    build: ..
+    networks: [inside]
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      text:
+        condition: service_healthy
+    volumes: ["./demo.py:/demo.py:ro"]
+    command: ["python3", "-u", "/demo.py"]
+    networks: [inside]
+
+# No way out: the engine fetches nothing at run time.
+networks:
+  inside:
+    internal: true

@@ -1,0 +1,27 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in README.md; this is what a validator and an assembler read.
+
+unit: engines/text/tei
+kind: engine
+summary: Text in, a vector out, behind OpenAI's POST /v1/embeddings — Hugging Face's text-embeddings-inference on a processor (AVX is enough) with a multilingual sentence model baked in. Measures; what a likeness means is the caller's.
+contract: README.md
+maturity: probe
+
+provides:
+  http:
+    port: 8099
+    calls: ["POST /v1/embeddings", "GET /health"]
+  health: GET :8099/health
+
+consumes: {}
+
+wire: []
+
+config:
+  optional:
+    TEXT_THREADS: "2"            # threads one batch is computed on
+    TEXT_MAX_BATCH: "32"         # texts in one request; more is 422
+    TEXT_BATCH_TOKENS: "512"     # tokens computed at once, which bounds memory; not under the model's own length
+    TEXT_MODEL_DIR: /model       # a sentence-transformers directory; the baked one
+    TEXT_MODEL_NAME: paraphrase-multilingual-mpnet-base-v2@4328cf26   # the answer's model; name another with its revision
+    TEXT_PREFIX: ""              # put before every text, for a model that wants one; then part of the answer's model
