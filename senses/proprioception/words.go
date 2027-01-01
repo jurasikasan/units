@@ -15,6 +15,7 @@ import (
 // The records proprioception_in takes, known by the last segment of their
 // name (CONTRACT §2).
 const (
+	kindState       = "state"       // what the body is doing, as others see it; empty: nothing to say
 	kindHands       = "hands"       // how many things they hold; vb false: nobody knows
 	kindHeld        = "held"        // one of them
 	kindPut         = "put"         // came to the hands by somebody else's doing
@@ -23,13 +24,16 @@ const (
 )
 
 // Pack is what came at once: how the body is, when it says that, and what was
-// done to it. Each side of a body that is told as a state is a field beside
-// Hands, with its words in State.
+// done to it. Each side of a body that is told as a state is a field here and
+// in Body, with its words in Body.State.
 type Pack struct {
 	Records int
-	// Told: it says how the body is, from At on.
+	// At is from when what it says of how the body is, is so.
+	At time.Time
+	// Doing is what the body is doing; nil: the pack does not say.
+	Doing *string
+	// Told: it says how the hands are.
 	Told bool
-	At   time.Time
 	// Hands is all they hold; Known false: nobody knows what they hold.
 	Known bool
 	Hands []Thing
@@ -63,6 +67,15 @@ func ReadPack(raw []byte, arrived time.Time) (Pack, error) {
 		thing := Thing{ID: lastName(r.Source()), Description: r.String}
 		kind := r.Kind()
 		switch kind {
+		case kindState:
+			switch {
+			case p.Doing != nil:
+				return p, bad("told twice in one pack")
+			case !r.HasString:
+				return p, bad("no vs; empty, it says there is nothing to say")
+			}
+			doing := strings.TrimRight(strings.Join(strings.Fields(r.String), " "), ". ")
+			p.Doing, p.At = &doing, later(p.At, r.Time)
 		case kindHands:
 			switch {
 			case p.Told:
@@ -72,7 +85,7 @@ func ReadPack(raw []byte, arrived time.Time) (Pack, error) {
 			case r.Bool == nil || *r.Bool:
 				return p, bad("v is how many things they hold; vb false, that nobody knows")
 			}
-			p.Told, p.At = true, r.Time
+			p.Told, p.At = true, later(p.At, r.Time)
 		case kindHeld, kindPut, kindTaken:
 			if thing.ID == "" {
 				return p, bad("its name says no thing, as urn:thing:<id>:" + kind + " does")
@@ -87,11 +100,11 @@ func ReadPack(raw []byte, arrived time.Time) (Pack, error) {
 			case strings.TrimSpace(r.String) == "":
 				return p, bad("no words in vs")
 			case r.IsState:
-				return p, bad("words tell what happened; of what is so, only the hands are taken")
+				return p, bad("words tell what happened; of what is so, state and hands are taken")
 			}
 			p.Felt = append(p.Felt, Felt{At: r.Time, InputType: kindDescription, Source: r.Source(), Text: r.String})
 		default:
-			return p, bad("not hands, held, put, taken or description")
+			return p, bad("not state, hands, held, put, taken or description")
 		}
 	}
 	if float64(len(p.Hands)) != said {
@@ -114,8 +127,35 @@ func (t Thing) words() string {
 	return t.ID
 }
 
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// Body is how the body is, side by side, as it was told last.
+type Body struct{ doing, hands string }
+
+// Now is the body with what the pack says of it.
+func (b Body) Now(p Pack) Body {
+	if p.Doing != nil {
+		b.doing = ""
+		if *p.Doing != "" {
+			b.doing = "Others see you now: " + *p.Doing + "."
+		}
+	}
+	if p.Told {
+		b.hands = p.inHands()
+	}
+	return b
+}
+
 // State is how the body is, in words; "" when nothing is known.
-func (p Pack) State() string {
+func (b Body) State() string { return strings.TrimSpace(b.doing + " " + b.hands) }
+
+// inHands is what the hands hold, in words; "" when nobody knows.
+func (p Pack) inHands() string {
 	if !p.Known {
 		return ""
 	}

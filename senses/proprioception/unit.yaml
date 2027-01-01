@@ -3,7 +3,7 @@
 
 unit: senses/proprioception
 kind: sense
-summary: The sense a body has of itself. Told by the body how it is, whole, each time it changes, it says in words what is so now and what was done to the body by somebody else. What the hands hold is all it knows of by itself yet; something felt may come in words already. Decides nothing.
+summary: The sense a body has of itself. Told by the body how it is, whole, each time it changes, it says in words what is so now and what was done to the body by somebody else. What the body is seen doing and what its hands hold is all it knows of by itself yet; something felt may come in words already. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 

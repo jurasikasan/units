@@ -63,6 +63,7 @@ type session struct {
 
 	mu     sync.Mutex // its packs one at a time, its events in their order
 	closed bool
+	body   Body // how its body is, as told last
 }
 
 // Open makes a session; idle nil is the deployment's timeout, 0 never.
@@ -146,11 +147,13 @@ func (s *Service) emit(se *session, typ string, data map[string]any) error {
 // tell says a pack: what is so now first, so whoever is moved to think by
 // what was done finds it said already.
 func (s *Service) tell(se *session, p Pack) error {
-	if p.Told {
+	if p.Told || p.Doing != nil {
+		now := se.body.Now(p)
 		if err := s.emit(se, TypeCurrentState, map[string]any{
-			"text": p.State(), "language": "en", "is_state": true, "started_at": stamp(p.At)}); err != nil {
+			"text": now.State(), "language": "en", "is_state": true, "started_at": stamp(p.At)}); err != nil {
 			return err
 		}
+		se.body = now
 	}
 	for _, f := range p.Felt {
 		if err := s.emit(se, TypeRecognitionComplete, map[string]any{

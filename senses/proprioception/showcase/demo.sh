@@ -4,6 +4,7 @@
 #   - told of empty hands, then of a cup somebody put there, it says each time
 #     what is so now, and once that the cup was put in the hand;
 #   - words that are words already are told as they came, from who sent them;
+#   - told what the body is doing, it says so beside what the hands hold;
 #   - told that nobody knows of the hands, it says nothing of them;
 #   - a pack it cannot read is refused (400), and nothing is said of it.
 set -eu
@@ -35,6 +36,12 @@ for words in "In your hands now: coffee-1 (a cup of black coffee)." "tikhon put 
   said | grep -qF "$words" || fail "$words: $(said)"
   ok "$words"
 done
+
+post "$in" '[{"bn":"urn:body:a:","bt":1798711208,"n":"state","vs":"asleep, her head on the desk"}]' $S >/dev/null
+words="Others see you now: asleep, her head on the desk. In your hands now: coffee-1 (a cup of black coffee)."
+said | grep -qF "$words" || fail "$words: $(said)"
+ok "$words"
+post "$in" '[{"bn":"urn:body:a:","bt":1798711208.5,"n":"state","vs":""}]' $S >/dev/null
 
 post "$in" '[{"bn":"urn:body:a:","bt":1798711209,"n":"hands","vb":false}]' $S >/dev/null
 said | grep -q '"text":""' || fail "nothing known of them: $(said)"
