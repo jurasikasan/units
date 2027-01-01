@@ -17,7 +17,9 @@ reader outside the unit may trust. Per unit:
 - consumes: a unit named in consumes.units has a manifest here, and what is
   used from it (tools, event types) is in that manifest's provides. A name
   that is no unit of this repository (a router, a database) is noted, not
-  checked.
+  checked;
+- CONTRACT.md: small, of now, its sections where they are cited
+  (check_contract.py).
 
     python3 scripts/check_unit.py                     # every unit
     python3 scripts/check_unit.py senses/hearing      # one, by path
@@ -30,6 +32,8 @@ import re
 import sys
 
 import yaml
+
+import check_contract
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SHARED_REDIS_ENV = {"REDIS_ADDR", "REDIS_CONNECT_TIMEOUT"}
@@ -196,7 +200,7 @@ def main(argv):
             print(f"{unit}: no unit.yaml")
             bad = 1
             continue
-        errs = check(unit, local_provider)
+        errs = check(unit, local_provider) + check_contract.check(unit)
         print(f"{unit}: {'ok' if not errs else f'{len(errs)} problem(s)'}")
         for e in errs:
             print(f"  {e}")
