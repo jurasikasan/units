@@ -759,10 +759,8 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	if withdrawn() {
 		return ps, nil
 	}
+	tools = on.offered(tools)
 	if on.from != nil {
-		if on.mute {
-			tools = without(tools, Mouth)
-		}
 		if len(without(tools, SkipTurn)) == 0 {
 			m.still("nothing is left to do", on)
 			return ps, nil
@@ -791,18 +789,36 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	var answer Answer
 	var sp *streamed
 	modelFailed := false
-	if pol.Stream && !pol.Seat {
-		// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
-		// written, and the thought may be acting before the answer is in.
-		sp = m.newStreamed(ctx, cancel, tools, ticked)
-		answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
-		// cancelled by the brain (cut, withdrawn) is not the model failing
-		modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
-	} else {
-		answer, err = pol.Model.Think(mctx, msgs, tools)
-		modelFailed = err != nil
+	var spent map[string]int64
+	for again := false; ; again = true {
+		if pol.Stream && !pol.Seat {
+			// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
+			// written, and the thought may be acting before the answer is in.
+			sp = m.newStreamed(ctx, cancel, tools, ticked)
+			answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
+			// cancelled by the brain (cut, withdrawn) is not the model failing
+			modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
+		} else {
+			answer, err = pol.Model.Think(mctx, msgs, tools)
+			modelFailed = err != nil
+		}
+		if again || err != nil || !on.last || len(answer.Calls) == 0 || !on.withholds(answer.Calls[0].Function.Name) {
+			break
+		}
+		// What it recalls is full of such calls: refused as a tool refuses, it
+		// is asked once more, within the same timeout.
+		spent = answer.Usage
+		m.Counts.IgnoredCalls.Add(int64(len(answer.Calls)))
+		m.Log.Info("act: refused on the last act, asking once more", "called", answer.Calls[0].Function.Name)
+		msgs = append(msgs, refusal(answer, tools)...)
 	}
 	cancel()
+	for k, n := range spent {
+		if answer.Usage == nil {
+			answer.Usage = map[string]int64{}
+		}
+		answer.Usage[k] += n
+	}
 	var streamedAct *Act
 	if sp != nil {
 		streamedAct = sp.end(answer)
@@ -866,6 +882,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 		noThought("model_error", answer.Usage)
+		on.last = false // it had none: who spoke is still to be answered
 	} else {
 		stripped := 0
 		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text, m.sources.Labels()...)
@@ -884,7 +901,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			attrs = append(attrs, "held_ms", m.att.heldMs())
 		}
 		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
-		act = m.actOn(ctx, answer, tools, on.mute)
+		act = m.actOn(ctx, answer, tools, *on)
 	}
 
 	words := answer.Text
@@ -988,13 +1005,16 @@ const Mouth = "speak_aloud"
 // like any other; with no mouth, or no words either, it is a skip. What the
 // body answers is logged and remembered, never sent back to the model within
 // this thought: the next turn sees what came of it through the senses, and
-// through memory. mute: the mouth was withheld, and a call of it all the same
-// is no act.
-func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam, mute bool) *Act {
-	if mute && len(a.Calls) > 0 && a.Calls[0].Function.Name == Mouth {
-		// It has spoken and nobody answered: the mouth was not offered.
+// through memory. A call of a tool withheld from the thought, on its turn in a
+// row, is no act.
+func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam, on turn) *Act {
+	if len(a.Calls) > 0 && on.withholds(a.Calls[0].Function.Name) {
 		m.Counts.IgnoredCalls.Add(int64(len(a.Calls)))
-		m.Log.Info("act: none, it has spoken and the floor is the others'")
+		why := "it has spoken and the floor is the others'"
+		if on.last {
+			why = "on its last act it may answer who spoke, or skip its turn"
+		}
+		m.Log.Info("act: none, "+why, "called", a.Calls[0].Function.Name)
 		return nil
 	}
 	act, args := m.choose(a, tools)

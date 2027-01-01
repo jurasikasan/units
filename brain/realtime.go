@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,11 +17,12 @@ import (
 
 // A realtime seat (UNIT-165, CONTRACT §2.9): a person lives in the body as it
 // goes. One turn is always held for them: a standing turn, asked for anew with
-// all that is before the character whenever something is perceived or an act
-// begins or ends; the seat puts each request in the place of the last, so an
-// answer is of one of them and is never lost between two. What is perceived
-// goes to memory as it comes, answered or not. Acts are done one at a time, in
-// the order they were asked for, and the turn is held meanwhile.
+// all that is before the character whenever something is perceived, the body's
+// tools change or an act begins or ends; the seat puts each request in the
+// place of the last, so an answer is of one of them and is never lost between
+// two. What is perceived goes to memory as it comes, answered or not. Acts are
+// done one at a time, in the order they were asked for, and the turn is held
+// meanwhile.
 //
 // While it lasts it takes the place of the loop's thoughts: Mind.Run hands it
 // what is perceived through a passage and is told what was written.
@@ -34,6 +36,9 @@ const (
 	liveOld = 10 * time.Second
 	// liveRefs is how many percepts a passport names.
 	liveRefs = 64
+	// liveTools is how often the body is asked whether its tools are still
+	// those the turn offers.
+	liveTools = time.Second
 )
 
 // passage is what passes between the loop and a realtime seat.
@@ -41,7 +46,7 @@ type passage struct {
 	mu    sync.Mutex
 	ps    []Percept // perceived, not yet taken
 	wrote []written // written, not yet told to the loop
-	anew  bool      // what is so now has changed
+	anew  bool      // what is so now, or the body's tools, changed
 	wake  chan struct{}
 }
 
@@ -210,6 +215,7 @@ type seated struct {
 	mu    sync.Mutex
 	body  *Body // a session of its own: a list that fails drops no act
 	tools []openai.ChatCompletionToolUnionParam
+	of    int64 // the turn that offers them, the last one made
 	pics  map[string][]byte
 }
 
@@ -221,6 +227,12 @@ func (m *Mind) liveAt(until, ctx context.Context, pol *Policy) {
 	if m.Body != nil {
 		s.body = &Body{URL: m.Body.URL, HTTP: m.Body.HTTP}
 		defer s.body.Close()
+		watched := make(chan struct{})
+		go func() {
+			s.watchTools(m.live)
+			close(watched)
+		}()
+		defer func() { <-watched }()
 	}
 	m.Log.Info("realtime: somebody lives at the seat", "model", pol.Model.Name)
 	s.scribe = newScribe(m)
@@ -500,7 +512,7 @@ func (s *seated) ask() {
 	s.m.Log.Debug("realtime: a turn", "n", s.n, "messages", len(f.msgs), "acting", s.acting != nil)
 	go func() {
 		r := reply{n: f.standing.N}
-		r.tools = s.offered(ctx)
+		r.tools = s.offered(ctx, r.n)
 		s.paint(ctx, &f)
 		if s.body != nil {
 			for _, now := range s.m.soNow(ctx, s.body) {
@@ -618,9 +630,45 @@ func (s *seated) frame() framed {
 	return f
 }
 
-// offered is the body's tools now; a body that does not list them soon has
-// those it listed last.
-func (s *seated) offered(ctx context.Context) []openai.ChatCompletionToolUnionParam {
+// watchTools has the turn made anew when the body's tools are no longer those
+// it offers: a thing's come some time after it is in the hand, and go when it
+// stops answering, with nothing perceived. They are asked for, and
+// notifications/tools/list_changed not waited for: a body does not tell a new
+// filter that way, and a stream of notifications that broke (the body made
+// anew, its host restarted) is silent, the SDK saying nothing of it.
+func (s *seated) watchTools(g *passage) {
+	tick := time.NewTicker(liveTools)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.until.Done():
+			return
+		case <-tick.C:
+		}
+		lctx, cancel := context.WithTimeout(s.until, 2*time.Second)
+		tools, err := s.body.Tools(lctx)
+		cancel()
+		if err != nil {
+			continue // the last ones stand, as in a turn
+		}
+		s.mu.Lock()
+		same := s.of == 0 || sameTools(s.tools, tools) // 0: the first turn is being made
+		s.mu.Unlock()
+		if !same {
+			g.changed()
+		}
+	}
+}
+
+func sameTools(a, b []openai.ChatCompletionToolUnionParam) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return len(a) == len(b) && (len(a) == 0 || errX == nil && errY == nil && bytes.Equal(x, y))
+}
+
+// offered is the body's tools now, for turn n; a body that does not list them
+// soon has those it listed last.
+func (s *seated) offered(ctx context.Context, n int64) []openai.ChatCompletionToolUnionParam {
 	if s.body == nil {
 		return nil
 	}
@@ -629,6 +677,8 @@ func (s *seated) offered(ctx context.Context) []openai.ChatCompletionToolUnionPa
 	tools, err := s.body.Tools(lctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	later := n > s.of
+	s.of = max(s.of, n)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.m.Counts.BodyErrors.Add(1)
@@ -636,7 +686,9 @@ func (s *seated) offered(ctx context.Context) []openai.ChatCompletionToolUnionPa
 		}
 		return s.tools
 	}
-	s.tools = tools
+	if later {
+		s.tools = tools
+	}
 	return tools
 }
 
