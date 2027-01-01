@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
-# Nothing leaves for the public remote without passing the secrets check.
+# Nothing leaves for the public remote without passing the secrets check, nor a commit of
+# several units that does not say why.
 # Enable once per clone:  git config core.hooksPath scripts/hooks
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+new=()
+while read -r _ sha _ _; do
+    [[ "$sha" =~ ^0+$ ]] && continue # a ref taken away
+    mapfile -t -O "${#new[@]}" new < <(git rev-list --no-merges "$sha" --not --remotes)
+done
+[ "${#new[@]}" -eq 0 ] || "$here/../one_unit.sh" commits "${new[@]}"
 exec "$(git rev-parse --show-toplevel)/scripts/check_secrets.sh"
