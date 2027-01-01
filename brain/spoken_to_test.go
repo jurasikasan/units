@@ -53,7 +53,7 @@ func (s *scene) did() []string {
 // The log's words for a call its last act was not offered: asked once more, and
 // let go.
 const (
-	refusedCall = "act: refused on the last act, asking once more"
+	refusedCall = "act: refused, who spoke is to be answered first, asking once more"
 	ignoredCall = "act: none, on its last act it may answer who spoke, or skip its turn"
 )
 

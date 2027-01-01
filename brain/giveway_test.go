@@ -2,6 +2,9 @@ package brain
 
 import (
 	"context"
+	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +45,7 @@ const (
 func reading(t *testing.T, body *handyBody, acts int, tune func(*Config), tools ...string) *rig {
 	t.Helper()
 	r := rowRig(t, acts, body, callsInTurn(tools...), tune)
-	r.hearNow("u0", "here is a book")
+	r.see("u0", "a book lies here", time.Now().UTC(), "") // nobody waits for an answer
 	eventually(t, "the act begins", func() bool { return body.did() == tools[0] })
 	time.Sleep(50 * time.Millisecond)
 	return r
@@ -175,7 +178,7 @@ func TestALastingActIsNotBegunWhenSomebodySpoke(t *testing.T) {
 		r.model.hold = make(chan struct{})
 		r.mind.Body = &Body{URL: body.url(t)}
 	})
-	r.hearNow("u0", "here is a book")
+	r.see("u0", "a book lies here", time.Now().UTC(), "")
 	eventually(t, "the model asked", func() bool { return r.model.held.Load() == 1 })
 	r.speaks("u1", pasha, "recognition-complete", map[string]any{"text": "Ann?"})
 	time.Sleep(100 * time.Millisecond)
@@ -212,6 +215,96 @@ func TestALastingActAndSleep(t *testing.T) {
 func TestALastingActOverItsTime(t *testing.T) {
 	r := reading(t, lastingBody(10*time.Second), 1, func(c *Config) { c.ActTimeout = 300 * time.Millisecond }, "book__read", "skip_turn")
 	eventually(t, "over", func() bool { return r.answers() == "Broken off before its end: it took too long." })
+}
+
+// In a row, what lasts does not begin while who spoke waits for an answer: it is
+// refused, the same tools still offered, and may be taken up again after she
+// has answered, or has let it pass.
+func TestWhoSpokeIsAnsweredBeforeALastingAct(t *testing.T) {
+	for _, instead := range []string{"speak_aloud", "skip_turn"} {
+		for _, stream := range []bool{false, true} {
+			body := lastingBody(300 * time.Millisecond)
+			calls := []string{"web__search", "book__read", instead, "book__read", "skip_turn"}
+			model := &fakeStream{script: func(k int) []step {
+				return []step{callStart(0, "call_"+strconv.Itoa(k), calls[min(k, len(calls))-1], `{"text":"words"}`, 0), done()}
+			}}
+			r := rowRig(t, 6, body, callsInTurn(calls...), nil)
+			got := r.model.got
+			if stream {
+				ms := httptest.NewServer(model)
+				t.Cleanup(ms.Close)
+				r.mind.SetPolicy(&Policy{Model: Model{URL: ms.URL + "/v1", Name: "brain"}, Stream: true})
+				got = model.got
+			}
+			r.hearNow("u1", "forgive me, what is the goose's name?")
+			want := "web__search " + instead + " book__read skip_turn"
+			eventually(t, "the page read after", func() bool { return body.did() == want })
+			time.Sleep(300 * time.Millisecond)
+			reqs := got()
+			if len(reqs) != 5 {
+				t.Fatalf("%s, stream %v: asked %d times", instead, stream, len(reqs))
+			}
+			if !within(messagesOf(reqs[1]), messagesOf(reqs[2])) || !reflect.DeepEqual(reqs[1]["tools"], reqs[2]["tools"]) {
+				t.Fatalf("%s, stream %v: asked once more it does not begin as before", instead, stream)
+			}
+			if said := textOf(lastMessage(reqs[2])); !strings.HasPrefix(said, "error: book__read was not done: it takes long.") ||
+				!strings.HasSuffix(said, "After that you can call book__read.") {
+				t.Fatalf("refused with %q", said)
+			}
+			if kept := strings.Join(r.kept(), "\n"); strings.Count(kept, "call book__read") != 1 || strings.Contains(kept, "was not done") {
+				t.Fatalf("remembered: %s", kept)
+			}
+		}
+	}
+}
+
+// She insists: the row ends, and the next percept finds nobody waiting.
+func TestALastingActInsistedOn(t *testing.T) {
+	body := lastingBody(50 * time.Millisecond)
+	r := rowRig(t, 4, body, callsInTurn("book__read", "book__read", "book__read", "skip_turn"), nil)
+	r.hearNow("u1", "what is the goose's name?")
+	r.quiet(2)
+	if body.did() != "" {
+		t.Fatalf("did %s", body.did())
+	}
+	r.see("v1", "a lamp", time.Now().UTC(), "")
+	eventually(t, "she reads", func() bool { return body.did() == "book__read skip_turn" })
+}
+
+// It is not refused where no row could come back to it, to a person at a seat,
+// with no mouth to answer, and when nobody spoke.
+func TestALastingActIsNotPutOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		acts int
+		tune func(*rig, *handyBody)
+		sees bool
+	}{
+		"one act a thought": {acts: 1},
+		"a seat": {acts: 4, tune: func(r *rig, _ *handyBody) {
+			p := *r.mind.Policy()
+			p.Seat = true
+			r.mind.SetPolicy(&p)
+		}},
+		"no mouth":     {acts: 4, tune: func(_ *rig, b *handyBody) { b.srv.RemoveTools(Mouth) }},
+		"nobody spoke": {acts: 4, sees: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := lastingBody(50 * time.Millisecond)
+			r := rowRig(t, c.acts, body, callsInTurn("book__read", "skip_turn"), nil)
+			if c.tune != nil {
+				c.tune(r, body)
+			}
+			if c.sees {
+				r.see("u1", "a lamp", time.Now().UTC(), "")
+			} else {
+				r.hearNow("u1", "what is the goose's name?")
+			}
+			eventually(t, "she reads", func() bool { return strings.HasPrefix(body.did(), "book__read") })
+			if n := r.mind.Counts.IgnoredCalls.Load(); n != 0 {
+				t.Fatalf("%d calls refused", n)
+			}
+		})
+	}
 }
 
 // At a realtime seat the same, and the turn goes on.

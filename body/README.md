@@ -293,8 +293,9 @@ docker compose -f showcase/sleep.yaml down -v
 Acts that last, `showcase/lasting.yaml`: two characters with real hearing, speaking in the silent
 voice, brains with a scripted model and memory, each with a book (`showcase/book`) whose page and
 whose search take 12 seconds. Pasha begins to speak: Alice's reading, which gives way, is broken off,
-and she answers; Boris's search, which does not, goes on, and he answers after it. Her memory says
-what broke it off; she goes on from where she was; an "mhm" breaks nothing off:
+and she answers, though her mind chose the book again first; Boris's search, which does not, goes on,
+and he answers after it. Her memory says
+what broke it off; she goes back to the page by herself, from where she was; an "mhm" breaks nothing off:
 
 ```bash
 docker compose -f showcase/lasting.yaml up --build --abort-on-container-exit --exit-code-from demo

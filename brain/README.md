@@ -81,7 +81,8 @@ working inside it.
 - `sleep.go` — the body fell asleep: what ends with it (CONTRACT §2.5, `sleep_test.go`).
 - `giveway.go` — acts that last and give way (CONTRACT §3.3, `giveway_test.go`): what breaks one
   off, when speech that may be a backchannel does, and the words memory keeps of it. The tool says it
-  in its `_meta`; `body.go` reads it from the listing.
+  in its `_meta`; `body.go` reads it from the listing. That none begins while who spoke waits for an
+  answer is `row.go`'s `answersFirst`.
 - `realtime.go` — a realtime seat (UNIT-165, CONTRACT §2.9), which stands instead of the loop's
   thoughts while the policy is one: the loop hands it percepts through a `passage`, `seated`
   holds the standing turn and does the acts, its `scribe` writes to memory beside it
