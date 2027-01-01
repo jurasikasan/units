@@ -10,10 +10,12 @@
 #     (PUT /bodies/alice/state): bob sees it once; she is told it too;
 #   - carol comes in and sees a girl in a blue dress, asleep;
 #   - alice gets up and goes: seen no longer asleep and leaving, and doing
-#     nothing in the hall.
+#     nothing in the hall;
+#   - bob sleeps while a vase is put beside him and carol is taken away: he sees
+#     nothing of it, and on waking what is there now.
 set -eu
 exec python3 -u - <<'PY'
-import json, sys
+import json, sys, time
 import urllib.request as u
 sys.path.insert(0, "/")
 from lib import Redis, check, get, send, tool, wait
@@ -127,5 +129,17 @@ check([s[1] for s in seen] == ["is no longer: " + SLEEPS, "leaves by doors"], f"
 check("state" not in get(f"{H}/bodies/alice"), "in the hall she does nothing in particular")
 wait("alice to be told", lambda: now_of("alice") == "In your hands now: book (a grey book).", seconds=15)
 check(look("bob", 3)[0][1] == "This is The Library.", "and the library says nothing of her any more")
+
+check(send("POST", f"{H}/bodies/bob/sleep", {})[0] == 200, "bob falls asleep")
+mark = last_id("bob")
+send("PUT", f"{S}/things/vase", {"description": "a blue vase", "location": "library"})
+code, _ = send("PUT", f"{S}/occupants/carol", {"location": "hall", "body": f"{H}/bodies/carol"})
+time.sleep(2)
+check(code == 200 and sees("bob", mark) == [], "a vase is put beside him and carol taken away: he sees nothing of it")
+send("POST", f"{H}/bodies/bob/wake", {"why": "it is morning"})
+wait("bob to see where he is", lambda: any(s[0] == "urn:thing:vase:" for s in sees("bob", mark)), seconds=30)
+there = {s[0]: s[1] for s in sees("bob", mark)}
+check(there == {"urn:space:library:": "This is The Library.", "urn:space:library:doors:": "double doors to the hall", "urn:thing:vase:": "a blue vase"},
+      f"he wakes and sees what is there now, with no look around: {list(there.values())}")
 print("PASS: dozing")
 PY

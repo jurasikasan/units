@@ -29,6 +29,9 @@ const (
 	// CONTRACT §2.2): perceived when someone else did it, passed over when
 	// it is the brain's own (known by its traceparent).
 	typeBodyAct = "body.act-complete"
+	// typeFellAsleep is a body's word that it fell asleep (body CONTRACT
+	// §2.10): no percept, the end of what was going on (sleep.go).
+	typeFellAsleep = "body.fell-asleep"
 	// BodyChannel is the channel a body's acts are perceived on.
 	BodyChannel = "body"
 )
@@ -50,6 +53,8 @@ const (
 	// Current: what is so now is otherwise than it was; no percept, a
 	// standing turn is asked for anew.
 	Current
+	// FellAsleep: the body fell asleep; no percept.
+	FellAsleep
 )
 
 // Frame is the reference a sense gives for the raw input behind an event,
@@ -174,6 +179,9 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	switch {
 	case e.Type == typeBodyAct:
 		return parseBodyAct(e, str("data"), str("ce_time"), received)
+	case e.Type == typeFellAsleep:
+		e.Kind = FellAsleep
+		return e, nil
 	case strings.HasSuffix(e.Type, suffixCurrent):
 		e.Kind = Current
 		return e, nil

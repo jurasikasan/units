@@ -41,7 +41,7 @@ what it holds; the bodies' `go` answered. What it promises is
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `exits_test.go` (gone through, refused, seen), `doing_test.go` (what others do, seen once and on a look around), `things_test.go` (things seen, carried, given, broken;
+`fake_test.go`), `exits_test.go` (gone through, refused, seen), `doing_test.go` (what others do, seen once and on a look around; what one who wakes is told), `things_test.go` (things seen, carried, given, broken;
 two who reach for the same; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
@@ -68,7 +68,7 @@ docker compose -f space/showcase/things.yaml up --build --abort-on-container-exi
 docker compose -f space/showcase/things.yaml down -v
 ```
 
-On the same stack one dozes off at a desk in front of another (`dozing.sh`):
+On the same stack one dozes off at a desk in front of another, and another sleeps and wakes to what is there (`dozing.sh`):
 
 ```bash
 SCENE=dozing docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo

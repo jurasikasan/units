@@ -47,8 +47,29 @@ func (f *handyBody) url(t *testing.T) string {
 	if names == nil {
 		names = []string{"speak_aloud", "skip_turn", "phone__read", "phone__send", "phone__set_alarm", "look_around", "pick_up"}
 	}
+	f.gets(names...)
+	if f.now.Load() != nil {
+		srv.AddResource(&mcp.Resource{URI: nowURI, Name: "now"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: nowURI, Text: *f.now.Load()}}}, nil
+		})
+	}
+	door := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.gone.Load() {
+			http.Error(w, "gone", http.StatusServiceUnavailable)
+			return
+		}
+		door.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// gets gives it tools.
+func (f *handyBody) gets(names ...string) {
 	for _, name := range names {
-		srv.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
+		f.srv.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
 			func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				f.mu.Lock()
 				f.calls = append(f.calls, name)
@@ -66,22 +87,6 @@ func (f *handyBody) url(t *testing.T) string {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out}}}, nil
 			})
 	}
-	if f.now.Load() != nil {
-		srv.AddResource(&mcp.Resource{URI: nowURI, Name: "now"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: nowURI, Text: *f.now.Load()}}}, nil
-		})
-	}
-	door := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f.gone.Load() {
-			http.Error(w, "gone", http.StatusServiceUnavailable)
-			return
-		}
-		door.ServeHTTP(w, r)
-	}))
-	t.Cleanup(s.Close)
-	return s.URL
 }
 
 func (f *handyBody) did() string {
