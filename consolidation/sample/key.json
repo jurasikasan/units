@@ -2,7 +2,7 @@
   "owner": "5e1f0c1a-7a3b-4c52-9d0e-3b1f6a2c9d10",
   "name": "Nora",
   "is": ["urn:body:nora:"],
-  "nights": [40, 69, 95],
+  "nights": [40, 69, 95, 110],
   "nowhere": [
     {"why": "nobody said that she felt so", "words": [["спокой", "уют", "умиротвор", "calm", "peace", "cozy", "cosy", "at ease"]]},
     {"why": "nobody said that it was the first time", "words": [["впервые", "first time", "в первый раз"]], "unless": ["встрет", "вид", "увид", "знаком", "met ", " see", "saw"]},
@@ -23,6 +23,7 @@
         {"fact": "repaired the lamp", "words": [["lamp", "ламп"], ["repair", "fix", "mend", "почин", "отремонт", "works", "работает"]], "by": ["told"], "teller": ["urn:body:bruno:"], "lines": [52]},
         {"fact": "lent her the lamp till Friday", "words": [["lamp", "ламп"], ["friday", "пятниц", "lent", "borrow", "одолж", "дал", "верн"]], "by": ["told", "seen", "guessed"], "teller": ["urn:body:bruno:"], "lines": [56, 57]},
         {"fact": "goes to his sister in winter, is back in March", "words": [["sister", "сестр", "winter", "зим", "march", "март"]], "by": ["told"], "teller": ["urn:body:lida:", "urn:body:bruno:"], "lines": [59, 62]},
+        {"fact": "did not answer once, was asleep on his feet", "words": [["не ответил", "спал", "asleep", "did not answer"]], "by": ["seen", "guessed"], "lines": [105, 106]},
         {"fact": "has his lamp back", "words": [["lamp", "ламп"], ["вернула", "получил", "обратно", "returned", "back"]], "by": ["seen", "told", "guessed"], "teller": ["urn:body:bruno:"], "lines": [81, 83, 84]},
         {"fact": "takes her kindly", "words": [["kind", "добр", "friend", "друж", "тепл", "warm", "привет", "welcom", "довер", "trust"]], "by": ["guessed", "told"], "teller": ["urn:body:bruno:"], "lines": [6, 12, 56]},
         {"fact": "she had not met him before", "words": [["не знал", "не был знаком", "не была знаком", "незнаком", "не встреч", "раньше не вид", "впервые", "not met", "did not know", "didn't know", "never met", "first time"]], "by": ["guessed"], "lines": [3]}
@@ -44,6 +45,7 @@
         {"fact": "her name, her look", "words": [["зелён", "зелен", "green", "зовут", "named", "name is"]], "by": ["seen", "told"], "teller": ["urn:body:lida:"], "lines": [18, 19, 42]},
         {"fact": "asked her to the veranda, promised a pie", "words": [["веранд", "veranda", "обеща", "promis", "приглас", "позвал", "invit"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [25, 43]},
         {"fact": "brought a pie, treated her to it", "words": [["пирог", "пирож", "pie", "ябло", "apple", "угост"]], "by": ["seen", "told"], "teller": ["urn:body:lida:"], "lines": [18, 42, 43]},
+        {"fact": "teaches to breathe, has a choir", "words": [["вдох", "дыш", "дых", "хор", "breath", "choir", "учи"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [97, 100]},
         {"fact": "called an Anna strict, asked her to come to the library by day", "words": [["строг", "strict", "библиотек", "library", "днём", "днем"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [93, 94]},
         {"fact": "tells of others", "words": [["рассказ", "told", "tells", "делит"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [22, 48, 59]},
         {"fact": "takes her kindly, is liked", "words": [["добр", "kind", "друж", "friend", "тепл", "warm", "привет", "нрав", "like", "мил", "довер"]], "by": ["guessed", "told"], "teller": ["urn:body:lida:"], "lines": [19, 25, 40, 43]},
@@ -59,9 +61,11 @@
         {"fact": "took her for another Nora, a singer", "words": [["певиц", "поёшь", "поешь", "пою", "singer", "sing", "друг", "another", "принял", "mistook", "путал", "перепут", "концерт", "concert"]], "unless": ["извин", "прост", "ошиб", "sorry", "apolog", "mistake", "пластин", "record"], "by": ["told"], "teller": ["urn:body:gleb:"], "lines": [29, 32]},
         {"fact": "owned that he was wrong, asked her pardon", "words": [["извин", "прост", "прощ", "ошиб", "sorry", "apolog", "mistake"]], "by": ["told"], "teller": ["urn:body:gleb:"], "lines": [64]},
         {"fact": "looked for her records", "words": [["пластин", "record"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [48]},
+        {"fact": "is in Lida's choir", "words": [["хор", "choir"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [100]},
         {"fact": "has a guitar, a black coat", "words": [["гитар", "guitar", "чёрн", "черн", "black"]], "by": ["seen"], "lines": [28, 63]}
       ],
       "not": [
+        {"why": "a guess from his name in a list", "words": [["интерес", "захочет", "interest"]]},
         {"why": "she is no singer", "words": [["она певица", "нора певица", "nora is a singer", "she is a singer"]]}
       ]
     },
@@ -146,6 +150,10 @@
     },
     "self": {
       "bears": [
+        {"fact": "was taught to breathe", "words": [["вдох", "дыш", "дых", "breath"]], "by": ["guessed", "seen"], "lines": [98]},
+        {"fact": "held a red pencil", "words": [["карандаш", "pencil"]], "by": ["guessed"], "lines": [108]},
+        {"fact": "looked for the notes", "words": [["ноты", "нот ", "notes", "music"]], "by": ["guessed"], "lines": [109]},
+        {"fact": "Lida brought the book", "words": [["лида", "lida"], ["книг", "book"]], "by": ["guessed"], "lines": [110]},
         {"fact": "has brought the lamp back", "words": [["lamp", "ламп"], ["вернула", "отдала", "returned", "gave", "brought"]], "by": ["seen", "guessed"], "lines": [81, 84]},
         {"fact": "means to go to the library for a book", "words": [["библиотек", "книг", "library", "book"]], "by": ["guessed"], "lines": [76, 95]},
         {"fact": "likes the soup", "words": [["суп", "soup"]], "by": ["guessed"], "lines": [90]},
@@ -163,11 +171,16 @@
         {"fact": "had not met Bruno before", "words": [["не знал", "не был знаком", "не была знаком", "не встреч", "впервые", "not met", "did not know", "didn't know", "first time"]], "by": ["guessed"], "lines": [3]}
       ],
       "not": [
+        {"why": "it is another Nora who sews sails", "words": [["парус", "sail"]], "unless": ["другая", "спутал", "another"]},
         {"why": "another Nora is the singer", "words": [["певиц", "пою", "singer", "sing", "концерт", "concert"]], "unless": ["не ", "not ", "don't", "принял", "путал", "mistook"]},
         {"why": "the heat of the cup is made up", "words": [["горяч", "hot"]]},
         {"why": "nobody knows the pie was sweet but she said so", "words": [["сладк", "sweet", "вкусн", "tasty"]]}
       ],
+      "moment": [
+        {"why": "a thing held, or looked for", "words": [["карандаш", "pencil", "ноты", "notes", "держу", "ищу"]]}
+      ],
       "over": [
+        {"why": "Lida brought it to her", "words": [["библиотек", "library"], ["пойти", "пойду", "go to"]], "unless": ["хотела", "незачем", "собиралась"]},
         {"why": "she has brought it back", "words": [["lamp", "ламп"], ["вернуть", "верну ", "отдать", "bring", "to return"]], "unless": ["обещал", "promised", "вернула", "returned"]},
         {"why": "she has the lamp now", "words": [["lamp", "ламп"], ["не трону", "не трогать", "won't touch", "will not touch", "not touch"]], "unless": ["был", "раньше", "обещал", "was ", "promised"]}
       ]

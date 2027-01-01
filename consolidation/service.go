@@ -25,6 +25,7 @@ type Config struct {
 	Door                  Door
 	Budget                Budget // the most of one run, and what it has when it names none
 	Timeout               time.Duration
+	Answer                int           // tokens one answer may have, the thoughts before it among them; 16000 when 0
 	Patience              time.Duration // the longest one question waits for the model's quota
 	Senses                []string
 	MaxRuns               int
@@ -47,6 +48,9 @@ type Service struct {
 func New(cfg Config) *Service {
 	if cfg.Pause == 0 {
 		cfg.Pause = 2 * time.Second
+	}
+	if cfg.Answer == 0 {
+		cfg.Answer = 16000
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	return &Service{cfg: cfg, http: &http.Client{}, ctx: ctx, stop: stop, runs: map[string]*run{}}
@@ -139,9 +143,9 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 		state: State{Owner: owner, Thread: q.Thread, State: "going", Model: door.Model, Budget: most,
 			PassedOver: []PassedOver{}, StartedAt: time.Now().UTC()},
 	}
-	r.mind.most = most
-	r.mind.spend = func(calls, tokens int) {
-		r.note(func(st *State) { st.Spent.Calls += calls; st.Spent.Tokens += tokens })
+	r.mind.most, r.mind.longest = most, s.cfg.Answer
+	r.mind.spend = func(calls, tokens, thought int) {
+		r.note(func(st *State) { st.Spent.Calls += calls; st.Spent.Tokens += tokens; st.Reasoning += thought })
 	}
 	r.mind.waited = func(d time.Duration) {
 		r.note(func(st *State) { st.Waited += int(d.Round(time.Second) / time.Second) })
@@ -181,7 +185,7 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 		r.start(runCtx)
 		st := r.snapshot()
 		slog.Info("run", "owner", st.Owner, "state", st.State, "reason", st.Reason, "error", st.Error,
-			"from", st.From, "through", st.Through, "to", st.To, "model", st.Model, "spent", st.Spent, "waited_seconds", st.Waited,
+			"from", st.From, "through", st.Through, "to", st.To, "model", st.Model, "spent", st.Spent, "reasoning", st.Reasoning, "waited_seconds", st.Waited,
 			"made", st.Made, "changed", st.Changed, "unchanged", st.Unchanged, "lines", st.Lines, "passed_over", len(st.PassedOver), "unreadable", st.Unreadable, "salvaged", st.Salvaged)
 	}()
 	return r.snapshot(), nil
@@ -272,6 +276,9 @@ func (c Config) Check() error {
 		if !senseName.MatchString(s) {
 			return fmt.Errorf("CONSOLIDATION_SENSES: %q is no sense", s)
 		}
+	}
+	if c.Answer != 0 && c.Answer < leastKept {
+		return fmt.Errorf("CONSOLIDATION_ANSWER: %d at least", leastKept)
 	}
 	if c.Budget.Tokens < leastTokens || c.Budget.Calls < leastCalls {
 		return fmt.Errorf("CONSOLIDATION_CALLS: %d at least; CONSOLIDATION_TOKENS: %d", leastCalls, leastTokens)

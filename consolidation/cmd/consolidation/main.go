@@ -35,7 +35,7 @@ func number(name, value string) int {
 }
 
 func main() {
-	timeout, err := time.ParseDuration(env("CONSOLIDATION_MODEL_TIMEOUT", "120s"))
+	timeout, err := time.ParseDuration(env("CONSOLIDATION_MODEL_TIMEOUT", "5m"))
 	if err != nil || timeout <= 0 {
 		log.Fatal("CONSOLIDATION_MODEL_TIMEOUT: no duration")
 	}
@@ -53,6 +53,7 @@ func main() {
 		},
 		Timeout:  timeout,
 		Patience: patience,
+		Answer:   number("CONSOLIDATION_ANSWER", env("CONSOLIDATION_ANSWER", "16000")),
 		MaxRuns:  number("CONSOLIDATION_MAX_RUNS", env("CONSOLIDATION_MAX_RUNS", "4")),
 		Version:  version,
 	}

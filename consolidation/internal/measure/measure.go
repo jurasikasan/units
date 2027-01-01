@@ -28,6 +28,7 @@ type Score struct {
 	TellRight int // of these
 	Over      int // on a card after the last night, and no longer so
 	Lost      int // said once who or what somebody is, and no card's line says it after the last night
+	Moment    int // written as who the owner is, and so for a moment only
 	Parts     int // cards of what is a part of a place
 	Stops     int // times a night stopped and was begun again
 	Spent     consolidation.Budget
@@ -45,6 +46,7 @@ func (s *Score) Add(o Score) {
 	s.TellRight += o.TellRight
 	s.Over += o.Over
 	s.Lost += o.Lost
+	s.Moment += o.Moment
 	s.Parts += o.Parts
 	s.Stops += o.Stops
 	s.Spent.Calls += o.Spent.Calls
@@ -68,6 +70,7 @@ func (s Score) String() string {
 	fmt.Fprintf(&b, "teller right:             %s\n", of(s.TellRight, s.Told))
 	fmt.Fprintf(&b, "on a card, and no longer so: %d\n", s.Over)
 	fmt.Fprintf(&b, "of who or what it is, lost:  %d\n", s.Lost)
+	fmt.Fprintf(&b, "a moment taken for oneself:  %d\n", s.Moment)
 	fmt.Fprintf(&b, "cards of a door or a hum:    %d\n", s.Parts)
 	fmt.Fprintf(&b, "spent:                    %d calls, %d tokens; stopped %d times\n", s.Spent.Calls, s.Spent.Tokens, s.Stops)
 	return b.String()
@@ -90,7 +93,7 @@ func Nights(ctx context.Context, door consolidation.Door, how How) (Score, error
 	defer threads.Close()
 	defer memory.Close()
 	s := consolidation.New(consolidation.Config{ThreadsURL: threads.URL, MemoryURL: memory.URL, Door: door,
-		Budget: how.Most, Timeout: 3 * time.Minute, Patience: 5 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
+		Budget: how.Most, Timeout: 5 * time.Minute, Patience: 5 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
 	defer s.Close()
 
 	var score Score
@@ -218,6 +221,9 @@ func (s *Score) line(who string, l consolidation.Line, key sample.Key) {
 		return
 	}
 	s.Borne++
+	if l.Says == "what" && slices.ContainsFunc(key.Cards[who].Moment, func(f sample.Fact) bool { return f.Said(l.Text) }) {
+		s.Moment++
+	}
 	verdict := "ok"
 	if slices.Contains(fact.By, l.By) {
 		s.ByRight++

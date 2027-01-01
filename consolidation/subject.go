@@ -18,6 +18,7 @@ type subject struct {
 	names   []string        // what it is called: in the sources, by the brain, on its card
 	calls   []string        // those of the names that are nobody else's: words that say one are of it
 	card    string          // its card's id, if it has one
+	now     stretchOfDay    // what is gone through now
 	weight  int
 	first   int
 }
@@ -141,7 +142,30 @@ func (s *subject) named(text string) bool {
 	return false
 }
 
-func (s *subject) place() bool { return !s.self && ofPlace(s.sources[0]) }
+// stretchOfDay is what tells the lines learned now from those known before, and who was there.
+type stretchOfDay struct {
+	journal string
+	since   int             // the last entry before it
+	there   bool            // the subject itself was perceived
+	passing map[string]bool // statements that rest on a mention alone
+}
+
+// person: somebody, as far as the source tells: no place, no thing, and not the owner.
+func (s *subject) person() bool {
+	return !s.self && !s.place() && (len(s.sources) == 0 || !strings.HasPrefix(s.sources[0], "urn:thing:"))
+}
+
+// ofNow: a card's line that was learned in what is gone through now.
+func (s *subject) ofNow(l Line) bool {
+	for _, x := range l.RestsOn {
+		if x.Journal != s.now.journal || x.From <= s.now.since {
+			return false
+		}
+	}
+	return len(l.RestsOn) > 0
+}
+
+func (s *subject) place() bool { return !s.self && len(s.sources) > 0 && ofPlace(s.sources[0]) }
 
 // in: the line is of the subject, or names it. How a place looks names nobody: a door is called
 // by where it leads. So a place is named by what somebody says, and not by the way one went.
@@ -212,7 +236,7 @@ const (
 
 // occurs is the lines where the subject is, each with the one before it and two after: what it
 // was an answer to, and what came of it. For the owner it is its own doings, each with the one
-// before. They are cut where the question would be over most characters; through is the last
+// before, and with what was said to it right after: there it is put right. They are cut where the question would be over most characters; through is the last
 // entry covered, and the rest is for the next question.
 func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	keep := make([]bool, len(ls))
@@ -230,6 +254,10 @@ func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 			continue
 		}
 		some = true
+		after := after
+		if s.self && i+1 < len(ls) && ls[i+1].kind == told {
+			after = 1
+		}
 		for j := max(0, i-1); j <= min(len(ls)-1, i+after); j++ {
 			if s.place() && ofPlace(ls[j].source) && !s.is(ls[j].about) {
 				continue // how the next place looks, seen on coming out into it

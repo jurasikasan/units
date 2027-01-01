@@ -45,7 +45,8 @@ type Unreadable struct {
 }
 
 const (
-	maxAnswer = 4000 // tokens; a model that thinks aloud needs more than its answer
+	usual     = 4000 // tokens of an answer, until some are seen
+	leastKept = 1000 // tokens kept for an answer, however short they were till now
 	tries     = 3
 	muteAfter = 15 // unreadable answers in a row: it is the model, not them. More than one subject can take
 )
@@ -58,14 +59,17 @@ type mind struct {
 	pause    time.Duration
 	patience time.Duration // the longest one question waits for a quota
 	most     Budget
+	longest  int // tokens of an answer, a model's thoughts before it among them
 	waited   func(time.Duration)
 	failed   func(func(*Unreadable))
 	salvaged func()
-	spend    func(calls, tokens int)
+	spend    func(calls, tokens, thought int)
 	spent    func() Budget
 
 	heard bool // it has been read at least once
 	mute  int  // unreadable answers in a row
+
+	answers, written int // the answers so far, and their tokens
 }
 
 func newMind(d Door, hc *http.Client, timeout, pause, patience time.Duration) *mind {
@@ -188,7 +192,9 @@ func quotaBack(e *openai.Error) time.Duration {
 // once makes one request; short tells that the answer was cut at the limit of its length.
 func (m *mind) once(ctx context.Context, system, question string) (answer string, short bool, err error) {
 	guess := (len(system)+len(question))/4 + 1 // tokens, near enough for Latin and Cyrillic both
-	if s := m.spent(); s.Calls+1 > m.most.Calls || s.Tokens+guess+maxAnswer > m.most.Tokens {
+	s := m.spent()
+	room := min(m.longest, m.most.Tokens-s.Tokens-guess)
+	if s.Calls+1 > m.most.Calls || room < m.usual() {
 		return "", false, errBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
@@ -196,18 +202,18 @@ func (m *mind) once(ctx context.Context, system, question string) (answer string
 	r, err := m.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Model:       m.model,
 		Temperature: openai.Float(0.3),
-		MaxTokens:   openai.Int(maxAnswer),
+		MaxTokens:   openai.Int(int64(room)),
 		Messages:    []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(system), openai.UserMessage(question)},
 	})
 	if err != nil {
 		var api *openai.Error
 		if !errors.As(err, &api) || api.StatusCode != http.StatusTooManyRequests { // turned away, it costs nothing
-			m.spend(1, guess) // it may have been read all the same
+			m.spend(1, guess, 0) // it may have been read all the same
 		}
 		return "", false, err
 	}
 	if len(r.Choices) == 0 {
-		m.spend(1, guess)
+		m.spend(1, guess, 0)
 		return "", false, nil
 	}
 	text := r.Choices[0].Message.Content
@@ -215,8 +221,26 @@ func (m *mind) once(ctx context.Context, system, question string) (answer string
 	if used == 0 {
 		used = guess + len(text)/4
 	}
-	m.spend(1, used)
-	return text, r.Choices[0].FinishReason == "length", nil
+	m.spend(1, used, int(r.Usage.CompletionTokensDetails.ReasoningTokens))
+	m.answers++
+	if m.written += int(r.Usage.CompletionTokens); r.Usage.CompletionTokens == 0 {
+		m.written += len(text) / 4
+	}
+	short = r.Choices[0].FinishReason == "length"
+	if items, _ := list(text, ""); short && room < m.longest && len(items) == 0 {
+		return "", false, errBudget // it was the budget that cut it, and not its length
+	}
+	return text, short, nil
+}
+
+// usual is what is kept of the budget for an answer: twice what they took till now. The whole
+// length it may have would end a run long before its budget is spent.
+func (m *mind) usual() int {
+	n := usual
+	if m.answers > 0 {
+		n = max(leastKept, 2*m.written/m.answers)
+	}
+	return min(n, m.longest)
 }
 
 // thinking is a thought said aloud, one whose end was cut off too.
@@ -239,7 +263,7 @@ func parse(text string) ([]statement, bool) {
 		s.says, _ = x["says"].(string)
 		s.says = strings.ToLower(strings.TrimSpace(s.says))
 		s.text, _ = x["text"].(string)
-		good = good || (knownSays[s.says] || s.says == felt) && s.text != ""
+		good = good || (knownSays[s.says] || s.says == felt) && s.text != "" || s.says == over
 		out = append(out, s)
 	}
 	return out, good
@@ -363,6 +387,7 @@ func question(s *subject, journal, language string, old []Line, ls []line) (stri
 		if l.kind == told {
 			e.teller = l.source
 		}
+		e.of = l.kind == seen || s.is(l.about)
 		ev = append(ev, e)
 		fmt.Fprintf(&b, "%d. %s\n", len(ev), strings.ReplaceAll(e.text, "\n", " "))
 	}
@@ -376,7 +401,7 @@ func question(s *subject, journal, language string, old []Line, ls []line) (stri
 	fmt.Fprintf(&b, "\nWrite what you keep in mind about %s: a JSON array only, at most 6 objects, each exactly:\n", who)
 	fmt.Fprintf(&b, `{"says": "what", "text": "one short sentence %s", "lines": [12, 40], "instead_of": []}`+"\n", in)
 	if s.self {
-		b.WriteString("says is one of: what (who you are, what you have learned of yourself), lived (what happened to you that still matters), felt (what you felt), expect (what you want or mean to do).\n")
+		b.WriteString("says is one of: what (who you are, and will be tomorrow as well), lived (what happened to you that still matters), felt (what you felt), expect (what you want or mean to do).\n")
 	} else {
 		b.WriteString("says is one of: what (who or what it is, what it is good for), lived (what was between you that still matters), felt (what you felt about it), toward_me (how they seem to take you, and for whom), expect (what you expect of it or mean to do).\n")
 	}
@@ -386,13 +411,19 @@ func question(s *subject, journal, language string, old []Line, ls []line) (stri
 		"Do not add what a place is for, or that something was the first time, when no line says it.\n" +
 		"Speak of yourself as in the lines where you said or thought something, as the same man or woman; where they do not show it, choose words that do not either.\n")
 	if s.self {
-		b.WriteString("What somebody takes you for, or says of you, is about them: leave it out.\n")
+		b.WriteString("What you held, wrote, looked for, wondered at or learned this day is lived, not what. Of the day keep what it was about: whom you were with, what was taught or given to you, what changed.\n" +
+			"What somebody takes you for, or says of you, is about them: leave it out. What you said of yourself and were then told was a mistake is not so: leave that out too.\n")
 	} else {
 		b.WriteString("If they take you for somebody else, that is how they take you, and not who you are.\n")
+		if s.person() {
+			b.WriteString("Where somebody else only mentions them, keep at most a what that was said of them: do not guess from it how they take you or what they mean to do.\n" +
+				"toward_me is how they are to you over all the days you know them, not how one moment went: that one is lived.\n")
+		}
 	}
 	if len(old) > 0 {
 		b.WriteString("What you knew stays by itself: do not write it again. When something new makes a line of it untrue (it was broken and is mended), or says it better, put that line's number in instead_of. " +
-			"So with each line of expect that is over: you did it, gave it up, or it came out otherwise.\n")
+			"When you say anew what was lived or how they take you, say the old and the new in one, naming the old line in both lines and instead_of.\n" +
+			"For a line of expect that is over (you did it, gave it up, it came out otherwise), and for what you took yourself for by mistake, write " + `{"says": "over", "text": "", "lines": [40], "instead_of": [3]}` + ": lines show that it is over, instead_of is the old line.\n")
 		if s.self {
 			b.WriteString("Who you are does not end with a day. Put a what in the place of a what only to say the same better, keeping all of it that is so.\n")
 		}

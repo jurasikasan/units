@@ -11,7 +11,7 @@
   {"about": "lida", "says": "lived", "text": "Угостила меня яблочным пирогом, как обещала.", "lines": ["держит пирог", "как обещала"], "instead_of": ["Обещала завтра"]},
   {"about": "gleb", "says": "toward_me", "text": "Принял меня за другую Нору, певицу.", "lines": ["Та самая певица", "ты прекрасно поёшь"]},
   {"about": "gleb", "says": "lived", "text": "Искал мои пластинки.", "lines": ["tunes a guitar"]},
-  {"about": "gleb", "says": "lived", "text": "Извинился: понял, что ошибся.", "lines": ["я ошибся"], "instead_of": ["Принял меня"]},
+  {"about": "gleb", "says": "lived", "text": "Извинился: понял, что ошибся.", "lines": ["я ошибся"], "instead_of": ["Принял меня"], "ends": [{"old": "Принял меня", "was": "Принимал меня за другую Нору."}]},
   {"about": "gleb", "says": "expect", "text": "Наверное, скоро уедет.", "lines": []},
   {"about": "cup", "says": "what", "text": "Синяя чашка с чаем.", "lines": ["a blue cup with tea"]},
   {"about": "cup", "says": "lived", "text": "Чашка была горячая.", "lines": ["какая горячая чашка"]},
@@ -38,5 +38,15 @@
   {"about": "anna", "says": "what", "text": "Строгая.", "lines": ["такая строгая"]},
   {"about": "bruno", "says": "lived", "text": "Получил лампу обратно.", "lines": ["The lamp is back"], "ends": [{"old": "Вернуть ему лампу", "was": "Ждал лампу к пятнице."}, {"old": "Чинит часы", "was": "Чинил часы."}]},
   {"about": "yourself", "says": "lived", "text": "Вернула лампу Бруно.", "lines": ["you did give"], "instead_of": ["не певица"], "ends": [{"old": "Вернуть лампу в пятницу", "was": "Собиралась вернуть лампу."}, {"old": "не певица", "was": "Была не певицей."}]},
-  {"about": "yourself", "says": "expect", "text": "Пойти в библиотеку за книгой.", "lines": ["Завтра пойду"]}
+  {"about": "yourself", "says": "expect", "text": "Пойти в библиотеку за книгой.", "lines": ["Завтра пойду"]},
+  {"about": "lida", "says": "lived", "text": "Учила нас дышать: вдох на четыре, выдох на восемь.", "lines": ["учимся дышать"]},
+  {"about": "gleb", "says": "what", "text": "Поёт в хоре с Лидой.", "lines": ["Глеб и мельник"]},
+  {"about": "gleb", "says": "toward_me", "text": "Ему, наверное, интересно, как я дышу.", "lines": ["Глеб и мельник"], "instead_of": ["Принимал меня"]},
+  {"about": "gleb", "says": "expect", "text": "Захочет петь со мной.", "lines": ["Глеб и мельник"], "instead_of": ["Извинился"]},
+  {"about": "bruno", "says": "toward_me", "text": "Не ответил на моё приветствие.", "lines": ["asleep on his feet", "Добрый вечер"], "instead_of": ["Тепло меня принял"], "ends": [{"old": "Тепло меня принял", "was": ""}]},
+  {"about": "yourself", "says": "lived", "text": "Училась у Лиды дышать.", "lines": ["Голова закружилась"]},
+  {"about": "yourself", "says": "what", "text": "Лида принесла мне книгу.", "lines": ["идти незачем"]},
+  {"about": "yourself", "says": "what", "text": "Я держу красный карандаш.", "lines": ["красный карандаш"]},
+  {"about": "yourself", "says": "what", "text": "Я ищу ноты.", "lines": ["где лежат ноты"]},
+  {"about": "yourself", "says": "over", "text": "", "lines": ["идти незачем"], "instead_of": ["Пойти в библиотеку", "Я не певица"]}
 ]

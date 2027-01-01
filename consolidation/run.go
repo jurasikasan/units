@@ -46,7 +46,8 @@ type State struct {
 	Model      string       `json:"model"`
 	Budget     Budget       `json:"budget"`
 	Spent      Budget       `json:"spent"`
-	Waited     int          `json:"waited_seconds"` // for the model's door, in all
+	Reasoning  int          `json:"reasoning_tokens"` // of those spent, the model's thoughts, where its door tells
+	Waited     int          `json:"waited_seconds"`   // for the model's door, in all
 	Made       int          `json:"cards_made"`
 	Changed    int          `json:"cards_changed"`
 	Unchanged  int          `json:"cards_unchanged"`
@@ -346,6 +347,7 @@ type attempt struct {
 	from, through int
 	times         int
 	shorter       bool // a shorter question can be put instead
+	since         int  // the last entry before what is gone through now
 	back          bool // the stretch was unread in a run before
 }
 
@@ -364,7 +366,7 @@ func (r *run) thinkOver(ctx context.Context, s *subject, ls []line, after, last 
 		if got >= last {
 			return nil
 		}
-		a := attempt{s: s, card: card, left: left, from: got + 1, times: tries}
+		a := attempt{s: s, card: card, left: left, from: got + 1, times: tries, since: after}
 		rest := since(ls, got)
 		a.lines, a.through = s.occurs(rest, last, maxEvidence)
 		switch {
@@ -418,6 +420,8 @@ func (r *run) attempt(ctx context.Context, a attempt) error {
 	v.MadeOf = append(without(v.MadeOf, unread(r.ref), 1, math.MaxInt), without(a.left, unread(r.ref), a.from, a.through)...)
 	read := Stretch{r.ref, a.from, a.through}
 	if len(a.lines) > 0 {
+		s.now = stretchOfDay{journal: r.ref, since: a.since,
+			there: slices.ContainsFunc(a.lines, func(l line) bool { return !l.mine && s.is(l.about) })}
 		q, ev := question(s, r.ref, r.req.Language, old, a.lines)
 		var ss []statement
 		system := systemFor(r.req.Name, r.req.Voice)
@@ -483,7 +487,7 @@ func (r *run) attempt(ctx context.Context, a attempt) error {
 		switch {
 		case made:
 			st.Made++
-		case tally.Written > 0:
+		case tally.Written+tally.Replaced > 0:
 			st.Changed++
 		default:
 			st.Unchanged++
@@ -548,7 +552,7 @@ func (r *run) comeBackTo(ctx context.Context, self *subject, c Card, cards []Car
 		if card == nil {
 			return nil
 		}
-		a := attempt{s: s, card: card, left: left, from: got + 1, times: tries - 1, back: true}
+		a := attempt{s: s, card: card, left: left, from: got + 1, times: tries - 1, since: l.From - 1, back: true}
 		a.lines, a.through = s.occurs(since(ls, got), l.To, maxPiece)
 		err = r.attempt(ctx, a)
 		switch {
@@ -579,6 +583,8 @@ func (t *Tally) add(o Tally) {
 	t.Outranked += o.Outranked
 	t.Held += o.Held
 	t.PlansGone += o.PlansGone
+	t.Passing += o.Passing
+	t.OfTheDay += o.OfTheDay
 }
 
 // reason names why a run stopped short.

@@ -14,7 +14,7 @@ import (
 	"github.com/jurasikasan/units/consolidation/sample"
 )
 
-var you = &subject{names: []string{"bruno"}}
+var you = &subject{names: []string{"bruno"}, now: stretchOfDay{journal: "j", there: true}}
 
 const me = "5e1f0c1a-7a3b-4c52-9d0e-3b1f6a2c9d10"
 
@@ -230,6 +230,37 @@ func TestWhoOneIs(t *testing.T) {
 	baker := Line{Says: "what", Text: "Теперь пекарь.", By: "seen"}
 	assert.Equal(t, "Чинил часы.", end([]Line{baker, clocks}, []Line{clocks}, []Line{baker}, []ending{{1, 2, "Чинил часы."}}, you, &n)[1].Text)
 	assert.Equal(t, Tally{Held: 1, Past: 1}, n)
+}
+
+// What one took oneself for by mistake goes the same day, and what is known from before does not.
+func TestSlip(t *testing.T) {
+	nora := func() *subject { return &subject{self: true, now: stretchOfDay{journal: "j", since: 10}} }
+	slip := Line{Says: "what", Text: "Я шью паруса.", By: "guessed", RestsOn: []Stretch{{"j", 12, 12}}}
+	before := Line{Says: "what", Text: "Я новенькая.", By: "guessed", RestsOn: []Stretch{{"j", 3, 3}}}
+	plan := Line{Says: "expect", Text: "Пойти за нитками.", By: "guessed"}
+	ev := []evidence{{old: 1}, {old: 2}, {old: 3}, {kind: told, teller: "lida", rests: []Stretch{{"j", 15, 15}}}}
+	var n Tally
+	got := rewrite([]Line{slip, before, plan}, ev, []statement{{over, "", []int{4}, []int{1, 2, 3}}}, nora(), &n)
+	assert.Equal(t, []Line{before}, got)
+	assert.Equal(t, Tally{Replaced: 2, Held: 1}, n)
+	n = Tally{}
+	got = rewrite([]Line{slip}, ev[:1], []statement{{over, "", []int{1}, []int{1}}}, nora(), &n)
+	assert.Len(t, got, 1, "what shows it is to be lived, not known")
+}
+
+func TestHowTheyAreToMe(t *testing.T) {
+	warm := Line{Says: "toward_me", Text: "Тепло относится ко мне.", By: "guessed"}
+	ev := []evidence{{kind: own, old: 1}, {kind: seen, of: true, rests: []Stretch{{"j", 9, 9}}}}
+	var n Tally
+	got := rewrite([]Line{warm}, ev, []statement{{"toward_me", "Не ответил.", []int{2}, []int{1}}}, you, &n)
+	assert.Len(t, got, 2, "set beside")
+	assert.Equal(t, got, end(got, []Line{warm}, got[:1], []ending{{1, 2, "Был тёплым."}}, you, &n))
+	got = rewrite([]Line{warm}, ev, []statement{{"toward_me", "Тепло относится, но однажды не ответил.", []int{1, 2}, []int{1}}}, you, &n)
+	assert.Len(t, got, 1, "says both")
+	old := []Line{{Says: "toward_me", Text: "c"}, {Says: "toward_me", Text: "b"}, {Says: "toward_me", Text: "a"}, {Says: "toward_me", Text: "first"}}
+	got = rewrite(old, []evidence{4: {kind: seen, of: true, rests: []Stretch{{"j", 9, 9}}}}, []statement{{"toward_me", "new", []int{5}, nil}}, you, &n)
+	require.Len(t, got, 4)
+	assert.Equal(t, "new first", got[0].Text+" "+got[3].Text)
 }
 
 func TestPlansDoNotPileUp(t *testing.T) {

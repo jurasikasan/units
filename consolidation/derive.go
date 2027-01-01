@@ -13,7 +13,8 @@ type evidence struct {
 	kind   kind
 	teller string
 	rests  []Stretch
-	old    int // the card's line it is, from 1; 0 for the journal's
+	old    int  // the card's line it is, from 1; 0 for the journal's
+	of     bool // it is of the subject itself, and no mere mention
 }
 
 // statement is one thing the model wrote, before it is known what it is worth.
@@ -55,6 +56,9 @@ const (
 	maxRests  = 64
 	maxMadeOf = 64
 	maxPlans  = 4 // lines of expect on a card
+	maxToward = 4 // of toward_me
+	maxSelf   = 6 // of who the owner is, on its own card
+	maxSelves = 2 // and of these in one going through
 )
 
 // Tally counts what became of what the model wrote.
@@ -72,6 +76,8 @@ type Tally struct {
 	Outranked   int `json:"outranked"`    // old lines a less sure one was to replace, and did not
 	Held        int `json:"held"`         // old lines of who or what it is that something else was to replace, and did not
 	PlansGone   int `json:"plans_gone"`   // old plans and hopes that gave their place to newer ones
+	Passing     int `json:"passing"`      // guesses of somebody who was not there, from a mention of them
+	OfTheDay    int `json:"of_the_day"`   // said as who the owner is, and written as lived
 }
 
 // rewrite makes a card's next lines out of the last and what the model wrote. An old line stays
@@ -80,33 +86,76 @@ type Tally struct {
 func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) []Line {
 	gone := map[int]bool{}
 	have := map[string]bool{}
+	of.now.passing = map[string]bool{}
+	selves, today := 0, 0
 	for _, l := range old {
 		have[plainWords(l.Text)] = true
+		if of.self && l.Says == "what" {
+			selves++
+			if of.ofNow(l) {
+				today++
+			}
+		}
 	}
 	var fresh []Line
 	var stands []bool // whether the fresh line stands in place of an old one
 	for _, s := range ss {
 		text := cut(strings.Join(strings.Fields(s.text), " "), maxText-1)
-		if text == "" || !knownSays[s.says] && s.says != felt {
+		if s.says == over {
+			text = over
+		}
+		if text == "" || !knownSays[s.says] && s.says != felt && s.says != over {
 			t.Malformed++
 			continue
 		}
 		var on []evidence
 		var rests []Stretch
-		fromJournal := false
+		fromJournal, mention := false, of.person()
 		for _, n := range s.rests {
 			if n < 1 || n > len(ev) {
 				continue
 			}
 			on = append(on, ev[n-1])
 			rests = append(rests, ev[n-1].rests...)
-			fromJournal = fromJournal || ev[n-1].old == 0
+			if ev[n-1].old == 0 {
+				fromJournal = true
+				mention = mention && !ev[n-1].of && ev[n-1].kind != seen
+			}
 		}
 		if len(on) == 0 {
 			t.Unfounded++
 			continue
 		}
 		by, teller := learned(s.says, on)
+		// What the owner says to somebody who is there is no mention.
+		mention = mention && fromJournal && (by == "told" || !of.now.there)
+		if s.says == over {
+			for _, n := range s.insteadOf {
+				if n < 1 || n > len(old) || gone[n] {
+					continue
+				}
+				o := old[n-1]
+				slip := o.Says == "what" && o.By == "guessed" && of.ofNow(o)
+				switch {
+				case !fromJournal || mention || o.Says != "expect" && !slip:
+					t.Held++
+				case sure[by] < sure[o.By]:
+					t.Outranked++
+				default:
+					gone[n] = true
+					t.Replaced++
+					if slip && of.self {
+						selves--
+						today--
+					}
+				}
+			}
+			continue
+		}
+		if mention && !of.now.there && s.says != felt && s.says != "what" && (by == "guessed" || s.says != "lived") {
+			t.Passing++
+			continue
+		}
 		if s.says == felt {
 			// Nothing but the owner's own word shows what it felt.
 			if !slices.ContainsFunc(on, func(e evidence) bool { return e.kind == own }) {
@@ -123,8 +172,8 @@ func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) [
 		for _, n := range s.insteadOf {
 			switch {
 			case n < 1 || n > len(old) || gone[n]:
-			case old[n-1].Says == "what" && !anew(old[n-1], s.says, text, of):
-				t.Held++ // what it was may yet be said as past
+			case gives(old[n-1], s.says, text, slices.Contains(s.rests, n), mention, of) != whole:
+				t.Held++ // it may yet be said as past
 			case sure[by] >= sure[old[n-1].By]:
 				instead = append(instead, n)
 			default:
@@ -136,14 +185,31 @@ func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) [
 			continue
 		}
 		have[plainWords(text)] = true
+		of.now.passing[text] = mention
 		for _, n := range instead {
 			gone[n] = true
 			t.Replaced++
+			if of.self && old[n-1].Says == "what" {
+				selves--
+				if of.ofNow(old[n-1]) {
+					today--
+				}
+			}
+		}
+		if of.self && s.says == "what" {
+			// Who one is will be so tomorrow: of the many things a day says so, two at most are.
+			if selves >= maxSelf || today >= maxSelves && len(instead) == 0 {
+				s.says = "lived"
+				t.OfTheDay++
+			} else {
+				selves++
+				today++
+			}
 		}
 		fresh = append(fresh, Line{Says: s.says, Text: text, By: by, Teller: teller, RestsOn: join(rests, maxRests)})
 		stands = append(stands, len(instead) > 0)
 	}
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && len(gone) == 0 {
 		return old
 	}
 	var kept []Line
@@ -169,10 +235,26 @@ func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) [
 			}
 		}
 	}
-	// On a full card guesses do, of who or what it is the last; who the owner is, never.
-	for _, what := range []bool{false, true} {
+	// How somebody is to one is gathered over days: what was first and what is last stay.
+	toward := 0
+	for _, l := range slices.Concat(fresh, kept) {
+		if l.Says == "toward_me" {
+			toward++
+		}
+	}
+	for i := 0; i < len(kept) && toward > maxToward; i++ {
+		if kept[i].Says == "toward_me" {
+			kept = slices.Delete(kept, i, i+1)
+			toward--
+			i--
+			t.GuessesGone++
+		}
+	}
+	// On a full card guesses do, how they take one and who they are the last; who the owner is, never.
+	last := map[string]int{"toward_me": 1, "what": 2}
+	for turn := range 3 {
 		for i := len(kept) - 1; i >= 0 && len(fresh)+len(kept) > maxLines; i-- {
-			if kept[i].By == "guessed" && (kept[i].Says == "what") == what && (!what || !of.self) {
+			if kept[i].By == "guessed" && last[kept[i].Says] == turn && (turn < 2 || !of.self) {
 				kept = slices.Delete(kept, i, i+1)
 				t.GuessesGone++
 			}
@@ -202,6 +284,53 @@ func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) [
 // felt is what a model may say of a statement and memory does not know: it is written as lived.
 const felt = "felt"
 
+// over is what a model may say of an old line, with what shows it: a plan that is no more, or what
+// one took oneself for by mistake this very day.
+const over = "over"
+
+// How an old line yields to a new one: not at all, by being said as past, or whole.
+const (
+	not = iota
+	past
+	whole
+)
+
+// gives tells how an old line yields to a new one that is to stand in its place, whichever is the
+// surer. Both: the new one rests on the old, and so says the two in one. Mention: it was only
+// said of somebody, by somebody else.
+func gives(o Line, says, text string, both, mention bool, of *subject) int {
+	switch o.Says {
+	case "what":
+		switch {
+		case says != "what":
+			return not
+		case anew(o, says, text, of), of.self && of.ofNow(o):
+			return whole
+		}
+		return past
+	case "lived":
+		if both && !mention {
+			return whole
+		}
+		return not
+	case "toward_me":
+		// One moment does not end what was gathered over days.
+		switch {
+		case mention:
+			return not
+		case both && says == "toward_me" && shared(o.Text, text, of) > 0:
+			return whole
+		case o.By == "told":
+			return past
+		}
+		return not
+	}
+	if mention {
+		return not
+	}
+	return whole
+}
+
 // anew: a statement says the same as an old line of who or what it is, in other words: it is of
 // the same kind and keeps something of its words, and on the owner's own card half of them.
 // Nothing else takes such a line off: who somebody is does not end in a day.
@@ -209,10 +338,15 @@ func anew(old Line, says, text string, of *subject) bool {
 	if says != "what" {
 		return false
 	}
-	names := stems(strings.Join(of.names, " "))
-	now := stems(text)
+	part := shared(old.Text, text, of)
+	return part > 0 && (!of.self || part >= 0.5)
+}
+
+// shared is how much of the old words the new have, names apart.
+func shared(old, text string, of *subject) float64 {
+	names, now := stems(strings.Join(of.names, " ")), stems(text)
 	all, kept := 0, 0
-	for w := range stems(old.Text) {
+	for w := range stems(old) {
 		if names[w] {
 			continue
 		}
@@ -221,10 +355,10 @@ func anew(old Line, says, text string, of *subject) bool {
 			kept++
 		}
 	}
-	if of.self {
-		return all > 0 && 2*kept >= all
+	if all == 0 {
+		return 0
 	}
-	return kept > 0
+	return float64(kept) / float64(all)
 }
 
 // stems is the words of four letters or more by their first four, so that cases are one.
@@ -261,26 +395,24 @@ func part(was, now []Line, self bool) (old, fresh []Line) {
 // was, when what they are now is said in no word of it; and a line that does not say what they
 // are ends nothing of it. A guess ends guesses.
 func end(now, old, fresh []Line, es []ending, of *subject, t *Tally) []Line {
-	gone, past := map[string]bool{}, map[string]string{}
+	gone, was := map[string]bool{}, map[string]string{}
 	for _, e := range es {
 		n := e.new - len(old)
 		if e.old < 1 || e.old > len(old) || n < 1 || n > len(fresh) {
 			continue
 		}
 		o, by := old[e.old-1], fresh[n-1].By
-		what := o.Says == "what"
-		held := what && fresh[n-1].Says != "what"
-		apart := what && !anew(o, fresh[n-1].Says, fresh[n-1].Text, of)
-		was := cut(strings.Join(strings.Fields(e.was), " "), maxText-1)
+		yields := gives(o, fresh[n-1].Says, fresh[n-1].Text, false, of.now.passing[fresh[n-1].Text], of)
+		said := cut(strings.Join(strings.Fields(e.was), " "), maxText-1)
 		switch {
-		case gone[o.Text] || past[o.Text] != "":
-		case held:
+		case gone[o.Text] || was[o.Text] != "":
+		case yields == not:
 			t.Held++
-		case sure[by] >= sure[o.By] && !apart:
+		case sure[by] >= sure[o.By] && yields == whole:
 			gone[o.Text] = true
 			t.Replaced++
-		case (by == "told" || sure[by] >= sure[o.By]) && was != "" && plainWords(was) != plainWords(o.Text):
-			past[o.Text] = was
+		case (by == "told" || sure[by] >= sure[o.By]) && said != "" && plainWords(said) != plainWords(o.Text):
+			was[o.Text] = said
 			t.Past++
 		default:
 			t.Outranked++
@@ -291,8 +423,8 @@ func end(now, old, fresh []Line, es []ending, of *subject, t *Tally) []Line {
 		if gone[l.Text] {
 			continue
 		}
-		if was := past[l.Text]; was != "" {
-			l.Text = was
+		if said := was[l.Text]; said != "" {
+			l.Text = said
 		}
 		out = append(out, l)
 	}

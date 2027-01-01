@@ -141,10 +141,10 @@ func TestTwoNights(t *testing.T) {
 	assert.Equal(t, []string{"told bruno: Бруно её починил.", "told bruno: Была сломана.", "seen: Раньше она не горела."},
 		known(w.cards()["urn:thing:lamp:"]), "what it was is said as past")
 	assert.NotContains(t, known(w.cards()[me]), "guessed: Я не трону лампу.")
-	assert.Equal(t, 2, st.Lines.Past)
+	assert.Equal(t, 3, st.Lines.Past, "the lamp, twice, and how Gleb took her")
 
 	// Places with doors and a hum, two rooms, two Annas, a plan that was carried out.
-	w.threads.Append(sample.Journal()[69:]...)
+	w.threads.Append(sample.Journal()[69:95]...)
 	st = w.run()
 	require.Equal(t, "done", st.State, st.Error)
 	third := w.cards()
@@ -158,6 +158,26 @@ func TestTwoNights(t *testing.T) {
 	assert.NotContains(t, known(third[me]), "guessed: Вернуть лампу в пятницу.", "she did")
 	assert.Contains(t, known(third["urn:body:bruno:"]), "told bruno: Чинит часы в своей мастерской.")
 	assert.Equal(t, 2, st.Lines.Held)
+
+	// One named in a list, one who did not answer once, a plan given up, and much that was so for a moment.
+	w.threads.Append(sample.Journal()[95:]...)
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	fourth := w.cards()
+	assert.Equal(t, []string{"told lida: Поёт в хоре с Лидой.", "seen: Искал мои пластинки.", "told gleb: Извинился: понял, что ошибся.",
+		"told gleb: Принимал меня за другую Нору."}, known(fourth["urn:body:gleb:"]), "what was said of him is added, and nothing else of his changes")
+	assert.Equal(t, 2, st.Lines.Passing)
+	assert.Subset(t, known(fourth["urn:body:bruno:"]), []string{"told bruno: Тепло меня принял, угостил чаем.", "guessed: Не ответил на моё приветствие."})
+	assert.NotContains(t, known(fourth[me]), "guessed: Пойти в библиотеку за книгой.")
+	assert.Contains(t, known(fourth[me]), "guessed: Я не певица.", "and that is no plan")
+	assert.Equal(t, 1, st.Lines.OfTheDay)
+	whats := 0
+	for _, l := range fourth[me].Now.Lines {
+		if l.Says == "what" {
+			whats++
+		}
+	}
+	assert.Equal(t, 4, whats, "two a day")
 }
 
 func keys(m map[string]Card) (out []string) {
@@ -472,6 +492,36 @@ func TestQuota(t *testing.T) {
 	n := quota(w, 1<<30, "No deployments available, try again in 5 ms.", "")
 	assert.Equal(t, "model_busy", w.run().Reason)
 	assert.Equal(t, int32(6), n.Load())
+}
+
+// An answer may be long, and a little of the budget is kept for it: what the others took, twice.
+func TestLongAnswers(t *testing.T) {
+	w := newWorld(t, 40)
+	var asked []int
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		var q struct {
+			Max int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		asked = append(asked, q.Max)
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(rw, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"[]"}}],
+			"usage":{"prompt_tokens":1000,"completion_tokens":600,"total_tokens":1600,"completion_tokens_details":{"reasoning_tokens":550}}}`)
+		return true
+	}
+	st := w.run(Budget{Tokens: leastTokens})
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 7*550, st.Reasoning)
+	assert.Equal(t, 16000, asked[0])
+
+	// Cut because the budget had no more, it is not taken for unreadable.
+	w = newWorld(t, 40)
+	w.s.cfg.Answer = 40000
+	w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { return reply(rw, "", "length") }
+	st = w.run(Budget{Tokens: leastTokens})
+	assert.Equal(t, "budget", st.Reason)
+	assert.Zero(t, st.Unreadable)
+	assert.Empty(t, w.cards())
 }
 
 // What is no longer so cannot be read: every line stays, and the run goes on.

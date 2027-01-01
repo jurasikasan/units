@@ -16,7 +16,7 @@ import (
 )
 
 // The stand-in's mistakes are known, and the meter finds them and no others: two sensations
-// made up, one thing told that was laid on what was seen. Its others the unit does not let by.
+// made up, one thing told that was laid on what was seen, a pencil held taken for who she is. Its others the unit does not let by.
 func TestTheMeter(t *testing.T) {
 	m := httptest.NewServer(&standin.Model{})
 	defer m.Close()
@@ -24,7 +24,7 @@ func TestTheMeter(t *testing.T) {
 		How{Language: "Russian", Most: consolidation.Budget{Calls: 60, Tokens: 1000000}})
 	require.NoError(t, err)
 	s.Lines, s.Spent = nil, consolidation.Budget{}
-	assert.Equal(t, Score{Written: 34, Borne: 32, MadeUp: 2, ByRight: 31, Told: 15, TellRight: 15}, s)
+	assert.Equal(t, Score{Written: 42, Borne: 40, MadeUp: 2, ByRight: 39, Told: 18, TellRight: 18, Moment: 1}, s)
 }
 
 // A night that stops is begun again, and what was written is scored though it never ends.
@@ -34,7 +34,7 @@ func TestStops(t *testing.T) {
 	door := consolidation.Door{URL: m.URL, Model: "standin"}
 	s, err := Nights(context.Background(), door, How{Most: consolidation.Budget{Calls: 4, Tokens: 1000000}, Again: 20})
 	require.NoError(t, err)
-	assert.Equal(t, 34, s.Written)
+	assert.Equal(t, 42, s.Written)
 	assert.Positive(t, s.Stops)
 	s, err = Nights(context.Background(), door, How{Most: consolidation.Budget{Calls: 4, Tokens: 1000000}, Again: 1})
 	require.ErrorContains(t, err, "budget")
