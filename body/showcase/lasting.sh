@@ -2,15 +2,19 @@
 # Acts that last: the demo is the application, space, Pasha, and the model behind
 # Alice's brain and Boris's. Each has a book; a page of it, and a search in it,
 # take 12 seconds. It checks:
+#   - given the book in words, Alice lets them pass before she reads: nothing
+#     that lasts begins while who spoke waits for an answer;
 #   - Alice reads, Boris searches; Pasha begins to speak: Alice's reading is
 #     broken off as he begins, at the book too, and Boris's search is not;
-#   - Alice answers him while Boris still searches; Boris answers when it is done;
+#   - Pasha asks, and Alice's mind chooses the book again: it is refused, and she
+#     answers him while Boris still searches; Boris answers when it is done;
 #   - Alice's memory says in words what broke her reading off and by whom;
-#   - she reads again and goes on from where she was, in less than a page's time;
+#   - then she takes the book up again by herself; Boris's answer breaks it off
+#     once more, she lets it pass, and reads on from where she was to the end;
 #   - Pasha's "mhm" breaks nothing off.
 set -eu
 exec python3 -u - <<'PY'
-import json, os, sys, threading, time
+import json, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path[:0] = ["/", os.environ.get("LIB", "/")]
 from lib import Redis, acts, check, get, send, wait
@@ -30,21 +34,37 @@ def words(content):
     return content if isinstance(content, str) else " | ".join(p.get("text", "") for p in content or [])
 
 
+refused = []  # whose calls were
+
+
+def choose(who, messages):
+    """Both minds: given the book, or broken off in it, they take it up. Asked
+    something, Boris answers; Alice takes the book up again, and answers when
+    that is refused. Else they let it pass."""
+    does = DOES[who]
+    no = messages[-1]["role"] == "tool" and "was not done" in words(messages[-1]["content"])
+    if no:
+        refused.append(who)
+        messages = messages[:-2]
+    new, book = "", False  # what is new comes after the last thing they did themselves
+    for m in messages:
+        new = "" if m["role"] in ("assistant", "tool", "system") else new + words(m["content"]) + "\n"
+        book = book or m["role"] == "user" and re.search(r"\bbook\b", words(m["content"])) \
+            or m["role"] == "tool" and "Broken off" in words(m["content"])
+        if any(c["function"]["name"] == does[0] for c in m.get("tool_calls") or []):
+            book = False
+    asked = "dinner" in new
+    if asked and (no or who == "boris"):
+        return "speak_aloud", {"text": f"Yes, {who} is coming."}
+    return does if (asked or book) and not no else ("skip_turn", {})
+
+
 class Model(BaseHTTPRequestHandler):
-    """Both minds: asked something, they answer; told to go on, or given the
-    book, they take it up; else they let it pass."""
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         who = req["model"]
-        new = ""  # what is new comes after the last thing they did themselves
-        for m in req["messages"]:
-            new = "" if m["role"] in ("assistant", "tool", "system") else new + words(m["content"]) + "\n"
-        name, args = "skip_turn", {}
-        if "dinner" in new:
-            name, args = "speak_aloud", {"text": f"Yes, {who} is coming."}
-        elif "book" in new:
-            name, args = DOES[who]
+        name, args = choose(who, req["messages"])
         msg = {"role": "assistant", "content": "…", "tool_calls": [
             {"id": f"call_{time.monotonic_ns()}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
         out = json.dumps({"id": "x", "object": "chat.completion", "created": 0, "model": who, "choices": [
@@ -70,6 +90,11 @@ def begun(who, tool):
 def done(who, tool, n=1):
     got = acts(r.entries(f"body_{who}_events"), tool)
     return got[n - 1]["data"] if len(got) >= n else None
+
+
+def whole():
+    """Alice's readings that came to the end of a page."""
+    return [e["data"] for e in acts(r.entries("body_alice_events"), "read") if not e["data"]["is_error"]]
 
 
 def pasha(*records, to=("alice", "boris")):
@@ -102,6 +127,7 @@ for who, other in (("alice", "boris"), ("boris", "alice")):
 pasha(START, {"n": "speech", "vs": "Here is a book for you both."})
 wait("Alice to read", lambda: begun("alice", "read"), seconds=20)
 wait("Boris to search", lambda: begun("boris", "search"), seconds=20)
+check(refused == ["alice"] and done("alice", "skip_turn"), "Alice lets Pasha's words pass before she reads, and Boris just searches")
 time.sleep(3)
 at = time.time()
 pasha(START)
@@ -112,6 +138,7 @@ time.sleep(1)
 pasha({"n": "speech", "vs": "Are you coming to dinner?"})
 said = wait("Alice to answer", lambda: done("alice", "speak_aloud"), seconds=10)
 check(said["result"]["spoken"] == "Yes, alice is coming." and not done("boris", "search"), "she answers him while Boris still searches")
+check(refused == ["alice"] * 2 and len(begun("alice", "read")) == 1, "she chose the book again, and it did not begin before the answer")
 found = wait("Boris to find it", lambda: done("boris", "search"), seconds=20)
 check(not found["is_error"] and "pages 3 and 41" in json.dumps(found["result"]), "Boris's search was not broken off")
 wait("Boris to answer", lambda: done("boris", "speak_aloud"), seconds=20)
@@ -119,9 +146,8 @@ print("ok: Boris answers after it")
 check(CAUSE in memory("alice"), f"Alice's memory says: {CAUSE}")
 check("Broken off" not in memory("boris"), "and Boris's nothing of the kind")
 
-time.sleep(2)
-pasha(START, {"n": "speech", "vs": "Go on with the book, Alice."}, to=("alice",))
-again = wait("Alice to read to the end", lambda: done("alice", "read", 2), seconds=25)
+again = wait("Alice to read to the end", whole, seconds=30)[0]
+check("Broken off before its end: boris" in memory("alice"), "Boris's answer broke her reading off too, and she went back to it by herself")
 print("the book:", again["result"]["content"][0]["text"])
 check("You went on from 0%" not in json.dumps(again["result"]) and "You went on from" in json.dumps(again["result"]), "she goes on from where she was")
 
@@ -130,12 +156,13 @@ code, _ = send("PUT", f"{BRAINS}/brains/alice", {
     "subject": SUBJECTS["alice"], "body": f"{H}/bodies/alice", "acts_in_row": 1, "act_timeout": "60s",
     "backchannel": {"list": {"*": ["mhm"]}}, "policy": {"model_url": MODEL + "/v1", "model": "alice", "images": False}})
 check(code == 200, "Alice's brain is told what a backchannel is")
+before = len(begun("alice", "read"))
 pasha(START, {"n": "speech", "vs": "And the next page of the book."}, to=("alice",))
-wait("Alice to read on", lambda: len(begun("alice", "read")) == 3, seconds=20)
+wait("Alice to read on", lambda: len(begun("alice", "read")) > before, seconds=20)
 pasha(START, to=("alice",))
 time.sleep(0.4)
 pasha({"n": "speech", "vs": "Mhm."}, to=("alice",))
-third = wait("the page to end", lambda: done("alice", "read", 3), seconds=25)
-check(not third["is_error"], "his “mhm” breaks nothing off")
+wait("the page to end", lambda: len(begun("alice", "read")) == len(acts(r.entries("body_alice_events"), "read")), seconds=25)
+check(len(whole()) == 2, "his “mhm” breaks nothing off")
 print("PASS")
 PY
