@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,14 +22,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Hands (CONTRACT §2.8): what the body is given to hold. A thing is any MCP
-// server over streamable HTTP — a phone, a chat, a ready-made server with
-// only tools — put into the body's hands by whoever plays space, never by
-// the head. The body keeps one MCP client per thing, offers its tools on its
-// own /mcp under the thing's prefix (<thing>__<tool>), records every call as
-// its act, and carries what the thing shows — its resources, as they are
-// updated — to its eye, the thing named as the source (urn:thing:<id>:).
-// Where a thing is and who holds it is space's; the body only carries it.
+// Hands (CONTRACT §2.8): what the body holds, and how much fits. A thing may
+// be an MCP server over streamable HTTP — a phone, a chat, a ready-made
+// server with only tools: the body keeps one MCP client per such thing,
+// offers its tools on its own /mcp under the thing's prefix (<thing>__<tool>),
+// records every call as its act, and carries what the thing shows — its
+// resources, as they are updated — to its eye, the thing named as the source
+// (urn:thing:<id>:). Where a thing is and who has it is space's, which tells
+// the body what it holds; what the body does itself is in reach.go.
 
 // DefaultThingCheck is how often a held thing is asked for its tools: how
 // soon one gone silent is noticed, and a changed list seen without a word.
@@ -65,23 +67,29 @@ func CheckExit(name string) error {
 // thing lying in a location.
 func ThingURN(id string) string { return "urn:thing:" + id + ":" }
 
-// Hold is what PUT /bodies/{name}/held/{thing} says: where the thing's MCP
-// is, and the headers it is reached with (kept in memory only, never told).
-type Hold struct {
-	MCP     string            `json:"mcp"`
-	Headers map[string]string `json:"headers,omitempty"`
+// Given is a thing as whoever plays space tells it to its holder: what it
+// looks like in words and, when it can be used, where its MCP is and the
+// headers it is reached with (kept in memory only, never told). By is who
+// gives it; empty, it is the world's word.
+type Given struct {
+	ID          string            `json:"id,omitempty"`
+	Description string            `json:"description,omitempty"`
+	MCP         string            `json:"mcp,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	By          string            `json:"by,omitempty"`
 }
 
 // Held is a thing as GET /bodies/{name} tells it: never its headers.
 type Held struct {
-	ID string `json:"id"`
-	// MCP is where it is reached.
-	MCP string `json:"mcp"`
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+	// MCP is where it is reached; empty: a thing with no tools now.
+	MCP string `json:"mcp,omitempty"`
 	// Answers: its client is connected and its tools are on the body's /mcp.
 	Answers bool `json:"answers"`
 	// Tools are its tools as the head sees them: <thing>__<tool>.
 	Tools  []string         `json:"tools"`
-	Counts map[string]int64 `json:"counts"`
+	Counts map[string]int64 `json:"counts,omitempty"`
 }
 
 type thingCounts struct {
@@ -101,9 +109,10 @@ func (c *thingCounts) snapshot() map[string]int64 {
 
 // thing is one held thing and its client.
 type thing struct {
-	id   string
-	hold Hold
-	n    thingCounts
+	id      string
+	mcp     string
+	headers map[string]string
+	n       thingCounts
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -111,6 +120,7 @@ type thing struct {
 	look   chan struct{} // tools/list_changed or resources/list_changed came
 
 	mu      sync.Mutex
+	looks   string // its description
 	cs      *mcp.ClientSession
 	listed  string   // the last tool list mounted, as JSON: unchanged, nothing is redone
 	mounted []string // its tools on the body's /mcp
@@ -127,7 +137,17 @@ func (t *thing) view() Held {
 	defer t.mu.Unlock()
 	tools := append([]string{}, t.mounted...)
 	sort.Strings(tools)
-	return Held{ID: t.id, MCP: t.hold.MCP, Answers: t.cs != nil, Tools: tools, Counts: t.n.snapshot()}
+	h := Held{ID: t.id, Description: t.looks, MCP: t.mcp, Answers: t.cs != nil, Tools: tools}
+	if t.mcp != "" {
+		h.Counts = t.n.snapshot()
+	}
+	return h
+}
+
+func (t *thing) described() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.looks
 }
 
 func poke(ch chan struct{}) {
@@ -137,16 +157,23 @@ func poke(ch chan struct{}) {
 	}
 }
 
-// checkHold refuses a hold that names no MCP over HTTP.
-func checkHold(id string, h Hold) error {
-	if err := CheckThing(id); err != nil {
+// check holds a thing told to its shape.
+func (g *Given) check() error {
+	if err := CheckThing(g.ID); err != nil {
 		return fmt.Errorf("bad_argument: thing: %v", err)
 	}
-	u, err := url.Parse(h.MCP)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("bad_argument: mcp %q is not an http(s) URL", h.MCP)
+	g.Description = strings.Join(strings.Fields(g.Description), " ")
+	if g.MCP == "" {
+		if len(g.Headers) > 0 {
+			return errors.New("bad_argument: headers without an mcp")
+		}
+		return nil
 	}
-	for k := range h.Headers {
+	u, err := url.Parse(g.MCP)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("bad_argument: mcp %q is not an http(s) URL", g.MCP)
+	}
+	for k := range g.Headers {
 		if k == "" || strings.ContainsAny(k, " :\r\n") {
 			return fmt.Errorf("bad_argument: header %q", k)
 		}
@@ -154,60 +181,157 @@ func checkHold(id string, h Hold) error {
 	return nil
 }
 
-// Hold puts a thing into the body's hands: its client is connected on its
-// own time, its tools offered once it answers. The same hold again changes
-// nothing; another (a new URL or headers) lets the old client go first.
-// created: the body did not hold it.
-func (b *Body) Hold(id string, h Hold) (bool, error) {
-	if err := checkHold(id, h); err != nil {
-		return false, err
+// ErrFull is a gift the hands have no room for.
+var ErrFull = errors.New("full")
+
+// full: the hands take no more of what one picks up or is given; a thing being
+// picked up has its place already. Under handsMu, as the three after it.
+func (b *Body) full() bool {
+	n := len(b.held)
+	if b.asked != nil && b.asked.take {
+		n++
 	}
-	b.handsMu.Lock()
-	defer b.handsMu.Unlock()
+	return b.Cfg.Hands > 0 && n >= b.Cfg.Hands
+}
+
+func (b *Body) heldIDs() []string { return slices.Sorted(maps.Keys(b.held)) }
+
+// have puts a thing into the hands, its client connected on its own time and
+// its tools offered once it answers; one held already is described anew, and
+// reached anew when it is reached otherwise. fresh: it was not held.
+func (b *Body) have(g Given) (fresh bool, err error) {
 	if b.lifeCtx == nil || b.lifeCtx.Err() != nil {
 		return false, errors.New("the body is not alive")
 	}
-	old := b.held[id]
+	b.told = true
+	old := b.held[g.ID]
 	if old != nil {
-		if sameHold(old.hold, h) {
+		if old.mcp == g.MCP && maps.Equal(old.headers, g.Headers) {
+			old.mu.Lock()
+			old.looks = g.Description
+			old.mu.Unlock()
 			return false, nil
 		}
 		b.release(old)
 	}
 	ctx, cancel := context.WithCancel(b.lifeCtx)
-	t := &thing{id: id, hold: h, cancel: cancel, done: make(chan struct{}),
+	t := &thing{id: g.ID, mcp: g.MCP, headers: g.Headers, looks: g.Description, cancel: cancel, done: make(chan struct{}),
 		lost: make(chan struct{}, 1), look: make(chan struct{}, 1)}
-	b.held[id] = t
-	go func() { defer close(t.done); b.carry(ctx, t) }()
-	b.Log.Info("hands: holds", "thing", id, "mcp", h.MCP)
+	b.held[g.ID] = t
+	if t.mcp == "" {
+		close(t.done)
+	} else {
+		go func() { defer close(t.done); b.carry(ctx, t) }()
+	}
+	b.Log.Info("hands: holds", "thing", g.ID, "description", g.Description, "mcp", g.MCP)
 	return old == nil, nil
 }
 
-func sameHold(a, b Hold) bool {
-	if a.MCP != b.MCP || len(a.Headers) != len(b.Headers) {
+// Put is a thing come to the body's hands by somebody else's doing: given by
+// another (By), and refused when they are full (ErrFull), or put there by the
+// world, whose word is never refused. One held already is told anew.
+func (b *Body) Put(g Given) (fresh bool, err error) {
+	if err := g.check(); err != nil {
+		return false, err
+	}
+	b.handsMu.Lock()
+	defer b.handsMu.Unlock()
+	was := b.held[g.ID]
+	if g.By != "" && was == nil && b.full() {
+		return false, ErrFull
+	}
+	if was != nil && was.described() == g.Description && was.mcp == g.MCP && maps.Equal(was.headers, g.Headers) {
+		b.meanwhile(g.ID, true)
+		return false, nil
+	}
+	if fresh, err = b.have(g); err != nil {
+		return false, err
+	}
+	b.meanwhile(g.ID, true)
+	if fresh {
+		b.handsChanged(change{What: "put", Thing: inHand{ID: g.ID, Description: g.Description}, By: g.By})
+	} else {
+		b.handsChanged()
+	}
+	return fresh, nil
+}
+
+// meanwhile notes what is told of a thing space is being asked about.
+func (b *Body) meanwhile(id string, held bool) {
+	if a := b.asked; a != nil && (id == "" || a.thing == id) {
+		a.put, a.taken = held, !held
+	}
+}
+
+// Take is a thing gone from the body's hands by nobody's act of its own: its
+// tools off /mcp, its client closed. false: it held none of that id.
+func (b *Body) Take(id string) bool {
+	b.handsMu.Lock()
+	defer b.handsMu.Unlock()
+	t := b.held[id]
+	if t == nil {
+		if a := b.asked; a != nil && a.take && a.thing == id {
+			b.meanwhile(id, false) // picked up, and gone before it was known
+			return true
+		}
 		return false
 	}
-	for k, v := range a.Headers {
-		if w, ok := b.Headers[k]; !ok || w != v {
-			return false
-		}
-	}
+	b.meanwhile(id, false)
+	looks := t.described()
+	b.release(t)
+	b.Log.Info("hands: taken", "thing", id)
+	b.handsChanged(change{What: "taken", Thing: inHand{ID: id, Description: looks}})
 	return true
 }
 
-// LetGo takes a thing from the body's hands: its tools gone from /mcp, its
-// client closed. false: it held none of that id.
-func (b *Body) LetGo(id string) bool {
+// PutAll is all the body holds, told whole: what it has beside it goes, what
+// it lacks comes. It is how things are, not something that happened.
+func (b *Body) PutAll(gs []Given) error {
+	if gs == nil {
+		return errors.New("bad_argument: things is all the body holds, [] when nothing")
+	}
+	want := map[string]bool{}
+	for i := range gs {
+		if err := gs[i].check(); err != nil {
+			return err
+		}
+		if want[gs[i].ID] {
+			return fmt.Errorf("bad_argument: %s is told twice", gs[i].ID)
+		}
+		want[gs[i].ID] = true
+	}
 	b.handsMu.Lock()
-	t := b.held[id]
-	if t != nil {
+	defer b.handsMu.Unlock()
+	told, was := b.told, b.inHands()
+	for id, t := range b.held {
+		if !want[id] {
+			b.release(t)
+		}
+	}
+	for _, g := range gs {
+		if _, err := b.have(g); err != nil {
+			return err
+		}
+	}
+	b.told = true
+	if !told || !slices.Equal(was, b.inHands()) {
+		b.Log.Info("hands: told all they hold", "things", b.heldIDs())
+		b.handsChanged()
+	}
+	return nil
+}
+
+// Untell: the body is in no world now; what it holds is nobody's to say.
+func (b *Body) Untell() {
+	b.handsMu.Lock()
+	defer b.handsMu.Unlock()
+	for _, t := range b.held {
 		b.release(t)
 	}
-	b.handsMu.Unlock()
-	if t != nil {
-		b.Log.Info("hands: let go", "thing", id)
-	}
-	return t != nil
+	b.meanwhile("", false)
+	b.told = false
+	b.Log.Info("hands: nobody tells what they hold")
+	b.handsChanged()
 }
 
 // release stops a thing's client and forgets it; under handsMu.
@@ -226,32 +350,18 @@ func (b *Body) dropAll() {
 	}
 }
 
-// HeldThings is what the body holds, by id.
+// HeldThings is what the body holds, by id; nil when nobody told it.
 func (b *Body) HeldThings() []Held {
 	b.handsMu.Lock()
-	ts := make([]*thing, 0, len(b.held))
-	for _, t := range b.held {
-		ts = append(ts, t)
-	}
-	b.handsMu.Unlock()
-	out := make([]Held, 0, len(ts))
-	for _, t := range ts {
-		out = append(out, t.view())
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
-
-// HeldThing is the thing of that id as told, or nil.
-func (b *Body) HeldThing(id string) *Held {
-	b.handsMu.Lock()
-	t := b.held[id]
-	b.handsMu.Unlock()
-	if t == nil {
+	defer b.handsMu.Unlock()
+	if !b.told {
 		return nil
 	}
-	v := t.view()
-	return &v
+	out := []Held{}
+	for _, id := range b.heldIDs() {
+		out = append(out, b.held[id].view())
+	}
+	return out
 }
 
 // carry keeps a thing's client until ctx ends: connected, its tools mounted,
@@ -318,9 +428,9 @@ func (b *Body) carryOnce(ctx context.Context, t *thing) (bool, error) {
 			}
 		},
 	})
-	hc := &http.Client{Transport: headerTransport{headers: t.hold.Headers, next: http.DefaultTransport}}
+	hc := &http.Client{Transport: headerTransport{headers: t.headers, next: http.DefaultTransport}}
 	cctx, cancel := context.WithTimeout(ctx, b.Cfg.ThingCheck)
-	cs, err := client.Connect(cctx, &mcp.StreamableClientTransport{Endpoint: t.hold.MCP, HTTPClient: hc, MaxRetries: -1}, nil)
+	cs, err := client.Connect(cctx, &mcp.StreamableClientTransport{Endpoint: t.mcp, HTTPClient: hc, MaxRetries: -1}, nil)
 	cancel()
 	if err != nil {
 		return false, err

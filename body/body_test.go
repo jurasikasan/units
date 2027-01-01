@@ -522,7 +522,8 @@ func startHost(t *testing.T, rdb *redis.Client, group string, hc HostConfig) *ru
 // served at /mcp and GET /body too.
 func startBody(t *testing.T, rdb *redis.Client, cfg Config) *running {
 	t.Helper()
-	r := startHost(t, rdb, GroupFor(cfg.Name), HostConfig{HearingURL: cfg.HearingURL, SightURL: cfg.SightURL, SpeakingURL: cfg.SpeakingURL})
+	r := startHost(t, rdb, GroupFor(cfg.Name), HostConfig{HearingURL: cfg.HearingURL, SightURL: cfg.SightURL, SpeakingURL: cfg.SpeakingURL,
+		ProprioceptionURL: cfg.ProprioceptionURL, SpaceURL: cfg.SpaceURL, Hands: cfg.Hands})
 	r.host.Default = cfg.Name
 	spec := Spec{Appearance: cfg.Appearance, Voice: cfg.Voice, Language: cfg.Language}
 	if cfg.HearingURL != "" {
@@ -530,6 +531,9 @@ func startBody(t *testing.T, rdb *redis.Client, cfg Config) *running {
 	}
 	if cfg.SightURL != "" {
 		spec.Senses = append(spec.Senses, "sight")
+	}
+	if cfg.ProprioceptionURL != "" {
+		spec.Senses = append(spec.Senses, "proprioception")
 	}
 	if _, _, err := r.host.Put(cfg.Name, spec); err != nil {
 		t.Fatal(err)
@@ -1150,10 +1154,10 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 		return out
 	}
 	cs := client(t, a.srv.URL)
-	if got := names(cs); !equal(got, []string{"drop", "give", "go", "pick_up", "skip_turn", "speak_aloud"}) {
+	if got := names(cs); !equal(got, []string{"go", "skip_turn", "speak_aloud"}) {
 		t.Fatalf("tools: %v", got)
 	}
-	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"drop", "give", "go", "pick_up", "skip_turn"}) {
+	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"go", "skip_turn"}) {
 		t.Fatalf("a body without a mouth: %v", got)
 	}
 

@@ -14,16 +14,19 @@ OpenAI content parts (words, pictures), carried for whoever plays space and read
 here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
 tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give`, `go` and
-`skip_turn`, and the tools of the things in its hands — of all these, the ones its application leaves it
+`skip_turn`, and the tools of the things it holds — of all these, the ones its application leaves it
 (the spec's `tools`, `PUT /bodies/{name}/tools`); each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
 whoever plays space read over
 HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a head. One
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
-Its hands carry what whoever plays space puts into them (`PUT /bodies/{name}/held/{thing}`
-with an MCP URL): the thing's tools on the body's `/mcp` as `<thing>__<tool>`, every call
-its act, what the thing shows (its resources, updated) on its eye as `urn:thing:<id>:`.
+What it holds is its own (`BODY_HANDS`): it picks up, drops and gives by asking space
+(`SPACE_URL`), and refuses a gift it has no room for; space tells it what it holds otherwise
+(`PUT /bodies/{name}/held`, `…/held/{thing}`). A held thing that is an MCP server has its tools
+on the body's `/mcp` as `<thing>__<tool>`, every call its act, and what it shows (its resources,
+updated) on its eye as `urn:thing:<id>:`. How it is the body tells its own sense, `senses/proprioception`,
+and what its senses say is so now a head reads at `body://now`.
 
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.
@@ -75,12 +78,15 @@ working inside it.
   `_meta.phrase` id are one act, opened at speaking with `more` and fed by `append`;
   pieces answered at once, the closing call once it is spoken, a stop or a cancel stops
   it, `BODY_PHRASE_IDLE` closes one left open.
-- `hands.go` — held things: one MCP client each (official Go SDK), kept connected and
+- `hands.go` — what it holds and how much fits: `Put`, `Take`, `PutAll`, `Untell`, as space tells
+  it; and one MCP client per thing that has one (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
   subscribed, an updated one read and posted to the eye's ready bus as SenML.
-- `holding.go` — all the hands hold, as whoever plays space tells it (`PUT …/hands`, UNIT-274):
-  kept, read by the head (`body://hands`, `look_around`), a change told on the stream.
+- `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
+  space. What space tells meanwhile of the same thing is newer than its answer, and holds.
+- `within.go` — the body told to its own sense, whole, with what changed by no act of its own;
+  and `body://now`, what the senses say is so now, never older than the body's last change.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished, every type (one its manifest does not name counted `unlisted`); speaking's `speak-complete` to the act waiting.
   `xadd` is every write to the body's stream (percepts, acts, its life), each trimming it to
@@ -139,9 +145,9 @@ phrase begun is finished.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
-and a closed eye dropped, the thing taken down and back up. What they hold as told
-(`holding_test.go`): read, answered by `look_around`, each change on the stream once, a body
-nobody told as before.
+and a closed eye dropped, the thing taken down and back up. What it holds (`within_test.go`):
+against a fake space and a fake proprioception, its acts done and refused, a gift with no
+room, a word from space while it is asking, and what its sense is told.
 
 ```bash
 bash check.sh
@@ -226,11 +232,11 @@ docker compose -f showcase/compose.yaml -f showcase/streaming.yaml down -v
 Hands on their own, `showcase/hands.yaml` (no hearing, speaking or models): one body with
 an eye and real sight, and `showcase/phone/` — a small MCP server standing in for a third
 party's thing (tools `dial`, `hang_up`; a subscribable `screen://main`; it takes only
-requests with its token). `hands.sh` is A's head and space: A's `pick_up("phone")` is an
-act, space puts the phone into A's hands by `PUT /bodies/a/held/phone` (URL and token),
-`phone__dial` appears on A's MCP and is called through it (an act with `thing: phone`), the
-screen it changed comes back as A's `sightrecog.recognition-complete` with `source`
-`urn:thing:phone:`; A's `drop` is an act, space `DELETE`s the hold, and the tools are gone:
+requests with its token). `hands.sh` is A's head and space: A's `pick_up("phone")` asks space,
+which answers the phone's URL and token, `phone__dial` appears on A's MCP and is called
+through it (an act with `thing: phone`), the screen it changed comes back as A's
+`sightrecog.recognition-complete` with `source` `urn:thing:phone:`; a cup is given and a third
+thing refused; A's `drop` asks space too, and the tools are gone:
 
 ```bash
 docker compose -f showcase/hands.yaml up --build --abort-on-container-exit --exit-code-from demo

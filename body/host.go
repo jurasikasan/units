@@ -24,7 +24,11 @@ import (
 // may be given (an empty URL is a sense, or a mouth, no body here can
 // have), its consumer group on their streams, and the bodies' timings.
 type HostConfig struct {
-	HearingURL, SightURL, SpeakingURL string
+	HearingURL, SightURL, ProprioceptionURL, SpeakingURL string
+	// SpaceURL is where its bodies' things are moved; empty: they pick up,
+	// drop and give nothing. Hands is how many things each holds; 0: no bound.
+	SpaceURL string
+	Hands    int
 	// Group is the host's consumer group on the senses' and speaking's
 	// streams: one per running host, never shared by two.
 	Group string
@@ -70,7 +74,7 @@ type Spec struct {
 	// Description is appearance's older name, read for one release as one
 	// text part; never answered.
 	Description string `json:"description,omitempty"`
-	// Senses it has: hearing, sight.
+	// Senses it has: hearing, sight, proprioception.
 	Senses []string `json:"senses,omitempty"`
 	// Voice is speaking's voice_name; a body with a voice has a mouth.
 	Voice string `json:"voice,omitempty"`
@@ -177,6 +181,9 @@ func (h *Host) streams() []string {
 	if h.Cfg.SightURL != "" {
 		out = append(out, SightStream)
 	}
+	if h.Cfg.ProprioceptionURL != "" {
+		out = append(out, ProprioceptionStream)
+	}
 	if h.Cfg.SpeakingURL != "" {
 		out = append(out, SpeechStream)
 	}
@@ -222,7 +229,7 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 	}
 	cfg := Config{Name: name, Appearance: appearance, Language: spec.Language,
 		Stream: StreamFor(name), Group: h.Cfg.Group, SpeakTimeout: h.Cfg.SpeakTimeout, PhraseIdle: h.Cfg.PhraseIdle, Retry: h.Cfg.Retry, SenseCheck: h.Cfg.SenseCheck, ThingCheck: h.Cfg.ThingCheck,
-		StreamMaxLen: h.Cfg.StreamMaxLen, URL: h.Cfg.URL, pool: h.pool}
+		StreamMaxLen: h.Cfg.StreamMaxLen, URL: h.Cfg.URL, SpaceURL: strings.TrimRight(h.Cfg.SpaceURL, "/"), Hands: h.Cfg.Hands, pool: h.pool}
 	spec.Appearance, spec.Description = appearance, ""
 	cfg.ID = DerivedID(name)
 	if spec.ID != "" {
@@ -241,10 +248,12 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 			cfg.HearingURL = h.Cfg.HearingURL
 		case s == "sight" && h.Cfg.SightURL != "":
 			cfg.SightURL = h.Cfg.SightURL
-		case s == "hearing" || s == "sight":
+		case s == "proprioception" && h.Cfg.ProprioceptionURL != "":
+			cfg.ProprioceptionURL = h.Cfg.ProprioceptionURL
+		case s == "hearing" || s == "sight" || s == "proprioception":
 			return Config{}, spec, fmt.Errorf("%w: senses: this host has no %s", ErrSpec, s)
 		default:
-			return Config{}, spec, fmt.Errorf("%w: senses: %q is neither hearing nor sight", ErrSpec, s)
+			return Config{}, spec, fmt.Errorf("%w: senses: %q is none of hearing, sight, proprioception", ErrSpec, s)
 		}
 	}
 	spec.Senses = senses
@@ -706,68 +715,64 @@ func (h *Host) Handler() *http.ServeMux {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	mux.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
-		b := h.Body(r.PathValue("name"))
-		if b == nil {
-			notHere(w)
-			return
-		}
-		var in Hold
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	// What the body holds, told by whoever plays space (CONTRACT §2.8).
+	held := func(pattern string, do func(b *Body, r *http.Request) error) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			b := h.Body(r.PathValue("name"))
+			if b == nil {
+				notHere(w)
+				return
+			}
+			err := do(b, r)
+			switch {
+			case err == nil:
+				w.WriteHeader(http.StatusNoContent)
+			case errors.Is(err, ErrFull):
+				http.Error(w, "The hands of "+b.Cfg.Name+" are full.", http.StatusConflict)
+			case strings.HasPrefix(err.Error(), "bad_argument"):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case strings.HasPrefix(err.Error(), "not_found"):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			default:
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			}
+		})
+	}
+	read := func(r *http.Request, in any) error {
+		dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&in); err != nil {
-			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
-			return
+		if err := dec.Decode(in); err != nil {
+			return fmt.Errorf("bad_argument: %v", err)
 		}
-		created, err := b.Hold(r.PathValue("thing"), in)
-		switch {
-		case err != nil && strings.HasPrefix(err.Error(), "bad_argument"):
-			http.Error(w, err.Error(), http.StatusBadRequest)
-		case err != nil:
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		case created:
-			writeJSON(w, http.StatusCreated, b.HeldThing(r.PathValue("thing")))
-		default:
-			writeJSON(w, http.StatusOK, b.HeldThing(r.PathValue("thing")))
+		return nil
+	}
+	held("PUT /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
+		var g Given
+		if err := read(r, &g); err != nil {
+			return err
 		}
+		g.ID = r.PathValue("thing")
+		_, err := b.Put(g)
+		return err
 	})
-	mux.HandleFunc("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
-		b := h.Body(r.PathValue("name"))
-		if b == nil || !b.LetGo(r.PathValue("thing")) {
-			http.Error(w, "not_found: no such body here, or it holds no such thing", http.StatusNotFound)
-			return
+	held("DELETE /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
+		if !b.Take(r.PathValue("thing")) {
+			return errors.New("not_found: it holds no such thing")
 		}
-		w.WriteHeader(http.StatusNoContent)
+		return nil
 	})
-	mux.HandleFunc("PUT /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
-		b := h.Body(r.PathValue("name"))
-		if b == nil {
-			notHere(w)
-			return
-		}
+	held("PUT /bodies/{name}/held", func(b *Body, r *http.Request) error {
 		var in struct {
-			Things []InHand `json:"things"`
+			Things []Given `json:"things"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&in); err != nil {
-			http.Error(w, "bad_argument: "+err.Error(), http.StatusBadRequest)
-			return
+		if err := read(r, &in); err != nil {
+			return err
 		}
-		now, err := b.TellHands(r.Context(), in.Things)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, http.StatusOK, now)
+		return b.PutAll(in.Things)
 	})
-	mux.HandleFunc("DELETE /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
-		b := h.Body(r.PathValue("name"))
-		if b == nil || !b.UntellHands(r.Context()) {
-			http.Error(w, "not_found: no such body here, or nobody tells what its hands hold", http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+	held("DELETE /bodies/{name}/held", func(b *Body, _ *http.Request) error {
+		b.Untell()
+		return nil
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		bodies := map[string]map[string]any{}

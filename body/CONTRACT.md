@@ -1,10 +1,5 @@
 # body — contract
 
-Revision 26 (UNIT-274): a body can be told all that its hands hold, a thing with no MCP too
-(`PUT /bodies/{name}/hands`, §2.8), by whoever plays space. Its head reads it as the resource
-`body://hands` (§2.3) and gets it with `look_around`'s answer; a change is told on the stream,
-`body.hands-changed` (§2.2). A body nobody told is as before, but for the resource, `null`. No
-order of release.
 Revision 25 (UNIT-295): a body with `barge_in` may wait for a pause: a `speak_aloud` called while
 somebody else is speaking waits for them to finish, for at most `pause_wait` (a spec's, §2.6;
 `BODY_PAUSE_WAIT` for the host, §5), and is then said whole (§2.3). One that found no pause says
@@ -117,7 +112,7 @@ and does what it is given — then two things: speak aloud, and skip the turn.
 
 A head is whoever drives it — a model through `brain/`, Claude as a puppet, a person
 through a page — and the body knows none of them: the same MCP tools and the same stream
-for all. Its tools are its own acts and those of the things in its hands (§2.8): a phone,
+for all. Its tools are its own acts and those of the things it holds (§2.8): a phone,
 a chat are not the body but things in the world it may hold; *how* an act is done is the
 body's own, automatic, not the head's thinking.
 
@@ -134,8 +129,8 @@ for a body made through the API.
   in it: whoever plays space shows it to the others' senses (space CONTRACT §3).
 - **Organs** (§2.7). An ear with hearing, an eye with sight, a mouth with a voice: each a
   place of its own, and nothing reaches a sense, or leaves the ability, past one.
-- **Senses.** On start the body opens one hearing session and one sight session, each
-  only when its URL is configured. What they answer — `audio_in`/`hearing_in`,
+- **Senses.** On start the body opens one session of hearing, of sight and of
+  proprioception, each only when its URL is configured. What they answer — `audio_in`/`hearing_in`,
   `video_in`/`sight_in` — is where its ear and eye pass on what reaches them; nobody
   else is told. A session is opened never to idle out:
   silence is heard and darkness seen too, so a body left in silence keeps its ear and eye
@@ -146,22 +141,26 @@ for a body made through the API.
   events whose `ce_subject` is one of its sessions and republishes them onto its stream.
   A head reads only that stream: it never sees another body's perception.
 - **Acts**, as MCP tools (§2.3). The list is the body's to declare; a head lists it.
-- **Hands** (§2.8): the things it is given to hold, each an MCP server; their tools are
-  among its acts, what they show reaches its eye.
+- **Hands** (§2.8): what it holds, and how much fits. The tools of a thing that is an MCP
+  server are among its acts, what it shows reaches its eye. Where things are is space's.
+- **The sense of itself**: what it holds, and what was put into its hands or taken from them
+  by somebody else, the body tells its own proprioception, which puts it in words (§2.1).
 - **What it did** goes onto the same stream, so a head and an observer see its acts
   beside its percepts.
 
 ## 2. Walls
 
-### 2.1 Senses: hearing and sight
+### 2.1 Senses: hearing, sight, proprioception
 
-MCP over streamable HTTP (the official Go SDK) at `HEARING_MCP_URL`, `SIGHT_MCP_URL`.
+MCP over streamable HTTP (the official Go SDK) at `HEARING_MCP_URL`, `SIGHT_MCP_URL`,
+`PROPRIOCEPTION_MCP_URL`.
 
 | Call | Arguments sent | Read from the answer |
 |---|---|---|
 | hearing `open` | the spec's `hearing` (§2.6) as given; `idle_timeout_ms` = `0` (never idles out); `speech_language` = `BODY_LANGUAGE` or the spec's `language`, when set and `hearing` names none | `session_id`, `audio_in` |
 | sight `open` | `idle_timeout_ms` = `0` (never idles out); `language` = `BODY_LANGUAGE`, when set | `session_id`, `video_in`, `sight_in` |
-| either `close` | `session_id` | nothing (on shutdown) |
+| proprioception `open` | `idle_timeout_ms` = `0` | `session_id`, `proprioception_in` |
+| each `close` | `session_id` | nothing (on shutdown) |
 
 The same arguments on every `open` of a body's life: a session reopened after closing by
 itself hears as the first did. With `hearing` in the spec, its first `open` is made by the
@@ -170,7 +169,7 @@ itself hears as the first did. With `hearing` in the spec, its first `open` is m
 `capacity`, no answer in 10 s) is not the spec's — the body is made and asks again every
 `BODY_RETRY`, as for any sense.
 
-Their streams, `hearing_events` and `sight_events`, read once for every body of the host
+Their streams, `hearing_events`, `sight_events` and `proprioception_events`, read once for every body of the host
 by its consumer group `BODY_GROUP` from the host's start (a new group starts at the
 stream's end), each entry handed to the body whose session it is about. Read from an
 entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_traceparent`,
@@ -189,7 +188,7 @@ entry: `ce_subject`, `ce_type`; and to republish, `ce_id`, `ce_time`, `ce_tracep
 
 **A sense that restarted** (or crashed) keeps no session and says nothing of it. So every
 `BODY_SENSE_CHECK` the body asks after each session it holds, at its ready input
-(`hearing_in`, `sight_in`): it `POST`s a pack of no records, `[]`. A sense that has the session
+(`hearing_in`, `sight_in`, `proprioception_in`): it `POST`s a pack of no records, `[]`. A sense that has the session
 refuses that (`400`), and nothing is perceived or counted of it; one that has not answers `404
 unknown_session` (or `410`, closed). The same answer to any other pack tells it at once.
 
@@ -214,9 +213,16 @@ unknown_session` (or `410`, closed). The same answer to any other pack tells it 
 |---|---|
 | hearing | `speechrecog.start-of-input`, `speechrecog.recognition-complete`, `speechrecog.session-closed`; `dtmfrecog.*`, `tonerecog.*`, `levelrecog.*`, `soundrecog.*` (`start-of-input`, `recognition-complete`); `qualityrecog.recognition-complete`, `voicerecog.recognition-complete` |
 | sight | `sightrecog.start-of-input`, `sightrecog.recognition-complete`, `sightrecog.session-closed` |
+| proprioception | `propriorecog.current-state`, `propriorecog.recognition-complete`, `propriorecog.session-closed` |
+
+**Proprioception** has no organ: the body itself posts to its `proprioception_in` how it is
+(its CONTRACT §2), whole, when a session opens and each time that changes; with it, what
+changed by no act of the body's own. What the sense could not take is told again every
+`BODY_RETRY`.
 
 The body reads nothing in `data`: what a sense recognised is the sense's to say and the
-head's to understand. One exception, on a body with `barge_in` (§2.3): the `source` and
+head's to understand. Two exceptions. Of a `*.current-state`, which says what is so now until
+the next one of its session, the `text` and `started_at` are kept for `body://now` (§2.3). And on a body with `barge_in` (§2.3): the `source` and
 `request_id` of a `speechrecog.start-of-input` of its hearing session, and the `request_id`
 of a `speechrecog.recognition-complete` — who began to speak and when they finished, not
 what was said.
@@ -233,8 +239,8 @@ body's perception, not an archive: whoever needs all of it reads it as it comes.
 
 **Percepts**, republished: `ce_id`, `ce_type`, `ce_time`, `ce_traceparent` and `data`
 exactly as the sense wrote them — perception times and transport time unchanged —;
-`ce_source` = `/bodies/<name>/hearing` or `/bodies/<name>/sight`, so a consumer that
-names a channel by the source's last segment (the brain) sees `hearing` and `sight`.
+`ce_source` = `/bodies/<name>/<sense>`, so a consumer that names a channel by the source's
+last segment (the brain) sees `hearing`, `sight` and `proprioception`.
 
 **Acts**: two events per tool call that ran (§2.3), `ce_source` `/bodies/<name>`,
 `ce_traceparent` the call's, when it came with one:
@@ -281,7 +287,6 @@ from its stream alone:
 | `body.made` | the host made it (§2.6): new, or anew from another spec — its organs new, the mouth paired with nobody, their addresses possibly the same as before | `{"body": <as GET /bodies/<name>, §2.4>, "anew": bool}` |
 | `body.sense-attached` | a sense's session got behind an organ: from now on what the organ takes reaches the sense, its ready bus answers. The first comes right after `body.made`, before any input: a spec's `hearing` arguments open the first hearing session inside the `PUT` (§2.6). A session opened again is a new one, with a new id | `{"organ": "ear", "sense": "hearing", "session_id": "…"}`: the session's id, as the sense's own events carry it |
 | `body.sense-detached` | that session closed by itself, or was found gone (§2.1), while the body lives; the organ passes nothing on until the next `body.sense-attached` | the same, the session that closed |
-| `body.hands-changed` | what its hands hold was told otherwise than before (§2.8) | `{"hands": {"things": [{"id", "description"?}], "since"}}`, all they hold now; `{"hands": null}`: nobody tells it any more |
 | `body.let-go` | `DELETE /bodies/<name>` let it go | `{}` |
 
 A body made anew says nothing of the old one's going but its new `body.made`; a host that
@@ -300,7 +305,7 @@ is passed on to speaking and onto the act's event.
 
 - `allow`: only these; absent, all; `[]`, none. `deny`: not these; it wins over `allow`.
 - Names as the head sees them, `speak_aloud` or `phone__dial`; `*` stands for any run of
-  characters, so `phone__*` is all of a thing's tools, whenever it comes into the hands. A
+  characters, so `phone__*` is all of a thing's tools, whenever it is held. A
   name nothing has now is no error; one no tool could have (not 1–64 of `[a-zA-Z0-9_-]`
   and `*`) is refused.
 - An act left out is not in `tools/list`, and called all the same is answered as a tool the
@@ -511,26 +516,31 @@ the call's `_meta`, beside `traceparent`:
   must have the rest before it starts. A phrase's arguments other than `text` are its
   first call's.
 
-**`look_around(organs?)`** → `{asked: [...], hands?: [{id, description?}]}` — only on a body with an ear or an eye.
+**`look_around(organs?)`** → `{asked: [...]}` — only on a body with an ear or an eye.
 Takes in anew what is around, through the perceiving organs named (`ear`, `eye`; none
 named: every one the body has), each once, in that order. It answers at once with the
 organs asked, and its act (`args.organs` the organs asked) is all it does: the body does not
 know what is around it. Whoever plays space reads the act on the body's stream and sends
 what is there to those organs again, as on coming in; it comes back as percepts, on their
-own time. `hands` is what its hands hold now, as it was told (§2.8), `[]` for nothing; absent
-when nobody told it. With nobody playing space, nothing comes. A mouth (it perceives nothing), an
+own time. With nobody playing space, nothing comes. A mouth (it perceives nothing), an
 organ the body has not, or no organ at all is `bad_argument`. A closed organ is asked all
 the same; what space sends to it is dropped there (§2.7).
 
 **`pick_up(thing)`**, **`drop(thing)`** → `{thing}`; **`give(thing, to)`** → `{thing, to}` —
-on every body. Recorded acts answered at once, as `look_around` is: the body does not know
-what is around it, and does not check them against what it was told it holds. Whoever plays space reads the act
-and answers it in the world — puts the thing into the body's hands (§2.8), takes it out,
-into another's; the head sees it as the thing's tools appearing among the body's, or
-going. `thing` is a thing's id (§2.8), `to` a body's name; anything else is `bad_argument`.
+on a body whose host has a `SPACE_URL`. Answered once it is so: the body says whether it has
+room or holds the thing, then asks space to move it (§2.8). `thing` is a thing's id (§2.8),
+`to` a body's name; anything else is `bad_argument`. Not done, the act is an error whose text
+is the reason in words for a model:
+
+- the body's: `Your hands are full: you hold <thing>, <thing>.`, `You hold the <thing> already.`,
+  `You hold no <thing>.`;
+- space's, as it says it: that the thing is not to be had, that nobody of that name is here,
+  that the other's hands are full (space CONTRACT §6.2);
+- `space: …`, when space did not answer. Whether the thing moved is then not known; space tells
+  the body what it holds (§2.8).
 
 **`go(exit)`** → `{exit}` — on every body. To go through an exit of the place the body is in,
-to the place it leads to, with what it holds. A recorded act answered at once, as `pick_up`
+to the place it leads to, with what it holds. A recorded act answered at once, as `look_around`
 is: the body does not know what exits are around it, nor where it is. Whoever plays space
 reads the act and answers it in the world: the head perceives the place come to, or, from
 the place it is still in, why it did not go. `exit` is the exit's name, as space tells it (the
@@ -546,10 +556,12 @@ time with the body's own.
 
 **Resource `body://self`** — `application/json`, the same as `GET /body`.
 
-**Resource `body://hands`** — `application/json`: what its hands hold now (§2.8), each thing by
-the id `drop` and `give` take: `{"things": [{"id": "coffee-1", "description": "a cup of black
-coffee"}], "since": "…"}`; `things` `[]` when they are empty; `null` when nobody told the body.
-A head reads it before each thought, as it lists the tools.
+**Resource `body://now`** — `application/json`: what the body's senses say is so now, each in
+words, `[{"channel": "proprioception", "text": "In your hands now: coffee-1 (a cup of black
+coffee).", "since": "…"}]`. For a head to have before it at each thought and not to remember.
+A sense with nothing to say is not in it. After a change of the body's own the reading waits
+up to half a second for the sense to word it, and then leaves the sense out: what is read is
+never older than that change.
 
 ### 2.4 `GET /bodies/<name>` (and `GET /body`)
 
@@ -558,14 +570,14 @@ A head reads it before each thought, as it lists the tools.
  "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true, "session": "hs-7f…"}],
  "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true, "session": "sg-2c…"}],
  "mouth": {"open": true, "targets": {"b": "body:46004"}},
- "held": [{"id": "phone", "mcp": "http://phone:8080/mcp", "answers": true, "tools": ["phone__dial"],
+ "held": [{"id": "phone", "description": "a black phone", "mcp": "http://phone:8080/mcp", "answers": true, "tools": ["phone__dial"],
            "counts": {"connects": 1, "lost": 0, "tools_left_out": 0, "updates": 3, "posted": 3, "dropped": 0, "errors": 0}}]}
 ```
 
 The body as an observer perceives it (`appearance`, absent when it has none) and its organs: where each takes input (§2.7),
 whether it is open, whether a sense session is behind it now (`sense`) and which (`session`,
 its id; absent while there is none), and whom the
-mouth is paired with (`targets`; `words`, §2.7, absent while nobody is told in words), who taps its ear and its eye (`taps`, §2.7; absent while nobody does); and what it holds (§2.8): `held`, the things mounted — never a thing's headers —, and `hands`, all of them as told, `{"things": [...], "since"}`, absent when nobody told it. An organ is there from the body's making, with a sense or without;
+mouth is paired with (`targets`; `words`, §2.7, absent while nobody is told in words), who taps its ear and its eye (`taps`, §2.7; absent while nobody does); and what it holds (§2.8): `held`, by id — never a thing's headers —, `[]` for nothing, `null` when nobody has told it. A thing with no MCP has no `mcp`, tools or counts. An organ is there from the body's making, with a sense or without;
 `ears` and `eyes` are empty only for a body without that sense. The ready buses' URLs are
 given with `BODY_URL`, absent when it is empty. The env's body answers at `GET /body`
 too, as a body run alone always did.
@@ -605,7 +617,7 @@ a body run alone always answered.
 One process carries many bodies. Declarative: the application says what a body is and the
 host makes it so; the host keeps nothing — after a restart it carries only what is declared
 again (a body's stream stays in Redis). The units a body is made of are the host's
-(`HEARING_MCP_URL`, `SIGHT_MCP_URL`, `SPEAKING_MCP_URL`); a spec names which it has.
+(`HEARING_MCP_URL`, `SIGHT_MCP_URL`, `PROPRIOCEPTION_MCP_URL`, `SPEAKING_MCP_URL`); a spec names which it has.
 
 **`PUT /bodies/{name}`** — a spec, JSON, unknown fields refused. `{name}`: lower-case
 letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the source.
@@ -622,13 +634,13 @@ letters, digits, `_`, `-`; it names the stream `body_<name>_events` and the sour
 | `id` | the subject's uuid | derived: uuid v5 (URL namespace) of `urn:units:body:<name>` |
 | `appearance` | what an observer perceives of it: OpenAI content parts, a JSON array of objects each with a `type`; carried as given, nothing in a part read but its type | none |
 | `description` | appearance's older name, read for one release (UNIT-155) as `[{"type": "text", "text": description}]`; with `appearance` too, `bad_spec`; never answered — the spec comes back with `appearance` | — |
-| `senses` | `hearing`, `sight`: each a session opened on the host's sense; one the host has not is refused | none |
+| `senses` | `hearing`, `sight`, `proprioception`: each a session opened on the host's sense; one the host has not is refused | none |
 | `voice` | speaking's `voice_name`: a body with a voice has a mouth and `speak_aloud`; refused when the host has no speaking | no mouth |
 | `language` | the senses' session language, ISO 639-1 | they guess |
 | `barge_in` | `true`: a phrase is cut when its ear hears another begin to speak, and not begun while another is speaking (§2.3); needs `voice` and `hearing`, else refused | `false`: it talks on |
 | `pause_wait` | with `barge_in`: how long a phrase called while another is speaking waits for a pause (§2.3), a Go duration, `"20s"`; `"0s"`: not at all; over 0 without `barge_in`, or no duration, is refused | the host's `BODY_PAUSE_WAIT` |
 | `hearing` | the rest of hearing's `open` arguments (its CONTRACT §2.1: `recognize`, `tones_plan`, `onset_ms`, `merge_window_ms`, `stt_model`, …), a JSON object passed as given, unread, on every `open` (§2.1); its `speech_language` before `language`. `idle_timeout_ms` is the body's own (`0`) and refused here; `hearing` on a body without hearing is refused; what hearing refuses is `bad_spec: hearing: <hearing's error>` | `{}`: speech only, as hearing's default |
-| `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["pick_up", "drop", "give", "go", "look_around"]}` where nobody plays space | all it could have |
+| `tools` | which acts it has when it is made: `{"allow": [...], "deny": [...]}` (§2.3), e.g. `{"deny": ["go", "look_around"]}` where nobody plays space | all it could have |
 
 `201` with the body when it is new. The same spec again: `200`, nothing changes, a `tools` set since through its own door (§2.3)
 included. Another
@@ -788,24 +800,44 @@ in `GET /health` under each body's `organs`.
 
 ### 2.8 Hands: held things
 
-A thing is not part of a body: it is a thing in the world — it can be broken, lost, given
-to another, left at home, and made (any MCP server is one). Where it is and who holds it
-is space's. The body only carries what it is given, as its mouth speaks into whatever it
-is paired with. A thing knows nothing of bodies or organs: a ready-made MCP server with
-only tools is a thing.
+A thing is not part of a body: it can be broken, lost, given to another, and it may be an MCP
+server, a phone with tools and a screen. Where it is and on whom is space's, and who of two
+has it. The body's is how much it holds: `BODY_HANDS` things, two unless said otherwise, and
+what it does with them.
 
-**`PUT /bodies/{name}/held/{thing}`** `{"mcp": "<streamable HTTP URL>", "headers": {…}?}` —
-done by whoever plays space; the head has no such tool. `{thing}` is named as a location
-is: 2–32 of `a-z0-9_-`, a letter first. `201` when it was not held, `200` when the same
-hold again (nothing changes) or another (the old client let go first); the thing as
-`GET /bodies/{name}` tells it under `held`. An id, URL (not `http(s)`) or field it does not
-know: `400`. `headers` are sent with every request to the thing (a bearer token): kept in
-memory only, never told, never logged. **`DELETE …/held/{thing}`** → `204` (its tools gone,
-its client closed), or `404`. A body let go or made anew holds nothing: space puts its
-things back after `body.made`, as it pairs its mouth.
+**What the body asks of space**, at `SPACE_URL` (space CONTRACT §6.2), one thing at a time:
 
-**One MCP client per thing** (the official Go SDK, streamable HTTP), connected on its own
-time: the `PUT` answers before. Once it answers, its tools are on the body's `/mcp` as
+| Act | Call | Done |
+|---|---|---|
+| `pick_up` | `POST /things/{id}/take` `{"by"}` | `200` `{"id", "description"?, "mcp"?, "headers"?}`: it is in the hands |
+| `drop` | `POST /things/{id}/drop` `{"by"}` | `204`: it is not |
+| `give` | `POST /things/{id}/give` `{"by", "to"}` | `204`: it is not |
+
+`409` `{"error"}` is a refusal, given to the head as it is. `by` is the body's name.
+
+**What space tells the body**, each answered `204`:
+
+| Call | Meaning |
+|---|---|
+| `PUT /bodies/{name}/held/{thing}` `{"description"?, "mcp"?, "headers"?, "by"?}` | it holds this now. With `by` another gives it, and a body with no room refuses: `409`, `The hands of <name> are full.`; without, it is so, room or none. One held already is told anew |
+| `DELETE /bodies/{name}/held/{thing}` | it holds it no more; `404` when it did not |
+| `PUT /bodies/{name}/held` `{"things": [{"id", …}]}` | all it holds, `[]` for nothing: on coming into the world, on `body.made`, and when space finds it otherwise |
+| `DELETE /bodies/{name}/held` | nobody says now what it holds: it left the world |
+
+`{thing}` is 2–32 of `a-z0-9_-`, a letter first. `description` is what it looks like, in words.
+`mcp` is an `http(s)` URL, absent for a cup, and for a phone that is broken; `headers` are sent
+with every request to the thing (a bearer token), kept in memory only, never told, never
+logged. Anything else is `400`; no such body, `404`. While a `pick_up` is being asked, its place
+is kept: a gift that comes meanwhile does not take it.
+
+- A body keeps nothing of this over its own remaking: until it is told, it holds nothing and
+  does not know that it does, which is not the same as empty hands.
+- The body tells its proprioception all it holds at each change (§2.1), and as something that
+  happened only what came or went by a single `PUT` or `DELETE`: not its own acts, nor a whole
+  telling, which is how things are.
+
+**One MCP client per thing that has an MCP** (the official Go SDK, streamable HTTP), connected
+on its own time: the `PUT`, and `pick_up`, answer before. Once it answers, its tools are on the body's `/mcp` as
 `<thing>__<tool>` — the function names OpenAI and LiteLLM take, `[a-zA-Z0-9_-]{1,64}`, the
 prefix included. A tool whose full name passes 64 characters or is no such name, or whose
 input is no object, is left out (`tools_left_out`, of its last list). The body's tool list
@@ -835,30 +867,12 @@ So it comes back as the body's own percept: sight's `recognition-complete` with 
 counted (`dropped`; the eye counts it as on its ready bus). A thing's counts: `connects`,
 `lost`, `tools_left_out`, `updates`, `posted`, `dropped`, `errors` (subscribe, read).
 
-**All they hold, as told** (UNIT-274). A cup has no MCP and is never mounted, and a head
-should not have to remember what was once put into its hands. So whoever plays space tells the
-body all of it, whole, each time it changes: **`PUT /bodies/{name}/hands`**
-`{"things": [{"id": "coffee-1", "description": "a cup of black coffee"}]}`, `[]` for empty hands
-→ `200` with what is told now, `{"things", "since"}`, `since` the moment it last changed.
-`{id}` as above, each once; `description` what it looks like, in words, optional. The same again
-changes nothing. Anything else: `400`; no such body: `404`. **`DELETE …/hands`** → `204`: nobody
-tells it any more; `404` when nobody did. At most 1 MiB, but a head may be told it before every
-thought: keep the words short.
-
-- It is a state, not a percept: read by whoever wants it (`body://hands`, `look_around`'s
-  answer, `GET /bodies/{name}`), told on the stream when it changes for one who must know at
-  once, and nothing of it goes to the eye.
-- It is not `held`: what is told is not mounted by that, nor what is mounted told. A thing
-  broken, or one that does not answer, is in the hands all the same.
-- **Not told is not empty**: a body with nobody to tell it says nothing of its hands. A body
-  made anew was told nothing yet.
-
 ## 3. The log
 
 JSON lines on stdout: `sense: opened` (sense, session, address), `sense: its session
 closed, opening again` / `its session is gone without a word, opening again` / `does not answer` / `answers again, its session kept`, `organ: opened` / `closed` / `paired` / `unpaired` / `tapped` / `untapped`, `mouth: speaking
-aimed at it` / `waits for a pause` / `a pause` / `no pause in time` / `spoken` / `speaking is gone in the middle of a phrase` / `words not taken` / `words not sent`, `hands: holds` / `let go` / `a thing answers` / `stopped
-answering` / `subscribed` / `dropped …` / `told what they hold` (never a thing's headers), `act` (thing, tool,
+aimed at it` / `waits for a pause` / `a pause` / `no pause in time` / `spoken` / `speaking is gone in the middle of a phrase` / `words not taken` / `words not sent`, `hands: holds` / `taken` / `told all they hold` / `nobody tells what they hold` / `a thing answers` / `stopped
+answering` / `subscribed` / `dropped …` (never a thing's headers), `act` (thing, tool,
 args, result, is_error, act_ms), and every failure with its `err`.
 
 ## 4. What it does not do
@@ -867,8 +881,8 @@ args, result, is_error, act_ms), and every failure with its `err`.
 - read what its senses recognised, or the arguments it opens them with: it carries them
   (with `barge_in`, it reads who began to speak, §2.3);
 - know devices or other bodies: its organs have addresses, and whoever plays space points
-  sources at them and pairs its mouth; it holds what space puts in its hands, and does not
-  know where a thing is or whether `pick_up` reached it;
+  sources at them and pairs its mouth; it asks space for a thing and does not know where
+  one is;
 - hear itself, unless space pairs its mouth with its own ear.
 
 ## 5. Config
@@ -884,6 +898,9 @@ args, result, is_error, act_ms), and every failure with its `err`.
 | `BODY_GROUP` | the host's consumer group on the senses' and speaking's streams; one per running host | `body_<name>` with `BODY_NAME`, else `bodies` |
 | `HEARING_MCP_URL` | hearing's MCP, for every body here | — (no ears) |
 | `SIGHT_MCP_URL` | sight's MCP, for every body here | — (no eyes) |
+| `PROPRIOCEPTION_MCP_URL` | proprioception's MCP, for every body here | — (they feel nothing of themselves) |
+| `SPACE_URL` | space's API, where a body asks for things, for every body here | — (no `pick_up`, `drop`, `give`) |
+| `BODY_HANDS` | how many things a body holds, by its own acts and by others' gifts; `0`: no bound | `2` |
 | `SPEAKING_MCP_URL` | speaking's MCP, for every body here | — (no mouth, no `speak_aloud`) |
 | `BODY_VOICE` | speaking's `voice_name` | — (required with a mouth) |
 | `BODY_SILENT_VOICE` | speaking's `voice_name` for a phrase no target takes the sound of (§2.7), as `silent_any`, for every body here; `<engine>_<voice>`, else the start stops | — (every phrase in its body's own) |

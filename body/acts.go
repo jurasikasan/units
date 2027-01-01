@@ -45,17 +45,13 @@ type Skipped struct {
 
 // Looked is look_around's answer: the perceiving organs asked. What is
 // around comes as percepts, from whoever plays space, not in the answer: the
-// body does not know what is around it. What is in its hands it was told.
+// body does not know what is around it.
 type Looked struct {
 	Asked []string `json:"asked"`
-	// Hands is what its hands hold now, [] for nothing; absent when nobody
-	// told the body (UNIT-274).
-	Hands *[]InHand `json:"hands,omitempty"`
 }
 
-// Handed is pick_up's, drop's and give's answer: what was asked, at once.
-// Whether the thing comes to the body's hands, or leaves them, is the
-// world's: it shows as its tools appearing among the body's, or going.
+// Handed is pick_up's, drop's and give's answer: done. Not done, the act is
+// an error, in words that say why.
 type Handed struct {
 	Thing string `json:"thing"`
 	To    string `json:"to,omitempty"`

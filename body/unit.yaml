@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC, and tells those that take words that it began and what was spoken (SenML). Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, into which whoever plays space puts things (any MCP server over streamable HTTP); their tools are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what they show (resources updated) goes to its eye named urn:thing:<id>:. All they hold, a cup with no MCP too, is told it by the same and read by its head (body://hands, look_around). Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC, and tells those that take words that it began and what was spoken (SenML). Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, and what it holds and how much fits are its own; it asks whoever plays space to move a thing, or refuses one given to it; the tools of a held thing that is an MCP server (streamable HTTP) are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what it shows (resources updated) goes to its eye named urn:thing:<id>:. Tells its own proprioception how it is, and gives a head what its senses say is so now (body://now). Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
 contract: CONTRACT.md
 maturity: probe
 
@@ -11,12 +11,12 @@ provides:
   mcp:
     hub_name: body      # one per body; a head lists the tools, never assumes them
     port: 8080          # streamable HTTP, stateless, on /bodies/{name}/mcp (the env's body also on /mcp)
-    tools: [speak_aloud, look_around, pick_up, drop, give, go, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye; plus <thing>__<tool> of each held thing; of all, those the spec's tools (allow, deny) leaves
-    resources: ["body://self", "body://hands"]   # hands: all its hands hold, as told by whoever plays space; null when nobody does
+    tools: [speak_aloud, look_around, pick_up, drop, give, go, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye, pick_up, drop and give with a space to ask (SPACE_URL); plus <thing>__<tool> of each held thing; of all, those the spec's tools (allow, deny) leaves
+    resources: ["body://self", "body://now"]   # now: what its senses say is so now, each in words
   events:
     stream: body_{name}_events    # {name} is the body's; BODY_STREAM names another for the env's body
     envelope: cloudevents-1.0     # contracts/events.md
-    # /bodies/{name} for its acts, /bodies/{name}/hearing and /bodies/{name}/sight for
+    # /bodies/{name} for its acts, /bodies/{name}/{sense} for
     # what its senses reported, republished as they came; ce_subject is the body's id.
     types:
       - speechrecog.start-of-input
@@ -37,6 +37,9 @@ provides:
       - sightrecog.start-of-input
       - sightrecog.recognition-complete
       - sightrecog.session-closed
+      - propriorecog.current-state
+      - propriorecog.recognition-complete
+      - propriorecog.session-closed
       - body.act-start          # {act_id, tool, args, thing?, started_at}: a call that runs, before it is done
       - body.act-complete       # the same act_id and started_at, its result or error, ended_at
       - body.organ-opened       # /bodies/{name}: {organ}
@@ -48,7 +51,6 @@ provides:
       - body.sense-attached     # {organ, sense, session_id}: its ready bus answers from now on
       - body.sense-detached     # {organ, sense, session_id}: the session that closed, or was found gone (the sense restarted)
       - body.made               # {body: as GET /bodies/{name}, anew}: organs new, paired with nobody
-      - body.hands-changed      # {hands: {things: [{id, description?}], since} | null}: what its hands hold was told otherwise than before
       - body.let-go             # {}
   http:
     port: 8080
@@ -73,10 +75,10 @@ provides:
       - DELETE /bodies/{name}/ear/taps/{id}
       - PUT /bodies/{name}/eye/taps/{id}          # the same of the eye; RTCP to the port above to
       - DELETE /bodies/{name}/eye/taps/{id}
-      - PUT /bodies/{name}/held/{thing}           # {mcp: URL, headers?}: a thing put into its hands, by whoever plays space
+      - PUT /bodies/{name}/held/{thing}           # {description?, mcp?, headers?, by?}: it holds this; with by, given by another, 409 when its hands are full
       - DELETE /bodies/{name}/held/{thing}
-      - PUT /bodies/{name}/hands                  # {things: [{id, description?}]}: all its hands hold, a thing with no MCP too, told whole by whoever plays space
-      - DELETE /bodies/{name}/hands
+      - PUT /bodies/{name}/held                   # {things: [{id, description?, mcp?, headers?}]}: all it holds
+      - DELETE /bodies/{name}/held                # nobody says now what it holds
   health: GET :8080/health
 
 consumes:
@@ -106,6 +108,21 @@ consumes:
       via: events
       stream: sight_events
       types: [sightrecog.start-of-input, sightrecog.recognition-complete, sightrecog.session-closed]
+    - unit: senses/proprioception
+      via: mcp
+      env: PROPRIOCEPTION_MCP_URL
+      tools: [open, close]
+    - unit: senses/proprioception
+      via: http                 # how the body is, to the proprioception_in open answered
+      calls: ["POST /in/{session_id}"]
+    - unit: senses/proprioception
+      via: events
+      stream: proprioception_events
+      types: [propriorecog.current-state, propriorecog.recognition-complete, propriorecog.session-closed]
+    - unit: space
+      via: http
+      env: SPACE_URL
+      calls: ["POST /things/{id}/take", "POST /things/{id}/drop", "POST /things/{id}/give"]
     - unit: abilities/speaking
       via: mcp
       env: SPEAKING_MCP_URL
@@ -114,7 +131,7 @@ consumes:
       via: events
       stream: speech_events
       types: [speechsynth.speech-marker, speechsynth.speak-complete, speechsynth.session-closed]
-    # A held thing: any MCP server over streamable HTTP, at the URL its PUT names
+    # A held thing: any MCP server over streamable HTTP, at the URL space tells
     # (no env). Its tools are listed and called, its resources subscribed and read.
     - unit: any streamable-HTTP MCP server
       via: mcp
@@ -146,6 +163,9 @@ config:
     BODY_GROUP: ""                # the host's consumer group on the senses' and speaking's streams, one per running host; empty: body_{name} with BODY_NAME, else bodies
     HEARING_MCP_URL: ""           # hearing's MCP, e.g. http://hearing:8080/mcp; empty: no ears
     SIGHT_MCP_URL: ""             # sight's MCP, e.g. http://sight:8080/mcp; empty: no eyes
+    PROPRIOCEPTION_MCP_URL: ""    # proprioception's MCP, e.g. http://proprioception:8080/mcp; empty: they feel nothing of themselves
+    SPACE_URL: ""                 # space's API, e.g. http://space:8080; empty: no pick_up, drop, give
+    BODY_HANDS: "2"               # how many things a body holds, by its own acts and by gifts; 0: no bound
     SPEAKING_MCP_URL: ""          # speaking's MCP, e.g. http://speaking:8080/; empty: no mouth, no speak_aloud
     BODY_VOICE: ""                # speaking's voice_name, e.g. piper_ljspeech; required with a mouth
     BODY_SILENT_VOICE: ""         # speaking's voice_name of a phrase no target takes the sound of, e.g. silent_any (engines/tts/silent); empty: every phrase in its body's own
