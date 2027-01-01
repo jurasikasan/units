@@ -2,12 +2,13 @@
 
 The sense a body has of itself. Its body tells it how it is; it puts that in words for a mind:
 what is so now, and what somebody else did to the body. It decides nothing, and asks nobody.
-What the hands hold is all it knows of by itself yet. Contact, being pushed and texture are
-touch's, another sense: a thing put into the hand is told here only as a change of what it holds.
+What the body is seen doing and what its hands hold is all it knows of by itself yet. Contact,
+being pushed and texture are touch's, another sense: a thing put into the hand is told here only
+as a change of what it holds.
 
 ```
  body ──POST proprioception_in──▶ proprioception ──▶ proprioception_events
-        SenML: hands, held, put, taken, description   current-state, recognition-complete
+        SenML: state, hands, held, put, taken, description   current-state, recognition-complete
 ```
 
 ## 1. Tools
@@ -20,9 +21,9 @@ MCP over streamable HTTP, stateless, on `/mcp`.
 | `close` | `session_id` | `ok` |
 
 One session to a body. Errors are tool errors whose text begins with a code: `bad_argument`,
-`capacity`, `unknown_session`. Closing a closed session is `ok`, with no second event. A session lives in memory: after a restart there is none, and
-its body opens another and tells everything again. `_meta.traceparent` of `open` is on every
-event of the session.
+`capacity`, `unknown_session`. Closing a closed session is `ok`, with no second event. A session
+lives in memory: after a restart there is none, and its body opens another and tells everything
+again. `_meta.traceparent` of `open` is on every event of the session.
 
 ## 2. Told: `POST {proprioception_in}`
 
@@ -37,6 +38,7 @@ A SenML pack (RFC 8428), `application/senml+json` (`application/json` is taken t
 
 | `n` | Value | Meaning |
 |---|---|---|
+| `state` | `vs`: what the body is doing, as others see it; `""`: nothing to say | so from then on. At most one in a pack |
 | `hands` | `v`: how many things they hold; or `vb: false`: nobody knows | how the hands are from then on, **whole**: as many `held` come in the same pack. At most one in a pack |
 | `held` | `vs`, optional: what it looks like | one of them; its base name is the thing's, `urn:thing:<id>:`, the last segment the id it is acted on by |
 | `put`, `taken` | the same; `by`, a field beside SenML's, optional: who gave it | it came, or went, by no act of the body's own. What the body did itself is not told here: its mind knows that from the act's answer |
@@ -58,21 +60,23 @@ Refusals are `{"error": "<code>: …"}`.
 ## 3. Says: `proprioception_events`
 
 [`contracts/events.md`](../../contracts/events.md); `ce_source` `/senses/proprioception`,
-`ce_subject` the session, in `data` as `session_id` too. Of one pack the state comes first, then each change.
+`ce_subject` the session, in `data` as `session_id` too. Of one pack what is so now comes first,
+then each change.
 
-**`propriorecog.current-state`** — what is so now, whole. It is so until the next one of the same
-session: the last is to be read, the ones before are worth nothing, and no one of them is
-something that happened. `text` is empty when nothing is known.
+**`propriorecog.current-state`** — what is so now, whole, of a pack with `state` or `hands`; the
+one not in the pack is as it was told last. It is so until the next one of the same session: the
+last is to be read, the ones before are worth nothing, and no one of them is something that
+happened. `text` is empty when nothing is known.
 
 ```json
-{"text": "In your hands now: coffee-1 (a cup of black coffee); rock.", "language": "en", "is_state": true,
+{"text": "Others see you now: sitting at a desk, writing. In your hands now: coffee-1 (a cup of black coffee); rock.", "language": "en", "is_state": true,
  "started_at": "2026-12-31T10:00:05.120Z"}
 ```
 
-**`propriorecog.recognition-complete`** — something done to the body, or felt and told in words, once,
-in the shape of every sense's recognition. `source` is the record's base name: the thing, or who
-told the words. `input_type` is `hands` or `description`; of words that came as words `language`
-is empty:
+**`propriorecog.recognition-complete`** — something done to the body, or felt and told in words,
+once, in the shape of every sense's recognition. `source` is the record's base name: the thing,
+or who told the words. `input_type` is `hands` or `description`; of words that came as words
+`language` is empty:
 
 ```json
 {"request_id": "felt_5f0c…", "completion_cause": "success", "input_type": "hands",
@@ -86,6 +90,7 @@ The words, to the one whose body it is:
 
 | Told | Said |
 |---|---|
+| `state` | `Others see you now: <its words>.`; nothing when empty |
 | `hands` holding things | `In your hands now: <thing>; <thing>.`, a thing as `<id> (<description>)`, or `<id>` alone |
 | `hands` holding none | `Your hands are empty now.` |
 | `put`, `by` somebody | `<by> put <thing> in your hand.` |
@@ -103,7 +108,7 @@ no standard has a vocabulary for this sense. Two things differ from the others:
   and be thought about and remembered beside the ones it replaces.
 
 Whoever reads them takes the words as they are and knows nothing of hands. Another side of a body
-(how it stands) is a record more in the pack and a sentence more in the same state.
+is a record more in the pack and a sentence more in the same state.
 
 ## 4. Config
 
