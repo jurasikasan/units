@@ -1,0 +1,49 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: senses/recollection
+kind: sense             # a sense that perceives inwardly: its source is memory
+summary: The sense of recollection. Follows what a character's other senses tell on their streams, asks memory by the marks they tell it by (the sense and the source), and tells what comes to mind as a percept like theirs, on a stream of the character's own; on meeting, again after an absence, and when a card changed; never urgent. Each thing known is told with how it was learned. Decides nothing, keeps nothing.
+contract: CONTRACT.md
+maturity: probe         # probe | stable | legacy
+
+provides:
+  mcp:
+    hub_name: recollection   # the prefix mcp-hub gives its tools: recollection.open, …
+    port: 8080
+    tools: [open, close]
+  events:
+    stream: recollection_{name}_events   # {name} is the session's: a stream for each character
+    envelope: cloudevents-1.0     # contracts/events.md
+    source: /senses/recollection  # ce_subject is the memory's owner
+    types:
+      - recollectionrecog.recognition-complete
+  health: GET :8080/health        # status, and per session what it perceived, asked and told
+
+consumes:
+  units:
+    # Any stream of events in the recognizer shape that name their source, by
+    # open's senses; by default a body's.
+    - unit: body
+      via: events
+      stream: body_{name}_events
+      types: [speechrecog.start-of-input, speechrecog.recognition-complete,
+        sightrecog.start-of-input, sightrecog.recognition-complete]
+    - unit: memory
+      via: http
+      env: MEMORY_URL
+      calls: ["GET /owners/{owner}/cards"]
+  infra: [redis]        # REDIS_ADDR, through units/shared/redis
+
+wire: []
+
+config:
+  required:
+    REDIS_ADDR: the streams followed, and those told on
+  optional:
+    PORT: "8080"
+    MEMORY_URL: http://memory:8101
+    RECOLLECTION_AWAY: 10m          # nothing perceived of somebody for longer is an absence; met after it, they come to mind anew
+    RECOLLECTION_ASK_EVERY: 1m      # while somebody is near, memory is asked of them again at most this often
+    RECOLLECTION_MAX_SESSIONS: "64"
+  secrets: {}

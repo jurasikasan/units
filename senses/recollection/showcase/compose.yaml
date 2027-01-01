@@ -1,0 +1,84 @@
+name: recollection-showcase
+
+# Recollection between its real neighbours: memory (its own Postgres) behind it
+# and a brain (with threads for its memory of what happened) in front, which
+# reads the body's stream and this one and knows nothing of either. No body
+# runs: demo.py puts its percepts straight onto body_alice_events. The model is
+# a door that answers a word and keeps what it was asked.
+#   docker compose -f senses/recollection/showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f senses/recollection/showcase/compose.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck: &quick
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 30
+
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: demo, POSTGRES_PASSWORD: postgres, POSTGRES_DB: memory}
+    configs:
+      - source: threads_db
+        target: /docker-entrypoint-initdb.d/threads.sql
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "pg_isready", "-U", "demo", "-h", "127.0.0.1", "-d", "threads"]
+
+  memory:
+    build: ../../../memory
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://demo:postgres@postgres:5432/memory?sslmode=disable
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8101/ready"]
+
+  threads:
+    build: ../../../threads
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://demo:postgres@postgres:5432/threads?sslmode=disable
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8085/ready"]
+
+  recollection:
+    build: ..
+    depends_on:
+      redis: {condition: service_healthy}
+    environment:
+      REDIS_ADDR: redis:6379
+      MEMORY_URL: http://memory:8101
+      RECOLLECTION_AWAY: 6s        # ten minutes and a minute, made short for the demo
+      RECOLLECTION_ASK_EVERY: 2s
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+
+  brain:
+    build: ../../../brain
+    depends_on:
+      redis: {condition: service_healthy}
+      threads: {condition: service_healthy}
+    environment:
+      REDIS_ADDR: redis:6379
+      THREADS_URL: http://threads:8085
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      memory: {condition: service_healthy}
+      recollection: {condition: service_healthy}
+      brain: {condition: service_healthy}
+    volumes: [./demo.py:/demo.py:ro]
+    command: [python3, -u, /demo.py]
+
+configs:
+  threads_db:
+    content: CREATE DATABASE threads;
