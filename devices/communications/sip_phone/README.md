@@ -26,7 +26,7 @@ What it promises is `CONTRACT.md`; this file is for working inside it.
   trunk does. check.sh needs no docker, so sipp is for
   whole-stack runs only.
 
-## Inbound calls (contract revision 4, §2.6, §6.1)
+## Inbound calls (contract §2.6, §6.1)
 
 An INVITE gets `100`, `180` and `phone.call.incoming`, then rings until
 `answer` (`200` with one G.711, the first of PCMA/PCMU in the offer's order),
@@ -40,7 +40,7 @@ The whole call runs inside sipgo's INVITE handler, on purpose: sipgo terminates
 an INVITE transaction whose handler returns before a final response, which
 would kill every ringing call at once.
 
-## Early media and the far end's Reason (contract revision 6, §2.3.1, §3)
+## Early media and the far end's Reason (contract §2.3.1, §3)
 
 An outbound call's first 180/183 is `ringing`, with `kind`, `early_media` and
 `ringing_at`. A 180/183 whose SDP phone can use brings media up then: the
@@ -74,7 +74,7 @@ media to another port and PCMU, a 1000 Hz tone, BYE with a Q.850 Reason),
 SDP) and `EarlyMediaRefreshed` (180, twenty 183s, the answer). The showcase does not show early media: its far end is another line,
 and a line never plays before it answers.
 
-## sip_call_id (contract revision 10, §3)
+## sip_call_id (contract §3)
 
 `publish` adds the dialog's SIP Call-ID to every event once the call has one:
 outbound it is set in `run` as soon as the INVITE is out, before `WaitAnswer`;
@@ -82,7 +82,7 @@ inbound before `incoming`. Every goroutine that publishes starts after that
 write, so the field needs no lock. The test far end keeps the Call-ID of the
 INVITE it received (`InviteSeen.CallID`).
 
-## far_media (contract revision 9, §3.3)
+## far_media (contract §3.3)
 
 An outbound call's RTP is read from the INVITE on (`startReading` right after
 the INVITE goes out, not from early media or the answer), so the session sees
@@ -92,7 +92,7 @@ arrival and counts packets until `Answered`, before the payload-type filter;
 `EarlySDPNoMedia` (183 with SDP, silence, then the answer and a tone) and
 `RingThenAnswer` (nothing at all) are the three cases the tests tell apart.
 
-## first_response (contract revision 18, §3.5)
+## first_response (contract §3.5)
 
 `run` notes the first response to the INVITE (`Call.noteResponse`) from
 WaitAnswer's `OnResponse`, which sees every response — 100 included, a 401/407
@@ -107,7 +107,7 @@ nothing; `farend.StartSilent` is a bare socket that sends nothing at all (a
 sipgo UA sends 100 on its own after 200 ms), and its test shortens sipgo's T1
 so Timer B comes in about a second.
 
-## codec (contract revision 13, §3.4)
+## codec (contract §3.4)
 
 The call keeps the G.711 last agreed (`Call.agreed`): `provisional` sets it
 when early media comes up, `up` at the answer (either direction), and the
@@ -117,12 +117,11 @@ events name it — `ringing`/`progress` with early media, `answered`, and
 payload type is not enough on its own: an outbound call's starts at the
 offer's default before anything is agreed.
 
-## listen (contract revision 3, §2.3; its timestamp revision 11)
+## listen (contract §2.3)
 
 `listen(call_id, to)` sends the far end's audio of an **answered** call to
 `to` (`host:port`, UDP) as RTP: the G.711 the far end sends (PCMU 0 or PCMA 8,
-each packet under its own payload type, whichever the SDP agreed — revision
-19), **as it arrives from the trunk, no transcoding**, packet for packet with
+each packet under its own payload type, whichever the SDP agreed ), **as it arrives from the trunk, no transcoding**, packet for packet with
 phone's own sequence (+1) and one SSRC per call. `Session.ReadLoop` drops
 everything else: telephone-event, comfort noise. The timestamp keeps the far
 end's media time: it moves by the far end's own step, so a far end that
@@ -130,8 +129,7 @@ suppresses silence (no RTP while a ringback is off, its timestamp jumping)
 is heard with the gap, not as a continuous tone. Where the step means
 nothing — a new SSRC, a step backwards, more than a second ahead of the
 arrivals — it moves by the arrival time instead (`Out.step`). A far end that
-pauses with its timestamp standing still leaves the clock behind the call
-(revision 20): a packet that comes with it over 60 ms behind is held
+pauses with its timestamp standing still leaves the clock behind the call: a packet that comes with it over 60 ms behind is held
 (`Out.hold`), since a stall's first packet looks the same and what is sent
 cannot be taken back. The backlog of a stall wins the lag back within the
 40 ms window; when nothing does, it was a pause and the clock moves on by what
@@ -139,13 +137,13 @@ is missing. The lag is counted from the call's first packet, not step by step,
 so short pauses do not add up. One destination per call: a second `listen` moves the stream
 to the new address and the old one gets nothing more; `to: ""` stops it.
 Sending stops with the call. Refusals: `unknown_call`, `not_answered`
-(before answered, unless early media is up — revision 6), `bad_target` (`to` not a resolvable `host:port`). On
+(before answered, unless early media is up), `bad_target` (`to` not a resolvable `host:port`). On
 success the result is `{"ok": true}` — including for `to: ""`.
 
 `to` is an address on the box network, like audio_in: it is never published
 by the box and needs no environment variable of its own.
 
-## press (contract revision 7, §2.7)
+## press (contract §2.7)
 
 `press(call_id, digits, duration_ms?)` queues keys on an answered call: a
 worker per call, started with the media in `up`, plays the presses one after
@@ -163,14 +161,12 @@ answered back. `farend.AnswerWithDTMF` (telephone-event as 96) and
 line, the in-band ones by a Goertzel per 20 ms frame: the tests hold the
 digits, their order, their method and that no audio comes while a key is down.
 
-## Routes (contract revision 8, §4)
+## Routes (contract §4)
 
 `internal/call/routes.go` reads `SIP_ROUTES` into `Config.Routes` once at
 start; `dial` looks a name up there and copies the digits into the call. One
 rule for names (1 to 32 of `A-Z a-z 0-9 _ -`) and digits (`0-9 * #`). A
-route's call goes to `SIP_TRUNK`; `set_route`, `remove_route` and their
-pool `SIP_ROUTE_HOSTS` (revisions 12 to 16) are gone in revision 17, a dial's
-own host doing what they did.
+route's call goes to `SIP_TRUNK`; a call to another host is a dial's own.
 
 The digits never leave: no tool answer or error text quotes them, events
 carry `route` (the name), and every `[call …]` log line goes through
@@ -179,7 +175,7 @@ error from sipgo may quote the Request-URI. `routes_test.go` holds the call
 side (Request-URI, events and the log captured); `mcpserver/routes_test.go`
 the tools' shapes.
 
-## A dial's own host (contract revision 16, §2.1, §4.3)
+## A dial's own host (contract §2.1, §4.3)
 
 `dial` may carry `host`, `port`, `transport`: `directOf` (`internal/call/direct.go`)
 checks them — an IP, a port in range (5060 when 0), `udp` only, not with `route`,
