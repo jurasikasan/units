@@ -1,0 +1,59 @@
+// Command measure goes through the sample's two nights with a model, and holds what was written
+// to the sample's key: what share of the lines the journal does not bear, and how often `by`
+// and `teller` are right. With no -url the stand-in answers, which measures the meter alone.
+//
+//	go run ./cmd/measure -url http://router:4000/v1 -model chat -key-file ~/.key
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jurasikasan/units/consolidation"
+	"github.com/jurasikasan/units/consolidation/internal/measure"
+	"github.com/jurasikasan/units/consolidation/internal/standin"
+)
+
+func main() {
+	url := flag.String("url", "", "an OpenAI chat door, with its /v1; none: the stand-in")
+	model := flag.String("model", "standin", "the model's name there")
+	keyFile := flag.String("key-file", "", "a file with the door's key")
+	language := flag.String("language", "Russian", "what the cards are written in")
+	runs := flag.Int("runs", 1, "how many times over, each from nothing")
+	calls := flag.Int("calls", 60, "the most requests a night")
+	flag.Parse()
+	door := consolidation.Door{URL: *url, Model: *model}
+	if *keyFile != "" {
+		b, err := os.ReadFile(*keyFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		door.Key = strings.TrimSpace(string(b))
+	}
+	if *url == "" {
+		s := httptest.NewServer(http.Handler(&standin.Model{}))
+		defer s.Close()
+		door.URL = s.URL
+	}
+	var all measure.Score
+	for i := range *runs {
+		began := time.Now()
+		s, err := measure.Nights(context.Background(), door, *language, consolidation.Budget{Calls: *calls, Tokens: 1000000})
+		fmt.Printf("\nrun %d, %s, %s\n%s", i+1, *model, time.Since(began).Round(time.Second), s)
+		if err != nil {
+			log.Fatal(err)
+		}
+		all.Add(s)
+	}
+	if *runs > 1 {
+		all.Lines = nil
+		fmt.Printf("\nall %d runs\n%s", *runs, all)
+	}
+}

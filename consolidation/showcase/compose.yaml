@@ -1,0 +1,67 @@
+name: consolidation-showcase
+
+# Two days become cards: real threads and memory (a Postgres between them), and a stand-in for
+# the model that says of the sample what sample/answers.json has, every fourth time rubbish.
+#   docker compose -f consolidation/showcase/compose.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f consolidation/showcase/compose.yaml down -v
+# In a worktree of this unit alone, say where the neighbours' code is: UNITS=/path/to/units
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: demo, POSTGRES_PASSWORD: postgres, POSTGRES_DB: memory}
+    configs:
+      - source: threads_db
+        target: /docker-entrypoint-initdb.d/threads.sql
+    healthcheck: &quick
+      test: ["CMD", "pg_isready", "-U", "demo", "-h", "127.0.0.1", "-d", "threads"]
+      interval: 1s
+      retries: 30
+
+  memory:
+    build: ${UNITS:-../..}/memory
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://demo:postgres@postgres:5432/memory?sslmode=disable
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8101/ready"]
+
+  threads:
+    build: ${UNITS:-../..}/threads
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://demo:postgres@postgres:5432/threads?sslmode=disable
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8085/ready"]
+
+  model:
+    build: {context: .., target: standin}
+    command: ["-stumble", "4"]
+
+  consolidation:
+    build: ..
+    depends_on: [model]
+    environment:
+      THREADS_URL: http://threads:8085
+      MEMORY_URL: http://memory:8101
+      MODEL_URL: http://model:4000/v1
+      MODEL: standin
+    healthcheck:
+      <<: *quick
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      threads: {condition: service_healthy}
+      memory: {condition: service_healthy}
+      consolidation: {condition: service_healthy}
+    volumes: [./demo.py:/demo.py:ro, ../sample:/sample:ro]
+    command: [python3, -u, /demo.py]
+
+configs:
+  threads_db:
+    content: CREATE DATABASE threads;

@@ -1,0 +1,52 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: consolidation
+kind: service
+summary: What sleep does to memory. By command, goes through an owner's journal since it last did, and writes anew the cards of whom, what and where the owner met, and of itself, asking a model about one at a time; the model names the journal's lines, and how each thing was learned is derived from them in code. Keeps nothing of its own, its progress being on the cards; stopped anywhere, it goes on from there.
+contract: CONTRACT.md
+maturity: probe         # probe | stable | legacy
+
+provides:
+  http:
+    port: 8080
+    calls:
+      - POST /owners/{owner}/run      # begin: {thread, name, subject?, is?, language?, senders?, model?, budget?}
+      - GET /owners/{owner}/run       # how it goes, or went
+      - DELETE /owners/{owner}/run    # stop where it stands
+  health: GET :8080/health
+
+consumes:
+  units:
+    - unit: threads         # the journal, as units/brain writes one (brain CONTRACT §2.4)
+      via: http
+      env: THREADS_URL
+      calls: ["GET /threads/{id}", "GET /threads/{id}/entries"]
+    - unit: memory          # the cards
+      via: http
+      env: MEMORY_URL
+      calls: ["GET /owners/{owner}/cards", "POST /owners/{owner}/cards", "POST /owners/{owner}/cards/{id}/marks",
+        "GET /owners/{owner}/cards/{id}/versions", "POST /owners/{owner}/cards/{id}/versions"]
+    - unit: litellm         # any OpenAI-shaped chat door; a call may bring its own
+      via: http
+      env: MODEL_URL
+      calls: [POST /v1/chat/completions]
+  infra: []
+
+wire: []
+
+config:
+  required: {}
+  optional:
+    PORT: "8080"
+    THREADS_URL: http://threads:8085
+    MEMORY_URL: http://memory:8101
+    MODEL_URL: http://litellm:4000/v1
+    MODEL: ""                            # empty: each call has to bring a model
+    CONSOLIDATION_CALLS: "100"           # requests to the model in one run, at most
+    CONSOLIDATION_TOKENS: "500000"       # tokens in one run, at most, both ways together
+    CONSOLIDATION_MODEL_TIMEOUT: 120s    # one answer, at most
+    CONSOLIDATION_SENSES: sight,hearing  # the senses a new card is found by, besides those it was met by
+    CONSOLIDATION_MAX_RUNS: "4"          # at once, an owner each
+  secrets:
+    MODEL_KEY: the model's door's key, when it wants one
