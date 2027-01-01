@@ -105,8 +105,7 @@ What happened (§3.1, §6.2, §6.5) is an occurrence: one `description` record w
 each time, to eyes that are open with sight behind them, and owed to nobody (§4.1). A body with no
 appearance does unseen what it does.
 
-**What a body is doing**, its state (body CONTRACT §2.9), is in the location's record, so that the
-appearance with its pictures is not told anew. A change is an occurrence from `urn:body:<name>:`, `is now:
+**What a body is doing**, its state (body CONTRACT §2.9), is in the location's record. A change is an occurrence from `urn:body:<name>:`, `is now:
 <state>`, or `is no longer: <state>` when none follows.
 
 ### 3.1 Leaving
@@ -125,6 +124,7 @@ When a PUT moves an occupant elsewhere, or it leaves the world, those who stay s
 | `body.organ-tapped`, `body.organ-untapped` | pairs anew, with `SPACE_SOUND=tapped` |
 | `body.act-complete` of `look_around` | sends what is there to the organs in `args.organs` |
 | `body.act-complete` of `go` | §6.5 |
+| `body.woke` | sends its ear and eye what is there |
 | `body.state-changed` | shows the change to the others there |
 | `body.let-go` | unpairs it; it is still an occupant, and its next `body.made` brings it back |
 | an occupant's DELETE | unpairs it, tells its body that nobody says what it holds, reads its stream no more |

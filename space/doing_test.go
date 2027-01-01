@@ -124,3 +124,34 @@ func TestGetsUpAndGoes(t *testing.T) {
 		"b eye: urn:body:a: is no longer: sitting at a table", "b eye: urn:body:a: leaves by door",
 		"c eye: urn:body:a: comes in by gate", "c eye: urn:body:a: *a tall woman"})
 }
+
+// UNIT-319: one who wakes is told what is there now, by ear and by eye, as on
+// a look around of both; what came while it slept is there, what left is not.
+func TestWakes(t *testing.T) {
+	r := newRig(t)
+	for name, looks := range map[string]string{"a": "a tall woman", "b": "a short man", "c": "a dog"} {
+		r.bodies.make(name, looks, true)
+	}
+	r.put("a", "tavern")
+	r.put("b", "tavern")
+	r.doing("a", "asleep")
+	r.event("a", "body.fell-asleep", map[string]any{"by": "itself"})
+	r.put("b", "square")
+	r.put("c", "tavern")
+	r.doing("a", "")
+	r.bodies.taken()
+	r.event("a", "body.woke", map[string]any{"by": "words", "source": "urn:body:c:", "text": "You wake up"})
+	woke := r.bodies.taken()
+	r.event("a", "body.act-complete", map[string]any{"tool": "look_around", "args": map[string]any{"organs": []string{"ear", "eye"}}})
+	same(t, "as on a look around", woke, r.bodies.taken())
+	organs, seen := map[string]bool{}, map[string]bool{}
+	for _, p := range woke {
+		same(t, "the sleeper only", p.Body, "a")
+		organs[p.Organ] = true
+		for _, rec := range p.Pack {
+			seen[rec.BaseName] = true
+		}
+	}
+	same(t, "both organs", organs, map[string]bool{"ear": true, "eye": true})
+	same(t, "c came, b is gone", []bool{seen["urn:body:c:"], seen["urn:body:b:"]}, []bool{true, false})
+}

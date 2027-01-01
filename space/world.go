@@ -133,10 +133,7 @@ func (w *World) Reload(ctx context.Context) error {
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
 		w.tellAll(ctx, st)
-		for _, organ := range st.self.Perceiving() {
-			st.owed[organ] = true
-			w.deliver(ctx, st, organ)
-		}
+		w.look(ctx, st, st.self.Perceiving())
 	}
 	w.Log.Info("reloaded", "occupants", len(occs))
 	return nil
@@ -297,6 +294,15 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		if st.owed[d.Organ] {
 			w.deliver(ctx, st, d.Organ)
 		}
+	case "body.woke":
+		// Asleep it perceived nothing: what came and went meanwhile, and what
+		// stands there still, it sees and hears on waking.
+		w.Counts.Events.Add(1)
+		if !w.known(ctx, st) {
+			return
+		}
+		w.Log.Info("woke", "body", body)
+		w.look(ctx, st, st.self.Perceiving())
 	case "body.state-changed":
 		w.stateChanged(ctx, st, data)
 	case "body.organ-tapped", "body.organ-untapped":
@@ -355,10 +361,15 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		}
 		_ = json.Unmarshal(d.Args, &a)
 		w.Log.Info("looks around", "body", body, "organs", a.Organs)
-		for _, organ := range a.Organs {
-			st.owed[organ] = true
-			w.deliver(ctx, st, organ)
-		}
+		w.look(ctx, st, a.Organs)
+	}
+}
+
+// look sends what is there to these organs of st's.
+func (w *World) look(ctx context.Context, st *state, organs []string) {
+	for _, organ := range organs {
+		st.owed[organ] = true
+		w.deliver(ctx, st, organ)
 	}
 }
 
@@ -404,10 +415,7 @@ func (w *World) arrive(ctx context.Context, st *state) {
 	if st.self == nil {
 		return // not made yet: its body.made brings it in
 	}
-	for _, organ := range st.self.Perceiving() {
-		st.owed[organ] = true
-		w.deliver(ctx, st, organ)
-	}
+	w.look(ctx, st, st.self.Perceiving())
 	looks := st.self.Looks()
 	var loc *Location
 	if st.self.doing() != "" {
