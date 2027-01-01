@@ -25,7 +25,7 @@ import (
 const Version = "0.1.0"
 
 // CodecL16 is the only codec this speech can send: 48 kHz PCM16 mono in
-// network byte order (C4 §4). Anything else is reserved (C4 §6).
+// network byte order (C4 §4). Anything else is refused.
 const CodecL16 = "L16"
 
 // Config is this service's configuration (C4 §5).
