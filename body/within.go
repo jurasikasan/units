@@ -37,17 +37,47 @@ type Now struct {
 }
 
 // inHand is a held thing as the body's own sense is told it.
-type inHand struct {
-	ID          string `json:"id"`
-	Description string `json:"description,omitempty"`
-}
+type inHand struct{ ID, Description string }
 
 // change is what came to the hands or left them by no act of the body's own.
 type change struct {
-	At    string `json:"at"`
-	What  string `json:"what"` // put, taken
-	Thing inHand `json:"thing"`
-	By    string `json:"by,omitempty"`
+	At    time.Time
+	What  string // put, taken
+	Thing inHand
+	By    string
+}
+
+// felt is one SenML record for the body's own sense (proprioception CONTRACT
+// §2); by is a field of ours beside SenML's.
+type felt struct {
+	BaseName string  `json:"bn"`
+	BaseTime float64 `json:"bt"`
+	Name     string  `json:"n"`
+	V        *int    `json:"v,omitempty"`
+	VB       *bool   `json:"vb,omitempty"`
+	VS       *string `json:"vs,omitempty"`
+	By       string  `json:"by,omitempty"`
+}
+
+// howItIs is the pack that says what the hands hold since at, nil when nobody
+// told the body, and what changed by no act of its own.
+func (b *Body) howItIs(at time.Time, held []inHand, changes []change) []felt {
+	when := func(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
+	hands := felt{BaseName: "urn:body:" + b.Cfg.Name + ":", BaseTime: when(at), Name: "hands"}
+	if held == nil {
+		hands.VB = new(bool)
+	} else {
+		n := len(held)
+		hands.V = &n
+	}
+	pack := []felt{hands}
+	for _, h := range held {
+		pack = append(pack, felt{BaseName: ThingURN(h.ID), BaseTime: when(at), Name: "held", VS: &h.Description})
+	}
+	for _, c := range changes {
+		pack = append(pack, felt{BaseName: ThingURN(c.Thing.ID), BaseTime: when(c.At), Name: c.What, VS: &c.Thing.Description, By: c.By})
+	}
+	return pack
 }
 
 // handsChanged marks what the hands hold as new, for the body's own sense;
@@ -63,7 +93,7 @@ func (b *Body) handsChanged(cs ...change) {
 		return
 	}
 	for _, c := range cs {
-		c.At = stamp(now)
+		c.At = now
 		b.changes = append(b.changes, c)
 	}
 	if n := len(b.changes) - keptChanges; n > 0 {
@@ -87,13 +117,9 @@ func (b *Body) feeling(ctx context.Context) {
 			continue // told when it opens
 		}
 		b.handsMu.Lock()
-		pack := map[string]any{"at": stamp(b.changedAt), "hands": b.inHands()}
-		told := len(b.changes)
-		if told > 0 {
-			pack["changed"] = append([]change(nil), b.changes...)
-		}
+		sent := b.changes
+		pack := b.howItIs(b.changedAt, b.inHands(), sent)
 		b.changes = nil
-		sent := pack["changed"]
 		b.handsMu.Unlock()
 		lost, err := b.tellWithin(ctx, url, pack)
 		if err == nil && !lost {
@@ -102,9 +128,9 @@ func (b *Body) feeling(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if told > 0 { // before what came meanwhile
+		if len(sent) > 0 { // before what came meanwhile
 			b.handsMu.Lock()
-			b.changes = append(sent.([]change), b.changes...)
+			b.changes = append(sent, b.changes...)
 			b.handsMu.Unlock()
 		}
 		if lost {
@@ -129,7 +155,7 @@ func (b *Body) tellWithin(ctx context.Context, url string, pack any) (gone bool,
 	if err != nil {
 		return false, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/senml+json")
 	resp, err := b.HTTP.Do(req)
 	if err != nil {
 		return false, err

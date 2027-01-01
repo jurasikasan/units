@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,33 +96,37 @@ func newFakeWithin(t *testing.T, rdb *redis.Client) *fakeWithin {
 			_, _ = io.WriteString(w, `{"error": "unknown_session"}`)
 			return
 		}
-		var p struct {
-			At      string
-			Hands   []inHand
-			Changed []change
+		var p []felt
+		if json.Unmarshal(raw, &p) != nil || len(p) == 0 || p[0].BaseName != "urn:body:a:" || p[0].Name != "hands" ||
+			r.Header.Get("Content-Type") != "application/senml+json" {
+			w.WriteHeader(http.StatusBadRequest) // the body's asking whether the session is there, too
+			return
 		}
-		if json.Unmarshal(raw, &p) != nil {
+		text, did, held := "", "", 0
+		if p[0].V != nil {
+			text = "holds:"
+		}
+		for _, rec := range p[1:] {
+			id := strings.TrimSuffix(strings.TrimPrefix(rec.BaseName, "urn:thing:"), ":")
+			if rec.Name == "held" {
+				text += " " + id + " (" + *rec.VS + ")"
+				held++
+				continue
+			}
+			did += fmt.Sprintf("; %s %s by %q", rec.Name, id, rec.By)
+		}
+		if p[0].V != nil && *p[0].V != held || p[0].V == nil && (p[0].VB == nil || *p[0].VB) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		text := ""
-		if p.Hands != nil {
-			text = "holds:"
-		}
-		for _, h := range p.Hands {
-			text += " " + h.ID + " (" + h.Description + ")"
-		}
-		line := text
-		for _, c := range p.Changed {
-			line += fmt.Sprintf("; %s %s by %q", c.What, c.Thing.ID, c.By)
-		}
+		line := text + did
 		f.packs = append(f.packs, line)
 		w.WriteHeader(http.StatusAccepted)
 		if f.mute {
 			return
 		}
 		fields, _ := events.Fields("/senses/proprioception", events.Event{Type: "propriorecog.current-state", Subject: id,
-			Data: map[string]any{"session_id": id, "text": text, "started_at": p.At}})
+			Data: map[string]any{"session_id": id, "text": text, "started_at": stamp(time.UnixMilli(int64(math.Round(p[0].BaseTime * 1000))))}})
 		_ = rdb.XAdd(context.Background(), &redis.XAddArgs{Stream: ProprioceptionStream, Values: fields}).Err()
 	}))
 	t.Cleanup(f.in.Close)

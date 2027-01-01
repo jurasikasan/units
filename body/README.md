@@ -85,7 +85,7 @@ working inside it.
   subscribed, an updated one read and posted to the eye's ready bus as SenML.
 - `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
   space. What space tells meanwhile of the same thing is newer than its answer, and holds.
-- `within.go` — the body told to its own sense, whole, with what changed by no act of its own;
+- `within.go` — the body told to its own sense, whole, as SenML, with what changed by no act of its own;
   and `body://now`, what the senses say is so now, never older than the body's last change.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
   republished, every type (one its manifest does not name counted `unlisted`); speaking's `speak-complete` to the act waiting.
