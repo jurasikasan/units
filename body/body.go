@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,11 +59,9 @@ type Self struct {
 	Ears       []Ear           `json:"ears"`
 	Eyes       []Eye           `json:"eyes"`
 	Mouth      *Mouth          `json:"mouth,omitempty"`
-	// Held is what is in its hands (§2.8): by id, never its headers.
+	// Held is what is in its hands (§2.8), by id, never its headers; null
+	// when nobody told it.
 	Held []Held `json:"held"`
-	// Hands is all they hold, a thing with no MCP too, as whoever plays space
-	// told it (UNIT-274); nobody told: absent.
-	Hands *Hands `json:"hands,omitempty"`
 }
 
 // Counts are what GET /health reports.
@@ -97,6 +96,7 @@ type Body struct {
 	Counts *Counts
 
 	hearing, sight *sense
+	within         *sense // proprioception: told by the body itself (within.go)
 	speaking       *Door
 	organs         organs
 
@@ -118,9 +118,13 @@ type Body struct {
 	lifeCtx context.Context
 	handsMu sync.Mutex
 	held    map[string]*thing // what is in its hands, by id
+	told    bool              // it knows what they hold: somebody told it
+	asked   *asking           // the thing space is being asked to move; nil: none
+	space   *http.Client      // for asking space
 
-	tellMu sync.Mutex            // one telling of what they hold at a time
-	hands  atomic.Pointer[Hands] // all they hold as told; nil: nobody told (UNIT-274)
+	changedAt time.Time     // when what they hold last changed
+	changes   []change      // what of it was not its own doing, not yet told to its sense
+	feel      chan struct{} // there is something to tell its sense
 }
 
 // New builds a body from its config; Run brings it to life.
@@ -145,7 +149,8 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	}
 	b := &Body{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, Counts: &Counts{},
 		mine: map[string]*sense{}, spoken: map[string]chan map[string]any{},
-		ready: make(chan struct{}), held: map[string]*thing{}}
+		ready: make(chan struct{}), held: map[string]*thing{},
+		space: &http.Client{}, feel: make(chan struct{}, 1), changedAt: time.Now().UTC().Truncate(time.Millisecond)}
 	b.tools.Store(&cfg.Tools)
 	// A sense's session may wait on a door for as long as an act does.
 	doorClient := &http.Client{Timeout: cfg.SpeakTimeout + 10*time.Second}
@@ -177,6 +182,11 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 			b.sight.args["language"] = cfg.Language
 		}
 	}
+	if cfg.ProprioceptionURL != "" {
+		b.within = &sense{channel: "proprioception", stream: ProprioceptionStream, closed: "propriorecog.session-closed",
+			ready: "proprioception_in", args: map[string]any{"idle_timeout_ms": 0},
+			door: &Door{Name: "proprioception", URL: cfg.ProprioceptionURL, HTTP: doorClient}}
+	}
 	if cfg.SpeakingURL != "" {
 		b.speaking = &Door{Name: "speaking", URL: cfg.SpeakingURL, HTTP: doorClient}
 	}
@@ -187,7 +197,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
 	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Appearance: b.Cfg.Appearance, Ears: []Ear{}, Eyes: []Eye{},
-		Held: b.HeldThings(), Hands: b.hands.Load()}
+		Held: b.HeldThings()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
 		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})
@@ -201,6 +211,11 @@ func (b *Body) Self() Self {
 		s.Mouth = &Mouth{Open: v.Open, Targets: v.Targets, Words: v.Words}
 	}
 	return s
+}
+
+// senses are those the body has.
+func (b *Body) senses() []*sense {
+	return slices.DeleteFunc([]*sense{b.hearing, b.sight, b.within}, func(s *sense) bool { return s == nil })
 }
 
 // readyURL is where an organ's ready bus is reached from outside: empty
@@ -224,10 +239,11 @@ func (b *Body) live(ctx context.Context) {
 	b.handsMu.Unlock()
 	close(b.ready)
 	var wg sync.WaitGroup
-	for _, s := range []*sense{b.hearing, b.sight} {
-		if s == nil {
-			continue
-		}
+	if b.within != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); b.feeling(ctx) }()
+	}
+	for _, s := range b.senses() {
 		wg.Add(1)
 		go func(s *sense) { defer wg.Done(); b.keep(ctx, s) }(s)
 	}

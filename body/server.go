@@ -38,7 +38,7 @@ type lookIn struct {
 // MCPServer is what a head sees of the body: its acts as tools — the list is
 // the body's to declare, so a head lists them — and itself as a resource.
 // speak_aloud is offered only by a body with a mouth, look_around by one
-// with an ear or an eye. A held thing's tools come and go on it (hands.go).
+// with an ear or an eye, pick_up, drop and give by one with a space to ask. A held thing's tools come and go on it (hands.go).
 // What of all these the head sees and may call is the filter's (tools.go).
 func (b *Body) MCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Title: "Body " + b.Cfg.Name, Version: Version}, nil)
@@ -70,45 +70,14 @@ func (b *Body) MCPServer() *mcp.Server {
 			if err != nil {
 				return nil, Looked{}, err
 			}
-			res, err := b.act(ctx, "look_around", lookIn{Organs: asked}, traceparent(req), func() (any, error) { return Looked{Asked: asked, Hands: b.inHands()}, nil })
+			res, err := b.act(ctx, "look_around", lookIn{Organs: asked}, traceparent(req), func() (any, error) { return Looked{Asked: asked}, nil })
 			l, _ := res.(Looked)
 			return nil, l, err
 		})
 	}
-	hands := func(tool *mcp.Tool) {
-		mcp.AddTool(srv, tool, func(ctx context.Context, req *mcp.CallToolRequest, in thingIn) (*mcp.CallToolResult, Handed, error) {
-			if err := CheckThing(in.Thing); err != nil {
-				return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
-			}
-			res, err := b.act(ctx, tool.Name, in, traceparent(req), func() (any, error) { return Handed{Thing: in.Thing}, nil })
-			h, _ := res.(Handed)
-			return nil, h, err
-		})
+	if b.Cfg.SpaceURL != "" {
+		b.offerHands(srv)
 	}
-	hands(&mcp.Tool{
-		Name: "pick_up",
-		Description: "Pick up a thing you perceive around you. Whether it comes to your hands is the world's: " +
-			"when it does, its tools appear among yours as <thing>__<tool>, and what it shows comes to your eyes. Answers at once.",
-	})
-	hands(&mcp.Tool{
-		Name:        "drop",
-		Description: "Put down a thing you hold. When it leaves your hands, its tools are gone from yours. Answers at once.",
-	})
-	mcp.AddTool(srv, &mcp.Tool{
-		Name: "give",
-		Description: "Give a thing you hold to another body. Whether they take it is the world's: " +
-			"when it leaves your hands, its tools are gone from yours. Answers at once.",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in giveIn) (*mcp.CallToolResult, Handed, error) {
-		if err := CheckThing(in.Thing); err != nil {
-			return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
-		}
-		if err := CheckName(in.To); err != nil {
-			return nil, Handed{}, fmt.Errorf("bad_argument: to: %v", err)
-		}
-		res, err := b.act(ctx, "give", in, traceparent(req), func() (any, error) { return Handed(in), nil })
-		h, _ := res.(Handed)
-		return nil, h, err
-	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "go",
 		Description: "Go through an exit you perceive around you, to the place it leads to, with what you hold. " +
@@ -139,16 +108,56 @@ func (b *Body) MCPServer() *mcp.Server {
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: SelfURI, MIMEType: "application/json", Text: string(raw)}}}, nil
 	})
 	srv.AddResource(&mcp.Resource{
-		URI: HandsURI, Name: "hands", MIMEType: "application/json",
-		Description: "What this body's hands hold now, each thing by the id drop and give take; null when nobody tells it.",
-	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		raw, err := json.Marshal(b.hands.Load())
+		URI: NowURI, Name: "now", MIMEType: "application/json",
+		Description: "What this body's senses say is so now, each in words: for the head to have before it at each thought, and not to remember.",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		raw, err := json.Marshal(b.Now(ctx))
 		if err != nil {
 			return nil, err
 		}
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: HandsURI, MIMEType: "application/json", Text: string(raw)}}}, nil
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: NowURI, MIMEType: "application/json", Text: string(raw)}}}, nil
 	})
 	return srv
+}
+
+// offerHands offers what the body does with its hands, each answered when it
+// is done, or with why it was not.
+func (b *Body) offerHands(srv *mcp.Server) {
+	hands := func(tool *mcp.Tool, do func(ctx context.Context, thing, tp string) error) {
+		mcp.AddTool(srv, tool, func(ctx context.Context, req *mcp.CallToolRequest, in thingIn) (*mcp.CallToolResult, Handed, error) {
+			if err := CheckThing(in.Thing); err != nil {
+				return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
+			}
+			tp := traceparent(req)
+			res, err := b.act(ctx, tool.Name, in, tp, func() (any, error) { return Handed{Thing: in.Thing}, do(ctx, in.Thing, tp) })
+			h, _ := res.(Handed)
+			return nil, h, err
+		})
+	}
+	hands(&mcp.Tool{
+		Name: "pick_up",
+		Description: "Pick up a thing you perceive around you. Answers once it is in your hands, or with why it is not. " +
+			"The tools of a thing that has some appear among yours as <thing>__<tool>, and what it shows comes to your eyes.",
+	}, b.PickUp)
+	hands(&mcp.Tool{
+		Name:        "drop",
+		Description: "Put down a thing you hold, where you are. Answers once it is down; its tools are gone from yours.",
+	}, b.Drop)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "give",
+		Description: "Give a thing you hold to another body where you are. Answers once they have it, or with why they do not take it.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in giveIn) (*mcp.CallToolResult, Handed, error) {
+		if err := CheckThing(in.Thing); err != nil {
+			return nil, Handed{}, fmt.Errorf("bad_argument: %v", err)
+		}
+		if err := CheckName(in.To); err != nil {
+			return nil, Handed{}, fmt.Errorf("bad_argument: to: %v", err)
+		}
+		tp := traceparent(req)
+		res, err := b.act(ctx, "give", in, tp, func() (any, error) { return Handed(in), b.Give(ctx, in.Thing, in.To, tp) })
+		h, _ := res.(Handed)
+		return nil, h, err
+	})
 }
 
 // mcpHandler serves the body's MCP: streamable HTTP, stateless, JSON

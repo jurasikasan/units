@@ -110,7 +110,7 @@ func TestGoRefusedTruthfully(t *testing.T) {
 	}
 	refused("no such exit here", "go", map[string]string{"exit": "gate"}, "There is no exit called gate here.")
 	refused("one to a place never made", "go", map[string]string{"exit": "hatch"}, "The hatch leads nowhere.")
-	refused("an exit is part of the place", "pick_up", map[string]string{"thing": "door"}, "The door is part of the place and cannot be picked up.")
+	same(t, "an exit is part of the place", r.act("a", "pick_up", map[string]string{"thing": "door"}), "The door is part of the place and cannot be picked up.")
 	code, _ := r.do(http.MethodDelete, "/locations/street", nil)
 	same(t, "a place that exits lead to is taken away all the same", code, http.StatusNoContent)
 	refused("and they lead nowhere then", "go", map[string]string{"exit": "door"}, "The door leads nowhere.")

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -31,11 +30,6 @@ func main() {
 	every, err := time.ParseDuration(envOr("SPACE_RECONCILE", "30s"))
 	if err != nil || every <= 0 {
 		die(log, "SPACE_RECONCILE is a duration", err)
-	}
-
-	hands, err := strconv.Atoi(envOr("SPACE_HANDS", strconv.Itoa(space.DefaultHands)))
-	if err != nil || hands < 0 {
-		die(log, "SPACE_HANDS is how many things one holds, 0 for no bound", err)
 	}
 
 	speech := envOr("SPACE_SPEECH", "sound")
@@ -73,7 +67,6 @@ func main() {
 	streams := &space.Streams{Client: rdb, Group: envOr("SPACE_GROUP", "space"), Consumer: "space", Log: log}
 	pub := events.Redis{Client: rdb, Stream: space.EventsStream, Source: space.EventsSource}
 	world := space.NewWorld(store, pub, streams, log)
-	world.Hands = hands
 	world.InWords = speech == "words"
 	world.SoundTapped = sound == "tapped"
 
@@ -99,7 +92,7 @@ func main() {
 	srv := &http.Server{Addr: ":" + envOr("PORT", "8080"), Handler: (&space.Server{Store: store, World: world}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Shutdown(context.Background()) }()
-	log.Info("space listening", "addr", srv.Addr, "reconcile", every.String(), "hands", hands, "speech", speech, "sound", sound)
+	log.Info("space listening", "addr", srv.Addr, "reconcile", every.String(), "speech", speech, "sound", sound)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		die(log, "http", err)
 	}

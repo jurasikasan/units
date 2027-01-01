@@ -3,9 +3,8 @@
 Knows where bodies are and makes them perceive by it: locations with their
 sources and the exits that lead from one to another (made, and taken away when nobody and nothing is in them), occupants put in them, mouths paired within a location (in sound, or in words beside it: `SPACE_SPEECH`, or in words, and in sound where somebody listens: `SPACE_SOUND`), and what is
 there sent to each perceiving organ — hearing to the ear, sight to the eye,
-the others' appearances (content parts, as sources') to the eyes; a body heard is named as it is seen (each mouth paired `as` its body); things lying about or held, the
-bodies' `pick_up`, `drop`, `give` and `go` answered, a held thing's MCP put into its
-holder's hands. What it promises is
+the others' appearances (content parts, as sources') to the eyes; a body heard is named as it is seen (each mouth paired `as` its body); things lying about or held, taken, dropped and given when a body asks, a holder's body told
+what it holds; the bodies' `go` answered. What it promises is
 [CONTRACT.md](CONTRACT.md); this file is for working inside it.
 
 - `location.go` — a location, its sources, an occupant, and the rules they
@@ -22,14 +21,13 @@ holder's hands. What it promises is
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
   (what is there for one organ of one body, exits and things lying there included).
 - `thing.go` — a thing and its rules: `server` is the MCP Registry's
-  `server.json` through its own Go types (`pkg/api/v0`), and what a holder's
-  hands are given for it (`Hold`: the streamable-http remote's url, its
+  `server.json` through its own Go types (`pkg/api/v0`), and a thing as its holder's
+  body is told it (`ToHolder`: its words, the streamable-http remote's url, its
   headers' values).
-- `things.go` — what the world does with things: `PutThing`, `DeleteThing`,
-  the acts `pick_up`, `drop`, `give` (or a refusal to the actor's eye, in words
-  that are true whatever the place's description names; `World.Hands` bounds what
-  one holds; one done is shown to the others there, `World.showDone`), and
-  the hands kept fitting (mounted, unmounted) and the holder told all it holds (`tellHands`).
+- `things.go` — what the world does with things: `PutThing`, `DeleteThing`; `Take`,
+  `Drop`, `Give`, asked by a body, done or refused (`Refusal`, in words that are true
+  whatever the place's description names; one done is shown to the others there,
+  `World.showDone`); and the holder told what it holds (`given`, `taken`, `tellAll`).
 - `world.go` — who is where in memory, and what each happening does: `PutOccupant`,
   `DeleteOccupant`, `BodyEvent`, `Reload` (a start), `Reconcile`; one at a time, under
   one lock. What an organ with no sense behind it could not take is owed to it.
@@ -41,8 +39,8 @@ holder's hands. What it promises is
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `exits_test.go` (gone through, refused, seen), `things_test.go` (things seen, carried, given, broken,
-mounted; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
+`fake_test.go`), `exits_test.go` (gone through, refused, seen), `things_test.go` (things seen, carried, given, broken;
+two who reach for the same; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker, without docker they skip).
 
 ```bash
@@ -59,7 +57,7 @@ is restarted between its two phases from outside, so `run.sh` drives it
 bash showcase/run.sh
 ```
 
-Things have a lighter showcase of their own — one body host with sight only,
+Things have a lighter showcase of their own — one body host with sight and proprioception,
 a phone (body's stand-in, `body/showcase/phone`), space on Postgres and Redis;
 no hearing or speaking, no model; one goes on foot through an exit in it too:
 

@@ -25,23 +25,34 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	hc := body.HostConfig{
-		HearingURL:   envStr("HEARING_MCP_URL", ""),
-		SightURL:     envStr("SIGHT_MCP_URL", ""),
-		SpeakingURL:  envStr("SPEAKING_MCP_URL", ""),
-		Group:        envStr("BODY_GROUP", body.DefaultHostGroup),
-		SilentVoice:  envStr("BODY_SILENT_VOICE", ""),
-		SpeakTimeout: envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
-		PhraseIdle:   envDur("BODY_PHRASE_IDLE", body.DefaultPhraseIdle),
-		Retry:        envDur("BODY_RETRY", body.DefaultRetry),
-		SenseCheck:   envDur("BODY_SENSE_CHECK", body.DefaultSenseCheck),
-		ThingCheck:   envDur("BODY_THING_CHECK", body.DefaultThingCheck),
-		OrganHost:    envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
-		OrganPortMin: envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),
-		OrganPortMax: envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),
-		URL:          envStr("BODY_URL", "http://body:"+strconv.Itoa(envInt("PORT", body.DefaultPort))),
+		HearingURL:        envStr("HEARING_MCP_URL", ""),
+		SightURL:          envStr("SIGHT_MCP_URL", ""),
+		SpeakingURL:       envStr("SPEAKING_MCP_URL", ""),
+		ProprioceptionURL: envStr("PROPRIOCEPTION_MCP_URL", ""),
+		SpaceURL:          envStr("SPACE_URL", ""),
+		Group:             envStr("BODY_GROUP", body.DefaultHostGroup),
+		SilentVoice:       envStr("BODY_SILENT_VOICE", ""),
+		SpeakTimeout:      envDur("BODY_SPEAK_TIMEOUT", body.DefaultSpeakTimeout),
+		PhraseIdle:        envDur("BODY_PHRASE_IDLE", body.DefaultPhraseIdle),
+		Retry:             envDur("BODY_RETRY", body.DefaultRetry),
+		SenseCheck:        envDur("BODY_SENSE_CHECK", body.DefaultSenseCheck),
+		ThingCheck:        envDur("BODY_THING_CHECK", body.DefaultThingCheck),
+		OrganHost:         envStr("BODY_ORGAN_HOST", body.DefaultOrganHost),
+		OrganPortMin:      envInt("BODY_ORGAN_PORT_MIN", body.DefaultOrganPortMin),
+		OrganPortMax:      envInt("BODY_ORGAN_PORT_MAX", body.DefaultOrganPortMax),
+		URL:               envStr("BODY_URL", "http://body:"+strconv.Itoa(envInt("PORT", body.DefaultPort))),
 	}
 	if v := hc.SilentVoice; v != "" {
 		must(body.CheckVoice(v), "BODY_SILENT_VOICE")
+	}
+	// 0: no bound on what a body holds.
+	hc.Hands = body.DefaultHands
+	if v := envStr("BODY_HANDS", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			log.Fatalf("body: BODY_HANDS=%q is not a whole number, 0 or more", v)
+		}
+		hc.Hands = n
 	}
 	// 0: a phrase called while another is speaking is not said.
 	hc.PauseWait = body.DefaultPauseWait
@@ -115,6 +126,9 @@ func main() {
 		if hc.SightURL != "" {
 			spec.Senses = append(spec.Senses, "sight")
 		}
+		if hc.ProprioceptionURL != "" {
+			spec.Senses = append(spec.Senses, "proprioception")
+		}
 		if hc.SpeakingURL != "" && spec.Voice == "" {
 			log.Fatal("body: SPEAKING_MCP_URL is set and BODY_VOICE is not: speaking has no default voice")
 		}
@@ -132,7 +146,7 @@ func main() {
 		h.Overrides = func(c *body.Config) { c.Stream = stream }
 	}
 	logger.Info("body: up", "version", body.Version, "group", hc.Group, "hearing", hc.HearingURL != "",
-		"sight", hc.SightURL != "", "speaking", hc.SpeakingURL != "", "silent_voice", hc.SilentVoice, "pause_wait", hc.PauseWait.String(), "default", name)
+		"sight", hc.SightURL != "", "proprioception", hc.ProprioceptionURL != "", "speaking", hc.SpeakingURL != "", "space", hc.SpaceURL != "", "hands", hc.Hands, "silent_voice", hc.SilentVoice, "pause_wait", hc.PauseWait.String(), "default", name)
 
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()

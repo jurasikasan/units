@@ -3,7 +3,7 @@
 
 unit: space
 kind: service
-summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) and exits, each leading to another location, on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' and things' appearances — content parts — to the eyes by the same table) — on coming in, on a body made anew, on a sense attached, on a look_around — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; pick_up, drop, give, go (through an exit) read off the bodies' streams are answered, a refusal told to the actor's eye; a held, whole thing with a server is mounted into its holder's hands, and the holder's body is told all it holds, a thing without one too.
+summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) and exits, each leading to another location, on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' and things' appearances — content parts — to the eyes by the same table) — on coming in, on a body made anew, on a sense attached, on a look_around — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; a body asks to take, drop or give one and is answered, or refused in words; a holder's body is told what it holds otherwise, and may refuse a gift. go (through an exit) is read off the bodies' streams, a refusal told to the actor's eye.
 contract: CONTRACT.md
 maturity: probe
 
@@ -23,6 +23,9 @@ provides:
       - GET /things/{id}               # never a header's value
       - PUT /things/{id}               # {appearance (content parts; description read for one release), state, location | held_by, server: server.json, headers}
       - DELETE /things/{id}
+      - POST /things/{id}/take         # {by}: a body picks it up; 200 {id, description, mcp, headers}, 409 {error} refused in words
+      - POST /things/{id}/drop         # {by}
+      - POST /things/{id}/give         # {by, to}
   events:
     stream: space_events
     envelope: cloudevents-1.0     # contracts/events.md
@@ -50,10 +53,10 @@ consumes:
         - POST /bodies/{name}/eye/in
         - PUT /bodies/{name}/mouth/targets/{id}    # as: urn:body:<name>:, whose voice it is
         - DELETE /bodies/{name}/mouth/targets/{id}
-        - PUT /bodies/{name}/held/{thing}
+        - PUT /bodies/{name}/held/{thing}          # given by another, which it may refuse, or put there by the world
         - DELETE /bodies/{name}/held/{thing}
-        - PUT /bodies/{name}/hands                 # all it holds, by id and in words; a body host without it (404) is left as it was
-        - DELETE /bodies/{name}/hands
+        - PUT /bodies/{name}/held                  # all it holds
+        - DELETE /bodies/{name}/held               # it left the world
     - unit: body
       via: events
       stream: body_{name}_events  # each occupant's, read with SPACE_GROUP from when it came in
@@ -73,5 +76,4 @@ config:
     SPACE_GROUP: space            # the consumer group on the bodies' streams
     SPACE_SPEECH: sound           # sound | words: words beside the sound; then the ears are opened with nothing of speech to recognise
     SPACE_SOUND: always           # always | tapped: beside the words, an ear gets the sound only while somebody taps it for the sound; tapped needs SPACE_SPEECH=words
-    SPACE_HANDS: "2"              # how many things one holds by pick_up and give; 0: no bound
   secrets: {}

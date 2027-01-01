@@ -138,7 +138,7 @@ func heldOf(t *testing.T, base string) []Held {
 	return s.Held
 }
 
-// UNIT-148: a thing put in the body's hands by whoever plays space. Its
+// UNIT-148: a thing with an MCP, put in the body's hands. Its
 // tools are on the body's /mcp under its prefix; a call is the body's act,
 // recorded with the thing; what it shows comes to the eye, the thing named
 // as the source; let go, its tools are gone.
@@ -160,17 +160,18 @@ func TestHandsCarryAThing(t *testing.T) {
 		{"Phone", hold}, {"p", hold}, {"9lives", hold},
 		{"phone", map[string]any{"mcp": "ftp://x"}},
 		{"phone", map[string]any{"mcp": phone.http.URL, "nose": true}},
+		{"phone", map[string]any{"headers": map[string]string{"A": "b"}}},
 	} {
 		if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/"+bad.thing, bad.body); code != http.StatusBadRequest {
 			t.Fatalf("PUT held/%s %v: %d %s", bad.thing, bad.body, code, raw)
 		}
 	}
 	code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", hold)
-	if code != http.StatusCreated || strings.Contains(string(raw), "s3cret") {
+	if code != http.StatusNoContent || strings.Contains(string(raw), "s3cret") {
 		t.Fatalf("PUT held/phone: %d %s", code, raw)
 	}
 	eventually(t, "the phone's tools on the body", func() bool { return has(toolNames(t, head), "phone__dial") })
-	if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", hold); code != http.StatusOK {
+	if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", hold); code != http.StatusNoContent {
 		t.Fatalf("the same hold again: %d", code)
 	}
 	h := heldOf(t, a.srv.URL)
@@ -254,7 +255,7 @@ func TestAThingGoneSilent(t *testing.T) {
 	a := startBody(t, rdb, Config{Name: "a"})
 	phone := newFakeThing(t)
 	head := client(t, a.srv.URL)
-	if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", map[string]any{"mcp": phone.http.URL}); code != http.StatusCreated {
+	if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", map[string]any{"mcp": phone.http.URL}); code != http.StatusNoContent {
 		t.Fatalf("PUT: %d %s", code, raw)
 	}
 	eventually(t, "its tools", func() bool { return has(toolNames(t, head), "phone__dial") })
@@ -273,53 +274,13 @@ func TestAThingGoneSilent(t *testing.T) {
 		t.Fatalf("connects: %d", c)
 	}
 	// A thing that never answered is held all the same, with no tools.
-	if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/lamp", map[string]any{"mcp": "http://127.0.0.1:1/mcp"}); code != http.StatusCreated {
+	if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/lamp", map[string]any{"mcp": "http://127.0.0.1:1/mcp"}); code != http.StatusNoContent {
 		t.Fatalf("PUT lamp: %d", code)
 	}
 	for _, x := range heldOf(t, a.srv.URL) {
 		if x.ID == "lamp" && (x.Answers || len(x.Tools) != 0) {
 			t.Fatalf("lamp: %+v", x)
 		}
-	}
-}
-
-// pick_up, drop and give are acts answered at once: the body records them
-// and does not know what is around it or what it holds.
-func TestPickUpDropGive(t *testing.T) {
-	rdb := testRedis(t)
-	a := startBody(t, rdb, Config{Name: "a"})
-	head := client(t, a.srv.URL)
-	if out := call(t, head, "pick_up", map[string]any{"thing": "phone"}); out["thing"] != "phone" {
-		t.Fatalf("pick_up: %v", out)
-	}
-	if out := call(t, head, "drop", map[string]any{"thing": "phone"}); out["thing"] != "phone" {
-		t.Fatalf("drop: %v", out)
-	}
-	if out := call(t, head, "give", map[string]any{"thing": "phone", "to": "b"}); out["thing"] != "phone" || out["to"] != "b" {
-		t.Fatalf("give: %v", out)
-	}
-	for _, bad := range []struct {
-		tool string
-		args map[string]any
-	}{{"pick_up", map[string]any{"thing": "Phone!"}}, {"give", map[string]any{"thing": "phone", "to": "B B"}}} {
-		res, err := head.CallTool(context.Background(), &mcp.CallToolParams{Name: bad.tool, Arguments: bad.args})
-		if err != nil || !res.IsError || !strings.HasPrefix(text(res), "bad_argument") {
-			t.Fatalf("%s %v: %v %v", bad.tool, bad.args, res, err)
-		}
-	}
-	var got []string
-	for _, e := range entries(t, rdb, "body_a_events") {
-		var d struct {
-			Tool string         `json:"tool"`
-			Args map[string]any `json:"args"`
-		}
-		_ = json.Unmarshal([]byte(e["data"].(string)), &d)
-		if e["ce_type"] == actComplete {
-			got = append(got, d.Tool+":"+d.Args["thing"].(string))
-		}
-	}
-	if !equal(got, []string{"pick_up:phone", "drop:phone", "give:phone"}) {
-		t.Fatalf("acts: %v", got)
 	}
 }
 

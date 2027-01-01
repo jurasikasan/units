@@ -23,6 +23,8 @@ const (
 	HearingStream = "hearing_events"
 	SightStream   = "sight_events"
 	SpeechStream  = "speech_events"
+	// ProprioceptionStream is the sense of the body itself.
+	ProprioceptionStream = "proprioception_events"
 )
 
 // What a body's stream, its source and its group are called, {name} its
@@ -58,6 +60,8 @@ const (
 	// (BODY_STREAM_MAXLEN): every percept, level and quality reports
 	// included, so a judge reads a five-minute call whole.
 	DefaultStreamMaxLen = 10000
+	// DefaultHands is how many things a body holds: two hands.
+	DefaultHands = 2
 	// DefaultHostGroup is a host's consumer group when it carries bodies
 	// made only through its API; one made from the env keeps body_{name}.
 	DefaultHostGroup = "bodies"
@@ -75,7 +79,13 @@ type Config struct {
 	Stream, Group string
 	// The units' MCP endpoints; an empty one is a sense (or a mouth) the body
 	// does not have.
-	HearingURL, SightURL, SpeakingURL string
+	HearingURL, SightURL, ProprioceptionURL, SpeakingURL string
+	// SpaceURL is where things are moved for it; empty: it picks up, drops and
+	// gives nothing.
+	SpaceURL string
+	// Hands is how many things it holds by picking up and being given; 0: no
+	// bound.
+	Hands int
 	// Language is passed to the senses as the session's language; empty lets them guess.
 	Language string
 	// HearingArgs are hearing's open arguments from the spec, passed as

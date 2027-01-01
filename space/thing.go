@@ -15,7 +15,7 @@ import (
 
 // Thing is something in the world that moves: it lies in a location or is
 // held by an occupant, may break, and may be an MCP server (Server, the MCP
-// Registry's server.json) that its holder's hands carry. A source is fixed
+// Registry's server.json) reached by its holder. A source is fixed
 // scenery with content; a thing is not.
 type Thing struct {
 	ID string `json:"id"`
@@ -97,24 +97,28 @@ func (t Thing) Check() (Thing, error) {
 		}
 		return t, nil
 	}
-	if _, err := t.mount(); err != nil {
+	if _, err := t.reach(); err != nil {
 		return t, fmt.Errorf("%w: server: %v", ErrInvalid, err)
 	}
 	return t, nil
 }
 
-// Hold is what a body's hands are given for a thing (body CONTRACT §2.8).
-type Hold struct {
-	MCP     string            `json:"mcp"`
-	Headers map[string]string `json:"headers,omitempty"`
+// ToHolder is a thing as its holder's body is told it (body CONTRACT §2.8):
+// what it looks like in words and, when it works, where its MCP is reached.
+type ToHolder struct {
+	ID          string            `json:"id,omitempty"`
+	Description string            `json:"description,omitempty"`
+	MCP         string            `json:"mcp,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	By          string            `json:"by,omitempty"` // who gives it
 }
 
-// mount is the hold for t's server: its streamable-http remote's url, and
+// reach is where t's server is reached: its streamable-http remote's url, and
 // each header the remote declares with the value kept for it, else the one
 // server.json gives (a fixed value, or the default). A header kept that the
 // remote does not declare, a required one with no value, a url with
 // variables, or no streamable-http remote is an error.
-func (t Thing) mount() (Hold, error) {
+func (t Thing) reach() (ToHolder, error) {
 	var r *model.Transport
 	for i := range t.Server.Remotes {
 		if t.Server.Remotes[i].Type == model.TransportTypeStreamableHTTP {
@@ -123,13 +127,13 @@ func (t Thing) mount() (Hold, error) {
 		}
 	}
 	if r == nil {
-		return Hold{}, fmt.Errorf("a thing's MCP is a remote of type %s", model.TransportTypeStreamableHTTP)
+		return ToHolder{}, fmt.Errorf("a thing's MCP is a remote of type %s", model.TransportTypeStreamableHTTP)
 	}
 	u, err := url.Parse(r.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(r.URL, "{}") {
-		return Hold{}, fmt.Errorf("the remote's url is an http(s) URL without variables, not %q", r.URL)
+		return ToHolder{}, fmt.Errorf("the remote's url is an http(s) URL without variables, not %q", r.URL)
 	}
-	h := Hold{MCP: r.URL, Headers: map[string]string{}}
+	h := ToHolder{MCP: r.URL, Headers: map[string]string{}}
 	declared := map[string]bool{}
 	for _, kv := range r.Headers {
 		declared[kv.Name] = true
@@ -142,29 +146,29 @@ func (t Thing) mount() (Hold, error) {
 		}
 		switch {
 		case strings.ContainsAny(v, "{}"):
-			return Hold{}, fmt.Errorf("header %s: a value with variables is not taken", kv.Name)
+			return ToHolder{}, fmt.Errorf("header %s: a value with variables is not taken", kv.Name)
 		case v == "" && kv.IsRequired:
-			return Hold{}, fmt.Errorf("header %s is required: give its value in headers", kv.Name)
+			return ToHolder{}, fmt.Errorf("header %s is required: give its value in headers", kv.Name)
 		case v != "":
 			h.Headers[kv.Name] = v
 		}
 	}
 	for _, n := range sortedKeys(t.Headers) {
 		if !declared[n] {
-			return Hold{}, fmt.Errorf("header %s is not one the remote declares", n)
+			return ToHolder{}, fmt.Errorf("header %s is not one the remote declares", n)
 		}
 	}
 	return h, nil
 }
 
-// Mountable is the hold its holder's hands carry: a held, whole thing with
-// a server. false when it is none of these.
-func (t Thing) Mountable() (Hold, bool) {
-	if t.HeldBy == "" || t.State != Whole || t.Server == nil {
-		return Hold{}, false
+// toHolder is t for its holder's body; a broken one is not reached.
+func (t Thing) toHolder() ToHolder {
+	var g ToHolder
+	if t.State == Whole && t.Server != nil {
+		g, _ = t.reach() // held to its shape when it was put
 	}
-	h, err := t.mount()
-	return h, err == nil
+	g.ID, g.Description = t.ID, inWords(t.Appearance)
+	return g
 }
 
 // told is t as GET tells it: header values that server.json itself carries

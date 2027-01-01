@@ -67,6 +67,7 @@ services:
     environment:
       REDIS_ADDR: redis:6379
       SIGHT_MCP_URL: http://sight:8080/mcp
+      SPACE_URL: http://space:8080
       BODY_ORGAN_HOST: bodies
       BODY_URL: http://bodies:8080
       BODY_THING_CHECK: 2s

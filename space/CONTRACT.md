@@ -1,9 +1,5 @@
 # space — contract
 
-Revision 15 (UNIT-274): a holder's body is told all its hands hold, by id and in the words of
-its appearance, a thing with no server too (§6.3), so its head sees what it holds and need not
-remember it. In any order of release: a body host before its revision 26 is not told, and is
-otherwise as before.
 Revision 14 (UNIT-292): in a world in words an ear may be given the sound only while somebody
 taps it for the sound (§4.2), `SPACE_SOUND=tapped` (§5), so that a body host with a silent voice
 (its revision 24) has nothing synthesised that nobody listens to. Not said, everything is as before.
@@ -24,10 +20,6 @@ earlier one refuses the pairing (`400`) and nobody hears anybody. Then hearing (
 19) in any order: an earlier one goes on naming a voice by its SSRC.
 Revision 10 (UNIT-266): those there see who picked a thing up, dropped it or gave it (§6.2):
 an occurrence more on their eyes, so more for a mind to think of where things change hands.
-Revision 9 (UNIT-276): one holds no more than two things by its own acts, `SPACE_HANDS`
-(§5, §6.2): **a behaviour that changes for a world already running**; `0` keeps it as it
-was. What is held over the bound stays held. A `pick_up` refused says what is true whether
-or not the place's words name the thing: other words than before, for whoever compared them.
 Revision 8 (UNIT-275): a location can be taken away, `DELETE /locations/{name}` (§1), when
 nobody is in it and nothing lies in it.
 Revision 7 (UNIT-265): those who stay see that somebody left, `has left`, an occurrence from
@@ -57,9 +49,10 @@ source, occupant.
 ```
  PUT /locations/{name} ──▶ locations, sources ─┐                 ┌─▶ mouth/targets (who hears whom)
  PUT /occupants/{body} ──▶ occupants ──────────┼─▶ space ────────┼─▶ ear/in, eye/in (what is there, SenML)
- PUT /things/{id} ───────▶ things ─────────────┘     ▲           ├─▶ held/{thing} (a held thing's MCP)
- DELETE …                                            │           └─▶ space_events (entered / left, thing-*)
-                body_<name>_events: made, sense attached, look_around, pick_up, drop, give
+ PUT /things/{id} ───────▶ things ─────────────┘     ▲           ├─▶ held, held/{thing} (what a body holds)
+ POST /things/{id}/take, drop, give (a body) ────────┤           └─▶ space_events (entered / left, thing-*)
+ DELETE …                                            │
+                body_<name>_events: made, sense attached, look_around, go
 ```
 
 Space owns placement: who is where is its own state, put by whoever runs the world (an
@@ -226,7 +219,7 @@ its appearance — an occurrence, so with no `is_state` and no `visit`: leaving 
 twice. The words are space's own and the same for both; where it went is not said, one sees
 that it left. Neither the one who left nor those where it came to are told of it; of two who
 go together, each its own PUT, the second sees the first leave, then meets it. One never seen (no appearance) leaves unseen. An organ closed or
-with no sense behind it never learns, as with an act refused (§6.2): a look around shows who
+with no sense behind it never learns, as with an exit refused (§6.5): a look around shows who
 is there. A restart of space, a body made anew or let go by its host, and a PUT into the same
 location are no leaving. How it left, a door slammed, is an act of its own, done before; what
 it carried goes with it unsaid.
@@ -235,18 +228,17 @@ it carried goes with it unsaid.
 
 | Happened | Space does |
 |---|---|
-| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); puts what it holds that it lacks into its hands, and tells it what they hold (§6.3); sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
-| `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); puts what it holds back into its hands (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
+| an occupant came in or moved (its PUT) | follows its stream from now; asks its body (`GET {body}`); pairs anew (§4.2); tells it all it holds (§6.3); sends what is there to each perceiving organ of the newcomer; the newcomer's appearance to the organs of those there that take it; to those where it was, that it left (§3.1) |
+| `body.made` on its stream | takes its body from the event; pairs anew (its organs are new); tells it all it holds (§6.3); its arrival is owed again: what is there to its organs, its appearance to the others' organs |
 | `body.sense-attached` `{organ}` | sends what is owed to that organ, if anything |
 | `body.organ-tapped`, `body.organ-untapped` `{organ, tap, to?}` | with `SPACE_SOUND=tapped`: pairs the mouths there with that ear in sound, or in words only again (§4.2) |
 | `body.sense-detached` `{organ}` | that organ is owed what is there (a new session behind it has taken nothing in) |
 | `body.act-complete`, `tool: look_around`, not an error | sends what is there to the organs in `args.organs` |
-| `body.act-complete`, `tool: pick_up`, `drop`, `give`, not an error | answers the act in the world, and shows it to the others there (§6.2) |
 | `body.act-complete`, `tool: go`, not an error | moves it through the exit, or refuses (§6.5): then all that a PUT into another location does, but how it is seen to go and come |
 | `body.let-go` | the body is gone: the others' mouths unpaired from its ear; it is still an occupant, and its next `body.made` brings it back |
-| an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; what it holds taken out of its hands (held still); its stream no more read; those there see it leave (§3.1) |
-| space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, its hands fixed, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
-| every `SPACE_RECONCILE` (30 s) | every body asked anew; pairings fixed; hands fixed (a mount the body lacks put, by its `held` ids and URLs; one it has and should not taken out); a body found made that space had not seen made is owed its arrival; what is owed to an organ with a sense behind it now is sent. In case an event was missed |
+| an occupant's DELETE | its mouth unpaired from every ear, the others' from its ear; its body told that nobody says now what it holds (it is held still, §6.3); its stream no more read; those there see it leave (§3.1) |
+| space's start | a hard reload: every occupant's stream followed from now, its body asked, everything paired, told all it holds, what is there sent to every occupant's every perceiving organ (as a look_around of each) |
+| every `SPACE_RECONCILE` (30 s) | every body asked anew; pairings fixed; a body that has what it holds otherwise than it is told all of it; a body found made that space had not seen made is owed its arrival; what is owed to an organ with a sense behind it now is sent. In case an event was missed |
 
 The bodies' streams are read with space's own consumer group `SPACE_GROUP`, each from the
 moment space follows it (the group made at its end, or moved there): what a body told
@@ -309,9 +301,9 @@ A space started with the other setting mends every pairing at its start.
 ## 5. Health and config
 
 `GET /health`: `{"status": "ok", "occupants": n, "counts": {paired, unpaired, sent, owed,
-dropped, events, errors, mounted, unmounted, refused}, "last_error"?}`. The log is JSON
+dropped, events, errors, refused}, "last_error"?}`. The log is JSON
 lines on stdout: `entered`, `left`, `made`, `let go`, `looks around`, `paired`, `unpaired`,
-`sent`, `thing put`, `thing removed`, `acts`, `refused`, `mounted`, `unmounted`, `hands told`, and every
+`sent`, `thing put`, `thing removed`, `acts`, `refused`, `holder told`, `holder told all`, and every
 failure with its `err` — never a thing's header values.
 
 | Variable | Meaning | Default |
@@ -324,14 +316,14 @@ failure with its `err` — never a thing's header values.
 | `SPACE_GROUP` | the consumer group on the bodies' streams | `space` |
 | `SPACE_SPEECH` | how a mouth is paired with an ear (§4.2): `sound`, or `words`, in words beside the sound. Another value stops the start | `sound` |
 | `SPACE_SOUND` | whether an ear told in words is given the sound too (§4.2): `always`, or `tapped`, only while somebody taps it for the sound. `tapped` without `SPACE_SPEECH=words`, or another value, stops the start | `always` |
-| `SPACE_HANDS` | how many things one holds by its own acts (§6.2); `0`: no bound | `2` |
 
 ## 6. Things
 
 A **thing** moves: it lies in a location or is held by an occupant, it can be given,
-dropped, broken, and it may be an MCP server — its holder's hands carry it (body CONTRACT
-§2.8). A key, a rock: a thing without one, seen and carried, never mounted. Where it is and
-who holds it is space's, put by whoever runs the world, and changed by the bodies' acts.
+dropped, broken, and it may be an MCP server, which its holder's body reaches (body CONTRACT
+§2.8); a key, a rock has none. Where it is and who holds it is space's, put by whoever runs
+the world, and changed when a body asks. How much one can hold, and what a held thing lets
+its holder do, is the body's.
 
 | Field | Meaning |
 |---|---|
@@ -353,10 +345,10 @@ declare, a value with `{variables}`, or a server with no `streamable-http` remot
 | `PUT /things/{id}` | written whole: `201` made, `200` written anew. `headers` absent keeps those kept (GET never shows them); `{}` clears them. `400` against the table above, a location not there, or `held_by` nobody in the world — but one who left it may go on holding what it held. At most 1 MiB |
 | `GET /things` | every one by id; `?location=` those lying there, `?held_by=` those held by one |
 | `GET /things/{id}` | one; `404` |
-| `DELETE /things/{id}` | gone from the world, out of its holder's hands: `204`, `404` |
+| `DELETE /things/{id}` | gone from the world, its holder told: `204`, `404` |
 
 Breaking is not an act: whoever runs the world PUTs `state: broken` (and `whole` to mend).
-Broken, a thing is still seen and carried, given and dropped, but not mounted.
+Broken, a thing is still seen and carried, given and dropped, but its holder is told no MCP of it.
 
 ### 6.1 Seen
 
@@ -369,32 +361,25 @@ lying anywhere: that it is held, its holder's body is told (§6.3; what a held t
 going sends nothing of itself: who picked it up is seen (§6.2), and a look around shows it
 gone.
 
-### 6.2 Acts
+### 6.2 Moved by a body
 
-Space answers a body's acts (body CONTRACT §2.3), read off its stream as `look_around` (`go`: §6.5):
+A body that picks up, drops or gives asks space, and gets the answer. `by` is the name of the
+occupant who does it.
 
-| Act | Done when | Then | Refused with |
+| Call | Done when | Then | Refused with |
 |---|---|---|---|
-| `pick_up(thing)` | the thing lies in the actor's location, and its hands are not full | held by the actor; `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source or an exit of the location, by its name), `You hold the <thing> already.`, `Nothing called <thing> can be picked up here.` (anything else), `Your hands are full: you hold <thing>, <thing>.` |
-| `drop(thing)` | the actor holds it | lies in the actor's location, seen there; `space.thing-dropped` | `You hold no <thing>.` |
-| `give(thing, to)` | the actor holds it, and `to` is another occupant in its location whose hands are not full | held by `to`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.`, `The hands of <to> are full.` |
+| `POST /things/{id}/take` `{"by"}` | the thing lies in `by`'s location | held by `by`: `200` `{"id", "description", "mcp", "headers"}`, as its holder is told it (§6.3); `space.thing-picked-up` | `The <thing> is part of the place and cannot be picked up.` (a source or an exit of the location, by its name), `Nothing called <thing> can be picked up here.` (anything else) |
+| `POST /things/{id}/drop` `{"by"}` | `by` holds it | lies in `by`'s location, seen there: `204`; `space.thing-dropped` | `You hold no <thing>.` |
+| `POST /things/{id}/give` `{"by", "to"}` | `by` holds it, `to` is another occupant in its location, and `to`'s body takes it (§6.3) | held by `to`: `204`; `space.thing-given` | `You hold no <thing>.`, `There is no <to> here.`, `You hold the <thing> already.` (given to oneself), the words of `to`'s body (`The hands of <to> are full.`), `<to> cannot take it now.` (its body is not made or does not answer) |
+
+A refusal is `409` `{"error": <why>}`, in words for the one who acts; nothing moved and nobody
+sees it. `404`: `by` is nobody in the world; `400`: the request is not of this shape. Of two
+who reach for one thing the first has it, and the other is told that there is none to be had.
+One whose answer was lost may take again: what it has already is `200`, and nothing happens.
 
 Space does not know what a source's words name: a kettle its description puts on the stove
 is no thing, and yet the actor has just seen it. So the refusal does not say that it is not
 there, only that it is not to be had.
-
-**Hands are full** at `SPACE_HANDS` things held (default 2, whole or broken, with a server
-or without; `0`: never). The bound is on acts: whoever runs the world puts into anybody's
-hands what it will (`held_by`), and what is held over the bound — put there, or before
-there was one — stays held; its holder takes no more until it holds fewer. Weight and bags
-are not here.
-
-The body answers its act at once and knows nothing of what is around (body CONTRACT
-§2.3), so a refusal can only be perceived: a record
-`{bn: "urn:space:<location>:", n: "description", vs: <why>}` from the location itself, sent
-to the actor's eye. **An actor whose eye is closed, has no sense behind it, or that has no
-eye never learns** that its act was refused; nothing is owed. A failed act (`is_error`) and
-a call through a held thing (`thing` in its event) are nothing to space.
 
 **Those there see an act done**, who did it and what: from the one who did it,
 `{bn: "urn:body:<name>:", n: "description", vs}`, `vs` `picks up <thing>`, `drops <thing>` or
@@ -402,33 +387,28 @@ a call through a held thing (`thing` in its event) are nothing to space.
 `is_state`, no `visit`, told to every other body in the location whose eye is open with
 sight behind it, once, the one given to included. The one who did it is not told: it knows
 what it did. One with no appearance does it unseen. A dropped thing is then seen lying there
-(§6.1). A refused act is told to nobody but the actor. What whoever runs the world does to a
+(§6.1). What whoever runs the world does to a
 thing (a PUT, a DELETE) is nobody's act and shows no doer.
 
-### 6.3 Hands
+### 6.3 A holder is told what it holds
 
-A thing held, whole, with a server is **mounted**: `PUT {holder's body}/held/{id}`
-`{"mcp": <the remote's url>, "headers": {…}}` (body CONTRACT §2.8). It is taken out
-(`DELETE …/held/{id}`, a `404` taken as done) when dropped, given away, broken, removed, or
-when its holder leaves the world; given, it is put into the new holder's hands.
+Everything it holds: whole or broken, with a server or without. A thing is told as
+`{"id", "description", "mcp"?, "headers"?}`: `description` the text parts of its appearance on
+one line (none for a thing with only a picture), `mcp` and `headers` those of its server's
+remote, only while it is whole. The calls are the body's (body CONTRACT §2.8):
 
-**A holder leaving the world keeps holding** what it held: its things leave with it,
-taken out of its hands, and are put back when it is PUT into a location again. A body let
-go or made anew holds nothing: on its `body.made` space puts back what it holds; a body's
-`body.let-go` takes nothing out on space's side. A holder not made yet is mounted on its
-`body.made`. An occupant whose body's URL changed has its things taken out at the old URL
-and put in at the new one.
+| When | The holder's body is told |
+|---|---|
+| somebody gives it a thing | `PUT {body}/held/{id}` with `by`, before the thing is moved: a `409` refuses it |
+| whoever runs the world puts one on it, or writes one it holds anew (broken, described otherwise) | `PUT {body}/held/{id}`, without `by`: no asking |
+| whoever runs the world takes one from it | `DELETE {body}/held/{id}` |
+| it came into the world, its body was made or is at another URL, and by a reconcile when it has it otherwise | `PUT {body}/held` `{"things": […]}`, all of it, `[]` for nothing |
+| it left the world | `DELETE {body}/held`: nobody says now |
 
-**The holder is told what it holds** (UNIT-274): `PUT {holder's body}/hands`
-`{"things": [{"id", "description"}]}` (body CONTRACT §2.8), everything it holds, by id — whole or
-broken, with a server or without — and `[]` for nothing, so empty hands are known to be empty.
-`description` is the text parts of its appearance on one line; a picture is not told, and a
-thing with only a picture goes by its id. Told when it changes, whatever changed it: a
-`pick_up`, a `drop`, a `give` (both), a PUT that puts it there, takes it away or describes it
-anew, a DELETE; when an occupant comes in and when its body is made; and by a reconcile when the
-body has it otherwise. One who leaves the world is told nothing more (`DELETE …/hands`). A `404`
-is a body host that is not told such things: nothing is wrong. An act is told of in the hands
-before those there see it done (§6.2).
+What a body did itself it has from the answer (§6.2).
+
+**A holder leaving the world keeps holding** what it held: its things leave with it, and its
+body is told of them when it is PUT into a location again.
 
 ### 6.4 `space_events`
 
@@ -447,14 +427,17 @@ now, and:
 
 ### 6.5 Going through an exit
 
-`go(exit)` (body CONTRACT §2.3), read off the actor's stream as the acts of §6.2 are:
+`go(exit)` (body CONTRACT §2.3), read off the actor's stream:
 
 | Done when | Then | Refused with |
 |---|---|---|
-| the actor's location has an exit of that name, and the location it leads to is there | the actor is in that location, as if PUT there: `entered_at` is that moment, `space.left` and `space.entered` are told, its mouth and ear are paired there and no more where it was, it is sent what is there, and what it holds goes with it, in its hands | `There is no exit called <exit> here.`, `The <exit> leads nowhere.` |
+| the actor's location has an exit of that name, and the location it leads to is there | the actor is in that location, as if PUT there: `entered_at` is that moment, `space.left` and `space.entered` are told, its mouth and ear are paired there and no more where it was, it is sent what is there, and what it holds goes with it | `There is no exit called <exit> here.`, `The <exit> leads nowhere.` |
 
-Refused, nothing moves; the refusal is told as any other's (§6.2), from the location to the
-actor's eye.
+Refused, nothing moves. The body answered its act at once, so the refusal is perceived: a
+record `{bn: "urn:space:<location>:", n: "description", vs: <why>}`, sent to the actor's eye.
+**An actor whose eye is closed, has no sense behind it, or that has no eye never learns**;
+nothing is owed. A failed act (`is_error`) and a call through a held thing (`thing` in its
+event) are nothing to space.
 
 **The others see it go and come**, from the one who goes, each once, as an act done is seen
 (§6.2: an occurrence, to every open eye with sight behind it; one with no appearance goes

@@ -1,0 +1,39 @@
+# Manifest: what a reader outside the unit reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: senses/proprioception
+kind: sense
+summary: The sense a body has of itself. Told by the body how it is, whole, each time it changes, it says in words what is so now and what was done to the body by somebody else. What the hands hold is all it knows of by itself yet; something felt may come in words already. Decides nothing.
+contract: CONTRACT.md
+maturity: probe         # probe | stable | legacy
+
+provides:
+  mcp:
+    hub_name: proprioception
+    port: 8080
+    tools: [open, close]
+  events:
+    stream: proprioception_events
+    envelope: cloudevents-1.0     # contracts/events.md
+    source: /senses/proprioception
+    types:
+      - propriorecog.current-state          # what is so now, in words, whole, until the next
+      - propriorecog.recognition-complete   # something done to the body, not by it
+      - propriorecog.session-closed
+  health: GET :8080/health
+
+consumes:
+  units: []
+  infra: [redis]        # REDIS_ADDR, through units/shared/redis
+
+wire:
+  - 8080/tcp            # proprioception_in: POST /in/{session_id}, application/senml+json
+
+config:
+  required:
+    REDIS_ADDR: proprioception_events stream target
+  optional:
+    PORT: "8080"
+    PROPRIOCEPTION_IN_URL: http://proprioception:8080   # the base bodies reach it by; proprioception_in is {…}/in/{session_id}
+    PROPRIOCEPTION_MAX_SESSIONS: "64"                   # one to a body
+    PROPRIOCEPTION_IDLE_TIMEOUT: 2m                     # a session's idle_timeout_ms instead (0 = never)

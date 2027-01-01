@@ -36,6 +36,9 @@ var named = map[string]bool{
 	"sightrecog.start-of-input":         true,
 	"sightrecog.recognition-complete":   true,
 	"sightrecog.session-closed":         true,
+	"propriorecog.current-state":        true,
+	"propriorecog.recognition-complete": true,
+	"propriorecog.session-closed":       true,
 }
 
 // startOfSpeech is hearing's word that someone began to speak: what cuts a
@@ -84,6 +87,9 @@ func (b *Body) take(ctx context.Context, stream string, f map[string]any) {
 		b.Log.Warn("relay: not republished", "type", typ, "session", subject, "err", err.Error())
 	} else {
 		b.Counts.Relayed.Add(1)
+	}
+	if strings.HasSuffix(typ, currentState) {
+		s.says(subject, str("data"))
 	}
 	if s == b.hearing {
 		switch typ {

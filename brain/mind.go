@@ -459,10 +459,10 @@ func (m *Mind) take(ev Event) {
 		m.Counts.Ignored.Add(1)
 		return
 	}
-	if ev.Kind == HandsChanged {
+	if ev.Kind == Current {
 		// Read with each thought; only a turn that stands has to be told.
-		if m.live != nil {
-			m.live.handsChanged()
+		if m.live != nil && !m.Cfg.Closed[ev.Channel] {
+			m.live.changed()
 		}
 		return
 	}
@@ -769,16 +769,18 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		}
 		m.Counts.WentOn.Add(1)
 	}
-	hands := ""
+	var now []string
 	if answers {
-		hands = m.hands(thought).Line()
+		for _, s := range m.soNow(thought, m.Body) {
+			now = append(now, s.Text)
+		}
 	}
 	if withdrawn() {
 		return ps, nil
 	}
-	if hands != "" {
+	for _, text := range now {
 		// Last, so that all before it begins as the last request did.
-		msgs = append(msgs, openai.UserMessage(hands))
+		msgs = append(msgs, openai.UserMessage(text))
 	}
 	timeout := pol.Timeout
 	if timeout <= 0 {
@@ -829,8 +831,8 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			attrs = append(attrs, k, n)
 		}
 	}
-	if hands != "" {
-		attrs = append(attrs, "hands", hands)
+	if len(now) > 0 {
+		attrs = append(attrs, "now", strings.Join(now, " "))
 	}
 	attrs = append(attrs, on.attrs()...)
 	if sp != nil {

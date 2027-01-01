@@ -23,13 +23,12 @@ import (
 const (
 	suffixStart       = ".start-of-input"
 	suffixRecognition = ".recognition-complete"
+	// suffixCurrent is a sense's word of what is so now, until its next.
+	suffixCurrent = ".current-state"
 	// typeBodyAct is a body's record of an act done through it (body
 	// CONTRACT §2.2): perceived when someone else did it, passed over when
 	// it is the brain's own (known by its traceparent).
 	typeBodyAct = "body.act-complete"
-	// typeHandsChanged is a body told that its hands hold otherwise than
-	// before (body CONTRACT §2.8).
-	typeHandsChanged = "body.hands-changed"
 	// BodyChannel is the channel a body's acts are perceived on.
 	BodyChannel = "body"
 )
@@ -48,8 +47,9 @@ const (
 	// BodyAct: an act done through the body, a percept of channel body
 	// unless it is the brain's own.
 	BodyAct
-	// HandsChanged: no percept; a standing turn is asked for anew.
-	HandsChanged
+	// Current: what is so now is otherwise than it was; no percept, a
+	// standing turn is asked for anew.
+	Current
 )
 
 // Frame is the reference a sense gives for the raw input behind an event,
@@ -174,8 +174,8 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	switch {
 	case e.Type == typeBodyAct:
 		return parseBodyAct(e, str("data"), str("ce_time"), received)
-	case e.Type == typeHandsChanged:
-		e.Kind = HandsChanged
+	case strings.HasSuffix(e.Type, suffixCurrent):
+		e.Kind = Current
 		return e, nil
 	case strings.HasSuffix(e.Type, suffixStart):
 		e.Kind = Start

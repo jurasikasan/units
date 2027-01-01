@@ -15,10 +15,10 @@ import (
 // refused before it runs gets neither.
 func TestAnActsStartIsTold(t *testing.T) {
 	rdb := testRedis(t)
-	a := startBody(t, rdb, Config{Name: "a"})
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: "http://space.test"})
 	head := client(t, a.srv.URL)
 	phone := newFakeThing(t)
-	if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", map[string]any{"mcp": phone.http.URL}); code != http.StatusCreated {
+	if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", map[string]any{"mcp": phone.http.URL}); code != http.StatusNoContent {
 		t.Fatalf("PUT held/phone: %d %s", code, raw)
 	}
 	eventually(t, "the phone's tools", func() bool { return has(toolNames(t, head), "phone__dial") })

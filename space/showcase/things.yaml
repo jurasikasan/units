@@ -1,7 +1,7 @@
 name: space-things
 
-# Things (UNIT-149), on their own: one body host with sight only (words, no
-# vision model), a phone — body's stand-in for any third party's thing, an
+# Things (UNIT-149), on their own: one body host with sight (words, no
+# vision model) and proprioception, a phone — body's stand-in for any third party's thing, an
 # MCP server with tools and a screen, reached with a token — and space on its
 # own Postgres and Redis. No hearing, no speaking, no model.
 #
@@ -37,6 +37,14 @@ services:
     depends_on:
       redis: {condition: service_healthy}
 
+  proprioception:
+    build: ../../senses/proprioception
+    image: units-senses-proprioception:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+    depends_on:
+      redis: {condition: service_healthy}
+
   phone:
     build:
       context: ../../body
@@ -50,12 +58,15 @@ services:
     environment:
       REDIS_ADDR: redis:6379
       SIGHT_MCP_URL: http://sight:8080/mcp
+      PROPRIOCEPTION_MCP_URL: http://proprioception:8080/mcp
+      SPACE_URL: http://space:8080
       BODY_ORGAN_HOST: bodies
       BODY_URL: http://bodies:8080
       BODY_THING_CHECK: 2s
     depends_on:
       redis: {condition: service_healthy}
       sight: {condition: service_started}
+      proprioception: {condition: service_started}
       phone: {condition: service_started}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]

@@ -12,19 +12,21 @@ import (
 // sense is one of the body's senses: one session at a time, opened on the
 // sense's MCP tool open, its address the body's ear or eye.
 type sense struct {
-	channel string         // hearing, sight: the last segment of the republished ce_source
+	channel string         // hearing, sight, proprioception: the last segment of the republished ce_source
 	stream  string         // the sense's stream
 	closed  string         // its session-closed type
 	door    *Door          // its MCP
 	args    map[string]any // open's arguments
-	organ   *organ         // the ear or the eye its input comes through
+	organ   *organ         // the ear or the eye its input comes through; nil: one the body itself tells
 	input   string         // the key of open's answer the organ relays to: audio_in, video_in
-	ready   string         // the key of its ready bus: hearing_in, sight_in
+	ready   string         // the key of its ready bus: hearing_in, sight_in, proprioception_in
 
 	mu      sync.Mutex
 	session string            // the open session; empty while there is none
 	at      map[string]string // what open answered: audio_in, or video_in and sight_in
 	gone    chan struct{}     // the open session's own: signalled when it closed by itself, or was found gone
+	state   *Now              // what it said is so now, its last current-state; nil: nothing yet
+	said    chan struct{}     // closed when it says anew; nil while nobody waits
 	first   map[string]any    // what open answered before the body was made (openFirst); keep takes it
 }
 
@@ -212,12 +214,16 @@ func (b *Body) keep(ctx context.Context, s *sense) {
 			}
 		}
 
+		if s == b.within {
+			poke(b.feel) // a new session is told how the body is
+		}
+
 		b.watch(ctx, s, id)
 		if ctx.Err() == nil {
 			b.over(ctx, s, id)
 		}
 		s.mu.Lock()
-		s.session, s.at = "", nil
+		s.session, s.at, s.state = "", nil, nil
 		s.mu.Unlock()
 		if s.organ != nil {
 			_ = s.organ.attach("", "")

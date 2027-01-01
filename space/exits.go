@@ -105,3 +105,14 @@ func (w *World) walk(ctx context.Context, st *state, args json.RawMessage) {
 	}
 	w.enter(ctx, now, prev, how)
 }
+
+// refuse tells the actor's eye why its act was not done, from the location
+// itself. An eye closed or with no sense behind it never learns: nothing is
+// owed.
+func (w *World) refuse(ctx context.Context, st *state, why string) {
+	w.Counts.Refused.Add(1)
+	w.Log.Info("refused", "body", st.occ.Name, "why", why)
+	if eye := st.self.organ("eye"); eye != nil && eye.Sense {
+		w.sendTo(ctx, st, "eye", []Record{{BaseName: placeSender(st.occ.Location), Name: "description", String: why}})
+	}
+}

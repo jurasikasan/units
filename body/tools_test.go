@@ -73,13 +73,13 @@ func unknown(t *testing.T, cs *mcp.ClientSession, name string, args any) {
 // one. A refused call is no act.
 func TestTheToolsABodyHas(t *testing.T) {
 	r := newPhraseRig(t, Spec{Senses: []string{"hearing"},
-		Tools: &ToolFilter{Deny: []string{"pick_up", "drop", "give", "go", "look_around", "phone__dial"}}}, HostConfig{})
+		Tools: &ToolFilter{Deny: []string{"pick_up", "drop", "give", "go", "look_around", "phone__dial"}}}, HostConfig{SpaceURL: "http://space.test"})
 	base := r.srv.URL + "/bodies/a"
 	offered(t, r.cs, "speak_aloud", "skip_turn")
 	unknown(t, r.cs, "give", map[string]any{"thing": "phone", "to": "b"})
 
 	phone := newFakeThing(t)
-	if code, raw := do(t, http.MethodPut, base+"/held/phone", Hold{MCP: phone.http.URL}); code != http.StatusCreated {
+	if code, raw := do(t, http.MethodPut, base+"/held/phone", Given{MCP: phone.http.URL}); code != http.StatusNoContent {
 		t.Fatalf("hold: %d %s", code, raw)
 	}
 	eventually(t, "the phone answers", func() bool { h := heldOf(t, r.srv.URL); return len(h) == 1 && h[0].Answers })
