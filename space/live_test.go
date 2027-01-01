@@ -295,8 +295,18 @@ func TestStreams(t *testing.T) {
 	add("t1", "body.let-go")
 	got := wait(3)
 	same(t, "unfollowed: not read", got[2], `t1 body.let-go {"organ":"ear"}`)
-	pending, _ := rdb.XPending(ctx, Stream("t1"), "space-test").Result()
-	same(t, "each acknowledged", pending.Count, int64(0))
+	// An entry is acknowledged once it was handled, which is when it is seen here.
+	var left int64
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		pending, err := rdb.XPending(ctx, Stream("t1"), "space-test").Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left = pending.Count; left == 0 {
+			break
+		}
+	}
+	same(t, "each acknowledged", left, int64(0))
 
 	// space restarted: the group is there from the run before, moved to the end.
 	add("t1", "body.made")
