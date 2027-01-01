@@ -1,0 +1,35 @@
+name: memory-showcase
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: memory
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: memory
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "memory"]
+      interval: 1s
+      retries: 30
+
+  memory:
+    build: ..
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://memory:postgres@postgres:5432/memory?sslmode=disable
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8101/ready"]
+      interval: 1s
+      retries: 30
+
+  demo:
+    image: curlimages/curl:8.11.1
+    depends_on:
+      memory:
+        condition: service_healthy
+    restart: "no"
+    volumes:
+      - ./demo.sh:/demo.sh:ro
+    entrypoint: ["sh", "/demo.sh"]

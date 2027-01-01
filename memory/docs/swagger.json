@@ -1,0 +1,707 @@
+{
+    "schemes": [
+        "http"
+    ],
+    "swagger": "2.0",
+    "info": {
+        "description": "What a subject knows by experience: a card for each somebody,\nsomething or somewhere it knows, itself among them, found by\nthe marks its senses tell it by. Each subject's is its own.",
+        "title": "Memory",
+        "contact": {},
+        "version": "1.0"
+    },
+    "host": "localhost:8101",
+    "paths": {
+        "/health": {
+            "get": {
+                "description": "Answers if the process is serving HTTP at all, and says nothing\nabout Postgres; scripts/stack_version.py reads the version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "Liveness probe and build version",
+                "responses": {
+                    "200": {
+                        "description": "status and version",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/owners/{owner}/cards": {
+            "get": {
+                "description": "Each card with its last version, the last thought over first, 1000 at most. With mark (repeated, up to 32): only the cards those marks lead to, each once.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "What an owner knows, or what the marks bring up",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "sense:value, e.g. hearing:urn:body:tikhon:",
+                        "name": "mark",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/Card"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "A mark that is not sense:value, or anything else in the query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Its object was met: 1 to 32 marks it is known by. Nothing is known of it until a version is written.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Begin a card",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "marks",
+                        "name": "card",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/NewCard"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/Card"
+                        }
+                    },
+                    "400": {
+                        "description": "Not as the contract has it",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "409": {
+                        "description": "A mark leads to another card of this owner",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/owners/{owner}/cards/{id}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Read a card",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Card"
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "The card, its marks and every version, for good.",
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Forget a card",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/owners/{owner}/cards/{id}/marks": {
+            "get": {
+                "description": "Every mark it has or had, in the order they came to it; until is when one was moved to another card or taken off, absent while it leads here.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "What a card is and was known by",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/MarkSpan"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "A voice turned out to be somebody known: marks it had stay, these are added, taken from whichever card of this owner they led to.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Have marks lead to a card",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "1 to 32 marks",
+                        "name": "marks",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/Marks"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Card"
+                        }
+                    },
+                    "400": {
+                        "description": "Not as the contract has it",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "The voice was not theirs after all. A mark that does not lead here is no error.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Have marks lead to a card no more",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "sense:value",
+                        "name": "mark",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Card"
+                        }
+                    },
+                    "400": {
+                        "description": "No mark, or one that is not sense:value",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/owners/{owner}/cards/{id}/versions": {
+            "get": {
+                "description": "Every version, oldest first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "What was known before",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/Version"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "What is known from now on, whole; the versions before it stay. after: the number of the version it was made from, 0 for the first.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Think a card over",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "after, name, lines, feeling, made_of",
+                        "name": "version",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/NewVersion"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/Version"
+                        }
+                    },
+                    "400": {
+                        "description": "Not as the contract has it",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "409": {
+                        "description": "It was thought over since that version",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/ready": {
+            "get": {
+                "description": "200 when a ping to Postgres succeeds, 503 when it does not;\nthe compose healthcheck asks this one.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "Readiness probe: can this instance reach Postgres",
+                "responses": {
+                    "200": {
+                        "description": "status ok",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "status unavailable and the ping error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "Card": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "marks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Mark"
+                    }
+                },
+                "now": {
+                    "description": "the last version; absent before the first",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/Version"
+                        }
+                    ]
+                },
+                "owner": {
+                    "type": "string"
+                }
+            }
+        },
+        "Line": {
+            "type": "object",
+            "properties": {
+                "by": {
+                    "type": "string",
+                    "enum": [
+                        "seen",
+                        "told",
+                        "guessed"
+                    ]
+                },
+                "rests_on": {
+                    "description": "RestsOn is the places of a journal the line comes from.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Source"
+                    }
+                },
+                "says": {
+                    "type": "string",
+                    "enum": [
+                        "what",
+                        "lived",
+                        "toward_me",
+                        "expect"
+                    ]
+                },
+                "teller": {
+                    "description": "who told, with by=told",
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "Mark": {
+            "type": "object",
+            "properties": {
+                "sense": {
+                    "type": "string",
+                    "example": "hearing"
+                },
+                "value": {
+                    "description": "opaque here",
+                    "type": "string",
+                    "example": "urn:body:tikhon:"
+                }
+            }
+        },
+        "MarkSpan": {
+            "type": "object",
+            "properties": {
+                "sense": {
+                    "type": "string",
+                    "example": "hearing"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "until": {
+                    "type": "string"
+                },
+                "value": {
+                    "description": "opaque here",
+                    "type": "string",
+                    "example": "urn:body:tikhon:"
+                }
+            }
+        },
+        "Marks": {
+            "type": "object",
+            "properties": {
+                "marks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Mark"
+                    }
+                }
+            }
+        },
+        "NewCard": {
+            "type": "object",
+            "properties": {
+                "marks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Mark"
+                    }
+                }
+            }
+        },
+        "NewVersion": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "integer"
+                },
+                "feeling": {
+                    "type": "number"
+                },
+                "lines": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Line"
+                    }
+                },
+                "made_of": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Source"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "Source": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "integer"
+                },
+                "journal": {
+                    "type": "string",
+                    "example": "urn:threads:thread:37020655-0ded-4261-b775-29a035c3b534"
+                },
+                "to": {
+                    "type": "integer"
+                }
+            }
+        },
+        "Version": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "feeling": {
+                    "description": "Feeling is how pleasant its object is, -1 to 1; absent: not felt.",
+                    "type": "number"
+                },
+                "lines": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Line"
+                    }
+                },
+                "made_of": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Source"
+                    }
+                },
+                "name": {
+                    "description": "what its owner calls it, \"\" while it has no name for it",
+                    "type": "string"
+                },
+                "number": {
+                    "type": "integer"
+                }
+            }
+        }
+    }
+}

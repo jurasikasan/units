@@ -1,0 +1,37 @@
+# Manifest — what a reader outside memory reads instead of its code.
+# Meaning lives in CONTRACT.md; this is what a validator and an assembler read.
+
+unit: memory
+kind: service
+summary: What a subject knows by experience — a card for each somebody, something or somewhere it knows, itself among them, found by the marks its senses tell it by; every version kept, each line with how it was learned. Each memory its owner's alone. Own database; each compose runs its own.
+contract: CONTRACT.md
+maturity: probe
+
+provides:
+  rest:
+    port: 8101
+    spec: docs/swagger.yaml
+    routes:
+      - "POST /owners/{owner}/cards"
+      - "GET /owners/{owner}/cards"
+      - "GET /owners/{owner}/cards/{id}"
+      - "DELETE /owners/{owner}/cards/{id}"
+      - "POST /owners/{owner}/cards/{id}/marks"
+      - "GET /owners/{owner}/cards/{id}/marks"
+      - "DELETE /owners/{owner}/cards/{id}/marks"
+      - "POST /owners/{owner}/cards/{id}/versions"
+      - "GET /owners/{owner}/cards/{id}/versions"
+  health: GET :8101/health
+  ready: GET :8101/ready
+
+consumes:
+  infra: [postgres]     # its own, on a network only it joins
+
+wire: []
+
+config:
+  required:
+    DATABASE_URL: its own Postgres; the schema is migrated on boot
+  optional:
+    PORT: "8101"
+  secrets: {}
