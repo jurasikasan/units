@@ -137,35 +137,81 @@ func (w Window) least() int {
 	return w.High
 }
 
-// Recall reads the entries of the window, oldest first. A window that stands
-// still does not begin with the answer of a call it has cut off.
+// Recall reads the entries of the window, oldest first. A cut thread begins
+// with something perceived when that is near, and never holds the answer of a
+// call that was cut off.
 func (m *Memory) Recall(ctx context.Context, w Window) ([]Entry, error) {
 	if w.High <= 0 {
 		return nil, nil
 	}
+	es, err := m.last(ctx, w.High)
+	if err != nil {
+		return nil, err
+	}
+	return w.of(es, m.Self.String()), nil
+}
+
+// last reads the last n entries as they are, oldest first.
+func (m *Memory) last(ctx context.Context, n int) ([]Entry, error) {
 	id, _, err := m.Resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []Entry
-	err = m.call(ctx, http.MethodGet, "/threads/"+id+"/entries?tail=true&limit="+strconv.Itoa(w.High), nil, &out)
-	if err != nil || len(out) == 0 || w.least() == w.High {
-		return out, err
-	}
-	first := w.First(out[len(out)-1].Seq)
-	for len(out) > 0 && out[0].Seq < first {
-		out = out[1:]
-	}
-	if len(out) > 0 && first > 1 && answersCall(out[0]) {
-		out = out[1:]
-	}
-	return out, nil
+	err = m.call(ctx, http.MethodGet, "/threads/"+id+"/entries?tail=true&limit="+strconv.Itoa(n), nil, &out)
+	return out, err
 }
 
-// answersCall: the entry is what came of an act, its call the entry before.
-func answersCall(e Entry) bool {
+// of is what is recalled of the thread's last entries, es (UNIT-321). There are
+// providers that refuse a history beginning with an act, so the start moves on
+// from the cut to the nearest percept, letting go of the brain's own entries
+// before it: of half of what a cut leaves at most, lest a long row of acts be
+// forgotten for the one percept at its end. With none so near it stays at the
+// cut, and the messages begin with NotRecalled. Only entries that were there at
+// the cut are looked at, so the start still stands until the next.
+func (w Window) of(es []Entry, self string) []Entry {
+	if len(es) == 0 {
+		return es
+	}
+	first := w.First(es[len(es)-1].Seq)
+	for len(es) > 0 && es[0].Seq < first {
+		es = es[1:]
+	}
+	if len(es) == 0 || es[0].Seq <= 1 {
+		return es // all of it: nothing was cut
+	}
+	for i := 0; i <= w.least()/2 && i < len(es); i++ {
+		if perceived(es[i], self) {
+			es = es[i:]
+			break
+		}
+	}
+	calls := map[string]bool{}
+	out := make([]Entry, 0, len(es))
+	for _, e := range es {
+		orphan := false
+		for _, b := range e.Content {
+			switch b.Type {
+			case "tool_call":
+				calls[b.ID] = true
+			case "tool_result":
+				orphan = orphan || e.Sender == self && !calls[b.CallID]
+			}
+		}
+		if !orphan {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// perceived: the entry is told to the model as something perceived.
+func perceived(e Entry, self string) bool {
+	if e.Kind != "create" || e.Sender == self {
+		return false
+	}
 	for _, b := range e.Content {
-		if b.Type == "tool_result" {
+		if b.Type == "text" && b.Text != "" {
 			return true
 		}
 	}

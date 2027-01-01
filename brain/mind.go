@@ -1309,10 +1309,20 @@ func (m *Mind) answerEntry(act *Act) Entry {
 // not recalled (cut by the recall window, or never written) is said in
 // words instead, and so is an answer whose call was not: a tool message
 // without its call, or a call without its answer, is refused by the API.
+//
+// The first is always a user's: when it would be the brain's own, NotRecalled
+// stands before it.
 func (m *Mind) recallMessages(es []Entry) []openai.ChatCompletionMessageParamUnion {
 	msgs, _ := m.messagesOf(es, "")
+	if len(msgs) > 0 && msgs[0].OfUser == nil {
+		msgs = append([]openai.ChatCompletionMessageParamUnion{openai.UserMessage(NotRecalled)}, msgs...)
+	}
 	return msgs
 }
+
+// NotRecalled begins a recall that would begin with the brain's own act or
+// thought.
+const NotRecalled = "(you do not remember what was before this)"
 
 // messagesOf is recallMessages with, for each message, the entry it is of. A
 // call still being done (doing, its id) stands as a call with no answer yet:

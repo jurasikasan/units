@@ -36,6 +36,8 @@ What wakes it starts a thought as any percept. A realtime seat keeps its turn, w
 **A long recall, cheaply**: `"recall": 200, "recall_low": 100` keeps each request beginning as
 the last one did for a hundred entries, then cuts once; `cached_tokens` beside `prompt_tokens`
 in the thought's log line says whether the provider's cache holds. An act is two entries.
+A cut may leave a few fewer: a recall begins with a percept, as Gemini refuses a history that
+begins with a call.
 
 What it promises, and exactly what crosses its walls, is `CONTRACT.md`; this file is for
 working inside it.
@@ -96,7 +98,8 @@ working inside it.
   `ThinkStream`, which also reads a door that answers a stream request whole; `Vision`, LiteLLM's
   `GET /model/info`: does every deployment of the group take pictures) and artifact_store (`GET
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append), and
-  `Window`, which entries are recalled (`window_test.go`).
+  `Window`, which entries are recalled (`window_test.go`) and where they begin (`begins_test.go`:
+  a cut at every entry).
 - `streams.go` — the consumer group: the unacknowledged first, then new entries.
 - `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
   `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).

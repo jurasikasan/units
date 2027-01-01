@@ -1,7 +1,7 @@
 # brain — contract
 
 Perceives through the senses' events, thinks one thought at a time through a policy (a model, or
-a person at a seat), and does at most one act a thought on its body. One process carries many
+a person at a seat), and does at most one act a thought. One process carries many
 brains, each made through `PUT /brains/{name}` (§2.7).
 
 ```
@@ -13,7 +13,7 @@ brains, each made through `PUT /brains/{name}` (§2.7).
 
 A percept has its **perception time**, the event's `started_at`–`ended_at` by the sense's clock:
 buffers age by it, the model is told it, memory keeps it as `occurred`. **Transport time**
-(`ce_time`, and when the brain read it) is only logged, with the lag between them.
+(`ce_time`, and when the brain read it) is only logged.
 
 ## 2. Walls
 
@@ -32,16 +32,16 @@ The **channel** is the last segment of `ce_source`.
 | `body.act-complete` | `tool`, `args`, `is_error`, `error`, `started_at`, `ended_at` | somebody else drove the body: a percept of the channel `body`, `did <tool> <args>`, `(failed: <error>)` after a failed one. The brain's own acts, known by `ce_traceparent`, are passed over |
 | `body.fell-asleep` | nothing | §2.5 |
 
-Other types are ignored. An event without `ce_type`, `ce_source`, `ce_id` or a required field is
-dropped (`malformed`); one seen before by `ce_source` and `ce_id`, among the last 4096, too
-(`duplicates`); a recognition with nothing to tell ends its start and no more (`empty`).
+Other types are ignored. Dropped: an event without `ce_type`, `ce_source`, `ce_id` or a
+required field (`malformed`); one of the last 4096 again, by `ce_source` and `ce_id`
+(`duplicates`). A recognition with nothing to tell only ends its start (`empty`).
 
 `frame` is sight's reference (sight CONTRACT §3): `sha256` and `content_type` are used.
 
 ### 2.2 Frames: artifact_store
 
-`GET {ARTIFACT_URL}/v1/_sha256/{sha256}`, at most 16 MiB, checked against the digest. A frame that
-cannot be had is said in words: `(the frame of this could not be fetched)`.
+`GET {ARTIFACT_URL}/v1/_sha256/{sha256}`, at most 16 MiB, checked against the digest. One not
+had is told as `(the frame of this could not be fetched)`.
 
 ### 2.3 Out: the model
 
@@ -51,22 +51,25 @@ retries, no `tool_choice`, no `parallel_tool_calls`. The messages, in order:
 1. `system`: the spec's `self`, a blank line, then its `prompt` (the host's when it has none).
 2. **Recall**: the last `recall` entries of memory (§2.4), in words, recalled frames too: the
    brain's own as `assistant`, others' as `user`. An act is an `assistant` message with its
-   `tool_calls` and a `tool` message with the answer; one without the other is said in words.
+   `tool_calls` and a `tool` message with the answer; a call never answered is said in words, an
+   answer whose call was cut off is left out. It begins with the nearest percept after the cut,
+   dropping at most half of what is left; else with a `user` message, `(you do not remember what was
+   before this)`. A realtime turn may begin with an act.
 3. **The new moments** (§3): a `user` message each, a `text` part per percept and an `image_url`
    part, a `data:` URL, per frame.
 4. **What is so now**: a `user` message for each sense of the body that says something (body
-   CONTRACT §2.3, `body://now`), its words as given. Never written to memory. A closed channel's is
+   CONTRACT §2.3, `body://now`), its words as given, never remembered. A closed channel's is
    left out; a body that does not answer in 2 s says nothing.
 
 And `tools`: the body's, as it lists them at this moment.
 
 **`recall_low`**, for a provider's prefix cache: the start of the recall stands still until it would
-hold more than `recall` entries, then moves on to leave `recall_low`.
+hold more than `recall` entries, then moves on to leave `recall_low`, or fewer (above).
 
 **Pictures** go only to a model that takes them: as the policy's `images` says, else as the router
 does, `GET {model_url}/model/info` (LiteLLM's), where every deployment of `model` must have
 `supports_vision: true`. Unknown is no. Asked when a policy is set. Without pictures a percept
-goes in its words, and one that has none ends with `(a picture you cannot see)`.
+with no words ends with `(a picture you cannot see)`.
 
 **A percept's line** is `[HH:MM:SS.mmm channel, sender] what`, without `, sender` when the event
 names no `source`. `what` is `text`, quoted when `input_type` is `speech`; then `read: "…"`; with
@@ -138,13 +141,13 @@ With threads down the brain thinks on; what it could not write is lost (at a rea
 
 ### 2.5 Acts: the body
 
-The body's MCP. Without one, or when it does not list its tools, a thought does nothing.
+The body's MCP. Without one, or its tools not listed, a thought does nothing.
 
 - **One act a thought**: the first tool call. Later ones are ignored. Arguments that are no JSON
   object are not sent: the result is `bad_arguments: …`.
 - **Words with no call are said aloud** through `speak_aloud`, the one tool known by name; with no
-  such tool, or no words, nothing is done. Words beside a call are thought, heard by nobody.
-- **The answer** is remembered, and reaches the model by recall with the next thought.
+  such tool, or no words, nothing is done. Words beside a call are not heard.
+- **The answer** reaches the model by recall, with the next thought.
 - Each call carries a W3C `_meta.traceparent` of the brain's own and may take `act_timeout`. An act
   cancelled (§3.1) is cancelled over MCP; its result is `cancelled` unless the body answered first.
 
@@ -156,12 +159,12 @@ The body's MCP. Without one, or when it does not list its tools, a thought does 
 
 **Who spoke is answered.** When somebody's speech (no state) started a thought, and the brain has
 neither spoken nor called `skip_turn` since, the last act of the row is offered these two only.
-Another call is not done: the model is asked once more, with that call and a `tool` answer
-refusing it, not remembered; a second ends the row. The same call answered the same then brings that last act
+Another call is refused by a `tool` answer, not remembered, and the model asked once
+more; a second ends the row. The same call answered the same then brings that last act
 on. Not so for a body without `speak_aloud`.
 
-Once the brain has spoken, the thoughts that go on are not offered `speak_aloud`, until a percept
-starts one. What an act itself brings about (the room after `look_around`, its own voice) starts a
+Once the brain has spoken, `speak_aloud` is not offered until a percept starts a thought. What an
+act itself brings about (the room after `look_around`, its own voice) starts a
 thought as any percept and does not begin the count anew; what cannot be told from news begins it
 once per source. At `1`, the default, an answer waits for the next percept.
 
@@ -225,7 +228,7 @@ The policy's `key` is never answered.
 ### 2.8 Out: the brain's own stream
 
 `brain_<name>_events`, the last 2000 or so, `ce_source` `/brains/<name>`, `ce_subject` the brain's
-subject. No texts: those are in memory.
+subject. No texts.
 
 **`brain.thought`**, after memory is written:
 
@@ -256,7 +259,7 @@ thoughts:
 - **A turn is always held**, and asked for anew, whole, 150 ms after something is perceived, what is
   so now changes, an act begins or ends, or the body, asked every second, lists other tools. The seat
   puts each request in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency, sleep and
-  `acts_in_row` hold and drop nothing here; the gate and repeats do.
+  `acts_in_row` do nothing here; the gate and repeats do.
 - **Memory** gets each percept as it comes, answered or not; with threads down, when it is back.
 - **Acts** are done one at a time in the order they were given, the turn held meanwhile; a call being
   done stands in it with no answer yet. An input at `interrupt` stops the act.
@@ -278,7 +281,7 @@ thoughts:
 3. **Buffers**, one a channel: a percept is dropped when a newer one of its channel ends more than
    `keep` after it, or `buffer_max` newer ones wait.
 4. **Tick.** When nothing is being thought and a percept that starts thoughts waits: once `settle` has
-   passed since the last event with no start open, or `max_wait` after it came. It takes everything
+   passed since the last event with no start open, or `max_wait` after it came. It takes all
    buffered, by perception time. A channel at `no` in `tick` starts no thought and holds none; its
    percepts go with the next.
 5. **Moments.** Percepts of different channels within `bind` of each other are one moment.
