@@ -9,8 +9,6 @@ definitions:
         items:
           $ref: '#/definitions/Mark'
         type: array
-      name:
-        type: string
       now:
         allOf:
         - $ref: '#/definitions/Version'
@@ -51,7 +49,21 @@ definitions:
         type: string
       value:
         description: opaque here
-        example: urn:body:tikhon
+        example: 'urn:body:tikhon:'
+        type: string
+    type: object
+  MarkSpan:
+    properties:
+      sense:
+        example: hearing
+        type: string
+      since:
+        type: string
+      until:
+        type: string
+      value:
+        description: opaque here
+        example: 'urn:body:tikhon:'
         type: string
     type: object
   Marks:
@@ -67,8 +79,6 @@ definitions:
         items:
           $ref: '#/definitions/Mark'
         type: array
-      name:
-        type: string
     type: object
   NewVersion:
     properties:
@@ -84,6 +94,8 @@ definitions:
         items:
           $ref: '#/definitions/Source'
         type: array
+      name:
+        type: string
     type: object
   Source:
     properties:
@@ -111,6 +123,9 @@ definitions:
         items:
           $ref: '#/definitions/Source'
         type: array
+      name:
+        description: what its owner calls it, "" while it has no name for it
+        type: string
       number:
         type: integer
     type: object
@@ -153,7 +168,7 @@ paths:
         required: true
         type: string
       - collectionFormat: multi
-        description: sense:value, e.g. hearing:urn:body:tikhon
+        description: 'sense:value, e.g. hearing:urn:body:tikhon:'
         in: query
         items:
           type: string
@@ -169,7 +184,7 @@ paths:
               $ref: '#/definitions/Card'
             type: array
         "400":
-          description: A mark that is not sense:value
+          description: A mark that is not sense:value, or anything else in the query
           schema:
             type: string
       summary: What an owner knows, or what the marks bring up
@@ -178,15 +193,15 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Its object was met: 1 to 32 marks it is known by, a name when
-        it has one. Nothing is known of it until a version is written.'
+      description: 'Its object was met: 1 to 32 marks it is known by. Nothing is known
+        of it until a version is written.'
       parameters:
       - description: the subject whose memory it is
         in: path
         name: owner
         required: true
         type: string
-      - description: name, marks
+      - description: marks
         in: body
         name: card
         required: true
@@ -261,6 +276,76 @@ paths:
       tags:
       - cards
   /owners/{owner}/cards/{id}/marks:
+    delete:
+      description: The voice was not theirs after all. A mark that does not lead here
+        is no error.
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      - collectionFormat: multi
+        description: sense:value
+        in: query
+        items:
+          type: string
+        name: mark
+        required: true
+        type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Card'
+        "400":
+          description: No mark, or one that is not sense:value
+          schema:
+            type: string
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: Have marks lead to a card no more
+      tags:
+      - cards
+    get:
+      description: Every mark it has or had, in the order they came to it; until is
+        when one was moved to another card or taken off, absent while it leads here.
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/MarkSpan'
+            type: array
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: What a card is and was known by
+      tags:
+      - cards
     post:
       consumes:
       - application/json
@@ -347,7 +432,7 @@ paths:
         name: id
         required: true
         type: string
-      - description: after, lines, feeling, made_of
+      - description: after, name, lines, feeling, made_of
         in: body
         name: version
         required: true

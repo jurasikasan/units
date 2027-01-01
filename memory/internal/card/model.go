@@ -23,8 +23,16 @@ var (
 // Mark is what one sense tells the card's object by.
 type Mark struct {
 	Sense string `json:"sense" example:"hearing"`
-	Value string `json:"value" example:"urn:body:tikhon"` // opaque here
+	Value string `json:"value" example:"urn:body:tikhon:"` // opaque here
 } // @name Mark
+
+// MarkSpan is a mark a card has or had: until is when it was moved or taken
+// off, absent while it leads here.
+type MarkSpan struct {
+	Mark
+	Since time.Time  `json:"since"`
+	Until *time.Time `json:"until,omitempty"`
+} // @name MarkSpan
 
 // What a line says of the card's object.
 const (
@@ -62,6 +70,7 @@ type Source struct {
 type Version struct {
 	Number int       `json:"number"`
 	At     time.Time `json:"at"`
+	Name   string    `json:"name"` // what its owner calls it, "" while it has no name for it
 	Lines  []Line    `json:"lines"`
 	// Feeling is how pleasant its object is, -1 to 1; absent: not felt.
 	Feeling *float64 `json:"feeling,omitempty"`
@@ -72,6 +81,7 @@ type Version struct {
 // was made from, 0 for the first.
 type NewVersion struct {
 	After   int      `json:"after"`
+	Name    string   `json:"name,omitempty"`
 	Lines   []Line   `json:"lines,omitempty"`
 	Feeling *float64 `json:"feeling,omitempty"`
 	MadeOf  []Source `json:"made_of,omitempty"`
@@ -81,7 +91,6 @@ type NewVersion struct {
 type Card struct {
 	ID        uuid.UUID `json:"id"`
 	Owner     uuid.UUID `json:"owner"`
-	Name      string    `json:"name"`
 	Marks     []Mark    `json:"marks"`
 	CreatedAt time.Time `json:"created_at"`
 	Now       *Version  `json:"now,omitempty"` // the last version; absent before the first
@@ -89,11 +98,10 @@ type Card struct {
 
 // NewCard is a card begun: its object met, nothing known of it yet.
 type NewCard struct {
-	Name  string `json:"name,omitempty"`
 	Marks []Mark `json:"marks"`
 } // @name NewCard
 
-// Marks is marks to lead to a card from now on.
+// Marks is marks to lead to a card from now on, or no more.
 type Marks struct {
 	Marks []Mark `json:"marks"`
 } // @name Marks

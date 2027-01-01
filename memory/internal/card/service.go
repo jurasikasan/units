@@ -31,6 +31,8 @@ type Repository interface {
 	Get(ctx context.Context, owner, id uuid.UUID) (Card, error)
 	Delete(ctx context.Context, owner, id uuid.UUID) error
 	Lead(ctx context.Context, owner, id uuid.UUID, marks []Mark) error
+	Unmark(ctx context.Context, owner, id uuid.UUID, marks []Mark) error
+	Marks(ctx context.Context, owner, id uuid.UUID) ([]MarkSpan, error)
 	Add(ctx context.Context, owner, id uuid.UUID, v NewVersion) (Version, error)
 	Versions(ctx context.Context, owner, id uuid.UUID) ([]Version, error)
 }
@@ -45,6 +47,16 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, a...)...)
 }
 
+// words holds a string to what the store can keep: UTF-8 with no NUL in it.
+func words(what string, ss ...string) error {
+	for _, s := range ss {
+		if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+			return invalid("%s is UTF-8 with no NUL in it", what)
+		}
+	}
+	return nil
+}
+
 func checkMarks(marks []Mark) error {
 	if len(marks) == 0 || len(marks) > MaxMarks {
 		return invalid("1 to %d marks", MaxMarks)
@@ -56,6 +68,9 @@ func checkMarks(marks []Mark) error {
 		}
 		if strings.TrimSpace(m.Value) == "" || len(m.Value) > MaxValue {
 			return invalid("a mark's value is 1 to %d bytes", MaxValue)
+		}
+		if err := words("a mark's value", m.Value); err != nil {
+			return err
 		}
 		if seen[m] {
 			return invalid("the mark %s:%s is given twice", m.Sense, m.Value)
@@ -69,8 +84,14 @@ func checkVersion(v NewVersion) error {
 	if v.After < 0 {
 		return invalid("after is a version's number, or 0")
 	}
-	if len(v.Lines) == 0 && v.Feeling == nil {
-		return invalid("a version has lines, a feeling or both")
+	if len(v.Lines) == 0 && v.Feeling == nil && v.Name == "" {
+		return invalid("a version has a name, lines or a feeling")
+	}
+	if utf8.RuneCountInString(v.Name) > MaxName {
+		return invalid("a name is at most %d characters", MaxName)
+	}
+	if err := words("a name", v.Name); err != nil {
+		return err
 	}
 	if len(v.Lines) > MaxLines {
 		return invalid("at most %d lines", MaxLines)
@@ -95,6 +116,9 @@ func checkVersion(v NewVersion) error {
 		if len(l.Teller) > MaxValue {
 			return invalid("line %d: a teller is at most %d bytes", i+1, MaxValue)
 		}
+		if err := words(fmt.Sprintf("line %d", i+1), l.Text, l.Teller); err != nil {
+			return err
+		}
 		if err := checkSources(fmt.Sprintf("line %d: rests_on", i+1), l.RestsOn); err != nil {
 			return err
 		}
@@ -113,6 +137,9 @@ func checkSources(field string, from []Source) error {
 		if s.Journal == "" || len(s.Journal) > MaxValue || s.From < 1 || s.To < s.From {
 			return invalid("%s names a journal, from 1 on, to not before from", field)
 		}
+		if err := words(field, s.Journal); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -121,9 +148,6 @@ func checkSources(field string, from []Source) error {
 func (s *Service) Create(ctx context.Context, owner uuid.UUID, n NewCard) (Card, error) {
 	if err := checkMarks(n.Marks); err != nil {
 		return Card{}, err
-	}
-	if utf8.RuneCountInString(n.Name) > MaxName {
-		return Card{}, invalid("a name is at most %d characters", MaxName)
 	}
 	return s.repo.Create(ctx, owner, n)
 }
@@ -157,6 +181,22 @@ func (s *Service) Lead(ctx context.Context, owner, id uuid.UUID, marks []Mark) (
 		return Card{}, err
 	}
 	return s.repo.Get(ctx, owner, id)
+}
+
+// Unmark has marks lead to a card no more; one that does not is no error.
+func (s *Service) Unmark(ctx context.Context, owner, id uuid.UUID, marks []Mark) (Card, error) {
+	if err := checkMarks(marks); err != nil {
+		return Card{}, err
+	}
+	if err := s.repo.Unmark(ctx, owner, id, marks); err != nil {
+		return Card{}, err
+	}
+	return s.repo.Get(ctx, owner, id)
+}
+
+// Marks is every mark a card has or had, in the order they came to it.
+func (s *Service) Marks(ctx context.Context, owner, id uuid.UUID) ([]MarkSpan, error) {
+	return s.repo.Marks(ctx, owner, id)
 }
 
 // Add writes what is known anew; the versions before it stay.

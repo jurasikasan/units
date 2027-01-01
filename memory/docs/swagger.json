@@ -58,7 +58,7 @@
                             "type": "string"
                         },
                         "collectionFormat": "multi",
-                        "description": "sense:value, e.g. hearing:urn:body:tikhon",
+                        "description": "sense:value, e.g. hearing:urn:body:tikhon:",
                         "name": "mark",
                         "in": "query"
                     }
@@ -74,7 +74,7 @@
                         }
                     },
                     "400": {
-                        "description": "A mark that is not sense:value",
+                        "description": "A mark that is not sense:value, or anything else in the query",
                         "schema": {
                             "type": "string"
                         }
@@ -82,7 +82,7 @@
                 }
             },
             "post": {
-                "description": "Its object was met: 1 to 32 marks it is known by, a name when it has one. Nothing is known of it until a version is written.",
+                "description": "Its object was met: 1 to 32 marks it is known by. Nothing is known of it until a version is written.",
                 "consumes": [
                     "application/json"
                 ],
@@ -102,7 +102,7 @@
                         "required": true
                     },
                     {
-                        "description": "name, marks",
+                        "description": "marks",
                         "name": "card",
                         "in": "body",
                         "required": true,
@@ -209,6 +209,49 @@
             }
         },
         "/owners/{owner}/cards/{id}/marks": {
+            "get": {
+                "description": "Every mark it has or had, in the order they came to it; until is when one was moved to another card or taken off, absent while it leads here.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "What a card is and was known by",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/MarkSpan"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
             "post": {
                 "description": "A voice turned out to be somebody known: marks it had stay, these are added, taken from whichever card of this owner they led to.",
                 "consumes": [
@@ -255,6 +298,63 @@
                     },
                     "400": {
                         "description": "Not as the contract has it",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "This owner has no such card",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "The voice was not theirs after all. A mark that does not lead here is no error.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cards"
+                ],
+                "summary": "Have marks lead to a card no more",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the subject whose memory it is",
+                        "name": "owner",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "card id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "sense:value",
+                        "name": "mark",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Card"
+                        }
+                    },
+                    "400": {
+                        "description": "No mark, or one that is not sense:value",
                         "schema": {
                             "type": "string"
                         }
@@ -340,7 +440,7 @@
                         "required": true
                     },
                     {
-                        "description": "after, lines, feeling, made_of",
+                        "description": "after, name, lines, feeling, made_of",
                         "name": "version",
                         "in": "body",
                         "required": true,
@@ -426,9 +526,6 @@
                         "$ref": "#/definitions/Mark"
                     }
                 },
-                "name": {
-                    "type": "string"
-                },
                 "now": {
                     "description": "the last version; absent before the first",
                     "allOf": [
@@ -488,7 +585,27 @@
                 "value": {
                     "description": "opaque here",
                     "type": "string",
-                    "example": "urn:body:tikhon"
+                    "example": "urn:body:tikhon:"
+                }
+            }
+        },
+        "MarkSpan": {
+            "type": "object",
+            "properties": {
+                "sense": {
+                    "type": "string",
+                    "example": "hearing"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "until": {
+                    "type": "string"
+                },
+                "value": {
+                    "description": "opaque here",
+                    "type": "string",
+                    "example": "urn:body:tikhon:"
                 }
             }
         },
@@ -511,9 +628,6 @@
                     "items": {
                         "$ref": "#/definitions/Mark"
                     }
-                },
-                "name": {
-                    "type": "string"
                 }
             }
         },
@@ -537,6 +651,9 @@
                     "items": {
                         "$ref": "#/definitions/Source"
                     }
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },
@@ -576,6 +693,10 @@
                     "items": {
                         "$ref": "#/definitions/Source"
                     }
+                },
+                "name": {
+                    "description": "what its owner calls it, \"\" while it has no name for it",
+                    "type": "string"
                 },
                 "number": {
                     "type": "integer"

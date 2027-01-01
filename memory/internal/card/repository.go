@@ -18,10 +18,10 @@ type PGXRepository struct{ pool *pgxpool.Pool }
 func NewPGXRepository(pool *pgxpool.Pool) *PGXRepository { return &PGXRepository{pool: pool} }
 
 const selectCards = `
-SELECT c.id, c.owner, c.name, c.created_at,
+SELECT c.id, c.owner, c.created_at,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('sense', m.sense, 'value', m.value) ORDER BY m.sense, m.value)
-                 FROM marks m WHERE m.card = c.id), '[]'),
-       v.number, v.at, v.lines, v.feeling, v.made_of
+                 FROM marks m WHERE m.card = c.id AND m.until IS NULL), '[]'),
+       v.number, v.at, COALESCE(v.name, ''), v.lines, v.feeling, v.made_of
 FROM cards c
 LEFT JOIN LATERAL (SELECT * FROM versions WHERE card = c.id ORDER BY number DESC LIMIT 1) v ON true
 WHERE c.owner = $1 `
@@ -33,8 +33,8 @@ func scanCard(row pgx.CollectableRow) (Card, error) {
 		number *int // null before the first version, as all of it is
 		at     *time.Time
 	)
-	if err := row.Scan(&c.ID, &c.Owner, &c.Name, &c.CreatedAt, &c.Marks,
-		&number, &at, &v.Lines, &v.Feeling, &v.MadeOf); err != nil {
+	if err := row.Scan(&c.ID, &c.Owner, &c.CreatedAt, &c.Marks,
+		&number, &at, &v.Name, &v.Lines, &v.Feeling, &v.MadeOf); err != nil {
 		return Card{}, err
 	}
 	c.CreatedAt = c.CreatedAt.UTC()
@@ -53,9 +53,21 @@ func (r *PGXRepository) cards(ctx context.Context, sql string, args ...any) ([]C
 	return pgx.CollectRows(rows, scanCard)
 }
 
-// inTx runs f in one transaction.
-func (r *PGXRepository) inTx(ctx context.Context, f func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, r.pool, f)
+// marking runs f in a transaction that is its owner's only one of this kind:
+// what makes, moves and drops marks goes one at a time, so that no two wait
+// for each other's rows. at is when its turn came: the transaction's own time is
+// from before it waited, and a mark would end before it began.
+func (r *PGXRepository) marking(ctx context.Context, owner uuid.UUID, f func(tx pgx.Tx, at time.Time) error) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, owner.String()); err != nil {
+			return err
+		}
+		var at time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+			return err
+		}
+		return f(tx, at)
+	})
 }
 
 // split is marks as two columns, for unnest.
@@ -69,14 +81,14 @@ func split(marks []Mark) (senses, values []string) {
 // Create begins a card; a mark that leads to another one is refused.
 func (r *PGXRepository) Create(ctx context.Context, owner uuid.UUID, n NewCard) (Card, error) {
 	id := uuid.New()
-	err := r.inTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO cards (id, owner, name) VALUES ($1, $2, $3)`, id, owner, n.Name); err != nil {
+	err := r.marking(ctx, owner, func(tx pgx.Tx, at time.Time) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO cards (id, owner) VALUES ($1, $2)`, id, owner); err != nil {
 			return err
 		}
 		senses, values := split(n.Marks)
 		_, err := tx.Exec(ctx, `
-INSERT INTO marks (owner, sense, value, card)
-SELECT $1, s, v, $2 FROM unnest($3::text[], $4::text[]) AS t(s, v) ORDER BY s, v`, owner, id, senses, values)
+INSERT INTO marks (owner, sense, value, card, since)
+SELECT $1, s, v, $2, $5 FROM unnest($3::text[], $4::text[]) AS t(s, v)`, owner, id, senses, values, at)
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "23505" {
 			return ErrTaken
@@ -98,7 +110,7 @@ func (r *PGXRepository) List(ctx context.Context, owner uuid.UUID, by []Mark, li
 	senses, values := split(by)
 	return r.cards(ctx, selectCards+`AND c.id IN (
 SELECT m.card FROM marks m JOIN unnest($2::text[], $3::text[]) AS t(s, v) ON m.sense = t.s AND m.value = t.v
-WHERE m.owner = $1)`+order+`$4`, owner, senses, values, limit)
+WHERE m.owner = $1 AND m.until IS NULL)`+order+`$4`, owner, senses, values, limit)
 }
 
 // Get is one card.
@@ -115,11 +127,13 @@ func (r *PGXRepository) Get(ctx context.Context, owner, id uuid.UUID) (Card, err
 
 // Delete forgets a card, its marks and versions.
 func (r *PGXRepository) Delete(ctx context.Context, owner, id uuid.UUID) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM cards WHERE owner = $1 AND id = $2`, owner, id)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
+	return r.marking(ctx, owner, func(tx pgx.Tx, _ time.Time) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM cards WHERE owner = $1 AND id = $2`, owner, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
 }
 
 // hold locks an owner's card until the transaction ends.
@@ -134,30 +148,68 @@ func hold(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID) error {
 
 // Lead has marks lead to a card, taken from whichever one they led to.
 func (r *PGXRepository) Lead(ctx context.Context, owner, id uuid.UUID, marks []Mark) error {
-	return r.inTx(ctx, func(tx pgx.Tx) error {
+	return r.marking(ctx, owner, func(tx pgx.Tx, at time.Time) error {
 		if err := hold(ctx, tx, owner, id); err != nil {
 			return err
 		}
 		senses, values := split(marks)
-		// In one order, so that two at once do not wait for each other.
+		if _, err := tx.Exec(ctx, `
+UPDATE marks m SET until = $5 FROM unnest($3::text[], $4::text[]) AS t(s, v)
+WHERE m.owner = $1 AND m.sense = t.s AND m.value = t.v AND m.until IS NULL AND m.card <> $2`, owner, id, senses, values, at); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `
-INSERT INTO marks (owner, sense, value, card)
-SELECT $1, s, v, $2 FROM unnest($3::text[], $4::text[]) AS t(s, v) ORDER BY s, v
-ON CONFLICT (owner, sense, value) DO UPDATE SET card = EXCLUDED.card`, owner, id, senses, values)
+INSERT INTO marks (owner, sense, value, card, since)
+SELECT $1, s, v, $2, $5 FROM unnest($3::text[], $4::text[]) AS t(s, v)
+ON CONFLICT (owner, sense, value) WHERE until IS NULL DO NOTHING`, owner, id, senses, values, at)
 		return err
+	})
+}
+
+// Unmark has marks lead to a card no more.
+func (r *PGXRepository) Unmark(ctx context.Context, owner, id uuid.UUID, marks []Mark) error {
+	return r.marking(ctx, owner, func(tx pgx.Tx, at time.Time) error {
+		if err := hold(ctx, tx, owner, id); err != nil {
+			return err
+		}
+		senses, values := split(marks)
+		_, err := tx.Exec(ctx, `
+UPDATE marks m SET until = $5 FROM unnest($3::text[], $4::text[]) AS t(s, v)
+WHERE m.owner = $1 AND m.sense = t.s AND m.value = t.v AND m.until IS NULL AND m.card = $2`, owner, id, senses, values, at)
+		return err
+	})
+}
+
+// Marks is every mark a card has or had.
+func (r *PGXRepository) Marks(ctx context.Context, owner, id uuid.UUID) ([]MarkSpan, error) {
+	if _, err := r.Get(ctx, owner, id); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `SELECT sense, value, since, until FROM marks WHERE card = $1 ORDER BY since, sense, value`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (MarkSpan, error) {
+		var m MarkSpan
+		err := row.Scan(&m.Sense, &m.Value, &m.Since, &m.Until)
+		m.Since = m.Since.UTC()
+		if m.Until != nil {
+			*m.Until = m.Until.UTC()
+		}
+		return m, err
 	})
 }
 
 // Add writes the version after v.After, or says somebody already did.
 func (r *PGXRepository) Add(ctx context.Context, owner, id uuid.UUID, n NewVersion) (Version, error) {
-	v := Version{Number: n.After + 1, Lines: n.Lines, Feeling: n.Feeling, MadeOf: n.MadeOf}
+	v := Version{Number: n.After + 1, Name: n.Name, Lines: n.Lines, Feeling: n.Feeling, MadeOf: n.MadeOf}
 	if v.Lines == nil {
 		v.Lines = []Line{}
 	}
 	if v.MadeOf == nil {
 		v.MadeOf = []Source{}
 	}
-	err := r.inTx(ctx, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := hold(ctx, tx, owner, id); err != nil {
 			return err
 		}
@@ -172,8 +224,8 @@ func (r *PGXRepository) Add(ctx context.Context, owner, id uuid.UUID, n NewVersi
 			return invalid("the card has %d versions, this is after %d", last, n.After)
 		}
 		return tx.QueryRow(ctx, `
-INSERT INTO versions (card, number, lines, feeling, made_of) VALUES ($1, $2, $3, $4, $5) RETURNING at`,
-			id, v.Number, v.Lines, v.Feeling, v.MadeOf).Scan(&v.At)
+INSERT INTO versions (card, number, name, lines, feeling, made_of) VALUES ($1, $2, $3, $4, $5, $6) RETURNING at`,
+			id, v.Number, v.Name, v.Lines, v.Feeling, v.MadeOf).Scan(&v.At)
 	})
 	v.At = v.At.UTC()
 	return v, err
@@ -184,13 +236,13 @@ func (r *PGXRepository) Versions(ctx context.Context, owner, id uuid.UUID) ([]Ve
 	if _, err := r.Get(ctx, owner, id); err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT number, at, lines, feeling, made_of FROM versions WHERE card = $1 ORDER BY number`, id)
+	rows, err := r.pool.Query(ctx, `SELECT number, at, name, lines, feeling, made_of FROM versions WHERE card = $1 ORDER BY number`, id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Version, error) {
 		var v Version
-		err := row.Scan(&v.Number, &v.At, &v.Lines, &v.Feeling, &v.MadeOf)
+		err := row.Scan(&v.Number, &v.At, &v.Name, &v.Lines, &v.Feeling, &v.MadeOf)
 		v.At = v.At.UTC()
 		return v, err
 	})

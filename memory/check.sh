@@ -35,7 +35,7 @@ if command -v golangci-lint &>/dev/null; then
 fi
 
 # The cards' SQL is tested against a real Postgres (internal/card/
-# repository_test.go); one is started here when nobody named one and docker
+# card_test.go); one is started here when nobody named one and docker
 # is there. Without either, those tests skip and say so.
 PG=""
 if [ -z "${MEMORY_TEST_DATABASE_URL:-}" ] && command -v docker >/dev/null 2>&1; then

@@ -3,13 +3,14 @@ package card
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-	httpHelper "github.com/jurasikasan/units/shared/http"
 )
 
 // Handler serves cards over HTTP.
@@ -25,6 +26,8 @@ func RegisterRoutes(r *mux.Router, h *Handler) {
 	r.HandleFunc("/owners/{owner}/cards/{id}", h.Get).Methods(http.MethodGet)
 	r.HandleFunc("/owners/{owner}/cards/{id}", h.Delete).Methods(http.MethodDelete)
 	r.HandleFunc("/owners/{owner}/cards/{id}/marks", h.Lead).Methods(http.MethodPost)
+	r.HandleFunc("/owners/{owner}/cards/{id}/marks", h.Marks).Methods(http.MethodGet)
+	r.HandleFunc("/owners/{owner}/cards/{id}/marks", h.Unmark).Methods(http.MethodDelete)
 	r.HandleFunc("/owners/{owner}/cards/{id}/versions", h.Add).Methods(http.MethodPost)
 	r.HandleFunc("/owners/{owner}/cards/{id}/versions", h.Versions).Methods(http.MethodGet)
 }
@@ -40,13 +43,38 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 		return false
 	}
+	if _, err := d.Token(); err != io.EOF {
+		http.Error(w, "invalid request body: more after the first JSON value", http.StatusBadRequest)
+		return false
+	}
 	return true
+}
+
+// query is the marks a request names, and refuses what it cannot read: a
+// mark dropped would leave fewer, and none at all is every card.
+func query(w http.ResponseWriter, r *http.Request) (by []Mark, ok bool) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid query: "+err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	for name := range q {
+		if name != "mark" {
+			http.Error(w, "invalid query: only mark is asked by", http.StatusBadRequest)
+			return nil, false
+		}
+	}
+	for _, m := range q["mark"] {
+		s, v, _ := strings.Cut(m, ":")
+		by = append(by, Mark{Sense: s, Value: v})
+	}
+	return by, true
 }
 
 func pathID(w http.ResponseWriter, r *http.Request, name string) (uuid.UUID, bool) {
 	id, err := uuid.Parse(mux.Vars(r)[name])
-	if err != nil {
-		http.Error(w, name+" is not a uuid", http.StatusBadRequest)
+	if err != nil || id == uuid.Nil {
+		http.Error(w, name+" is not a uuid, or is the empty one", http.StatusBadRequest)
 		return uuid.Nil, false
 	}
 	return id, true
@@ -60,11 +88,14 @@ func ids(w http.ResponseWriter, r *http.Request) (owner, id uuid.UUID, ok bool) 
 	return
 }
 
-// answer writes what came of an act, its error as a status.
+// answer writes what came of an act, its error as a status. Not by the shared
+// helper, which logs what it answers: a memory is nobody's else to read.
 func answer(w http.ResponseWriter, status int, v any, err error) {
 	switch {
 	case err == nil:
-		httpHelper.RespondWithJSON(w, status, v)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
 	case errors.Is(err, ErrNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, ErrInvalid):
@@ -79,12 +110,12 @@ func answer(w http.ResponseWriter, status int, v any, err error) {
 
 // Create godoc
 // @Summary      Begin a card
-// @Description  Its object was met: 1 to 32 marks it is known by, a name when it has one. Nothing is known of it until a version is written.
+// @Description  Its object was met: 1 to 32 marks it is known by. Nothing is known of it until a version is written.
 // @Tags         cards
 // @Accept       json
 // @Produce      json
 // @Param        owner path string       true "the subject whose memory it is"
-// @Param        card  body card.NewCard true "name, marks"
+// @Param        card  body card.NewCard true "marks"
 // @Success      201  {object}  card.Card
 // @Failure      400  {string}  string "Not as the contract has it"
 // @Failure      409  {string}  string "A mark leads to another card of this owner"
@@ -108,19 +139,18 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 // @Tags         cards
 // @Produce      json
 // @Param        owner path  string   true  "the subject whose memory it is"
-// @Param        mark  query []string false "sense:value, e.g. hearing:urn:body:tikhon" collectionFormat(multi)
+// @Param        mark  query []string false "sense:value, e.g. hearing:urn:body:tikhon:" collectionFormat(multi)
 // @Success      200  {array}   card.Card
-// @Failure      400  {string}  string "A mark that is not sense:value"
+// @Failure      400  {string}  string "A mark that is not sense:value, or anything else in the query"
 // @Router       /owners/{owner}/cards [get]
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	owner, ok := pathID(w, r, "owner")
 	if !ok {
 		return
 	}
-	var by []Mark
-	for _, q := range r.URL.Query()["mark"] {
-		s, v, _ := strings.Cut(q, ":")
-		by = append(by, Mark{Sense: s, Value: v})
+	by, ok := query(w, r)
+	if !ok {
+		return
 	}
 	cs, err := h.service.List(r.Context(), owner, by)
 	answer(w, http.StatusOK, cs, err)
@@ -191,6 +221,50 @@ func (h *Handler) Lead(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, c, err)
 }
 
+// Marks godoc
+// @Summary      What a card is and was known by
+// @Description  Every mark it has or had, in the order they came to it; until is when one was moved to another card or taken off, absent while it leads here.
+// @Tags         cards
+// @Produce      json
+// @Param        owner path string true "the subject whose memory it is"
+// @Param        id    path string true "card id"
+// @Success      200  {array}   card.MarkSpan
+// @Failure      404  {string}  string "This owner has no such card"
+// @Router       /owners/{owner}/cards/{id}/marks [get]
+func (h *Handler) Marks(w http.ResponseWriter, r *http.Request) {
+	owner, id, ok := ids(w, r)
+	if !ok {
+		return
+	}
+	ms, err := h.service.Marks(r.Context(), owner, id)
+	answer(w, http.StatusOK, ms, err)
+}
+
+// Unmark godoc
+// @Summary      Have marks lead to a card no more
+// @Description  The voice was not theirs after all. A mark that does not lead here is no error.
+// @Tags         cards
+// @Produce      json
+// @Param        owner path  string   true "the subject whose memory it is"
+// @Param        id    path  string   true "card id"
+// @Param        mark  query []string true "sense:value" collectionFormat(multi)
+// @Success      200  {object}  card.Card
+// @Failure      400  {string}  string "No mark, or one that is not sense:value"
+// @Failure      404  {string}  string "This owner has no such card"
+// @Router       /owners/{owner}/cards/{id}/marks [delete]
+func (h *Handler) Unmark(w http.ResponseWriter, r *http.Request) {
+	owner, id, ok := ids(w, r)
+	if !ok {
+		return
+	}
+	by, ok := query(w, r)
+	if !ok {
+		return
+	}
+	c, err := h.service.Unmark(r.Context(), owner, id, by)
+	answer(w, http.StatusOK, c, err)
+}
+
 // Add godoc
 // @Summary      Think a card over
 // @Description  What is known from now on, whole; the versions before it stay. after: the number of the version it was made from, 0 for the first.
@@ -199,7 +273,7 @@ func (h *Handler) Lead(w http.ResponseWriter, r *http.Request) {
 // @Produce      json
 // @Param        owner   path string          true "the subject whose memory it is"
 // @Param        id      path string          true "card id"
-// @Param        version body card.NewVersion true "after, lines, feeling, made_of"
+// @Param        version body card.NewVersion true "after, name, lines, feeling, made_of"
 // @Success      201  {object}  card.Version
 // @Failure      400  {string}  string "Not as the contract has it"
 // @Failure      404  {string}  string "This owner has no such card"

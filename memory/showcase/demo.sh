@@ -7,12 +7,12 @@ post() { curl -s -w ' %{http_code}\n' -X POST "$1" -H 'Content-Type: application
 idof() { sed -n 's/^{"id":"\([^"]*\)".*/\1/p'; }
 
 step "alice meets a man, and hears a voice behind a door"
-MAN=$(post $A '{"name":"Pasha","marks":[{"sense":"sight","value":"urn:body:pasha"}]}' | idof)
+MAN=$(post $A '{"marks":[{"sense":"sight","value":"urn:body:pasha:"}]}' | idof)
 VOICE=$(post $A '{"marks":[{"sense":"hearing","value":"voice 2"}]}' | idof)
 echo "$MAN $VOICE"
 
 step "what she saw, what he told her, what she guesses"
-post $A/$MAN/versions '{"after":0,"feeling":0.5,"lines":[{"says":"what","text":"makes coffee in the cafe","by":"seen"},{"says":"lived","text":"says another Alice works in the kitchen","by":"told","teller":"urn:body:pasha"},{"says":"toward_me","text":"warm, mixes me up with somebody","by":"guessed"}]}'
+post $A/$MAN/versions '{"after":0,"name":"Pasha","feeling":0.5,"lines":[{"says":"what","text":"makes coffee in the cafe","by":"seen"},{"says":"lived","text":"says another Alice works in the kitchen","by":"told","teller":"urn:body:pasha:"},{"says":"toward_me","text":"warm, mixes me up with somebody","by":"guessed"}]}'
 
 step "the voice was his"
 post $A/$MAN/marks '{"marks":[{"sense":"hearing","value":"voice 2"}]}'

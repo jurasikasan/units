@@ -17,6 +17,8 @@ provides:
       - "GET /owners/{owner}/cards/{id}"
       - "DELETE /owners/{owner}/cards/{id}"
       - "POST /owners/{owner}/cards/{id}/marks"
+      - "GET /owners/{owner}/cards/{id}/marks"
+      - "DELETE /owners/{owner}/cards/{id}/marks"
       - "POST /owners/{owner}/cards/{id}/versions"
       - "GET /owners/{owner}/cards/{id}/versions"
   health: GET :8101/health
