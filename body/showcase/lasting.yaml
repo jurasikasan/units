@@ -1,0 +1,89 @@
+name: body-lasting
+
+# Acts that last, on their own: two characters, each with a real ear, a voice,
+# a brain and a memory, and each with a book in hand, whose reading gives way to
+# a voice and whose search does not. Words between the bodies, and
+# engines/tts/silent for a voice: nothing is synthesised or recognised.
+#
+# lasting.sh is the application, space, Pasha and the model.
+#   docker compose -f body/showcase/lasting.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f body/showcase/lasting.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 1s, retries: 30}
+
+  threads_db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: threads, POSTGRES_PASSWORD: threads, POSTGRES_DB: threads}
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "threads"], interval: 1s, retries: 30}
+
+  threads:
+    build: ../../threads
+    image: units-threads:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://threads:threads@threads_db:5432/threads?sslmode=disable
+    depends_on:
+      threads_db: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8085/ready"], interval: 1s, retries: 30}
+
+  silent:
+    build: ../../engines/tts/silent
+    image: units-engines-tts-silent:${UNITS_TAG:-local}
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379"}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  speaking:
+    build: ../../abilities/speaking
+    image: units-speaking:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      TTS_URL: http://silent:8000/v1
+    depends_on:
+      redis: {condition: service_healthy}
+      silent: {condition: service_started}
+
+  books:
+    build:
+      context: ..
+      dockerfile: showcase/book/Dockerfile
+    environment: {PAGE: 12s}
+
+  bodies:
+    build: ..
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SPEAKING_MCP_URL: http://speaking:8080/
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+      BODY_THING_CHECK: 2s
+    depends_on:
+      hearing: {condition: service_started}
+      speaking: {condition: service_started}
+      books: {condition: service_started}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  brains:
+    build: ../../brain
+    image: units-brain:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      THREADS_URL: http://threads:8085
+    depends_on:
+      threads: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      brains: {condition: service_healthy}
+    volumes: [./lasting.sh:/lasting.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/lasting.sh"]

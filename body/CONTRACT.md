@@ -105,7 +105,7 @@ left out is an unknown tool (`-32602`). A phrase begun is finished.
 | its caller cancelled | `cancelled`, `spoken` so far, in the act's event |
 | no letter or digit in it | error `nothing_to_say: …` |
 | speaking failed, or refused it | error `speaking: …` |
-| speaking died in the middle | error `speaking: gone in the middle of the phrase …; known to have been spoken: "…"`, the sentences that went out whole. About `BODY_SENSE_CHECK` after speaking is back, or three of them if it stays silent |
+| speaking died in the middle | error `speaking: gone in the middle of the phrase …; known to have been spoken: "…"`, the sentences that went out whole |
 | not reported in `BODY_SPEAK_TIMEOUT` | error `timeout: …`; it may still be playing |
 
 To cancel is to close the call's request (MCP 2026-07-28); `notifications/cancelled` stops nothing.
@@ -173,7 +173,7 @@ The body's stream as [server-sent
 events](https://html.spec.whatwg.org/multipage/server-sent-events.html). It starts after the entry
 `Last-Event-ID` or `?from=<id>` names (`from=0`: from the beginning), else from now; a bad id is
 `400`. `id:` is the Redis entry id, `data:` the entry as a CloudEvent in JSON, with no `event:`
-line. After 15 s of silence comes a comment. When Redis fails the response ends.
+line. When Redis fails the response ends.
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign", "errors"}`, and
 `self` and `counts` of the env's body. A body's counts:
@@ -248,15 +248,14 @@ An organ it has not is `404`. `to` is a `host:port`, resolved by the `PUT`; `in`
 **The ear and the eye** pass everything to their sense byte for byte. The ready bus takes up to
 16 MiB (`413`) and answers what the sense answers (hearing CONTRACT §4.2, sight CONTRACT §4.2), but:
 `409 closed`, the organ is closed; `503 no_sense`, no session is behind it; `502`, the sense did not
-answer. What an organ cannot pass on is dropped.
+answer.
 
 **A tap** is a device that gets a copy of what an ear or an eye takes: `to` its RTP (an eye's RTCP to
 the port above), `in` its ready bus's packs, `POST`ed as they came.
 
 - A closed organ gives it nothing; an open one does, sense or no sense.
-- The sense never waits for it. What it does not take is lost: over 1024 packets or 8 packs behind is
-  `dropped`; not sent, not `2xx`, or over 5 s is `errors`. Both, and `sent`, are in its `counts`.
-- Packets keep their order, and packs theirs.
+- The sense never waits for it. What it does not take is lost. Its `counts`: `sent`, `dropped`
+  (it is behind), `errors`.
 - It ends with the body, made anew too. An organ cannot tap itself (`400`).
 
 **The mouth** sends what speaking says (L16 at 48 kHz, speaking CONTRACT §4) to every target with a
@@ -314,6 +313,12 @@ whose input is no object, is left out (`tools_left_out`). It is asked for its to
 `BODY_THING_CHECK`, and at its `notifications/tools/list_changed`. While it does not
 answer it has none, and is asked again every `BODY_RETRY`; a call that fails on the way is `thing: …`.
 
+- A tool's `_meta` is passed on: there it says that its act gives way (brain CONTRACT §3.3).
+- A call cancelled is cancelled at the thing and ends at once, `cancelled: …`; MCP allows it no
+  answer. A server without sessions sees its request closed (go-sdk:
+  `PropagateRequestCancellation`).
+- A thing taken away ends its act: `thing: you do not hold the book any more`.
+
 **What it shows**: the body subscribes to its resources, and posts each, when updated, to its own
 eye's ready bus: `bn` `urn:thing:<id>:`, `is_state: true`.
 
@@ -340,8 +345,9 @@ The head says it by `set_state(text)`, `""` to clear; the last to speak is right
 characters, else `400`, `bad_argument`, kept on one line without its last full stop. The same again
 is no event.
 
+
+
 It ends when another is said, when cleared, and when a `go` begins; not when the world moves it.
-Nothing follows from the words.
 
 ### 2.10 Sleep
 
