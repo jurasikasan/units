@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Defaults of the knobs (unit.yaml config, CONTRACT §5).
+// Defaults of the knobs (unit.yaml config, CONTRACT §4).
 const (
 	DefaultPort         = 8080
 	DefaultGroup        = "brain"
