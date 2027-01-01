@@ -1,120 +1,82 @@
 # phone — contract
 
-Revision 2 (UNIT-272): alarms.
+A host of phones. A phone is a thing a body can hold: an MCP server whose tools the body offers its
+head and whose screen it shows its eye. On it are a messenger, text only, and alarms. It decides
+nothing: who writes what, when to look and when to switch off is the holder's.
 
 ## 1. What it is
 
-A device: a host of phones. A phone is a thing a body can hold — an MCP
-server whose tools the holding body offers its head and whose screen it shows
-its eye — with a messenger as its first app, text only for now, and alarms.
-
-- **One host, many phones.** `PUT /phones/{id}` makes one; its MCP is at
-  `/phones/{id}/mcp` (what a thing's `server.json` points at), streamable
-  HTTP, stateful (the screen is subscribed to).
-- **The network is Matrix.** The host is an appservice owning the namespace
-  `@phone_<id>:<server>`. A phone's account is made without a password, by the
+- **One host, many phones.** `PUT /phones/{id}` (§4) makes one; its MCP is at `/phones/{id}/mcp`,
+  what a thing's `server.json` points at: streamable HTTP, stateful, for the screen is subscribed to.
+- **The network is Matrix.** A phone is the account `@phone_<id>:<server>`, made by the host, an
   appservice. Chats are rooms: DMs marked in `m.direct`, groups by name.
-- **A phone's chats are its account's.** Not its client's, not its holder's:
-  two clients of one phone see one screen, read through one is read for the
-  other, and a phone in another hand is the same account. Nothing here knows
-  hands or bodies.
-- **Memory is not the phone's business.** A character remembers what it saw on
-  the screen; the chat itself stays on the network.
+- **Chats and alarms are the account's**, not a client's or a holder's. Two clients of a phone see
+  one screen, what is read through one is read for the other, and a phone in another hand is the
+  same phone.
+- **The host keeps nothing across a restart.** A phone has to be PUT again, and then has the same
+  chats and alarms, and is `on`.
 
-### What it does not do
-
-- no media, voice messages, reactions, replies or threads yet; an image or a
-  file arrives as its body text;
-- no encryption: rooms are plain;
-- it does not keep phones across a restart: the host carries what was PUT, in
-  memory. The accounts, chats and alarms are the homeserver's, so a phone PUT again is
-  the same phone with the same chats (its power back on);
-- it does not decide anything: who writes what, when to look, when to switch
-  off is the holder's.
+Not here: media, voice messages, reactions, replies, threads (an image or a file is its body text),
+and encryption.
 
 ## 2. A phone
 
 ### 2.1 Power
 
-| mode | a new message, edit, deletion or chat | tools | `screen://` | Matrix presence |
+| Mode | Something new | Tools | `screen://` | Matrix presence |
 |---|---|---|---|---|
-| `on` | the screen changes and its subscribers get `notifications/resources/updated` | all | what is on the screen | `online` |
-| `silent` | the screen changes, **nothing is pushed** | all | what is on the screen (it says "silent") | `unavailable`, `status_msg` "silent" |
-| `off` | **nothing is pushed**; messages still arrive on the network and wait unread | **only `power`**; every other tool answers `off: the phone is off` | dark: "…'s phone: the screen is dark." | `offline` |
+| `on` | subscribers of `screen://` get `notifications/resources/updated` | all | the news | `online` |
+| `silent` | nothing is pushed | all | the news; it says "silent" | `unavailable`, `status_msg` "silent" |
+| `off` | nothing is pushed; messages wait unread on the network | only `power`; the rest answer `off: the phone is off` | "…'s phone: the screen is dark." | `offline` |
 
-A new phone is `on`. Switched to `on` from `off`, the subscribers are told once
-(the screen lit); from `silent`, once if anything changed meanwhile. Switching
-to `silent` or `off` pushes nothing.
+A new phone is `on`. Switched `on` from `off`, its subscribers are told once; from `silent`, once if
+anything changed meanwhile. Switching to `silent` or `off` pushes nothing, but for an alarm missed
+while `off` (§2.4).
 
-An alarm rings on a `silent` phone as on one that is `on`; `off`, it does not,
-and is told as missed once the phone is lit (§2.4).
+**New** is a message, an edit, a deletion, a chat renamed, this phone put into a chat or out of it:
+done by others, never by the phone itself. Until something is written in a chat, being put into it
+or its new name is no news; `glance` shows it.
 
-Presence is what people's clients show of the phone. The host sets it as the
-phone at `PUT /phones/{id}` (made or renamed, so also when it is PUT again
-after the host restarts: the host keeps nothing), on every `power`, `offline`
-at `DELETE /phones/{id}`, and again every 60 seconds for every phone not
-`off`, since homeservers let `online` lapse after an idle timeout. A
-homeserver that refuses presence (disabled) is logged; it is never an error of
-the phone, its tools or the API.
-
-A chat with nothing written in it is no news: a phone added to a group or
-opened a DM with, and such a chat renamed, pushes nothing and counts neither as
-`pushed` nor as `held`. The chat stands on `glance`; the first message pushes.
-
-Only changes others make push: a phone's own send, edit or delete does not
-notify its own subscribers (its caller has the answer).
+Presence is set at `PUT`, at `power`, at `DELETE` (`offline`), and every 60 seconds while not `off`.
+A homeserver that refuses it costs a line in the log, never an error.
 
 ### 2.2 Tools
 
-Errors are tool errors (`isError: true`) whose text starts with a code:
-`bad_argument`, `not_found`, `forbidden`, `off`, `limit` (of the alarms, §2.4),
-`network` (the homeserver
-refused or did not answer; its errcode follows).
+Errors are tool errors whose text begins with a code: `bad_argument`, `not_found`, `forbidden`,
+`off`, `limit` (§2.4), `network` (the homeserver failed or did not answer; its errcode follows).
+What the homeserver forbids or does not find is `forbidden` or `not_found`.
 
-A **chat** is named by its room id (`!…`), by the other side's user id (`@…`,
-a DM), or by its name as the screen shows it (a group's name, a DM's other
-side's display name; case does not matter; two of one name are refused with
-their ids). A **message** is named by its event id, as `read` gives it.
+A **chat** is named by its room id (`!…`), by the other side's user id (`@…`, a DM), or by its name
+on the screen: a group's, or the other side's of a DM; case does not matter, and two of one name are
+refused with their ids. A **message** is named by its id, from `read` or `glance`.
 
-| tool | arguments | answer | |
+| Tool | Arguments | Answer | |
 |---|---|---|---|
-| `glance` | — | the whole screen: every chat (below) | |
-| `read` | `chat` | `chat, name, kind, with?, members[{id,name}], messages[]` — the last 20, oldest first, each with its id | the chat is read from then on (`m.fully_read`, `m.read`) |
-| `send` | `to, text` | `chat, message` | `to` a chat, or a user id: the DM with them, opened on the first message (`is_direct`, both sides' `m.direct` when the other is a phone). Sending reads the chat up to it. |
-| `create_group` | `name, members[]` | `chat, name, members[]` | members by user id, or by the name of a DM this phone has; phones among them are in it at once, anyone else invited. The maker is its admin. |
-| `edit` | `message, text` | `chat, message` | only the phone's own messages (`m.replace`); everyone's screen shows the new text, "edited" |
-| `delete` | `message` | `chat, message, deleted` | a redaction: the phone's own messages, or any where its power allows; shown as "deleted" |
+| `glance` | | §2.3 | every chat and alarm; reads nothing |
+| `read` | `chat` | `chat, name, kind, with?, members[{id, name}], messages[]` | the last 20, oldest first, as in §2.3. The chat is read from then on, for its people too (`m.fully_read`, `m.read`) |
+| `send` | `to, text` | `chat, message` | `to` is a chat, or a user id: a DM is opened by the first message. The chat is read up to it |
+| `create_group` | `name, members[]` | `chat, name, members[]` | at least one member besides this phone, by user id or by the name of a DM it has. Phones are in it at once, others are invited. The maker is its admin |
+| `edit` | `message, text` | `chat, message` | only the phone's own messages |
+| `delete` | `message` | `chat, message, deleted` | for everyone: its own, or any where its power level allows |
 | `leave` | `chat` | `chat, name` | gone from this phone; the others keep it |
-| `delete_group` | `chat` | `chat, name` | only a group, only by its admin (power level 100, or its creator in room version 12): the room and its history removed from the server for everyone |
-| `set_alarm` | `time, text, every_day?` | `time, every_day, text, at, timezone` | `time` is `HH:MM` of a 24-hour clock, the phone's; `at` the moment it will ring, which the words of the answer say with the day (§2.4) |
+| `delete_group` | `chat` | `chat, name` | only a group, only by its admin (power level 100, or its creator in room version 12): the room and its history are removed from the server |
+| `set_alarm` | `time, text, every_day?` | `time, every_day, text, at, timezone` | §2.4 |
 | `drop_alarm` | `time` | the same, of the one dropped | it will not ring |
 | `power` | `mode`: `on`, `off`, `silent` | `power, was` | answers in every mode |
 
-A group deleted by `delete_group` is gone from the screens of the host's
-other phones that were in it, and their subscribers are told (on), or it is
-held (silent, off): the host tells them itself, since a homeserver's purge may
-put the members out without a word to the appservice (tuwunel does). A group
-deleted by someone else through the admin API, or by another host, reaches no
-phone here as an event: it is simply gone from the screen the next time it is
-looked at, and nothing is pushed.
+An invite to a phone is accepted as it comes, also when it is `off` or not on the host.
 
-An invite to a phone is accepted by the host as it arrives: a phone is in the
-chats it is added to, a DM marked as one. A person's message from any Matrix
-client (Element) arrives like any other.
+A group deleted by `delete_group` is news to the other phones of this host that were in it. Deleted
+by another host or through the admin API, it is gone from the screen at the next look, and nothing
+may be pushed.
 
 ### 2.3 The screen
 
-`screen://` is the news, `glance` is everything.
-
-**`screen://`** is the chat that changed last, alone, with its last 5 messages
-both ways, whether read or not. So a message from one person is not read next
-to what others said. Chats that changed within 2 seconds of each other are
-shown together, since a subscriber reads after it is told; so are all that
-changed while the phone was `silent` or `off`, once it is on. It stays the same
-until the next change. With no news known (the host just started, or the phone
-lit with nothing new) it shows the chats with something unread, or says
-"Nothing new.". A chat it was put out of, or that was deleted, is said to be
-gone. A change further back than the 5 messages does not show in it.
+**`screen://`**, `text/plain`, is the news: the chat that changed last, alone, with its last 5
+messages both ways, read or not. Shown together are chats that changed within 2 seconds of each
+other, and all that changed while the phone was `silent` or `off`. It stays so until the next
+change. With no news known (the host just started, or the phone lit with nothing new) it is the
+chats with something unread, or "Nothing new.". A chat that is gone is said to be.
 
 ```
 Bob's phone.
@@ -122,70 +84,48 @@ Bob's phone.
 Carol — 1 unread
   Carol: he is singing again
   Bob: I hear him
-  Carol: so do I
+  Carol: so do I (edited)
 ```
 
-What was sent from the phone is signed with the phone's name, here and in
-`glance` and `read`, never "You": a phone changes hands, and whether its holder
-wrote it the holder's own memory knows. The structured answers mark it `mine`.
+**`glance`** is everything, in the same words and structured:
 
-**`glance`** is every chat, with the alarms set under them, and answers it
-structured too (`alarms[]`, each `time, every_day, text, at`, beside): `phone, power, unread, chats[]`, each chat
-`chat, name, kind (dm|group), with?, unread, messages[]`, each message
-`id, from, from_id, text, at, edited?, deleted?, mine?, unread?`.
+| | Fields |
+|---|---|
+| the screen | `phone, power, unread, chats[], alarms[], text`; `text` is the words |
+| a chat | `chat, name, kind` (`dm` or `group`)`, with?, unread, messages[]` |
+| a message | `id, from, from_id, text, at, edited?, deleted?, mine?, unread?` |
+| an alarm | `time, every_day, text, at` |
 
-Chats with something unread come first, then by their last message, newest
-first. A chat with something unread shows its unread messages (the last 5); one
-with nothing unread shows its last message. Unread: from someone else, after
-the phone's read marker, and after its own last message. An edited message
-shows its newest text and "(edited)"; a deleted one "(deleted)". In words:
+Chats with something unread come first, then the newest. Such a chat shows its unread messages, the
+last 5; any other its last message. Unread is what came from others after the read marker and after
+the phone's own last message; a deleted one still counts.
 
-```
-Bob's phone. 2 unread messages.
+Only the last 50 events of a chat are looked at, edits among them: unread is counted in those.
 
-work (group) — 1 unread
-  Carol: standup at 11 (edited)
-
-Carol — 1 unread
-  Carol: call me
-
-Yurii
-  Bob: hi yurii
-```
+What the phone sent is signed with the phone's name, never "You", and marked `mine`: a phone changes
+hands, and who wrote it its holder's memory knows. An edited message shows its newest text and
+"(edited)", a deleted one "(deleted)".
 
 ### 2.4 Alarms
 
-Whoever holds the phone sets an alarm: a time and a few words (up to 200
-characters) of its own. At that time the words come back to the subscribers of
-`screen://` in one `notifications/resources/updated`. Nothing makes anybody act
-on it.
+An alarm is a time and a few words, 200 characters at most. At the time `screen://` shows them and
+its subscribers are told, once.
 
-- **When.** `HH:MM`, the next time the phone's clock shows it: later today, or
-  tomorrow when it has passed. Once, or every day. The answer says the day.
-- **Whose clock.** The phone's: `timezone` in its `PUT` (an IANA name), else the
-  host's `PHONE_TIMEZONE`, else UTC. The host knows no holder and no place, so
-  whoever puts the phone gives it the zone its holder reads the time by. A phone
-  put with another zone goes by it at once: an alarm of every day keeps its
-  hour, one for once its moment.
-- **The ring** is the news, alone: "Alarm", the day and time, that it was set on
-  this phone and is no message, the words, and the alarms still set. A chat
-  that changed within 2 seconds of it is shown under it, as two chats are; on a
-  silent phone nothing the phone is silent about is.
+- **When.** `HH:MM` of a 24-hour clock, the next time it comes, today or tomorrow: once, or with
+  `every_day` every day. `at` is the moment, and the answer's words say the day.
+- **Whose clock.** The phone's `timezone` (§4), else `PHONE_TIMEZONE`, else UTC. Whoever puts the
+  phone gives it the zone its holder reads the time by. With another zone an alarm of every day
+  keeps its hour, one for once its moment.
+- **The ring** is the news, alone: the day and time, the words, and the alarms still set. A chat
+  that changed within 2 seconds of it is shown under it; on a `silent` phone nothing held back is.
 - **`silent`** rings. **`off`** does not.
-- **Missed.** An alarm is told once, and to somebody: with the phone off, off
-  the host, or nobody subscribed to the screen, it waits, and is told as soon as
-  that ends, as "Missed alarm" when over a minute late. Of one of every day,
-  days missed are one, the last. Told, one for once is set no more. A client
-  gone without closing its session still counts as somebody, and what rings then
-  is not told again.
-- **How many.** 10 set on a phone at most, and no two rings within 5 minutes
-  (`PHONE_ALARM_GAP`), the last one rung included, so a chain of alarms is no
-  faster. More is refused with `limit: …`, saying what is in the way. An alarm is
-  named by its time.
-- **Whose they are.** The phone's, as its chats are: whoever holds it next has
-  them. They are kept in the account's data on the homeserver
-  (`units.phone.alarms`) and are there when the phone is PUT again. When it does
-  not take one, the alarm is not set, and the answer is `network: …`.
+- **Missed.** With the phone `off`, off the host, or nobody subscribed to its screen, an alarm waits
+  and is told when that ends: as "Missed alarm" when over a minute late, several days of one as one.
+  A client gone without closing its session still counts as somebody, and what rings then is not told again.
+- **How many.** 10 on a phone, with no two rings, the last one rung included, closer than
+  `PHONE_ALARM_GAP`. Otherwise `limit: …`, saying what is in the way.
+- **Kept** in the account's data, `units.phone.alarms`. When the homeserver does not take one, it is
+  not set and the answer is the error.
 
 ```
 Bob's phone.
@@ -199,36 +139,40 @@ Alarms still set:
 
 ## 3. The network
 
-The host speaks three APIs and nothing else, so any homeserver that has them
-can stand behind it (tuwunel v2.1.0 is the one it is shown with; Synapse takes
-its place unchanged):
+Any homeserver with these three APIs will do; tuwunel v2.1.0 is the one it is shown with.
 
-- **client-server**, as each phone: the appservice's `as_token` with
-  `?user_id=@phone_<id>:<server>`, presence
-  (`PUT /_matrix/client/v3/presence/{userId}/status`) and account data
-  (`m.direct`, the alarms) among it;
-- **appservice**: the homeserver pushes transactions to
-  `PUT /_matrix/app/v1/transactions/{txnId}` on the host's port, with the
-  `hs_token`;
-- **Synapse-compatible admin**: `DELETE /_synapse/admin/v2/rooms/{roomId}`
-  (purge) for `delete_group`, called as the appservice's sender, which the
-  homeserver's setup makes a server admin.
+| API | Used for |
+|---|---|
+| client-server | everything a phone does, with the `as_token` and `?user_id=` |
+| appservice | the homeserver pushes to `PUT /_matrix/app/v1/transactions/{txnId}` on the host's port, with the `hs_token` |
+| Synapse's admin | `DELETE /_synapse/admin/v2/rooms/{roomId}`, for `delete_group` |
 
-The homeserver needs the host's registration (namespace `@phone_.*:<server>`,
-exclusive; `url` the host; the two tokens; `sender_localpart` as
-`PHONE_AS_SENDER`). On tuwunel, `[global.rooms.relations] bundle_edits = true`
-puts edits on the originals; without it the host still folds the edits it
-finds in a chat's last 50 events.
+To set up on the homeserver:
+
+- the host's registration: the namespace `@phone_.*:<server>`, exclusive; `url`, the host; the two
+  tokens; `sender_localpart`, the same as `PHONE_AS_SENDER`;
+- that sender as a server admin, for `delete_group`;
+- on tuwunel, if wanted, `bundle_edits = true` in `[global.rooms.relations]`: edits then come with
+  their messages. Without it the host folds in those it finds in the last 50 events.
 
 ## 4. The host's API
 
-| call | |
+| Call | Answer |
 |---|---|
-| `PUT /phones/{id}` `{"name": "…", "timezone": "…"}` | `201` made (its account too, if it had none), `200` changed; both are what they are said to be each time: left out, the defaults; a `timezone` that is none is a `400`; `id` is 2–32 of `a-z0-9_-`, a letter first; `name` defaults to the id |
-| `GET /phones`, `GET /phones/{id}` | `id, name, user_id, power, mcp, timezone, alarms, counts` — `pushed` (notifications sent), `held` (changes while silent or off) |
-| `DELETE /phones/{id}` | `204`: off the host, its presence `offline`; the account and its chats stay |
-| `/phones/{id}/mcp` | the phone's MCP |
+| `PUT /phones/{id}` `{"name", "timezone"}` | `201` made, its account too if it had none; `200` changed, its power as it was. What is left out goes to its default: `name` the id, `timezone` the host's. `id` is 2–32 of `a-z0-9_-`, a letter first; `timezone` an IANA name |
+| `GET /phones/{id}`, `GET /phones` | the phone, as `PUT` answers it, or a list: `id, name, user_id, power, mcp, timezone, alarms, counts`. `counts.pushed`: notifications; `counts.held`: changes while `silent` or `off` |
+| `DELETE /phones/{id}` | `204`: off the host; the account, its chats and alarms stay |
 | `GET /health` | `ok` |
 
-Config in [`unit.yaml`](unit.yaml); the tokens come from the environment,
-never from tracked files.
+Errors are `{"error": "<code>: …"}`: `400` `bad_argument`, `404` `not_found`, no such phone, at its
+`/mcp` too; `502`, the homeserver failed at a `PUT`.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MATRIX_HOMESERVER_URL` | its client-server API | required |
+| `MATRIX_SERVER_NAME` | its `server_name`, after the `:` of a user id | required |
+| `PHONE_AS_TOKEN`, `PHONE_HS_TOKEN` | the registration's two tokens | required |
+| `PHONE_AS_SENDER` | its `sender_localpart` | `phonehost` |
+| `PHONE_TIMEZONE` | the clock of a phone PUT without one | UTC |
+| `PHONE_ALARM_GAP` | the least time between two rings of a phone, `1m` or more | `5m` |
+| `PORT` | all of the above | `8080` |
