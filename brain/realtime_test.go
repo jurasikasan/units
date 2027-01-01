@@ -300,6 +300,10 @@ func TestLiveActsWhenever(t *testing.T) {
 	r.hearNow("u2", "are you there?")
 	eventually(t, "a thought", func() bool { return len(r.model.got()) == 1 })
 	recalled := (&seatTurn{req: r.model.got()[0]}).lines()
+	if recalled[0] != "user: "+NotRecalled {
+		t.Fatalf("the person's own act begins it, and nothing is said before it: %q", recalled)
+	}
+	recalled = recalled[1:]
 	if len(recalled) != 8 || !slices.Equal(recalled[:5], after.lines()) || !strings.Contains(recalled[7], "are you there?") {
 		t.Fatalf("recalled: %q", recalled)
 	}

@@ -325,9 +325,10 @@ func TestRecallOfActsCutByTheWindow(t *testing.T) {
 	}
 	var msgs []map[string]any
 	_ = json.Unmarshal(raw, &msgs)
-	if len(msgs) != 3 {
+	if len(msgs) != 4 || msgs[0]["role"] != "user" || msgs[0]["content"] != NotRecalled {
 		t.Fatalf("messages: %s", raw)
 	}
+	msgs = msgs[1:]
 	if msgs[0]["role"] != "assistant" || !strings.Contains(msgs[0]["content"].(string), `what came of an act: {"skipped":true}`) {
 		t.Fatalf("an answer without its call: %v", msgs[0])
 	}

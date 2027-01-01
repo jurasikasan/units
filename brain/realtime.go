@@ -857,7 +857,7 @@ func (c *scribe) write(l line) bool {
 // find is the seq of e among the last entries of the thread, 0 for none: by
 // the id noted in it, or, an act's answer, by its call's.
 func (c *scribe) find(e Entry) (int64, error) {
-	es, err := c.m.Memory.Recall(c.ctx, Window{High: 20})
+	es, err := c.m.Memory.last(c.ctx, 20)
 	if err != nil {
 		return 0, err
 	}
