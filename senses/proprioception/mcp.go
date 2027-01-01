@@ -29,8 +29,9 @@ func NewMCPServer(svc *Service, version string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "proprioception", Version: version}, nil)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "open",
-		Description: "Open a session, one to a body, and get its proprioception_in URL: POST there how the body is, whole, " +
-			"each time it changes, as JSON: {at, hands: [{id, description}] or null, changed: [{at, what: put|taken, thing, by}]}.",
+		Description: "Open a session, one to a body, and get its proprioception_in URL: POST SenML packs (RFC 8428, application/senml+json) there, " +
+			"all the hands hold in one pack each time it changes (a hands record, its v how many; a held record of each thing), " +
+			"what somebody else did to them (put, taken), and what is felt in words already (description).",
 	}, func(_ context.Context, req *mcp.CallToolRequest, in openIn) (*mcp.CallToolResult, openOut, error) {
 		var idle *time.Duration
 		if in.IdleTimeoutMS != nil {

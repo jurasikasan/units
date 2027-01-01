@@ -3,7 +3,7 @@
 
 unit: senses/proprioception
 kind: sense
-summary: The sense a body has of itself. Told by the body how it is, whole, each time it changes, it says in words what is so now and what was done to the body by somebody else. What the hands hold is all it feels yet. Decides nothing.
+summary: The sense a body has of itself. Told by the body how it is, whole, each time it changes, it says in words what is so now and what was done to the body by somebody else. What the hands hold is all it knows of by itself yet; something felt may come in words already. Decides nothing.
 contract: CONTRACT.md
 maturity: probe         # probe | stable | legacy
 
@@ -27,7 +27,7 @@ consumes:
   infra: [redis]        # REDIS_ADDR, through units/shared/redis
 
 wire:
-  - 8080/tcp            # proprioception_in: POST /in/{session_id}, application/json
+  - 8080/tcp            # proprioception_in: POST /in/{session_id}, application/senml+json
 
 config:
   required:

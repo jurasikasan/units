@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jurasikasan/units/senses/proprioception/internal/senml"
 	"github.com/jurasikasan/units/shared/events"
 )
 
@@ -50,7 +52,8 @@ type Service struct {
 	IdleTimeout time.Duration
 
 	mu       sync.Mutex
-	sessions map[string]*session
+	sessions map[string]*session // closed ones too: closing twice is no error
+	active   int
 }
 
 type session struct {
@@ -73,8 +76,8 @@ func (s *Service) Open(idle *time.Duration, traceparent string) (id, in string, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.sessions) >= s.MaxSessions {
-		return "", "", fmt.Errorf("at_capacity: %d sessions are open", s.MaxSessions)
+	if s.active >= s.MaxSessions {
+		return "", "", fmt.Errorf("capacity: %d sessions are open", s.MaxSessions)
 	}
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
@@ -84,6 +87,7 @@ func (s *Service) Open(idle *time.Duration, traceparent string) (id, in string, 
 		se.timer = time.AfterFunc(d, func() { _ = s.close(se.id, "idle") })
 	}
 	s.sessions[se.id] = se
+	s.active++
 	log.Printf("proprioception: %s open, idle timeout %s", se.id, d)
 	return se.id, strings.TrimRight(s.InURL, "/") + "/in/" + se.id, nil
 }
@@ -94,7 +98,6 @@ func (s *Service) Close(id string) error { return s.close(id, "closed") }
 func (s *Service) close(id, reason string) error {
 	s.mu.Lock()
 	se := s.sessions[id]
-	delete(s.sessions, id)
 	s.mu.Unlock()
 	if se == nil {
 		return fmt.Errorf("unknown_session: %q", id)
@@ -104,7 +107,13 @@ func (s *Service) close(id, reason string) error {
 	}
 	se.mu.Lock()
 	defer se.mu.Unlock()
+	if se.closed {
+		return nil
+	}
 	se.closed = true
+	s.mu.Lock()
+	s.active--
+	s.mu.Unlock()
 	if err := s.emit(se, TypeSessionClosed, map[string]any{"reason": reason}); err != nil {
 		log.Printf("proprioception: %s: its end not told: %v", id, err)
 	}
@@ -116,7 +125,7 @@ func (s *Service) close(id, reason string) error {
 func (s *Service) Count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.sessions)
+	return s.active
 }
 
 func newID(kind string) string {
@@ -130,20 +139,23 @@ func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z
 func (s *Service) emit(se *session, typ string, data map[string]any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), publishWait)
 	defer cancel()
+	data["session_id"] = se.id
 	return s.Pub.Publish(ctx, events.Event{Type: typ, Subject: se.id, Data: data, Traceparent: se.traceparent})
 }
 
-// tell says a pack: what is so now first, so whoever is moved to think by a
-// change finds it said already.
+// tell says a pack: what is so now first, so whoever is moved to think by
+// what was done finds it said already.
 func (s *Service) tell(se *session, p Pack) error {
-	if err := s.emit(se, TypeCurrentState, map[string]any{
-		"text": p.State(), "is_state": true, "started_at": stamp(p.At)}); err != nil {
-		return err
+	if p.Told {
+		if err := s.emit(se, TypeCurrentState, map[string]any{
+			"text": p.State(), "language": "en", "is_state": true, "started_at": stamp(p.At)}); err != nil {
+			return err
+		}
 	}
-	for _, c := range p.Changed {
+	for _, f := range p.Felt {
 		if err := s.emit(se, TypeRecognitionComplete, map[string]any{
-			"request_id": newID("felt"), "completion_cause": "success", "input_type": "hands", "text": c.Words(),
-			"language": "en", "started_at": stamp(c.At), "ended_at": stamp(c.At)}); err != nil {
+			"request_id": newID("felt"), "completion_cause": "success", "input_type": f.InputType, "source": f.Source,
+			"text": f.Text, "language": f.Language, "started_at": stamp(f.At), "ended_at": stamp(f.At)}); err != nil {
 			return err
 		}
 	}
@@ -154,6 +166,7 @@ func (s *Service) tell(se *session, p Pack) error {
 // Answered 202 once it is on the stream.
 func (s *Service) InputHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived := time.Now() // what the pack's relative times are of
 		s.mu.Lock()
 		se := s.sessions[r.PathValue("session_id")]
 		s.mu.Unlock()
@@ -161,12 +174,16 @@ func (s *Service) InputHandler() http.Handler {
 			answer(w, http.StatusNotFound, "unknown_session: no such session")
 			return
 		}
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != senml.ContentType && mt != "application/json" {
+			answer(w, http.StatusUnsupportedMediaType, "bad_input: send "+senml.ContentType)
+			return
+		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPack))
 		if err != nil {
 			answer(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("bad_input: a pack is at most %d bytes", maxPack))
 			return
 		}
-		p, err := ReadPack(raw)
+		p, err := ReadPack(raw, arrived)
 		if err != nil {
 			answer(w, http.StatusBadRequest, "bad_input: "+err.Error())
 			return
@@ -187,7 +204,7 @@ func (s *Service) InputHandler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = io.WriteString(w, `{"accepted":1}`)
+		_, _ = fmt.Fprintf(w, `{"accepted":%d}`, p.Records)
 	})
 }
 

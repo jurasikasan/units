@@ -4,78 +4,106 @@
 package proprioception
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
+
+	"github.com/jurasikasan/units/senses/proprioception/internal/senml"
 )
 
-// Pack is what proprioception_in takes: how the body is from At on, whole,
-// and what changed by no act of its own. Each side of a body that is felt is
-// a field of its own beside hands, with its words in State.
+// The records proprioception_in takes, known by the last segment of their
+// name (CONTRACT §2).
+const (
+	kindHands       = "hands"       // how many things they hold; vb false: nobody knows
+	kindHeld        = "held"        // one of them
+	kindPut         = "put"         // came to the hands by somebody else's doing
+	kindTaken       = "taken"       // gone from them so
+	kindDescription = "description" // something felt, in words already
+)
+
+// Pack is what came at once: how the body is, when it says that, and what was
+// done to it. Each side of a body that is told as a state is a field beside
+// Hands, with its words in State.
 type Pack struct {
-	At time.Time `json:"at"`
-	// Hands is all they hold; nil: nobody knows what they hold.
-	Hands   *[]Thing `json:"hands"`
-	Changed []Change `json:"changed"`
+	Records int
+	// Told: it says how the body is, from At on.
+	Told bool
+	At   time.Time
+	// Hands is all they hold; Known false: nobody knows what they hold.
+	Known bool
+	Hands []Thing
+	Felt  []Felt
 }
 
 // Thing is something in the hands: the id it is acted on by, and what it
 // looks like in words.
-type Thing struct {
-	ID          string `json:"id"`
-	Description string `json:"description"`
+type Thing struct{ ID, Description string }
+
+// Felt is something done to the body, in words.
+type Felt struct {
+	At                                time.Time
+	InputType, Source, Text, Language string
 }
 
-// The changes there are.
-const (
-	Put   = "put"   // came to the hands, from By when somebody gave it
-	Taken = "taken" // gone from them
-)
-
-// Change is one thing that came or went by somebody else's doing.
-type Change struct {
-	At    time.Time `json:"at"`
-	What  string    `json:"what"`
-	Thing Thing     `json:"thing"`
-	By    string    `json:"by"`
-}
-
-// ReadPack holds a pack to its shape.
-func ReadPack(raw []byte) (Pack, error) {
-	var p Pack
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return p, err
+// ReadPack holds a pack to its shape, whole or not at all. arrived is what its
+// relative times are of.
+func ReadPack(raw []byte, arrived time.Time) (Pack, error) {
+	recs, err := senml.Parse(raw, arrived)
+	if err != nil {
+		return Pack{}, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return p, errors.New("one JSON object")
+	if len(recs) == 0 {
+		return Pack{}, errors.New("an empty pack")
 	}
-	if p.At.IsZero() {
-		return p, errors.New("at: since when it is so")
-	}
-	if p.Hands != nil {
-		for i, t := range *p.Hands {
-			if t.ID == "" {
-				return p, fmt.Errorf("hands[%d]: no id", i)
+	p := Pack{Records: len(recs)}
+	said := 0.0
+	for i, r := range recs {
+		bad := func(why string) error { return fmt.Errorf("record %d (%s): %s", i, r.Name, why) }
+		thing := Thing{ID: lastName(r.Source()), Description: r.String}
+		kind := r.Kind()
+		switch kind {
+		case kindHands:
+			switch {
+			case p.Told:
+				return p, bad("told twice in one pack")
+			case r.Number != nil:
+				p.Known, said = true, *r.Number
+			case r.Bool == nil || *r.Bool:
+				return p, bad("v is how many things they hold; vb false, that nobody knows")
 			}
+			p.Told, p.At = true, r.Time
+		case kindHeld, kindPut, kindTaken:
+			if thing.ID == "" {
+				return p, bad("its name says no thing, as urn:thing:<id>:" + kind + " does")
+			}
+			if kind == kindHeld {
+				p.Hands = append(p.Hands, thing)
+				continue
+			}
+			p.Felt = append(p.Felt, Felt{At: r.Time, InputType: kindHands, Source: r.Source(), Language: "en", Text: changed(kind, thing, r.By)})
+		case kindDescription:
+			switch {
+			case strings.TrimSpace(r.String) == "":
+				return p, bad("no words in vs")
+			case r.IsState:
+				return p, bad("words tell what happened; of what is so, only the hands are taken")
+			}
+			p.Felt = append(p.Felt, Felt{At: r.Time, InputType: kindDescription, Source: r.Source(), Text: r.String})
+		default:
+			return p, bad("not hands, held, put, taken or description")
 		}
 	}
-	for i, c := range p.Changed {
-		switch {
-		case c.What != Put && c.What != Taken:
-			return p, fmt.Errorf("changed[%d]: what is %s or %s, not %q", i, Put, Taken, c.What)
-		case c.Thing.ID == "":
-			return p, fmt.Errorf("changed[%d]: no thing.id", i)
-		case c.At.IsZero():
-			return p, fmt.Errorf("changed[%d]: no at", i)
-		}
+	if float64(len(p.Hands)) != said {
+		return p, fmt.Errorf("hands hold %v, and %d are told held: all they hold comes in one pack", said, len(p.Hands))
 	}
 	return p, nil
+}
+
+// lastName is the last segment of a base name: urn:thing:cup: is cup.
+func lastName(source string) string {
+	source = strings.TrimRight(source, ":/.")
+	return source[strings.LastIndexAny(source, ":/.")+1:]
 }
 
 // words name a thing by the id it is acted on by, and by what it looks like.
@@ -86,29 +114,29 @@ func (t Thing) words() string {
 	return t.ID
 }
 
-// State is the pack in words, what is so now; "" when nothing is known.
+// State is how the body is, in words; "" when nothing is known.
 func (p Pack) State() string {
-	if p.Hands == nil {
+	if !p.Known {
 		return ""
 	}
-	if len(*p.Hands) == 0 {
+	if len(p.Hands) == 0 {
 		return "Your hands are empty now."
 	}
 	var things []string
-	for _, t := range *p.Hands {
+	for _, t := range p.Hands {
 		things = append(things, t.words())
 	}
 	return "In your hands now: " + strings.Join(things, "; ") + "."
 }
 
-// Words is the change as it is felt.
-func (c Change) Words() string {
+// changed is what was done to the hands, as it is felt.
+func changed(kind string, t Thing, by string) string {
 	switch {
-	case c.What == Taken:
-		return c.Thing.words() + " is gone from your hand."
-	case c.By != "":
-		return c.By + " put " + c.Thing.words() + " in your hand."
+	case kind == kindTaken:
+		return t.words() + " is gone from your hand."
+	case by != "":
+		return by + " put " + t.words() + " in your hand."
 	default:
-		return c.Thing.words() + " is in your hand now."
+		return t.words() + " is in your hand now."
 	}
 }

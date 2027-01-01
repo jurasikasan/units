@@ -4,8 +4,9 @@ The sense a body has of itself: its body tells it how it is, and it says in word
 now ("In your hands now: coffee-1 (a cup of black coffee).") and what somebody else did to the
 body ("tikhon put coffee-1 … in your hand."). What it promises is [CONTRACT.md](CONTRACT.md).
 
-- `words.go` — the pack a body sends, and the words for it. A new side of a body is a field
-  here and its sentence in `State`.
+- `words.go` — the records a pack is made of, and the words for them. A new side of a body is a
+  record here and its sentence in `State`.
+- `internal/senml` — SenML read (RFC 8428), as the other senses each have it.
 - `sessions.go` — sessions, `proprioception_in`, the events.
 - `mcp.go`, `cmd/proprioception` — `open` and `close`, and the process.
 

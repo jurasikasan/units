@@ -102,34 +102,51 @@ func TestHowTheBodyIsInWords(t *testing.T) {
 		t.Fatal(refusal)
 	}
 	in := out["proprioception_in"].(string)
-	const at = `"at": "2026-12-31T10:00:00.120Z"`
-	const cup, phone = `{"id": "coffee-1", "description": "a cup of\n black coffee"}`, `{"id": "phone-1", "description": "a black phone"}`
+	const at = `{"bt": 1798711200.12, "bn": "urn:body:a:", "n": "hands", `
+	const held = `{"bn": "urn:thing:coffee-1:", "n": "held", "vs": "a cup of\n black coffee"}`
 	for _, c := range []struct {
 		pack string
 		said []string
 	}{
-		{`{` + at + `}`, []string{"current-state: "}},
-		{`{` + at + `, "hands": null}`, []string{"current-state: "}},
-		{`{` + at + `, "hands": []}`, []string{"current-state: Your hands are empty now."}},
-		{`{` + at + `, "hands": [` + cup + `, {"id": "rock"}]}`,
+		{`[` + at + `"vb": false}]`, []string{"current-state: "}},
+		{`[` + at + `"v": 0}]`, []string{"current-state: Your hands are empty now."}},
+		{`[` + at + `"v": 2}, ` + held + `, {"bn": "urn:thing:rock:", "n": "held"}]`,
 			[]string{"current-state: In your hands now: coffee-1 (a cup of black coffee); rock."}},
-		{`{` + at + `, "hands": [` + phone + `], "changed": [{` + at + `, "what": "put", "thing": ` + phone + `, "by": "b"}, {` + at + `, "what": "taken", "thing": ` + cup + `}, {` + at + `, "what": "put", "thing": {"id": "rock"}}]}`,
+		{`[` + at + `"v": 1}, {"bn": "urn:thing:phone-1:", "n": "held", "vs": "a black phone"}, {"n": "put", "vs": "a black phone", "by": "b"},
+			{"bn": "urn:thing:coffee-1:", "n": "taken", "vs": "a cup of black coffee"}, {"bn": "urn:thing:rock:", "n": "put"}]`,
 			[]string{"current-state: In your hands now: phone-1 (a black phone).",
 				"recognition-complete: b put phone-1 (a black phone) in your hand.",
 				"recognition-complete: coffee-1 (a cup of black coffee) is gone from your hand.",
 				"recognition-complete: rock is in your hand now."}},
+		{`[{"bt": 1798711200.12, "bn": "urn:dev:narrator:", "n": "description", "vs": "Your left arm has gone to sleep."}]`,
+			[]string{"recognition-complete: Your left arm has gone to sleep."}},
 	} {
 		code, raw := post(t, in, c.pack)
 		pub.mu.Lock()
 		first := pub.got[0]
 		pub.mu.Unlock()
 		if code != http.StatusAccepted || first.Subject != out["session_id"] || first.Traceparent != "00-trace" ||
-			first.Data["started_at"] != "2026-12-31T10:00:00.120Z" || first.Data["is_state"] != true {
+			first.Data["started_at"] != "2026-12-31T10:00:00.120Z" || first.Data["session_id"] != out["session_id"] {
 			t.Fatalf("%s: %d %s, %+v", c.pack, code, raw, first)
 		}
 		if got := pub.said(); !reflect.DeepEqual(got, c.said) {
 			t.Fatalf("%s:\n got %q\nwant %q", c.pack, got, c.said)
 		}
+	}
+
+	// Of what was done: the thing is its source, words that came as words keep theirs.
+	if code, _ := post(t, in, `[{"bn": "urn:thing:cup:", "n": "put", "t": -2}, {"bn": "urn:dev:narrator:", "n": "description", "vs": "Cold."}]`); code != http.StatusAccepted {
+		t.Fatal(code)
+	}
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	cup, cold := pub.got[0].Data, pub.got[1].Data
+	if cup["source"] != "urn:thing:cup:" || cup["input_type"] != "hands" || cold["source"] != "urn:dev:narrator:" || cold["input_type"] != "description" {
+		t.Fatalf("%v, %v", cup, cold)
+	}
+	from, err := time.Parse(time.RFC3339, cup["started_at"].(string))
+	if ago := time.Since(from); err != nil || ago < 1900*time.Millisecond || ago > 10*time.Second {
+		t.Fatalf("two seconds before it came, told as %s ago (%v)", ago, err)
 	}
 }
 
@@ -137,11 +154,10 @@ func TestWhatIsNotTaken(t *testing.T) {
 	_, pub, cs := rig(t)
 	out, _ := call(t, cs, "open", map[string]any{"idle_timeout_ms": 0})
 	in := out["proprioception_in"].(string)
-	const at = `"at": "2026-12-31T10:00:00Z"`
-	for _, bad := range []string{`[]`, `{}`, `nonsense`, `{` + at + `} {}`, `{` + at + `, "feet": []}`, `{` + at + `, "hands": [{}]}`,
-		`{` + at + `, "changed": [{` + at + `, "what": "lost", "thing": {"id": "x"}}]}`,
-		`{` + at + `, "changed": [{` + at + `, "what": "put", "thing": {}}]}`,
-		`{` + at + `, "changed": [{"what": "put", "thing": {"id": "x"}}]}`} {
+	for _, bad := range []string{`[]`, `{}`, `nonsense`, `[{"n": "feet", "v": 2}]`, `[{"n": "hands"}]`, `[{"n": "hands", "vb": true}]`,
+		`[{"n": "hands", "v": 1}]`, `[{"bn": "urn:thing:cup:", "n": "held"}]`, `[{"n": "hands", "v": 0}, {"n": "hands", "v": 0}]`,
+		`[{"n": "hands", "v": 1}, {"n": "held"}]`, `[{"n": "put"}]`, `[{"bn": "urn:dev:x:", "n": "description"}]`,
+		`[{"bn": "urn:dev:x:", "n": "description", "vs": "You sit.", "is_state": true}]`, `[{"n": "hands", "v": 0, "new_": 1}]`} {
 		if code, raw := post(t, in, bad); code != http.StatusBadRequest || !strings.Contains(raw, "bad_input") {
 			t.Fatalf("%s: %d %s", bad, code, raw)
 		}
@@ -152,7 +168,7 @@ func TestWhatIsNotTaken(t *testing.T) {
 	pub.mu.Lock()
 	pub.fail = true
 	pub.mu.Unlock()
-	if code, _ := post(t, in, `{`+at+`}`); code != http.StatusServiceUnavailable {
+	if code, _ := post(t, in, `[{"n": "hands", "v": 0}]`); code != http.StatusServiceUnavailable {
 		t.Fatalf("the stream down: %d", code)
 	}
 	if got := pub.said(); got != nil {
@@ -169,7 +185,7 @@ func TestSessions(t *testing.T) {
 	if _, refusal := call(t, cs, "open", map[string]any{"idle_timeout_ms": 50}); refusal != "" {
 		t.Fatal(refusal)
 	}
-	if _, refusal := call(t, cs, "open", nil); !strings.HasPrefix(refusal, "at_capacity") {
+	if _, refusal := call(t, cs, "open", nil); !strings.HasPrefix(refusal, "capacity") {
 		t.Fatalf("a third of two: %q", refusal)
 	}
 	for deadline := time.Now().Add(5 * time.Second); svc.Count() != 1; time.Sleep(5 * time.Millisecond) {
@@ -181,8 +197,14 @@ func TestSessions(t *testing.T) {
 	if _, refusal := call(t, cs, "close", id); refusal != "" {
 		t.Fatal(refusal)
 	}
-	if _, refusal := call(t, cs, "close", id); !strings.HasPrefix(refusal, "unknown_session") {
+	if _, refusal := call(t, cs, "close", id); refusal != "" {
 		t.Fatalf("closed again: %q", refusal)
+	}
+	if _, refusal := call(t, cs, "close", map[string]any{"session_id": "x"}); !strings.HasPrefix(refusal, "unknown_session") {
+		t.Fatalf("never opened: %q", refusal)
+	}
+	if code, _ := post(t, out["proprioception_in"].(string), `[{"n": "hands", "v": 0}]`); code != http.StatusGone {
+		t.Fatalf("told after its end: %d", code)
 	}
 	if got := pub.said(); !reflect.DeepEqual(got, []string{"session-closed: idle", "session-closed: closed"}) {
 		t.Fatalf("%q", got)

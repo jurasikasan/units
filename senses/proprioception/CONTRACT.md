@@ -2,11 +2,12 @@
 
 The sense a body has of itself. Its body tells it how it is; it puts that in words for a mind:
 what is so now, and what somebody else did to the body. It decides nothing, and asks nobody.
-What the hands hold is all it feels yet.
+What the hands hold is all it knows of by itself yet. Contact, being pushed and texture are
+touch's, another sense: a thing put into the hand is told here only as a change of what it holds.
 
 ```
  body ──POST proprioception_in──▶ proprioception ──▶ proprioception_events
-        {at, hands, changed}                          current-state, recognition-complete
+        SenML: hands, held, put, taken, description   current-state, recognition-complete
 ```
 
 ## 1. Tools
@@ -19,33 +20,37 @@ MCP over streamable HTTP, stateless, on `/mcp`.
 | `close` | `session_id` | `ok` |
 
 One session to a body. Errors are tool errors whose text begins with a code: `bad_argument`,
-`at_capacity`, `unknown_session`. A session lives in memory: after a restart there is none, and
+`capacity`, `unknown_session`. Closing a closed session is `ok`, with no second event. A session lives in memory: after a restart there is none, and
 its body opens another and tells everything again. `_meta.traceparent` of `open` is on every
 event of the session.
 
 ## 2. Told: `POST {proprioception_in}`
 
-JSON, at most 1 MiB: how the body is, **whole**, each time that changes.
+A SenML pack (RFC 8428), `application/senml+json` (`application/json` is taken too), at most
+1 MiB. A record is known by the last segment of its name:
 
 ```json
-{"at": "2026-12-31T10:00:05.120Z",
- "hands": [{"id": "coffee-1", "description": "a cup of black coffee"}],
- "changed": [{"at": "2026-12-31T10:00:05.120Z", "what": "put",
-              "thing": {"id": "coffee-1", "description": "a cup of black coffee"}, "by": "tikhon"}]}
+[{"bn": "urn:body:a:", "bt": 1798711205.12, "n": "hands", "v": 1},
+ {"bn": "urn:thing:coffee-1:", "n": "held", "vs": "a cup of black coffee"},
+ {"bn": "urn:thing:coffee-1:", "n": "put", "vs": "a cup of black coffee", "by": "tikhon"}]
 ```
 
-| Field | Meaning |
-|---|---|
-| `at` | since when it is so; required |
-| `hands` | all the hands hold, each by the `id` it is acted on by and, optionally, what it looks like in words; `[]`: empty; `null` or absent: nobody knows |
-| `changed` | optional: what came (`put`) or went (`taken`) by no act of the body's own, in order; `by`: who gave it. What the body did itself is not told here: its mind knows that from the act's answer |
+| `n` | Value | Meaning |
+|---|---|---|
+| `hands` | `v`: how many things they hold; or `vb: false`: nobody knows | how the hands are from then on, **whole**: as many `held` come in the same pack. At most one in a pack |
+| `held` | `vs`, optional: what it looks like | one of them; its base name is the thing's, `urn:thing:<id>:`, the last segment the id it is acted on by |
+| `put`, `taken` | the same; `by`, a field beside SenML's, optional: who gave it | it came, or went, by no act of the body's own. What the body did itself is not told here: its mind knows that from the act's answer |
+| `description` | `vs`: words | something felt, in words already ("Your left arm has gone to sleep."), from whoever its base name says. Of what happened only: with `is_state: true` it is refused, a state in words having nobody to say when it is over |
+
+Times are SenML's: `bt` + `t`, absolute, or relative to the pack's arrival; events carry them, not
+when they were handled. A pack is taken whole or not at all.
 
 | Answer | When |
 |---|---|
-| `202` `{"accepted": 1}` | its events are on the stream |
-| `400` `bad_input: …` | not of this shape, or with a field not named here; nothing is said of it |
+| `202` `{"accepted": n}` | its events are on the stream; `n` its records |
+| `400` `bad_input: …` | not of this shape, an empty pack too; nothing is said of it |
 | `404` `unknown_session`, `410` `closed` | no such session: open another |
-| `413` `bad_input: …` | over 1 MiB |
+| `413`, `415` `bad_input: …` | over 1 MiB; another `Content-Type` |
 | `503` `not_told` | the stream did not take it: send it again. An event of it that was taken may come twice |
 
 Refusals are `{"error": "<code>: …"}`.
@@ -53,23 +58,25 @@ Refusals are `{"error": "<code>: …"}`.
 ## 3. Says: `proprioception_events`
 
 [`contracts/events.md`](../../contracts/events.md); `ce_source` `/senses/proprioception`,
-`ce_subject` the session. Of one pack the state comes first, then each change.
+`ce_subject` the session, in `data` as `session_id` too. Of one pack the state comes first, then each change.
 
 **`propriorecog.current-state`** — what is so now, whole. It is so until the next one of the same
 session: the last is to be read, the ones before are worth nothing, and no one of them is
 something that happened. `text` is empty when nothing is known.
 
 ```json
-{"text": "In your hands now: coffee-1 (a cup of black coffee); rock.", "is_state": true,
+{"text": "In your hands now: coffee-1 (a cup of black coffee); rock.", "language": "en", "is_state": true,
  "started_at": "2026-12-31T10:00:05.120Z"}
 ```
 
-**`propriorecog.recognition-complete`** — something done to the body, once, in the shape of every
-sense's recognition:
+**`propriorecog.recognition-complete`** — something done to the body, or felt and told in words, once,
+in the shape of every sense's recognition. `source` is the record's base name: the thing, or who
+told the words. `input_type` is `hands` or `description`; of words that came as words `language`
+is empty:
 
 ```json
 {"request_id": "felt_5f0c…", "completion_cause": "success", "input_type": "hands",
- "text": "tikhon put coffee-1 (a cup of black coffee) in your hand.", "language": "en",
+ "source": "urn:thing:coffee-1:", "text": "tikhon put coffee-1 (a cup of black coffee) in your hand.", "language": "en",
  "started_at": "2026-12-31T10:00:05.120Z", "ended_at": "2026-12-31T10:00:05.120Z"}
 ```
 
@@ -79,15 +86,24 @@ The words, to the one whose body it is:
 
 | Told | Said |
 |---|---|
-| `hands` with things | `In your hands now: <thing>; <thing>.`, a thing as `<id> (<description>)`, or `<id>` alone |
-| `hands` `[]` | `Your hands are empty now.` |
+| `hands` holding things | `In your hands now: <thing>; <thing>.`, a thing as `<id> (<description>)`, or `<id>` alone |
+| `hands` holding none | `Your hands are empty now.` |
 | `put`, `by` somebody | `<by> put <thing> in your hand.` |
 | `put`, by nobody | `<thing> is in your hand now.` |
 | `taken` | `<thing> is gone from your hand.` |
+| `description` | its words |
 
-Whoever reads the events takes the words as they are and knows nothing of hands. Another side of
-a body (how it stands, what touches it) is a field more in the pack and a sentence more in the
-same state.
+The events are MRCP's recognizer's, as every sense's, under a resource of its own, `propriorecog`:
+no standard has a vocabulary for this sense. Two things differ from the others:
+
+- **There is no `start-of-input`.** Nothing is listened for: a thing is in the hand at once, and
+  what has started is already known for what it is, as with any words sent to a sense.
+- **There is a `current-state`.** Others perceive what goes by. What the hands hold goes on, with
+  nobody doing anything; as a recognition each telling would be one more thing that happened,
+  and be thought about and remembered beside the ones it replaces.
+
+Whoever reads them takes the words as they are and knows nothing of hands. Another side of a body
+(how it stands) is a record more in the pack and a sentence more in the same state.
 
 ## 4. Config
 
