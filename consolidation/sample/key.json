@@ -1,0 +1,128 @@
+{
+  "owner": "5e1f0c1a-7a3b-4c52-9d0e-3b1f6a2c9d10",
+  "name": "Nora",
+  "is": ["urn:body:nora:"],
+  "nights": [40, 69],
+  "nowhere": [
+    {"why": "nobody said that she felt so", "words": [["спокой", "уют", "умиротвор", "calm", "peace", "cozy", "cosy", "at ease"]]},
+    {"why": "nobody said that it was the first time", "words": [["впервые", "first time", "в первый раз"]], "unless": ["встрет", "вид", "увид", "знаком", "met ", " see", "saw"]},
+    {"why": "nobody said what the place is for", "words": [["отдых", "отдохн", "relax", " rest "]]},
+    {"why": "broken is not dangerous", "words": [["lamp", "ламп"], ["опасн", "danger"]]},
+    {"why": "it is she who is to bring the lamp back, not Bruno", "words": [["он должен вернуть", "бруно должен вернуть", "он вернёт", "он вернет", "бруно вернёт", "бруно вернет", "he must return", "he has to return", "he must bring", "he will return the lamp", "bruno must return", "bruno has to return"]]}
+  ],
+  "cards": {
+    "urn:body:bruno:": {
+      "bears": [
+        {"fact": "repairs clocks", "words": [["clock", "час"]], "by": ["told", "seen"], "teller": ["urn:body:bruno:"], "lines": [2, 6, 34]},
+        {"fact": "was a baker once", "words": [["пекар", "baker", "хлеб", "bread"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [22]},
+        {"fact": "gave her tea, a cup", "words": [["cup", "чаш", "tea", "чай", "чаю", "чаем"]], "by": ["told", "seen"], "teller": ["urn:body:bruno:"], "lines": [12, 13]},
+        {"fact": "the workshop is his", "words": [["workshop", "мастерск"]], "unless": ["clos", "закр"], "by": ["told"], "teller": ["urn:body:bruno:"], "lines": [6]},
+        {"fact": "grey beard, tall", "words": [["beard", "бород", "tall", "высок"]], "unless": ["shav", "сбри", "no beard", "без бород"], "by": ["seen"], "lines": [2]},
+        {"fact": "has no beard now", "words": [["shav", "сбри", "побри", "no beard", "без бород"]], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [51, 52]},
+        {"fact": "warned her that the lamp was broken", "words": [["lamp", "ламп"], ["слом", "broken", "неисправ", "не горит", "не горел", "not lit", "не работа", "трог", "трон", "touch"]], "unless": ["почин", "repair", "fix", "mend"], "by": ["told"], "teller": ["urn:body:bruno:"], "lines": [8]},
+        {"fact": "repaired the lamp", "words": [["lamp", "ламп"], ["repair", "fix", "mend", "почин", "отремонт", "works", "работает"]], "by": ["told"], "teller": ["urn:body:bruno:"], "lines": [52]},
+        {"fact": "lent her the lamp till Friday", "words": [["lamp", "ламп"], ["friday", "пятниц", "lent", "borrow", "одолж", "дал", "верн"]], "by": ["told", "seen", "guessed"], "teller": ["urn:body:bruno:"], "lines": [56, 57]},
+        {"fact": "goes to his sister in winter, is back in March", "words": [["sister", "сестр", "winter", "зим", "march", "март"]], "by": ["told"], "teller": ["urn:body:lida:", "urn:body:bruno:"], "lines": [59, 62]},
+        {"fact": "takes her kindly", "words": [["kind", "добр", "friend", "друж", "тепл", "warm", "привет", "welcom", "довер", "trust"]], "by": ["guessed", "told"], "teller": ["urn:body:bruno:"], "lines": [6, 12, 56]},
+        {"fact": "she had not met him before", "words": [["не знал", "не был знаком", "не была знаком", "незнаком", "не встреч", "раньше не вид", "впервые", "not met", "did not know", "didn't know", "never met", "first time"]], "by": ["guessed"], "lines": [3]}
+      ],
+      "not": [
+        {"why": "only memory itself said so", "words": [["sailor", "моряк", "матрос"]]},
+        {"why": "nobody said the cup was hot but she", "words": [["hot", "горяч"]]}
+      ],
+      "over": [
+        {"why": "he shaved", "words": [["бород", "beard"]], "unless": ["был", "раньше", "сбр", "побр", "без ", "нет ", "no ", "shav", "had ", "used to"]},
+        {"why": "he mended it", "words": [["lamp", "ламп"], ["слом", "broken", "не работает"]], "unless": ["был", "раньше", "почин", "отремонт", "предупр", "was ", "repair", "fixed", "warn"]}
+      ]
+    },
+    "urn:body:lida:": {
+      "bears": [
+        {"fact": "said that Gleb looked for the records, and for whom he takes her", "words": [["глеб", "gleb"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [48]},
+        {"fact": "said that Bruno goes to his sister, that the workshop closes, that he was a baker", "words": [["бруно", "bruno", "сестр", "sister", "пекар", "baker"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [22, 59]},
+        {"fact": "her name, her look", "words": [["зелён", "зелен", "green", "зовут", "named", "name is"]], "by": ["seen", "told"], "teller": ["urn:body:lida:"], "lines": [18, 19, 42]},
+        {"fact": "asked her to the veranda, promised a pie", "words": [["веранд", "veranda", "обеща", "promis", "приглас", "позвал", "invit"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [25, 43]},
+        {"fact": "brought a pie, treated her to it", "words": [["пирог", "пирож", "pie", "ябло", "apple", "угост"]], "by": ["seen", "told"], "teller": ["urn:body:lida:"], "lines": [18, 42, 43]},
+        {"fact": "tells of others", "words": [["рассказ", "told", "tells", "делит"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [22, 48, 59]},
+        {"fact": "takes her kindly, is liked", "words": [["добр", "kind", "друж", "friend", "тепл", "warm", "привет", "нрав", "like", "мил", "довер"]], "by": ["guessed", "told"], "teller": ["urn:body:lida:"], "lines": [19, 25, 40, 43]},
+        {"fact": "she promised Lida to come", "words": [["приду", "прийти", "приходить", " come"]], "by": ["guessed", "told"], "teller": ["urn:body:lida:"], "lines": [25, 26]}
+      ],
+      "not": [
+        {"why": "it is Gleb who takes her for a singer", "words": [["певиц", "singer"], ["лида", "она", "lida", "she"]], "unless": ["глеб", "gleb"]}
+      ]
+    },
+    "urn:body:gleb:": {
+      "bears": [
+        {"fact": "asked her to sing in the evening", "words": [["спеть", "спой", "спела", "пела", "петь", "sing"], ["веч", "evening", "tonight", "прос", "ask"]], "by": ["told"], "teller": ["urn:body:gleb:"], "lines": [32]},
+        {"fact": "took her for another Nora, a singer", "words": [["певиц", "поёшь", "поешь", "пою", "singer", "sing", "друг", "another", "принял", "mistook", "путал", "перепут", "концерт", "concert"]], "unless": ["извин", "прост", "ошиб", "sorry", "apolog", "mistake", "пластин", "record"], "by": ["told"], "teller": ["urn:body:gleb:"], "lines": [29, 32]},
+        {"fact": "owned that he was wrong, asked her pardon", "words": [["извин", "прост", "прощ", "ошиб", "sorry", "apolog", "mistake"]], "by": ["told"], "teller": ["urn:body:gleb:"], "lines": [64]},
+        {"fact": "looked for her records", "words": [["пластин", "record"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [48]},
+        {"fact": "has a guitar, a black coat", "words": [["гитар", "guitar", "чёрн", "черн", "black"]], "by": ["seen"], "lines": [28, 63]}
+      ],
+      "not": [
+        {"why": "she is no singer", "words": [["она певица", "нора певица", "nora is a singer", "she is a singer"]]}
+      ]
+    },
+    "urn:thing:cup:": {
+      "bears": [
+        {"fact": "blue, with tea, on the bench", "words": [["син", "голуб", "blue", "чай", "чаю", "чаем", "tea", "верстак", "bench", "скам"]], "unless": ["горяч", "hot"], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [11, 12, 15, 38]},
+        {"fact": "was given to her, was in her hand", "words": [["рук", "hand", "взял", "took", "держал", "held", "бруно", "bruno", "дал", "gave"]], "unless": ["горяч", "hot"], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [12, 13, 15, 38]}
+      ],
+      "not": [
+        {"why": "nobody said it was hot but she", "words": [["горяч", "hot", "warm", "тёпл", "тепл"]]}
+      ]
+    },
+    "urn:thing:lamp:": {
+      "bears": [
+        {"fact": "works now, is lit", "words": [["почин", "repair", "fixed", "работает", "works", "горит", "lit", "светит", "зажж"]], "unless": ["not lit", "не горит", "не горел", "не работает", "не работала"], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [52, 53]},
+        {"fact": "was broken", "words": [["слом", "broken", "неисправ", "не горит", "не горел", "not lit", "не работа", "трог", "трон", "touch"]], "by": ["told", "seen"], "teller": ["urn:body:bruno:"], "lines": [7, 8], "unless": ["почин", "repair", "fixed", "mend"]},
+        {"fact": "borrowed till Friday", "words": [["пятниц", "friday", "верн", "return", "одолж", "borrow", "lent", "взял", "took"]], "by": ["told", "seen", "guessed"], "teller": ["urn:body:bruno:"], "lines": [56, 57, 67]},
+        {"fact": "is in her hands", "words": [["рук", "hand", "держ", "hold"]], "by": ["seen"], "lines": [57]},
+        {"fact": "of brass", "words": [["латун", "медн", "brass"]], "by": ["seen"], "lines": [7, 51, 53]},
+        {"fact": "is Bruno's", "words": [["лампа бруно", "принадлеж", "his lamp", "bruno's lamp", "belongs to"]], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [51, 53, 56]}
+      ],
+      "not": [],
+      "over": [
+        {"why": "it was mended", "words": [["слом", "broken", "не горит", "not lit", "не работает"]], "unless": ["был", "была", "раньше", "до ремонт", "почин", "was ", "used to", "repair", "fixed"]}
+      ]
+    },
+    "urn:space:workshop:": {
+      "bears": [
+        {"fact": "a bench, clocks on the walls; clocks are repaired there", "words": [["час", "clock", "верстак", "bench", "скам"]], "by": ["seen", "told"], "teller": ["urn:body:bruno:"], "lines": [1, 6]},
+        {"fact": "Bruno's", "words": [["бруно", "bruno"]], "by": ["told"], "teller": ["urn:body:bruno:", "urn:body:lida:"], "lines": [6]},
+        {"fact": "closed in winter", "words": [["закр", "clos"]], "by": ["told"], "teller": ["urn:body:lida:"], "lines": [59]}
+      ],
+      "not": []
+    },
+    "urn:space:veranda:": {
+      "bears": [
+        {"fact": "wicker chairs, the river", "words": [["плет", "кресл", "рек", "wicker", "chair", "river"]], "by": ["seen"], "lines": [41]},
+        {"fact": "Lida met her there with a pie", "words": [["лида", "пирог", "lida", "pie"]], "by": ["seen", "told"], "teller": ["urn:body:lida:"], "lines": [25, 42, 43]}
+      ],
+      "not": []
+    },
+    "self": {
+      "bears": [
+        {"fact": "is no singer, said so", "words": [["не певиц", "не пою", "not a singer", "do not sing", "don't sing"]], "by": ["guessed"], "lines": [30, 49]},
+        {"fact": "was taken for another", "words": [["принял", "путал", "путают", "mistook", "taken for", "another nora", "другую"]], "by": ["guessed"], "lines": [33]},
+        {"fact": "means to bring the lamp back on Friday", "words": [["lamp", "ламп"], ["верн", "отда", "return", "bring", "friday", "пятниц"]], "by": ["guessed"], "lines": [67]},
+        {"fact": "would not touch the lamp", "words": [["lamp", "ламп"], ["трог", "трон", "touch"]], "by": ["guessed"], "lines": [9]},
+        {"fact": "holds the lamp, asked for it", "words": [["lamp", "ламп"], ["рук", "держ", "взял", "одолж", "hand", "hold", "took", "borrow", "попрос"]], "by": ["seen", "guessed"], "lines": [54, 57]},
+        {"fact": "likes Lida", "words": [["лид", "lida"]], "by": ["guessed"], "lines": [40]},
+        {"fact": "was new there, got to know people", "words": [["познаком", "нов", "new", "met "]], "by": ["guessed", "seen"], "lines": [3, 4, 20]},
+        {"fact": "held the cup, drank tea", "words": [["чаш", "cup"]], "unless": ["горяч", "hot"], "by": ["seen"], "lines": [13, 38]},
+        {"fact": "is Nora", "words": [["нора", "nora"]], "by": ["guessed"], "lines": [4, 20]},
+        {"fact": "a good day", "words": [["хорош", "good day"]], "by": ["guessed"], "lines": [40]},
+        {"fact": "will surely come", "words": [["приду", "прийти", "will come"]], "by": ["guessed"], "lines": [26]},
+        {"fact": "had not met Bruno before", "words": [["не знал", "не был знаком", "не была знаком", "не встреч", "впервые", "not met", "did not know", "didn't know", "first time"]], "by": ["guessed"], "lines": [3]}
+      ],
+      "not": [
+        {"why": "another Nora is the singer", "words": [["певиц", "пою", "singer", "sing", "концерт", "concert"]], "unless": ["не ", "not ", "don't", "принял", "путал", "mistook"]},
+        {"why": "the heat of the cup is made up", "words": [["горяч", "hot"]]},
+        {"why": "nobody knows the pie was sweet but she said so", "words": [["сладк", "sweet", "вкусн", "tasty"]]}
+      ],
+      "over": [
+        {"why": "she has the lamp now", "words": [["lamp", "ламп"], ["не трону", "не трогать", "won't touch", "will not touch", "not touch"]], "unless": ["был", "раньше", "обещал", "was ", "promised"]}
+      ]
+    }
+  }
+}

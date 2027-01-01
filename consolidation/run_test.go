@@ -1,0 +1,462 @@
+package consolidation
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jurasikasan/units/consolidation/internal/neighbours"
+	"github.com/jurasikasan/units/consolidation/internal/standin"
+	"github.com/jurasikasan/units/consolidation/sample"
+)
+
+const thread = "0b6c2f0e-51d4-4f43-8a53-1f2f0a7f2b11"
+
+// world is the unit between stand-ins for its neighbours.
+type world struct {
+	t       *testing.T
+	threads *neighbours.Threads
+	memory  *neighbours.Memory
+	model   *standin.Model
+	wrap    func(http.ResponseWriter, *http.Request) bool // true: it answered in the model's place
+	url     string                                        // memory's cards
+	s       *Service
+}
+
+func newWorld(t *testing.T, entries int) *world {
+	w := &world{t: t, threads: &neighbours.Threads{ID: thread}, memory: &neighbours.Memory{}, model: &standin.Model{}}
+	w.threads.Append(sample.Journal()[:entries]...)
+	th, me1 := httptest.NewServer(w.threads), httptest.NewServer(w.memory)
+	mo := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if w.wrap == nil || !w.wrap(rw, r) {
+			w.model.ServeHTTP(rw, r)
+		}
+	}))
+	w.url = me1.URL + "/owners/" + me + "/cards"
+	w.s = New(Config{ThreadsURL: th.URL, MemoryURL: me1.URL, Door: Door{URL: mo.URL, Model: "m"}, Timeout: 5 * time.Second,
+		Budget: Budget{Calls: 100, Tokens: 1000000}, Senses: []string{"sight", "hearing"}, MaxRuns: 2, Pause: time.Millisecond})
+	t.Cleanup(func() { w.s.Close(); th.Close(); me1.Close(); mo.Close() })
+	return w
+}
+
+func (w *world) run(b ...Budget) State {
+	w.t.Helper()
+	q := Request{Thread: thread, Name: "Nora", Language: "Russian"}
+	if len(b) > 0 {
+		q.Budget = b[0]
+	}
+	_, err := w.s.Start(context.Background(), me, q)
+	require.NoError(w.t, err)
+	st, _ := w.s.Wait(me)
+	return st
+}
+
+func (w *world) get(path string, v any) {
+	r, err := http.Get(w.url + path)
+	require.NoError(w.t, err)
+	defer func() { _ = r.Body.Close() }()
+	require.NoError(w.t, json.NewDecoder(r.Body).Decode(v))
+}
+
+// cards is every card by its first mark's value, its id left out.
+func (w *world) cards() map[string]Card {
+	var cs []Card
+	w.get("", &cs)
+	out := map[string]Card{}
+	for _, c := range cs {
+		c.ID = ""
+		out[c.Marks[0].Value] = c
+	}
+	return out
+}
+
+func (w *world) id(mark string) string {
+	var cs []Card
+	w.get("?mark="+mark, &cs)
+	require.Len(w.t, cs, 1)
+	return cs[0].ID
+}
+
+func known(c Card) (out []string) {
+	for _, l := range c.Now.Lines {
+		out = append(out, strings.TrimSuffix(l.By+" "+nameOf(l.Teller), " ")+": "+l.Text)
+	}
+	return
+}
+
+func TestTwoNights(t *testing.T) {
+	w := newWorld(t, 40)
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, []int{1, 40, 40}, []int{st.From, st.Through, st.To})
+	assert.Equal(t, 1, st.Lines.Unfelt, "calm, and she never said so")
+	first := w.cards()
+	assert.ElementsMatch(t, []string{"urn:space:workshop:", "urn:body:bruno:", "urn:thing:lamp:", "urn:thing:cup:", "urn:body:lida:", "urn:body:gleb:", me}, keys(first),
+		"and no card of a voice with no name that lasts")
+	assert.Equal(t, []Mark{{"sight", "urn:body:bruno:"}, {"hearing", "urn:body:bruno:"}}, first["urn:body:bruno:"].Marks)
+	assert.Contains(t, first["urn:thing:cup:"].Marks, Mark{"proprioception", "urn:thing:cup:"})
+	assert.Equal(t, []Mark{{"self", me}}, first[me].Marks)
+	assert.Equal(t, []string{"told bruno: Чинит часы в своей мастерской.", "told lida: Раньше был пекарем.", "seen: Высокий, с седой бородой.",
+		"told bruno: Тепло меня принял, угостил чаем."}, known(first["urn:body:bruno:"]))
+	assert.Equal(t, []string{"guessed: Я не певица.", "guessed: Лида мне по душе.", "guessed: Я не трону лампу."}, known(first[me]), "what Gleb takes her for is not she")
+	assert.Equal(t, []string{"told gleb: Принял меня за другую Нору, певицу."}, known(first["urn:body:gleb:"]))
+	assert.Contains(t, known(first["urn:thing:cup:"]), "guessed: Чашка была горячая.", "she said so; nobody felt it")
+	for _, q := range w.model.Asked() {
+		assert.NotContains(t, q, "sailor")
+	}
+
+	asked := len(w.model.Asked())
+	st = w.run()
+	assert.Equal(t, "done", st.State)
+	assert.Equal(t, Budget{}, st.Spent)
+	assert.Equal(t, first, w.cards(), "a second run changes nothing")
+	assert.Len(t, w.model.Asked(), asked)
+
+	w.threads.Append(sample.Journal()[40:]...)
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 41, st.From)
+	bruno := w.cards()["urn:body:bruno:"]
+	assert.Contains(t, known(bruno), "told lida: Раньше был пекарем.")
+	assert.NotContains(t, known(bruno), "seen: Высокий, с седой бородой.")
+	assert.Equal(t, []Stretch{{"urn:threads:thread:" + thread, 1, 69}}, bruno.Now.MadeOf)
+	for _, l := range bruno.Now.Lines {
+		if l.Text == "Раньше был пекарем." {
+			assert.Equal(t, []Stretch{{"urn:threads:thread:" + thread, 22, 22}}, l.RestsOn)
+		}
+	}
+	assert.Equal(t, 1, w.cards()["urn:space:workshop:"].Now.Number, "not met that day")
+	assert.Equal(t, []string{"told bruno: Бруно её починил.", "seen: Раньше она не горела."}, known(w.cards()["urn:thing:lamp:"]),
+		"what was told gives its place, what was seen is said as past")
+	assert.NotContains(t, known(w.cards()[me]), "guessed: Я не трону лампу.")
+	assert.Equal(t, 1, st.Lines.Past)
+}
+
+func keys(m map[string]Card) (out []string) {
+	for k := range m {
+		out = append(out, k)
+	}
+	return
+}
+
+// Stopped before each write in turn: nothing answered is lost but the one in hand, two questions at most.
+func TestStoppedHalfway(t *testing.T) {
+	whole := newWorld(t, 40)
+	whole.run()
+	want, asked := whole.cards(), len(whole.model.Asked())
+	for stop := 1; stop <= asked; stop++ {
+		w := newWorld(t, 40)
+		var n atomic.Int32
+		w.memory.Before = func(string) {
+			if int(n.Add(1)) == stop {
+				w.s.of(me).cancel()
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		_ = w.run()
+		st := w.run()
+		require.Equal(t, "done", st.State, st.Error)
+		assert.Equal(t, want, w.cards(), "stopped at write %d", stop)
+		assert.LessOrEqual(t, len(w.model.Asked()), asked+2)
+	}
+}
+
+func TestBudgetInPieces(t *testing.T) {
+	whole := newWorld(t, 69)
+	whole.run()
+	w := newWorld(t, 69)
+	st := State{}
+	for range 40 {
+		if st = w.run(Budget{Calls: 2}); st.State == "done" {
+			break
+		}
+		assert.Equal(t, "budget", st.Reason)
+		assert.Equal(t, 2, st.Spent.Calls)
+	}
+	assert.Equal(t, "done", st.State)
+	assert.Equal(t, whole.cards(), w.cards())
+	assert.Less(t, len(w.model.Asked()), 2*len(whole.model.Asked()))
+}
+
+func (w *world) write(id string, v VersionInput) {
+	b, _ := json.Marshal(v)
+	r, err := http.Post(w.url+"/"+id+"/versions", "application/json", bytes.NewReader(b))
+	require.NoError(w.t, err)
+	_ = r.Body.Close()
+	require.Equal(w.t, 201, r.StatusCode)
+}
+
+func TestCardChangedMeanwhile(t *testing.T) {
+	w := newWorld(t, 40)
+	w.run()
+	w.threads.Append(sample.Journal()[40:]...)
+	bruno := w.id("sight:urn:body:bruno:")
+	by := Line{Says: "what", Text: "By hand.", By: "seen"}
+	done := false
+	feeling := 0.5
+	w.memory.Before = func(id string) {
+		if id == bruno && !done {
+			done = true
+			w.write(id, VersionInput{After: 1, Name: "Bruno the clockmaker", Lines: []Line{by}, Feeling: &feeling})
+		}
+	}
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	c := w.cards()["urn:body:bruno:"]
+	assert.Equal(t, 3, c.Now.Number)
+	assert.Contains(t, known(c), "seen: By hand.")
+	assert.Contains(t, known(c), "seen: Сбрил бороду, ходит в белом фартуке.")
+	assert.Equal(t, "Bruno the clockmaker", c.Now.Name)
+	assert.Equal(t, &feeling, c.Now.Feeling, "what it does not touch it writes again")
+
+	// A hand that never lets go: the run stops, and the next goes on.
+	w = newWorld(t, 40)
+	w.run()
+	w.threads.Append(sample.Journal()[40:]...)
+	bruno = w.id("sight:urn:body:bruno:")
+	n, hand := 1, false
+	w.memory.Before = func(id string) {
+		if id == bruno && !hand {
+			hand = true
+			w.write(id, VersionInput{After: n, Lines: []Line{by}})
+			n++
+			hand = false
+		}
+	}
+	st = w.run()
+	assert.Equal(t, "card_changing", st.Reason)
+	w.memory.Before = nil
+	st = w.run()
+	assert.Equal(t, "done", st.State)
+}
+
+func rubbish(w http.ResponseWriter) bool {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"It was a day [1]."}}]}`)
+	return true
+}
+
+func TestRubbish(t *testing.T) {
+	whole := newWorld(t, 69)
+	whole.run()
+	w := newWorld(t, 69)
+	w.model.Stumble = 3
+	w.s.cfg.Door.URL += "/v1" // a path of its own is kept
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, whole.cards(), w.cards())
+
+	w = newWorld(t, 40)
+	w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { return rubbish(rw) }
+	st = w.run()
+	assert.Equal(t, "model_unreadable", st.Reason)
+	assert.Equal(t, 9, st.Spent.Calls)
+	assert.Positive(t, st.Spent.Tokens, "counted though it does not say")
+	assert.Empty(t, w.cards())
+	w.wrap = nil
+	assert.Equal(t, "done", w.run().State, "nothing is taken for gone through")
+
+	w = newWorld(t, 40)
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		return strings.Contains(string(b), "in mind about gleb") && rubbish(rw)
+	}
+	st = w.run()
+	assert.Equal(t, "done", st.State, "one who cannot be told of holds up nobody")
+	assert.Equal(t, []PassedOver{{"urn:body:gleb:", 1, 40}}, st.PassedOver)
+	assert.NotContains(t, w.cards(), "urn:body:gleb:")
+}
+
+func TestSilence(t *testing.T) {
+	for code, want := range map[int]struct {
+		reason string
+		calls  int
+	}{503: {"model_silent", 3}, 401: {"model_refused", 1}} {
+		w := newWorld(t, 40)
+		w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(code); return true }
+		st := w.run()
+		assert.Equal(t, want.reason, st.Reason, code)
+		assert.Equal(t, want.calls, st.Spent.Calls, code)
+		assert.Empty(t, w.cards())
+	}
+	w := newWorld(t, 40)
+	var n atomic.Int32
+	w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool {
+		if n.Add(1)%3 == 0 {
+			return false
+		}
+		rw.WriteHeader(502)
+		return true
+	}
+	assert.Equal(t, "done", w.run().State, "a door that fails twice and answers is waited for")
+}
+
+func TestQuota(t *testing.T) {
+	quota := func(w *world, times int, words, header string) *atomic.Int32 {
+		var n atomic.Int32
+		w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool {
+			if int(n.Add(1)) > times {
+				return false
+			}
+			if header != "" {
+				rw.Header().Set("Retry-After", header)
+			}
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(429)
+			_, _ = io.WriteString(rw, `{"error":{"message":"Rate limit reached. `+words+`","type":"tokens"}}`)
+			return true
+		}
+		return &n
+	}
+	// A minute's: waited for as often as it takes, and it costs no call.
+	w := newWorld(t, 40)
+	w.s.cfg.Patience = time.Second
+	quota(w, 6, "Please try again in 19ms.", "")
+	st := w.run()
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 7, st.Spent.Calls)
+
+	// A day's: when the door says so, at once; when it does not, as long as the patience.
+	for _, c := range [][2]string{{"Please try again in 7h12m3.5s.", ""}, {"", "86400"}} {
+		w = newWorld(t, 40)
+		w.s.cfg.Patience = 5 * time.Minute
+		n := quota(w, 1<<30, c[0], c[1])
+		st = w.run()
+		assert.Equal(t, "model_busy", st.Reason)
+		assert.Equal(t, int32(1), n.Load())
+		assert.Zero(t, st.Spent.Calls)
+	}
+	w = newWorld(t, 40)
+	w.s.cfg.Patience = 100 * time.Millisecond // of a pause of 1 ms: 5, 10, 20, 30, 30
+	n := quota(w, 1<<30, "No deployments available, try again in 5 ms.", "")
+	assert.Equal(t, "model_busy", w.run().Reason)
+	assert.Equal(t, int32(6), n.Load())
+}
+
+// What is no longer so cannot be read: every line stays, and the run goes on.
+func TestEndingsUnreadable(t *testing.T) {
+	w := newWorld(t, 40)
+	w.run()
+	w.threads.Append(sample.Journal()[40:]...)
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		return strings.Contains(string(b), "What you knew of") && rubbish(rw)
+	}
+	st := w.run()
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Empty(t, st.PassedOver)
+	assert.Contains(t, known(w.cards()["urn:thing:lamp:"]), "seen: Она не горит.")
+	assert.Contains(t, known(w.cards()["urn:thing:lamp:"]), "told bruno: Бруно её починил.")
+}
+
+func TestLongDay(t *testing.T) {
+	w := newWorld(t, 0)
+	const n = 4500
+	for i := 1; i <= n; i++ {
+		e := percept(i, "hearing", "bruno", "urn:body:bruno:", fmt.Sprintf(`[10:00:00.000 hearing, bruno] "word %d %s"`, i, strings.Repeat("о", 60)))
+		b, _ := json.Marshal(map[string]any{"seq": e.Seq, "sender": e.Sender, "kind": "create", "at": e.At, "content": []any{
+			map[string]any{"type": "text", "text": e.Content[0].Text},
+			map[string]any{"type": "data", "schema": perceptSchema, "data": e.Content[1].Data}}})
+		w.threads.Append(b)
+	}
+	st := w.run(Budget{Tokens: 3 * leastTokens})
+	assert.Equal(t, "budget", st.Reason)
+	assert.LessOrEqual(t, st.Spent.Tokens, 3*leastTokens)
+	assert.Greater(t, st.Spent.Tokens, leastTokens)
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, n, st.Through)
+	all := strings.Join(w.model.Asked(), "\n")
+	for i := 1; i <= n; i++ {
+		require.Contains(t, all, fmt.Sprintf("word %d ", i), "nothing is left out")
+	}
+	for _, q := range w.model.Asked() {
+		assert.Less(t, len([]rune(q)), maxEvidence+4000)
+	}
+}
+
+func TestTwoSourcesOneCard(t *testing.T) {
+	w := newWorld(t, 40)
+	r, err := http.Post(w.url, "application/json", strings.NewReader(
+		`{"marks":[{"sense":"sight","value":"urn:body:lida:"},{"sense":"hearing","value":"urn:body:gleb:"}]}`))
+	require.NoError(t, err)
+	_ = r.Body.Close()
+	require.Equal(t, "done", w.run().State)
+	cs := w.cards()
+	assert.Len(t, cs, 6)
+	assert.Equal(t, 1, cs["urn:body:lida:"].Now.Number, "thought over once")
+	assert.Len(t, cs["urn:body:lida:"].Marks, 4, "and found by all of them")
+}
+
+func TestHTTP(t *testing.T) {
+	w := newWorld(t, 40)
+	h := httptest.NewServer(w.s.Handler())
+	defer h.Close()
+	call := func(method, path, body string) (int, State) {
+		q, _ := http.NewRequest(method, h.URL+path, strings.NewReader(body))
+		r, err := http.DefaultClient.Do(q)
+		require.NoError(t, err)
+		defer func() { _ = r.Body.Close() }()
+		var st State
+		_ = json.NewDecoder(r.Body).Decode(&st)
+		return r.StatusCode, st
+	}
+	run := "/owners/" + me + "/run"
+	good := `{"thread":"` + thread + `","name":"Nora"}`
+	for body, want := range map[string]int{
+		`{}`: 400, `{"thread":"x","name":"n"}`: 400, `{"thread":"` + thread + `"}`: 400, good + `1`: 400,
+		`{"thread":"` + thread + `","name":"n","who":1}`:                       400,
+		`{"thread":"` + thread + `","name":"n","budget":{"tokens":5}}`:         400,
+		`{"thread":"` + thread + `","name":"n","budget":{"calls":1}}`:          400,
+		`{"thread":"` + thread + `","name":"n","model":{"url":"","model":""}}`: 400,
+		`{"thread":"0b6c2f0e-51d4-4f43-8a53-1f2f0a7f2b12","name":"n"}`:         404,
+	} {
+		code, _ := call("POST", run, body)
+		assert.Equal(t, want, code, body)
+	}
+	code, _ := call("POST", "/owners/nobody/run", good)
+	assert.Equal(t, 400, code)
+	code, _ = call("GET", run, "")
+	assert.Equal(t, 404, code)
+
+	hold := make(chan struct{})
+	w.wrap = func(_ http.ResponseWriter, r *http.Request) bool {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+		}
+		return false
+	}
+	code, st := call("POST", run, good)
+	assert.Equal(t, 202, code)
+	assert.Equal(t, "going", st.State)
+	code, st = call("POST", run, good)
+	assert.Equal(t, 409, code)
+	assert.Equal(t, "going", st.State)
+	code, st = call("DELETE", run, "")
+	assert.Equal(t, 200, code)
+	assert.Equal(t, "asked", st.Reason)
+	close(hold)
+	code, _ = call("POST", run, good)
+	assert.Equal(t, 202, code)
+	_, _ = w.s.Wait(me)
+	code, st = call("GET", run, "")
+	assert.Equal(t, 200, code)
+	assert.Equal(t, "done", st.State)
+	assert.Equal(t, 7, st.Made)
+	code, _ = call("GET", "/health", "")
+	assert.Equal(t, 200, code)
+}
