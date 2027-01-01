@@ -1,0 +1,403 @@
+definitions:
+  Card:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+      marks:
+        items:
+          $ref: '#/definitions/Mark'
+        type: array
+      name:
+        type: string
+      now:
+        allOf:
+        - $ref: '#/definitions/Version'
+        description: the last version; absent before the first
+      owner:
+        type: string
+    type: object
+  Line:
+    properties:
+      by:
+        enum:
+        - seen
+        - told
+        - guessed
+        type: string
+      rests_on:
+        description: RestsOn is the places of a journal the line comes from.
+        items:
+          $ref: '#/definitions/Source'
+        type: array
+      says:
+        enum:
+        - what
+        - lived
+        - toward_me
+        - expect
+        type: string
+      teller:
+        description: who told, with by=told
+        type: string
+      text:
+        type: string
+    type: object
+  Mark:
+    properties:
+      sense:
+        example: hearing
+        type: string
+      value:
+        description: opaque here
+        example: urn:body:tikhon
+        type: string
+    type: object
+  Marks:
+    properties:
+      marks:
+        items:
+          $ref: '#/definitions/Mark'
+        type: array
+    type: object
+  NewCard:
+    properties:
+      marks:
+        items:
+          $ref: '#/definitions/Mark'
+        type: array
+      name:
+        type: string
+    type: object
+  NewVersion:
+    properties:
+      after:
+        type: integer
+      feeling:
+        type: number
+      lines:
+        items:
+          $ref: '#/definitions/Line'
+        type: array
+      made_of:
+        items:
+          $ref: '#/definitions/Source'
+        type: array
+    type: object
+  Source:
+    properties:
+      from:
+        type: integer
+      journal:
+        example: urn:threads:thread:37020655-0ded-4261-b775-29a035c3b534
+        type: string
+      to:
+        type: integer
+    type: object
+  Version:
+    properties:
+      at:
+        type: string
+      feeling:
+        description: 'Feeling is how pleasant its object is, -1 to 1; absent: not
+          felt.'
+        type: number
+      lines:
+        items:
+          $ref: '#/definitions/Line'
+        type: array
+      made_of:
+        items:
+          $ref: '#/definitions/Source'
+        type: array
+      number:
+        type: integer
+    type: object
+host: localhost:8101
+info:
+  contact: {}
+  description: |-
+    What a subject knows by experience: a card for each somebody,
+    something or somewhere it knows, itself among them, found by
+    the marks its senses tell it by. Each subject's is its own.
+  title: Memory
+  version: "1.0"
+paths:
+  /health:
+    get:
+      description: |-
+        Answers if the process is serving HTTP at all, and says nothing
+        about Postgres; scripts/stack_version.py reads the version.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: status and version
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Liveness probe and build version
+      tags:
+      - health
+  /owners/{owner}/cards:
+    get:
+      description: 'Each card with its last version, the last thought over first,
+        1000 at most. With mark (repeated, up to 32): only the cards those marks lead
+        to, each once.'
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - collectionFormat: multi
+        description: sense:value, e.g. hearing:urn:body:tikhon
+        in: query
+        items:
+          type: string
+        name: mark
+        type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/Card'
+            type: array
+        "400":
+          description: A mark that is not sense:value
+          schema:
+            type: string
+      summary: What an owner knows, or what the marks bring up
+      tags:
+      - cards
+    post:
+      consumes:
+      - application/json
+      description: 'Its object was met: 1 to 32 marks it is known by, a name when
+        it has one. Nothing is known of it until a version is written.'
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: name, marks
+        in: body
+        name: card
+        required: true
+        schema:
+          $ref: '#/definitions/NewCard'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/Card'
+        "400":
+          description: Not as the contract has it
+          schema:
+            type: string
+        "409":
+          description: A mark leads to another card of this owner
+          schema:
+            type: string
+      summary: Begin a card
+      tags:
+      - cards
+  /owners/{owner}/cards/{id}:
+    delete:
+      description: The card, its marks and every version, for good.
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: Forget a card
+      tags:
+      - cards
+    get:
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Card'
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: Read a card
+      tags:
+      - cards
+  /owners/{owner}/cards/{id}/marks:
+    post:
+      consumes:
+      - application/json
+      description: 'A voice turned out to be somebody known: marks it had stay, these
+        are added, taken from whichever card of this owner they led to.'
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 1 to 32 marks
+        in: body
+        name: marks
+        required: true
+        schema:
+          $ref: '#/definitions/Marks'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Card'
+        "400":
+          description: Not as the contract has it
+          schema:
+            type: string
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: Have marks lead to a card
+      tags:
+      - cards
+  /owners/{owner}/cards/{id}/versions:
+    get:
+      description: Every version, oldest first.
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/Version'
+            type: array
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+      summary: What was known before
+      tags:
+      - versions
+    post:
+      consumes:
+      - application/json
+      description: 'What is known from now on, whole; the versions before it stay.
+        after: the number of the version it was made from, 0 for the first.'
+      parameters:
+      - description: the subject whose memory it is
+        in: path
+        name: owner
+        required: true
+        type: string
+      - description: card id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: after, lines, feeling, made_of
+        in: body
+        name: version
+        required: true
+        schema:
+          $ref: '#/definitions/NewVersion'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/Version'
+        "400":
+          description: Not as the contract has it
+          schema:
+            type: string
+        "404":
+          description: This owner has no such card
+          schema:
+            type: string
+        "409":
+          description: It was thought over since that version
+          schema:
+            type: string
+      summary: Think a card over
+      tags:
+      - versions
+  /ready:
+    get:
+      description: |-
+        200 when a ping to Postgres succeeds, 503 when it does not;
+        the compose healthcheck asks this one.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: status ok
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "503":
+          description: status unavailable and the ping error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 'Readiness probe: can this instance reach Postgres'
+      tags:
+      - health
+schemes:
+- http
+swagger: "2.0"
