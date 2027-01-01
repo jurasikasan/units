@@ -2,8 +2,7 @@
 
 A body is one subject, a socket between the world and a head. It perceives through its own
 senses, does what it is told, and records both on one stream. A head is whoever drives it (a
-brain, a person through a page, a program); the body knows nothing of it. One process, the host,
-carries many bodies.
+brain, a person, a program); the body knows nothing of it. One process, the host, carries many.
 
 ```
  sound, light ─▶ ear, eye ─▶ hearing, sight ─events─▶ the body's stream ◀─ its acts ◀─ MCP ◀─ a head
@@ -12,13 +11,13 @@ carries many bodies.
 
 ## 1. What it is
 
-- It carries what its senses recognised, its `appearance` and its state (§2.9), and reads none of them.
-- Nothing reaches its hearing or sight, or leaves its voice, but through an **organ** (§2.7): an
-  ear, an eye, a mouth. An organ's address stays while the sessions behind it come and go.
-- Who hears whom, what is around and where things are is for **whoever plays space**
-  (`space/`, or an application) pairs the mouth, points sources at the organs, answers
-  `look_around` and `go`, and moves things.
-- It trusts whoever reaches its API.
+- It carries what its senses recognised, its `appearance` and its state (§2.9), and reads none of them,
+  but to know asleep what wakes it (§2.10).
+- Nothing reaches its hearing or sight, or leaves its voice, but through an **organ** (§2.7): ear,
+  eye, mouth. Its address stays while the sessions behind it come and go.
+- **Whoever plays space** (`space/`, or an application) pairs the mouth, points sources at the
+  organs, answers `look_around` and `go`, and moves things.
+- It trusts whoever reaches it.
 
 HTTP refusals are plain text, `<code>: …`. An unknown body is `404 not_found`.
 
@@ -28,18 +27,17 @@ HTTP refusals are plain text, `<code>: …`. An unknown body is `404 not_found`.
 
 The body holds one session of each sense it has, opened never to idle out, with the same
 arguments each time (§2.6). One that will not open is asked again every `BODY_RETRY`; one that closed
-by itself is opened again.
+is opened again. Every event of its own sessions, and no other's, goes onto its stream (§2.2), but
+what it sleeps through (§2.10).
 
-Every event of its own sessions, of any type, goes onto its stream (§2.2), and of no other's.
-
-**A sense that restarted** says nothing of it, so each is asked every `BODY_SENSE_CHECK` whether it
-still has the session. Gone, it is opened again within that time of the sense's return. What came
-meanwhile is lost, a `recognition-complete` or `session-closed` due too. While a sense does not
-answer, its session is kept and its organ says `answers: false`.
+**A sense that restarted**: each is asked every `BODY_SENSE_CHECK` whether it still has the session.
+Gone, it is opened again within that time of the sense's return. What came meanwhile is lost, a
+`recognition-complete` or `session-closed` due too. While a sense does not answer, its session is
+kept and its organ says `answers: false`.
 
 **Proprioception** has no organ. The body tells it its state and all its hands hold (proprioception
-CONTRACT §2) when its session opens and at each change, and what somebody else put there or took.
-What was not taken is told again every `BODY_RETRY`.
+CONTRACT §2) when its session opens and at each change, and what somebody else put there or took,
+again every `BODY_RETRY` until it is accepted.
 
 ### 2.2 Out: the body's stream
 
@@ -53,83 +51,85 @@ What was not taken is told again every `BODY_RETRY`.
 |---|---|---|
 | `body.act-start` | an act's turn came, before it is done | `act_id`, `tool`, `args`, `started_at`; `thing` when it is a held thing's tool, `tool` then the thing's own name |
 | `body.act-complete` | it ended | the same, `ended_at`, `is_error`, `result` (`null` when failed), `error` the tool error's text when failed |
-| `body.made` | the host made it | `{"body": <§2.4>, "anew": bool}`; anew: its organs are new and paired with nobody, perhaps at the same addresses |
+| `body.made` | the host made it | `{"body": <§2.4>, "anew": bool}`; anew: its organs are new, paired with nobody, perhaps at the same addresses |
 | `body.let-go` | it was let go; the last entry | `{}` |
-| `body.state-changed` | its state is another now, or none (§2.9) | `{"state", "was"}`, each `{"text", "since"}` or `null` |
-| `body.sense-attached` | a session got behind an organ: what the organ takes now reaches the sense | `{"organ", "sense", "session_id"}` |
-| `body.sense-detached` | that session closed or was found gone; nothing passes until the next attached | the same |
+| `body.state-changed` | its state is another now, or none (§2.9) | `{"state", "was"}`, each `{"text", "since", "asleep"?}` or `null` |
+| `body.fell-asleep` | it fell asleep (§2.10) | `{"since", "by"}` |
+| `body.woke` | it woke | `{"since", "by", "source"?, "text"}`: asleep since, what woke it, as it is told |
+| `body.sense-attached` | a session got behind an organ: what it takes now reaches the sense | `{"organ", "sense", "session_id"}` |
+| `body.sense-detached` | that session closed or was found gone | the same |
 | `body.organ-opened`, `body.organ-closed` | an organ opened or closed | `{"organ"}` |
 | `body.organ-paired`, `body.organ-unpaired` | a mouth's target changed | `{"organ": "mouth", "target", "to"?, "in"?}`, and `as` when paired with one |
 | `body.organ-tapped`, `body.organ-untapped` | a tap changed | `{"organ", "tap", "to"?, "in"?}` |
 
 - `act_id` pairs the two events of an act. Both carry the call's traceparent. A call refused before
   it runs (`bad_argument`, an unknown tool) has neither.
-- The `result` of a held thing's tool is its structured content, or `{"content": […]}`.
+- A held thing's `result` is its structured content, or `{"content": […]}`.
 - `body.made` may come after the first `body.sense-attached`.
-- There is no `body.let-go` of a body made anew, nor when the host stops.
+- A body made anew, or a host that stops, gives no `body.let-go`.
 
 ### 2.3 In: the head's MCP
 
 Streamable HTTP, stateless, JSON responses, on `/bodies/<name>/mcp`. **One act runs at a time**, the
-next waits. `_meta.traceparent` goes on to speaking, to space and to a held
-thing. A head lists the tools before each thought: they change as things come and go.
+next waits. `_meta.traceparent` goes on to speaking, space and a held thing. A head lists the tools
+before each thought: they change.
 
 | Tool | On a body with | Answer |
 |---|---|---|
 | `speak_aloud(text)` | a voice | `{spoken, completion_cause?, completion_reason?, listeners}`, once it is said |
-| `look_around(organs?)` | an ear or an eye | `{asked}`: the organs asked, `ear` and `eye`, by default all it has. At once; what is there comes as percepts, if somebody plays space |
+| `look_around(organs?)` | an ear or an eye | `{asked}`: of `ear` and `eye`, by default all it has. At once; what is there comes as percepts, if somebody plays space |
 | `go(exit)` | (any) | `{exit}`, at once. Whether it led anywhere is perceived. `exit` is the last part of `urn:space:<place>:<exit>:` |
 | `pick_up(thing)`, `drop(thing)`, `give(thing, to)` | a host with `SPACE_URL` | `{thing, to?}`, once it is so (§2.8). `to` is a body's name |
 | `set_state(text)` | (any) | `{state}`, `null` when cleared, at once (§2.9) |
+| `fall_asleep(text?)`, `wake_up()` | (any), awake; asleep | `{state}`, at once (§2.10) |
 | `skip_turn()` | (any) | `{skipped: true}` |
 | `<thing>__<tool>` | a held thing that has tools | the thing's own answer (§2.8) |
 
-Tool errors begin with a code: `bad_argument`, `nothing_to_say`, `speaking`, `timeout`, `space`,
-`thing`. What hands cannot do is told in plain words instead (§2.8).
+Errors begin with a code: `bad_argument`, `asleep`, `nothing_to_say`, `speaking`, `timeout`,
+`space`, `thing`. What hands cannot do is told in plain words (§2.8).
 
 **Which of these it has** is its application's to say: `{"allow": […], "deny": […]}`, in the spec
-(§2.6) or by `PUT /bodies/{name}/tools`, which replaces the filter whole on the living body and
-answers `200` with it (`GET` tells it). No `allow`: all; `[]`: none; `deny` wins. `*` stands for any
-run of characters (`phone__*`); a name nothing has now is no error; one no tool could have is `400`.
-An act left out is an unknown tool (`-32602`). A phrase already begun is finished.
+(§2.6) or by `PUT /bodies/{name}/tools`, which replaces it whole on the living body: `200`, the filter
+(`GET` tells it). No `allow`: all; `[]`: none; `deny` wins. `*` is any run of
+characters (`phone__*`); a name nothing has now is no error; one no tool could have is `400`. An act
+left out is an unknown tool (`-32602`). A phrase begun is finished.
 
 **What `speak_aloud` answers.** `listeners` is how many targets the mouth had as it began.
 
 | What came of it | Answer |
 |---|---|
-| said | speaking's `spoken` and `completion_cause` (speaking CONTRACT §3): `normal` when whole; one that failed in synthesis is a cause too, `error` |
+| said | speaking's `spoken` and `completion_cause` (speaking CONTRACT §3): `normal` when whole, `error` when synthesis failed |
 | the mouth closed, or paired with nobody | `spoken: ""`, `listeners: 0`; not an error |
-| cut by somebody who began to speak | `barge-in`, `spoken` the part that went out |
+| cut by somebody's speech | `barge-in`, `spoken` the part that went out |
 | not begun, somebody was speaking | `barge-in`, `spoken: ""`; after a wait, `completion_reason` says why in words |
-| its caller cancelled | `cancelled`, `spoken` so far; recorded in the act, though nobody reads the answer |
+| its caller cancelled | `cancelled`, `spoken` so far, in the act's event |
 | no letter or digit in it | error `nothing_to_say: …` |
 | speaking failed, or refused it | error `speaking: …` |
-| speaking died in the middle | error `speaking: gone in the middle of the phrase …; known to have been spoken: "…"`, the sentences that went out whole. About `BODY_SENSE_CHECK` after speaking is back, or three of them if it stays silent. Slow synthesis is not taken for this |
+| speaking died in the middle | error `speaking: gone in the middle of the phrase …; known to have been spoken: "…"`, the sentences that went out whole. About `BODY_SENSE_CHECK` after speaking is back, or three of them if it stays silent |
 | not reported in `BODY_SPEAK_TIMEOUT` | error `timeout: …`; it may still be playing |
 
-To cancel is to close the call's request (MCP 2026-07-28). An older client's
-`notifications/cancelled` stops nothing. `pick_up`, `drop` and `give`, once asked of space, are
-not cut short.
+To cancel is to close the call's request (MCP 2026-07-28); `notifications/cancelled` stops nothing.
+`pick_up`, `drop` and `give`, once asked of space, are not cut short.
 
 **Barge-in**, with `barge_in` in the spec. Somebody else is speaking from a
 `speechrecog.start-of-input` of the body's ear, whose `source` is neither the mouth's SSRC nor a
-name it is paired `as`, until its `recognition-complete`. It also ends when the ear is closed or its
-session gone, or after 130 s (`BODY_SPEAK_TIMEOUT` and 10 s, if longer). Such speech cuts a phrase
-(after hearing's `onset_ms`), and none begins meanwhile. On a phone line the echo of the body's own
-voice has the line's SSRC, so it is somebody else's.
+name it is paired `as`, until its `recognition-complete`, the ear closed or its
+session gone, or 130 s (`BODY_SPEAK_TIMEOUT` and 10 s, if longer). Such speech cuts a phrase
+(after hearing's `onset_ms`), and none begins meanwhile. The body's own echo on a phone line has the
+line's SSRC: it is somebody else's.
 
-**Waiting for a pause**, with `pause_wait` over `0` too. A phrase called while somebody is speaking
-waits for them to end, then for 0.3 to 1.3 s of nobody beginning, and is said whole.
+**Waiting for a pause**, with `pause_wait` too. A phrase called while somebody is speaking waits for
+them to end, then for 0.3 to 1.3 s of nobody beginning.
 
-- `pause_wait` bounds it all, from the act's turn. At the bound with nobody speaking it is said;
+- `pause_wait` bounds it all, from the act's turn. At the bound it is said if nobody is speaking;
   else `completion_reason` is `not said, nobody heard it: urn:body:pasha was speaking, and no pause
   came in 20s` (`somebody`, for a source with no name).
-- Cut before a word of it went out, it waits again within the same bound. Cut later, it is over.
+- Cut before a word of it went out, it waits again within the bound. Cut later, it is over.
 - Cancelled, or its body let go, while it waits: `cancelled`.
 - The caller waits that much longer: keep `pause_wait` + `BODY_SPEAK_TIMEOUT` under its own timeout.
 
-**A phrase that grows**, for a head that passes on words as its model writes them. Calls of
-`speak_aloud` with one `_meta.phrase` are one phrase and one act:
+**A phrase that grows**, as a head's model writes it. Calls of `speak_aloud` with one `_meta.phrase`
+are one phrase and one act:
 
 ```json
 {"name": "speak_aloud", "arguments": {"text": "Hello, who is th"},
@@ -138,18 +138,17 @@ waits for them to end, then for 0.3 to 1.3 s of nobody beginning, and is said wh
 
 | Call | Effect |
 |---|---|
-| `more: true` | opens the phrase, or adds to it: any text, half a word too. Answered at once: `open: true`, or the phrase's answer when it is already over, and then its text is not said |
-| no `more` | the last text; answered for the whole phrase, and the same when called again within a minute. With an id not seen it is an ordinary call |
+| `more: true` | opens the phrase, or adds to it: any text, half a word too. Answered at once: `open: true`, or, its text not said, the phrase's answer when it is over |
+| no `more` | the last text; answered for the whole phrase, and again within a minute. With an id not seen, an ordinary call |
 | `stop: true` | stops it, as does a cancelled call of it: `cancelled` |
 
-It begins once it has a letter or digit. With no piece for `BODY_PHRASE_IDLE` the body closes it.
+It begins with its first letter or digit. With no piece for `BODY_PHRASE_IDLE` it is closed.
 `BODY_SPEAK_TIMEOUT` counts from its last piece. `args.text` is the text so far in its
 `body.act-start`, all of it in its `body.act-complete`.
 
 **Resources**, `application/json`: `body://self` is §2.4. `body://now` is what its senses say is so
-now (the last `*.current-state` of each), to have before a head at each thought and not to
-remember: `[{"channel": "proprioception", "text": "In your hands now: rock.", "since": "…"}]`. A sense
-with nothing to say is left out, and so is one that has not worded the last change within half a second.
+now (the last `*.current-state` of each), for each thought and not to remember: `[{"channel": "proprioception", "text": "In your hands now: rock.", "since": "…"}]`. A sense
+with nothing to say, or that has not worded the last change within half a second, is left out.
 
 ### 2.4 `GET /bodies/<name>` (and `GET /body`)
 
@@ -163,8 +162,8 @@ with nothing to say is left out, and so is one that has not worded the last chan
 ```
 
 `state` (§2.9) is absent when there is none. `sense`: a session is behind the organ now, `session`
-its id. `ears` and `eyes` are empty, `mouth` absent, on a body without them. `words` and `taps` (on
-an ear or an eye, §2.7) are absent when there are none. `held` is `null` when nobody told the body
+its id. `ears` and `eyes` may be empty, `mouth`, `words` and `taps` (on
+an ear or an eye, §2.7) absent. `held` is `null` when nobody told the body
 what it holds; a thing's headers are never told. A thing with no MCP has `answers: false`, no tools
 and no `counts`.
 
@@ -173,9 +172,8 @@ and no `counts`.
 The body's stream as [server-sent
 events](https://html.spec.whatwg.org/multipage/server-sent-events.html). It starts after the entry
 `Last-Event-ID` or `?from=<id>` names (`from=0`: from the beginning), else from now; a bad id is
-`400`. `id:` is the Redis entry id, `data:` the entry as a CloudEvent in JSON; there is no `event:`
-line. A comment line comes after 15 s of silence. When Redis fails the response ends: reconnect with
-the last id.
+`400`. `id:` is the Redis entry id, `data:` the entry as a CloudEvent in JSON, with no `event:`
+line. After 15 s of silence comes a comment. When Redis fails the response ends.
 
 `GET /health`: `{"status": "ok", "version", "bodies": {"<name>": counts}, "foreign", "errors"}`, and
 `self` and `counts` of the env's body. A body's counts:
@@ -183,8 +181,9 @@ the last id.
 | Count | Of |
 |---|---|
 | `relayed`, `unlisted` | percepts; those of a type `unit.yaml` does not name |
+| `slept_through` | percepts that came asleep and did not wake it |
 | `opened`, `open_errors`, `lost` | sense sessions; `lost`: found gone |
-| `acts`, `act_errors`, `barge_ins` | acts; phrases cut, or not begun because somebody was speaking |
+| `acts`, `act_errors`, `barge_ins` | acts; phrases cut or not begun for somebody's speech |
 | `errors` | reads, writes and calls that failed |
 | `organs`, `held` | as in §2.7 and §2.4 |
 
@@ -192,7 +191,7 @@ the last id.
 
 ### 2.6 The host: `/bodies`
 
-The host keeps nothing: after a restart it carries only what is `PUT` again.
+The host keeps nothing over a restart.
 
 **`PUT /bodies/{name}`**: a JSON spec, at most 1 MiB, unknown fields refused. A name here, as of a
 target or a tap, is 1–63 of `a-z0-9_-`, a letter or digit first.
@@ -206,31 +205,31 @@ target or a tap, is 1–63 of `a-z0-9_-`, a letter or digit first.
 | `voice` | speaking's `voice_name`: it has a mouth | no mouth |
 | `language` | hearing's and sight's language, ISO 639-1 | they guess |
 | `hearing` | more arguments of hearing's `open` (hearing CONTRACT §2.1), passed as given; its `speech_language` wins over `language`; `idle_timeout_ms` is refused | hearing's defaults |
-| `barge_in` | it gives way to others' speech (§2.3); needs `voice` and `hearing` | `false`: it talks on |
+| `barge_in` | it gives way to others' speech (§2.3); needs `voice` and `hearing` | `false` |
 | `pause_wait` | how long a phrase waits for a pause (§2.3), a Go duration; over `0` only with `barge_in` | `BODY_PAUSE_WAIT` |
+| `wake_words` | what wakes it, said aloud (§2.10): up to 64 words or phrases, `*` any run of letters (`Алис*`); `[]`: nothing said does | its name |
 | `tools` | which acts it has at first (§2.3) | all |
 
 | Answer | When |
 |---|---|
 | `201` | made |
-| `200` | the same spec: nothing changes, a filter `PUT` since included. Another spec: made anew, its sessions and organs new, its stream the same |
+| `200` | the same spec: nothing changes, a filter `PUT` since included. Another: made anew, its stream the same |
 | `400` `bad_spec: …` | refused, by hearing too (`bad_spec: hearing: …`); a body already there stays as it was |
-| `503` | no organ ports left; one that was to be made anew is gone |
+| `503` | no organ ports left; one to be made anew is gone |
 
 With `hearing` in the spec its session is opened inside the `PUT`. Hearing down, or silent for 10 s, is
-no refusal: the body asks again.
+no refusal.
 
-The answer, and each item of `GET /bodies`: `{"name", "id", "spec", "body", "mcp", "events", "organs"}`,
-the last four paths on this host.
+The answer, and each of `GET /bodies`: `{"name", "id", "spec", "body", "mcp", "events", "organs"}`, the
+last four paths here.
 
 **`DELETE /bodies/{name}`**: `204`. Its sessions and organs are closed; its stream stays
-`BODY_STREAM_RETENTION` more, for a body made under that name by then. A host that stops lets no
-body go.
+`BODY_STREAM_RETENTION` more, for a body made under that name by then.
 
 ### 2.7 Organs
 
-An organ is a UDP place, given out as `BODY_ORGAN_HOST:<port>`: an ear one port, an eye an even one
-(RTP) and the next (RTCP), a mouth one.
+An organ is a UDP place, `BODY_ORGAN_HOST:<port>`: an ear one port, an eye an even one (RTP) and the
+next (RTCP), a mouth one.
 
 | Call | |
 |---|---|
@@ -246,30 +245,28 @@ An organ it has not is `404`. `to` is a `host:port`, resolved by the `PUT`; `in`
 `dropped_closed`, `dropped_no_sense`, `dropped_no_target`, `dropped_bad` (not RTP), and a mouth's
 `words_out`, `words_refused`.
 
-**The ear and the eye** pass everything to their sense byte for byte, each source's SSRC kept. The
-ready bus takes up to 16 MiB (`413`) and answers what the sense answers (hearing CONTRACT §4.2, sight
-CONTRACT §4.2), but: `409 closed`, the organ is closed; `503 no_sense`, no session is behind it;
-`502`, the sense did not answer. What an organ cannot pass on is dropped.
+**The ear and the eye** pass everything to their sense byte for byte. The ready bus takes up to
+16 MiB (`413`) and answers what the sense answers (hearing CONTRACT §4.2, sight CONTRACT §4.2), but:
+`409 closed`, the organ is closed; `503 no_sense`, no session is behind it; `502`, the sense did not
+answer. What an organ cannot pass on is dropped.
 
 **A tap** is a device that gets a copy of what an ear or an eye takes: `to` its RTP (an eye's RTCP to
 the port above), `in` its ready bus's packs, `POST`ed as they came.
 
-- A closed organ gives it nothing; an open one does, whatever the sense behind it does.
+- A closed organ gives it nothing; an open one does, sense or no sense.
 - The sense never waits for it. What it does not take is lost: over 1024 packets or 8 packs behind is
   `dropped`; not sent, not `2xx`, or over 5 s is `errors`. Both, and `sent`, are in its `counts`.
 - Packets keep their order, and packs theirs.
-- It ends with the body, made anew too. An organ cannot tap itself (`400`); a longer ring is not
-  noticed.
+- It ends with the body, made anew too. An organ cannot tap itself (`400`).
 
 **The mouth** sends what speaking says (L16 at 48 kHz, speaking CONTRACT §4) to every target with a
-`to`, under one SSRC of its own, made from the body's `id`, sequence and timestamp going on.
+`to`, under one SSRC made from the body's `id`, sequence and timestamp going on.
 
 `as` is whom the mouth is to that target: a URN of `A-Za-z0-9:./_-`, at most 255 long. Each packet
-there carries it as a CNAME header extension (hearing CONTRACT §4.1), so hearing names the voice by
-it. Without it the voice is its SSRC.
+carries it as a CNAME header extension (hearing CONTRACT §4.1), and hearing names the voice by it, else
+by its SSRC.
 
-**In words.** A target with an `in` (another body's `hearing_in`) is told what is said as SenML, with or
-without the sound. It needs an `as` that ends in `:`, `/` or `.`. For each phrase:
+**In words.** A target with an `in` (another body's `hearing_in`) is told what is said as SenML. It needs an `as` that ends in `:`, `/` or `.`. For each phrase:
 
 | When | Record |
 |---|---|
@@ -277,16 +274,15 @@ without the sound. It needs an `as` that ends in `:`, `/` or `.`. For each phras
 | it is over | `{"bn": as, "bt": now, "n": "speech", "vs": spoken}`, blank when nothing was |
 
 - Each is sent once, with 5 s to be taken. Who refused the first, or came after it, is not told that
-  phrase. Who is taken away or re-aimed in the middle gets a blank end at once; so does everyone when
-  the mouth closes or the body is let go.
+  phrase. Who is taken away or re-aimed in the middle gets a blank end at once, as all do when the
+  mouth closes or the body is let go.
 - An ear given both hears a phrase twice, unless its `hearing` is `{"recognize": []}`.
-- With `BODY_SILENT_VOICE`, a phrase begun while no target has a `to` is said in that voice, which
-  makes no sound and takes as long. A target that takes the sound from the middle of it hears
-  silence until the next phrase.
+- With `BODY_SILENT_VOICE`, a phrase begun while no target has a `to` is said in that voice, soundless
+  and as long. Who takes the sound from the middle of it hears silence until the next phrase.
 
 ### 2.8 Hands: held things
 
-A body holds up to `BODY_HANDS` things. Where a thing is, and who of two has it, is space's.
+A body holds up to `BODY_HANDS` things. Where a thing is, is space's.
 
 **The body asks space**, at `SPACE_URL` (space CONTRACT §6.2), with `by` its own name:
 
@@ -297,26 +293,25 @@ A body holds up to `BODY_HANDS` things. Where a thing is, and who of two has it,
 | `give` | `POST /things/{id}/give` `{"by", "to"}` | `204` |
 
 Not done, the error is words for a model: the body's own (`Your hands are full: you hold
-<thing>, <thing>.`, `You hold the <thing> already.`, `You hold no <thing>.`), or the `error` of space's
-`409`. `space: …` is any other failure, or no answer in 20 s: the thing may have moved.
+<thing>, <thing>.`), or the `error` of space's `409`. `space: …` is any other failure, or 20 s without answer: the thing may have moved.
 
 **Space tells the body**, each answered `204`:
 
 | Call | Meaning |
 |---|---|
-| `PUT /bodies/{name}/held/{thing}` `{"description"?, "mcp"?, "headers"?, "by"?}` | it holds this now. With `by`, a gift: `409` when the hands are full. Without, it is so, room or none. One held already is told anew |
+| `PUT /bodies/{name}/held/{thing}` `{"description"?, "mcp"?, "headers"?, "by"?}` | it holds this now. With `by`, a gift: `409` when the hands are full. Without, it is so. One held already is told anew |
 | `DELETE /bodies/{name}/held/{thing}` | it holds it no more; `404` when it did not |
 | `PUT /bodies/{name}/held` `{"things": [{"id", …}]}` | all it holds; `[]`: nothing |
 | `DELETE /bodies/{name}/held` | nobody says now what it holds |
 
 A thing's id is 2–32 of `a-z0-9_-`, a letter first. `mcp` is an `http(s)` URL, absent for a thing
-with no tools; `headers` go with every request to it and are kept in memory only. Else `400`. A body
-made, anew too, holds nothing and does not know that it does, until it is told.
+with no tools; `headers` go with every request to it. Else `400`. A body
+made, anew too, does not know what it holds until it is told.
 
 **A thing with an `mcp`**, a streamable HTTP server, is connected after the answer. Its
 tools are then the body's, as `<thing>__<tool>`; one whose full name is not 1–64 of `a-zA-Z0-9_-`, or
 whose input is no object, is left out (`tools_left_out`). It is asked for its tools every
-`BODY_THING_CHECK`, and a change is told by `notifications/tools/list_changed`. While it does not
+`BODY_THING_CHECK`, and at its `notifications/tools/list_changed`. While it does not
 answer it has none, and is asked again every `BODY_RETRY`; a call that fails on the way is `thing: …`.
 
 **What it shows**: the body subscribes to its resources, and posts each, when updated, to its own
@@ -328,13 +323,13 @@ eye's ready bus: `bn` `urn:thing:<id>:`, `is_state: true`.
 | `image/jpeg`, `image/png` | `frame`, `vd` base64url |
 | anything else | dropped |
 
-So it comes back as the body's own percept. What a thing shows when picked up is not read until it is
-next updated.
+So it comes back as the body's own percept. What a thing shows when picked up is not read until
+updated.
 
 ### 2.9 State
 
-What the body is doing now, as others see it, beside an `appearance` that stays: `asleep, her head on
-the desk`. One at a time; a body made, anew too, has none.
+What the body is doing now, as others see it: `sitting at a desk, writing`. One at a time; a body
+made, anew too, has none.
 
 | Call | |
 |---|---|
@@ -343,12 +338,44 @@ the desk`. One at a time; a body made, anew too, has none.
 
 The head says it by `set_state(text)`, `""` to clear; the last to speak is right. `text` is 1–200
 characters, else `400`, `bad_argument`, kept on one line without its last full stop. The same again
-changes nothing and is no event.
+is no event.
 
-It ends when another is said, when cleared, and when a `go` begins, wherever that leads. Nothing else
-ends it: a head that forgets is seen writing at its desk while it carries things about, and one that
-the world moves does there what it did. Nothing follows from the words: asleep, it hears and
-acts as ever.
+It ends when another is said, when cleared, and when a `go` begins; not when the world moves it.
+Nothing follows from the words.
+
+### 2.10 Sleep
+
+A state the body goes by: it has `asleep: true`, for machines, and its text is `asleep`, or
+`asleep, <text>`.
+
+| By | Falls asleep | Wakes |
+|---|---|---|
+| its head | `fall_asleep(text?)` | `wake_up()` |
+| its application | `POST /bodies/{name}/sleep` `{"text"?}`: `200`, the state | `POST /bodies/{name}/wake` `{"why"?}`: `204` |
+
+Asked again, nothing changes. Asleep:
+
+- No percept (`*.start-of-input`, `*.recognition-complete`) goes onto its stream, so its head is not
+  asked and remembers nothing. Organs, taps and all other events go on.
+- `wake_up` is its one tool; another call, one that waited its turn too, is the error `asleep: …`.
+  One begun is finished.
+- Another state is `409 asleep: …`.
+
+| `by` | What wakes it |
+|---|---|
+| `words` | another's speech, no `is_state`, with one of its `wake_words`, whole, in any case |
+| `hand` | a thing given, put into its hand or taken (§2.8); not the telling of all it holds |
+| `thing` | whatever a held thing shows its eye: a `silent` phone rings its alarms only |
+| `itself`, `host` | its head; its application |
+
+The percept that woke it follows `body.woke`. Its proprioception, if it has one, tells it: `You wake
+up: tikhon said “Alice”. You slept for 8 h 50 min; what went on around you meanwhile you do not know.`
+(`why` in the place of `tikhon said…`).
+
+- A head asked only on a percept, as at a plain seat, gets no turn to `wake_up` in: its page calls
+  `/wake`.
+- A head that thinks on after its act may wake at once: deny it `wake_up`.
+- One made anew is awake, with no `body.woke`.
 
 ## 5. Config
 
@@ -358,24 +385,24 @@ A malformed value stops the start.
 |---|---|---|
 | `REDIS_ADDR` | the streams | required |
 | `PORT` | everything over HTTP | `8080` |
-| `HEARING_MCP_URL`, `SIGHT_MCP_URL`, `PROPRIOCEPTION_MCP_URL`, `SPEAKING_MCP_URL` | the units its bodies are made of | empty: no body here has that |
+| `HEARING_MCP_URL`, `SIGHT_MCP_URL`, `PROPRIOCEPTION_MCP_URL`, `SPEAKING_MCP_URL` | the units its bodies are made of | empty: none has that |
 | `SPACE_URL` | where things are moved | empty: no `pick_up`, `drop`, `give` |
-| `BODY_GROUP` | its consumer group on the units' streams; never shared by two hosts | `body_<BODY_NAME>`, or `bodies` |
+| `BODY_GROUP` | its consumer group; never shared by two hosts | `body_<BODY_NAME>`, or `bodies` |
 | `BODY_URL` | the base `hearing_in` and `sight_in` are given out with | `http://body:<PORT>` |
 | `BODY_ORGAN_HOST` | the host the organs are given out with | `body` |
 | `BODY_ORGAN_PORT_MIN`, `BODY_ORGAN_PORT_MAX` | the organs' UDP ports, 4 to a whole body | `46000`, `46199` |
-| `BODY_HANDS` | things a body holds; `0`: no bound | `2` |
-| `BODY_SILENT_VOICE` | the `voice_name` of a phrase nobody takes the sound of (§2.7), `silent_any` | empty: its body's own |
-| `BODY_SPEAK_TIMEOUT` | how long a phrase may take | `60s` |
-| `BODY_PAUSE_WAIT` | `pause_wait` of a spec with none; `0`: a phrase does not wait | `0` |
-| `BODY_PHRASE_IDLE` | how long a growing phrase waits for its next piece | `10s` |
-| `BODY_RETRY` | between tries of a sense or a thing that does not answer | `2s` |
-| `BODY_SENSE_CHECK` | how often a sense is asked for its session, and speaking while it says a phrase | `5s` |
-| `BODY_THING_CHECK` | how often a held thing is asked for its tools | `10s` |
+| `BODY_HANDS` | things it holds; `0`: no bound | `2` |
+| `BODY_SILENT_VOICE` | the voice of a phrase nobody takes the sound of (§2.7), `silent_any` | empty: its body's own |
+| `BODY_SPEAK_TIMEOUT` | the longest phrase | `60s` |
+| `BODY_PAUSE_WAIT` | `pause_wait` of a spec with none | `0` |
+| `BODY_PHRASE_IDLE` | a growing phrase's wait for its next piece | `10s` |
+| `BODY_RETRY` | between tries of a sense or thing that is silent | `2s` |
+| `BODY_SENSE_CHECK` | how often a sense, and speaking in a phrase, is asked for its session | `5s` |
+| `BODY_THING_CHECK` | the same of a held thing's tools | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays; `0`: for ever | `24h` |
-| `BODY_STREAM_MAXLEN` | about how many entries a stream keeps; `0`: all | `10000` |
+| `BODY_STREAM_MAXLEN` | about how many entries it keeps; `0`: all | `10000` |
 
-**A body from the env.** With `BODY_NAME` set one is made at start, with every sense the host has,
-served at `/mcp` and `GET /body` too. Its spec is `BODY_ID`, `BODY_LANGUAGE`, `BODY_VOICE` (required
+**A body from the env.** With `BODY_NAME` set one is made at start, with every sense the host has, at
+`/mcp` and `GET /body` too. Its spec is `BODY_ID`, `BODY_LANGUAGE`, `BODY_VOICE` (required
 with `SPEAKING_MCP_URL`), and one of `BODY_APPEARANCE` (JSON), `BODY_APPEARANCE_FILE`,
 `BODY_DESCRIPTION`, `BODY_DESCRIPTION_FILE`. `BODY_STREAM` names its stream otherwise.

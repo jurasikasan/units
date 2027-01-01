@@ -120,6 +120,10 @@ func newFakeWithin(t *testing.T, rdb *redis.Client) *fakeWithin {
 				held++
 				continue
 			}
+			if rec.Name == "description" && rec.BaseName == "urn:body:a:" {
+				did += "; told: " + *rec.VS
+				continue
+			}
 			did += fmt.Sprintf("; %s %s by %q", rec.Name, id, rec.By)
 		}
 		if p[0].V != nil && *p[0].V != held || p[0].V == nil && (p[0].VB == nil || *p[0].VB) {

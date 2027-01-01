@@ -35,6 +35,10 @@ type stateIn struct {
 	Text string `json:"text" jsonschema:"what you are doing, as somebody looking at you would put it: 'sitting at a desk, writing in a notebook'; empty: nothing in particular any more"`
 }
 
+type sleepIn struct {
+	Text string `json:"text,omitempty" jsonschema:"how you sleep, as somebody looking at you would put it: 'her head on the desk'; that you are asleep is said without it"`
+}
+
 type lookIn struct {
 	Organs []string `json:"organs,omitempty" jsonschema:"which senses to take in anew through: ear, eye; none named, all you have"`
 }
@@ -92,7 +96,9 @@ func (b *Body) MCPServer() *mcp.Server {
 			return nil, Going{}, fmt.Errorf("bad_argument: exit: %v", err)
 		}
 		res, err := b.act(ctx, "go", in, traceparent(req), func() (any, error) {
-			b.SetState(ctx, "") // who gets up to go sits at no desk, wherever the exit leads
+			// Who gets up to go sits at no desk, wherever the exit leads; one
+			// put to sleep at this very moment stays asleep.
+			_, _ = b.SetState(ctx, "")
 			return Going(in), nil
 		})
 		g, _ := res.(Going)
@@ -107,9 +113,38 @@ func (b *Body) MCPServer() *mcp.Server {
 		if err != nil {
 			return nil, Doing{}, err
 		}
-		res, err := b.act(ctx, "set_state", in, traceparent(req), func() (any, error) { return Doing{State: b.SetState(ctx, text)}, nil })
+		res, err := b.act(ctx, "set_state", in, traceparent(req), func() (any, error) {
+			s, err := b.SetState(ctx, text)
+			return Doing{State: s}, err
+		})
 		d, _ := res.(Doing)
 		return nil, d, err
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "fall_asleep",
+		Description: "Go to sleep where you are. Others see you asleep. Until you wake you perceive nothing, remember nothing of what goes on, and can do nothing but wake_up. " +
+			"Your name said aloud wakes you, and so does a thing given to you or taken from you, and whatever a thing in your hands shows.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in sleepIn) (*mcp.CallToolResult, Doing, error) {
+		text, err := CheckSleep(in.Text)
+		if err != nil {
+			return nil, Doing{}, err
+		}
+		res, err := b.act(ctx, "fall_asleep", in, traceparent(req), func() (any, error) { return Doing{State: b.FallAsleep(ctx, text, byItself)}, nil })
+		d, _ := res.(Doing)
+		return nil, d, err
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "wake_up",
+		Description: "Wake up now, by yourself. You are asleep: left alone you sleep on until something wakes you.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in skipIn) (*mcp.CallToolResult, Doing, error) {
+		if !b.asleep() { // something else woke it first
+			return nil, Doing{State: b.State()}, nil
+		}
+		_, err := b.act(ctx, wakeUp, in, traceparent(req), func() (any, error) {
+			b.Wake(ctx, waking{by: byItself})
+			return Doing{}, nil
+		})
+		return nil, Doing{}, err
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "skip_turn",

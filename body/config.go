@@ -102,6 +102,8 @@ type Config struct {
 	// PauseWait is how long a phrase called while another is speaking waits
 	// for a pause (UNIT-295); 0: it is not said. Only with BargeIn.
 	PauseWait time.Duration
+	// WakeWords are what wakes it, said aloud by another; nil: its name.
+	WakeWords []string
 	// Tools is which acts it has at first, of those it could have.
 	Tools ToolFilter
 	// URL is the base its host is reached by from outside, for the organs'

@@ -90,6 +90,8 @@ type Spec struct {
 	// PauseWait: with barge_in, how long a phrase called while another is
 	// speaking waits for a pause (UNIT-295), a Go duration; empty: the host's.
 	PauseWait string `json:"pause_wait,omitempty"`
+	// WakeWords are what wakes it when another says it aloud; absent: its name.
+	WakeWords []string `json:"wake_words,omitzero"`
 	// Tools is which acts it has, of those it could have, when it is made
 	// (UNIT-255); absent: all. PUT /bodies/{name}/tools changes it after.
 	Tools *ToolFilter `json:"tools,omitempty"`
@@ -290,6 +292,10 @@ func (h *Host) config(name string, spec Spec) (Config, Spec, error) {
 		}
 		cfg.PauseWait = d
 	}
+	if err := CheckWakeWords(spec.WakeWords); err != nil {
+		return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
+	}
+	cfg.WakeWords = spec.WakeWords
 	if spec.Tools != nil {
 		if err := spec.Tools.check(); err != nil {
 			return Config{}, spec, fmt.Errorf("%w: %v", ErrSpec, err)
@@ -746,6 +752,13 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		return nil
 	}
+	readAny := func(r *http.Request, in any) error {
+		if r.ContentLength == 0 {
+			return nil
+		}
+		return read(r, in)
+	}
+	const sleeps = "asleep: it sleeps, and is seen asleep until it wakes"
 	held("PUT /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
 		var g Given
 		if err := read(r, &g); err != nil {
@@ -795,7 +808,12 @@ func (h *Host) Handler() *http.ServeMux {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		writeJSON(w, http.StatusOK, b.SetState(r.Context(), in.Text))
+		s, err := b.SetState(r.Context(), in.Text)
+		if err != nil {
+			http.Error(w, sleeps, http.StatusConflict)
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
 	})
 	mux.HandleFunc("DELETE /bodies/{name}/state", func(w http.ResponseWriter, r *http.Request) {
 		b := h.Body(r.PathValue("name"))
@@ -803,7 +821,50 @@ func (h *Host) Handler() *http.ServeMux {
 			notHere(w)
 			return
 		}
-		b.SetState(r.Context(), "")
+		if _, err := b.SetState(r.Context(), ""); err != nil {
+			http.Error(w, sleeps, http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// Sleep, by whoever runs the host (CONTRACT §2.10); an empty body is {}.
+	mux.HandleFunc("POST /bodies/{name}/sleep", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in struct {
+			Text string `json:"text"`
+		}
+		err := readAny(r, &in)
+		if err == nil {
+			in.Text, err = CheckSleep(in.Text)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, b.FallAsleep(r.Context(), in.Text, byHost))
+	})
+	mux.HandleFunc("POST /bodies/{name}/wake", func(w http.ResponseWriter, r *http.Request) {
+		b := h.Body(r.PathValue("name"))
+		if b == nil {
+			notHere(w)
+			return
+		}
+		var in struct {
+			Why string `json:"why"`
+		}
+		err := readAny(r, &in)
+		if err == nil {
+			in.Why, err = CheckState(in.Why)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b.Wake(r.Context(), waking{by: byHost, why: in.Why})
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {

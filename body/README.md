@@ -14,7 +14,7 @@ OpenAI content parts (words, pictures), carried for whoever plays space and read
 here (`description`, a string, is read for one release as one text part). It
 republishes its own perception — only its own — onto its stream; it offers its acts as MCP
 tools to whoever drives it: `speak_aloud`, `look_around`, `pick_up`, `drop`, `give`, `go`,
-`set_state` and `skip_turn`, and the tools of the things it holds — of all these, the ones its application leaves it
+`set_state`, `fall_asleep`, `wake_up` and `skip_turn`, and the tools of the things it holds — of all these, the ones its application leaves it
 (the spec's `tools`, `PUT /bodies/{name}/tools`); each act is recorded on the same stream, beside the
 body's own life (`body.made`, `body.let-go`, a sense attached to an organ or detached), which a head outside and
 whoever plays space read over
@@ -22,7 +22,8 @@ HTTP (`GET /bodies/<name>/events`, server-sent events). It knows nothing of a he
 process — the host — carries many bodies, made, changed and let go through
 `PUT /bodies/{name}`, each under `/bodies/{name}/`; one named in the env is made at start.
 What it is doing now it has in words beside its appearance, set by its head or through
-`/bodies/{name}/state` (`state.go`).
+`/bodies/{name}/state` (`state.go`). It sleeps (`sleep.go`): its percepts stay off its stream until
+one of them, a hand, its head or its application (`/bodies/{name}/wake`) wakes it.
 What it holds is its own (`BODY_HANDS`): it picks up, drops and gives by asking space
 (`SPACE_URL`), and refuses a gift it has no room for; space tells it what it holds otherwise
 (`PUT /bodies/{name}/held`, `…/held/{thing}`). A held thing that is an MCP server has its tools
@@ -88,6 +89,10 @@ working inside it.
 - `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
   space. What space tells meanwhile of the same thing is newer than its answer, and holds.
 - `state.go` — what it is doing now: `SetState`, each change one `body.state-changed`; a `go` clears it (`server.go`).
+- `sleep.go` — sleep: `FallAsleep`, `Wake`; `reaches`, asked by the relay of every event, is what goes
+  by a sleeper and what wakes it (a wake word, a held thing's picture); a hand wakes it in `Put` and
+  `Take` (`hands.go`), in one telling with the thing. That it can only wake up is kept at the MCP door
+  (`tools.go`) and at an act's turn (`actCore`).
 - `within.go` — the body told to its own sense, whole, as SenML, with what changed by no act of its own;
   and `body://now`, what the senses say is so now, never older than the body's last change.
 - `relay.go` — what the host's reader hands a body: its own sessions' events
@@ -145,6 +150,8 @@ nothing; a cancelled closing call or a `stop` stops it; one left open is closed 
 The filter (`tools_test.go`): what is left out is neither listed nor done nor recorded, a
 thing held later included; changed on a living body, its ear's session and its hold stay; a
 phrase begun is finished.
+Sleep (`sleep_test.go`): talk, looks and sounds go by, its name wakes it; a gift, a theft, an alarm,
+its head, its application; an act that waited its turn is not done; what its sense is told.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
@@ -267,4 +274,15 @@ is taken back while it waits; a phrase already sounding is cut as ever:
 ```bash
 docker compose -f showcase/pause.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/pause.yaml down -v
+```
+
+Sleep, `showcase/sleep.yaml`: one body with its real senses, told everything in words, a brain with a
+scripted model and its memory. Told good night she falls asleep by her own act; two talk beside her,
+and her model is not asked and her memory has none of it; her name wakes her, and she is told that
+she slept and what woke her. Then the application puts her to sleep and wakes her, and a cup put in
+her hand does:
+
+```bash
+docker compose -f showcase/sleep.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/sleep.yaml down -v
 ```

@@ -3,7 +3,7 @@
 
 unit: body
 kind: body              # a socket between the world and a head: senses in, acts out, no mind
-summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC, and tells those that take words that it began and what was spoken (SenML). Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, set_state, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, and what it holds and how much fits are its own; it asks whoever plays space to move a thing, or refuses one given to it; the tools of a held thing that is an MCP server (streamable HTTP) are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what it shows (resources updated) goes to its eye named urn:thing:<id>:. Has a state, what it is doing now in words for others to see beside its appearance, set by its head or through the API, told as an event, ended by a go. Tells its own proprioception how it is, and gives a head what its senses say is so now (body://now). Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
+summary: A body, one subject; one process carries many, made, changed and let go through PUT /bodies/{name}, each under /bodies/{name}/. Has organs — an ear, an eye, a mouth — each a UDP place of its own through which everything passes; the ear and the eye relay RTP and ready signals (SenML) to its own hearing and sight sessions, can be closed, and give a copy of what they take to whoever taps them; the mouth sends what speaking says to every target it is paired with, under the body's own SSRC, and tells those that take words that it began and what was spoken (SenML). Serves its organs' addresses and its appearance, OpenAI content parts (GET /body); republishes its own perception, and only its own — every event of its own sessions, opened with the arguments its spec gives — onto its stream, and serves that stream over HTTP as server-sent events; offers its acts — speak_aloud (stopped when its caller cancels it; with barge_in, cut when its ear hears another begin to speak and not begun while another is speaking), look_around, pick_up, drop, give, go, set_state, fall_asleep, wake_up, skip_turn — as MCP tools to whoever drives it, and records each act — its start and its completion, paired by act_id — and each organ opened, closed, paired, unpaired, tapped or untapped, beside its percepts. Has hands, and what it holds and how much fits are its own; it asks whoever plays space to move a thing, or refuses one given to it; the tools of a held thing that is an MCP server (streamable HTTP) are offered on the body's MCP as <thing>__<tool>, each call recorded as its act, and what it shows (resources updated) goes to its eye named urn:thing:<id>:. Has a state, what it is doing now in words for others to see beside its appearance, set by its head or through the API, told as an event, ended by a go. Sleeps, by its head's act or through the API, others seeing it asleep; no percept reaches its stream and wake_up is its one act, until a wake word said to it, a thing put into its hand or taken, what a held thing shows, its head or its application wakes it, which its own sense is told in words. Tells its own proprioception how it is, and gives a head what its senses say is so now (body://now). Which of all these tools it offers and does is its application's to say, an allow list and a deny list, changed while it lives.
 contract: CONTRACT.md
 maturity: probe
 
@@ -11,7 +11,7 @@ provides:
   mcp:
     hub_name: body      # one per body; a head lists the tools, never assumes them
     port: 8080          # streamable HTTP, stateless, on /bodies/{name}/mcp (the env's body also on /mcp)
-    tools: [speak_aloud, look_around, pick_up, drop, give, go, set_state, skip_turn]   # speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye, pick_up, drop and give with a space to ask (SPACE_URL); plus <thing>__<tool> of each held thing; of all, those the spec's tools (allow, deny) leaves
+    tools: [speak_aloud, look_around, pick_up, drop, give, go, set_state, fall_asleep, wake_up, skip_turn]   # wake_up only asleep, and then it alone; speak_aloud only with a mouth (SPEAKING_MCP_URL), look_around with an ear or an eye, pick_up, drop and give with a space to ask (SPACE_URL); plus <thing>__<tool> of each held thing; of all, those the spec's tools (allow, deny) leaves
     resources: ["body://self", "body://now"]   # now: what its senses say is so now, each in words
   events:
     stream: body_{name}_events    # {name} is the body's; BODY_STREAM names another for the env's body
@@ -50,13 +50,15 @@ provides:
       - body.organ-untapped
       - body.sense-attached     # {organ, sense, session_id}: its ready bus answers from now on
       - body.sense-detached     # {organ, sense, session_id}: the session that closed, or was found gone (the sense restarted)
-      - body.state-changed      # {state, was}, each {text, since} or null: what it is doing now, in words
+      - body.state-changed      # {state, was}, each {text, since, asleep?} or null: what it is doing now, in words
+      - body.fell-asleep        # {since, by: itself | host}
+      - body.woke               # {since, by: words | hand | thing | itself | host, source?, text}: what woke it, as it is told
       - body.made               # {body: as GET /bodies/{name}, anew}: organs new, paired with nobody
       - body.let-go             # {}
   http:
     port: 8080
     calls:
-      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given), barge_in, pause_wait, tools (allow, deny); declarative, kept nowhere
+      - PUT /bodies/{name}        # a spec: id, appearance (content parts; description read for one release), senses, voice, language, hearing (open's arguments, as given), barge_in, pause_wait, wake_words, tools (allow, deny); declarative, kept nowhere
       - GET /bodies
       - DELETE /bodies/{name}     # let go; its stream expires after BODY_STREAM_RETENTION unless it is PUT again
       - GET /bodies/{name}        # who it is, its appearance, its ears and eyes now
@@ -67,6 +69,8 @@ provides:
       - GET /bodies/{name}/tools
       - PUT /bodies/{name}/state  # {text}: what it is doing now, as others see it, until another, a DELETE or a go
       - DELETE /bodies/{name}/state
+      - POST /bodies/{name}/sleep # {text?}: asleep, its text how others see it sleep
+      - POST /bodies/{name}/wake  # {why?}: awake, told why
       - PUT /bodies/{name}/ear    # {open: bool}; the same for /eye and /mouth
       - PUT /bodies/{name}/eye
       - PUT /bodies/{name}/mouth

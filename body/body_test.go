@@ -1154,10 +1154,10 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 		return out
 	}
 	cs := client(t, a.srv.URL)
-	if got := names(cs); !equal(got, []string{"go", "set_state", "skip_turn", "speak_aloud"}) {
+	if got := names(cs); !equal(got, []string{"fall_asleep", "go", "set_state", "skip_turn", "speak_aloud"}) {
 		t.Fatalf("tools: %v", got)
 	}
-	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"go", "set_state", "skip_turn"}) {
+	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"fall_asleep", "go", "set_state", "skip_turn"}) {
 		t.Fatalf("a body without a mouth: %v", got)
 	}
 
