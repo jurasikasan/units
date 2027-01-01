@@ -32,7 +32,8 @@ def words(content):
 
 
 class Model(BaseHTTPRequestHandler):
-    """Alice's mind: goes to sleep when told good night, else lets it pass."""
+    """Alice's mind: goes to sleep when told good night, wakes up whenever it
+    is asked and may, else lets it pass."""
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -45,6 +46,8 @@ class Model(BaseHTTPRequestHandler):
         call = None
         if "Good night" in new and "fall_asleep" in tools:
             call = {"name": "fall_asleep", "arguments": json.dumps({"text": "her head on the desk"})}
+        elif "wake_up" in tools:
+            call = {"name": "wake_up", "arguments": "{}"}
         elif "skip_turn" in tools:
             call = {"name": "skip_turn", "arguments": "{}"}
         msg = {"role": "assistant", "content": "…"}
@@ -86,7 +89,7 @@ def woken(n):
 
 
 code, out = send("PUT", ALICE, {"description": "a tall woman in a grey coat", "senses": ["hearing", "sight", "proprioception"],
-                                "hearing": {"recognize": []}, "wake_words": ["Alice", "Алис*"], "tools": {"deny": ["wake_up"]}})
+                                "hearing": {"recognize": []}, "wake_words": ["Alice", "Алис*"]})
 check(code == 201, f"Alice is made, woken by her name in two languages: {code}")
 wait("her senses", lambda: get(ALICE)["ears"][0]["sense"] and get(ALICE)["eyes"][0]["sense"], seconds=30)
 code, out = send("PUT", BRAINS + "/brains/alice", {"subject": SUBJECT, "body": ALICE, "acts_in_row": 4,

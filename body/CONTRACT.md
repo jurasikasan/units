@@ -374,7 +374,7 @@ up: tikhon said “Alice”. You slept for 8 h 50 min; what went on around you m
 
 - A head asked only on a percept, as at a plain seat, gets no turn to `wake_up` in: its page calls
   `/wake`.
-- A head that thinks on after its act may wake at once: deny it `wake_up`.
+- A head that thinks on after acting stops at `body.fell-asleep`, or wakes at once.
 - One made anew is awake, with no `body.woke`.
 
 ## 5. Config
