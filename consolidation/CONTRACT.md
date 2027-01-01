@@ -26,7 +26,7 @@ Begins a run for the owner, a uuid: whose memory it is. `202` with the state (§
 | `subject` | the `sender` of the owner's own entries there | the owner |
 | `is` | the sources by which the owner perceives itself: `["urn:body:nora:"]`. Its voice heard is then its own word, and no card of a stranger is begun for it | those on its own card |
 | `language` | what the cards are written in, in English words: `Russian` | as most of the lines |
-| `voice` | who speaks, in English words, up to 200 characters: `a woman`. Without it the model has the owner's own words to see it from, and where they do not show it is asked to word it so that nothing does | |
+| `voice` | who speaks, in English words, up to 200 characters: `a woman`. Without it the model is to see it from the owner's own words | |
 | `senders` | `{channel: sender}`, when the brain was given `senders` of its own | as the brain derives them |
 | `model` | `{url, model, key?}`, an OpenAI chat door with its `/v1` | the config's |
 | `budget` | `{calls?, tokens?}`, 2 and 30000 or more; never over the config's | the config's |
@@ -40,9 +40,8 @@ Begins a run for the owner, a uuid: whose memory it is. `202` with the state (§
 
 ### `GET`, `DELETE /owners/{owner}/run`
 
-`GET` tells how the owner's last run goes or went; `DELETE` stops it where it stands, waits for that,
-and tells the same. `404` when there was none since this process began. Neither tells a word of what
-is remembered.
+`GET` tells how the owner's last run goes or went; `DELETE` stops it, waits for that, and tells the
+same. `404` when there was none since this process began. Neither tells a word of what is remembered.
 
 ### 1.2 The state
 
@@ -54,8 +53,10 @@ is remembered.
 | `model`, `budget`, `spent` | `{calls, tokens}` |
 | `waited_seconds` | how long it has waited for the model's door, in all |
 | `cards_made`, `cards_changed`, `cards_unchanged` | versions written, by what they brought |
-| `lines` | `written`, `replaced`, and what the model wrote that was not taken: `malformed`, `unfounded` (named no line), `repeated`, `told_of_self` (§2.3), `unfelt` (§2.2), `no_room`. Of old lines: `past`, said as past; `outranked`, were to give place to one less sure and did not (§2.3); `guesses_gone`, gave it on a full card |
-| `passed_over` | `{source, from, to}`: of whom nothing readable was had in this stretch (§4) |
+| `lines` | `written`, `replaced`, and what the model wrote that was not taken: `malformed`, `unfounded` (named no line), `repeated`, `told_of_self` (§2.3), `unfelt` (§2.2), `no_room`. Of old lines (§2.3): `past`, said as past; `outranked` and `held`, were to give place to one less sure, or of another kind, and did not; `guesses_gone`, `plans_gone`, gave it for want of room |
+| `passed_over` | `{source, from, to, again}`: nothing readable was had of this stretch (§4); `again`, the next run comes back to it |
+| `unreadable` | such answers, by what they were: `cut` at the limit of their length, `empty`, `no_list`, `other` than was asked for |
+| `salvaged` | answers cut short, of which the whole statements were taken |
 | `owner`, `thread`, `started_at`, `ended_at` | |
 
 `GET /health`: `{status, version, going}`.
@@ -66,20 +67,27 @@ is remembered.
 
 Of every `source` perceived in the stretch, as [the brain](../brain/CONTRACT.md) writes it beside a
 percept (§2.4 there); of whoever has a card and was spoken of by name; and of the owner. Not of an
-RTP SSRC, which names another tomorrow, nor of somebody only spoken of who has no card. Names are
-known across scripts: `bruno` in "Бруно".
+RTP SSRC, which names another tomorrow.
 
-**Marks.** A new card gets the source under `sight` and `hearing` both, whichever it was met by, and
-under any other channel it was perceived on (`proprioception`, for a thing held), so that
-[recollection](../senses/recollection/CONTRACT.md) finds it by each. A card that lacks some of them is
-given them. The owner's has `{"sense": "self", "value": "<owner>"}`. Sources that lead to one card are
-thought over as one.
+**A place and its parts are one.** `urn:space:<place>:<part>:`, a door, a counter, a hum, can be taken
+nowhere, and goes to the card of `urn:space:<place>:`, unless the part has a card already. Bodies and
+things have cards of their own.
+
+**Names** are known across scripts: `bruno` in "Бруно". One that two bear, or the owner too, names
+neither: each then has the lines perceived of itself, and those around them. A place is named only by
+what somebody says.
+
+**Marks.** A new card gets the source under `sight` and `hearing` both, and under any other channel it
+was perceived on (`proprioception`, for a thing held), so that
+[recollection](../senses/recollection/CONTRACT.md) finds it by each; a place perceived by its parts
+alone, theirs too. A card that lacks some is given them. The owner's has
+`{"sense": "self", "value": "<owner>"}`. Sources that lead to one card are thought over as one.
 
 **Name.** A new card is named by the last segment of its source, the owner's by `name`. A name that
 is there is kept, and so is a `feeling`: it writes none.
 
-A subject of whom nothing was worth keeping gets a version all the same, a new one with a name and no
-lines: it says how far that subject is gone through.
+A subject of whom nothing was worth keeping gets a version all the same, with a name and no new lines:
+it says how far that subject is gone through.
 
 ### 2.2 How it was learned
 
@@ -93,14 +101,14 @@ names for each statement the lines it rests on. From those, not from the model:
 | else percepts and acts | `seen`; `guessed` for `toward_me` and `expect` |
 
 `rests_on` is the entries named, the sources of an old line named among them. A statement that rests
-on nothing is not written. What an act answered is `seen`, whatever words it brought: a message read
-off a phone is not told apart.
+on nothing is not written. What a place sounds like is `seen`: a hum comes to the ear as words, and only
+its source, `urn:space:…`, tells it from speech. What an act answered is `seen` too, whatever words it
+brought: a message read off a phone is not told apart.
 
-**What the owner felt** is written only when one of the lines it rests on is the owner's own word, as
-`lived`, `guessed`: a percept of a place does not show what was felt there. It is the model that says a
-statement is of a feeling; one it passes off as something else is not told apart.
+**What the owner felt** is written only when it rests on the owner's own word, as `lived`, `guessed`. It
+is the model that says a statement is of a feeling; one it passes off as something else is not told apart.
 
-What [recollection](../senses/recollection/CONTRACT.md) brought is left out of the journal as it is read.
+What recollection brought is left out of the journal as it is read.
 
 ### 2.3 What stays
 
@@ -115,8 +123,13 @@ once more, which of the old are no longer so:
 | `seen` or `told` | `guessed` | it stays as it is |
 | `lived` | | it is not asked about: what happened has happened |
 
-An answer to this that cannot be read changes no old line. On a full card (16 lines) the oldest guesses give their
-place, and then there is no room. `what` lines come first, then the newest.
+**Who or what it is**, a `what` line, gives its place only to a `what` that keeps some word of it (names
+apart). By any other `what` it is said as past; a line of another kind does not end it. On the owner's
+own card it is not asked about, and a new one has to keep half its words.
+
+An answer that cannot be read changes no old line. Of `expect` a card keeps 4, or all those just
+written: the oldest give their place, the guessed first. On a full card (16 lines) the oldest guesses
+do, `what` the last and the owner's never; then there is no room. `what` lines come first, then the newest.
 
 **On the owner's own card nothing is `told`**: what somebody takes the owner for is on that
 somebody's card, as told by them.
@@ -129,23 +142,27 @@ journal is named `urn:threads:thread:<id>`.
 A card is gone through up to the last `to` of this journal in the `made_of` of any of its versions;
 the journal up to that of the owner's own card, which is written last. So:
 
-- a run again over the same stretch asks nothing and changes nothing;
+- a run again over the same stretch changes nothing, and asks only of what was unread;
 - stopped anywhere, the next run goes on from there. The subject in hand is asked about again, no other;
 - a card written by hand, with no `made_of`, takes nothing back;
 - the owner's card deleted, its journal is gone through from the beginning, but for what each card
   says of itself.
 
-An act whose answer is not in yet, at the journal's very end, waits for the next run. What is
-appended while a run goes does too.
+What was left unread (§4) stands there too, its journal called `urn:threads:thread:<id>#unread`, until
+it is read or passed over for good.
+
+An act with no answer yet, at the journal's very end, waits for the next run, as does what is appended
+while a run goes.
 
 ## 4. What goes wrong
 
 | What | Then | `reason` |
 |---|---|---|
 | memory answers `409` or `404` to a version: the card was changed or forgotten meanwhile | it is read and thought over again as it is now, 3 times in all; then the run stops | `card_changing` |
-| an answer with no list in it | asked again, 3 times in all; then the subject is passed over for this stretch and told in `passed_over`. Its lines there are not come back to | |
-| 3 subjects in a row so, or none yet readable when all were asked | the run stops, the stretch stays open | `model_unreadable` |
-| `429`, a quota | waited for: 10 s, 20, 40, then a minute each, or longer when the door says so, by `Retry-After` or in words ("try again in 19 s"); up to `CONSOLIDATION_PATIENCE` a question. A wait that would go over it is not begun: a day's quota ends the run at once where the door says when it is back, else within that time | `model_busy` |
+| an answer cut short | its whole statements are taken | |
+| an answer with none | asked again, 3 times in all, once if it was cut; then in pieces of some 3500 characters, each twice. A piece still unread is left, and told in `passed_over`. The next run begins with it, and passes it over for good if it is unread again while others are read | |
+| 15 unreadable in a row, or none yet readable when all were asked | the run stops, the stretch stays open | `model_unreadable` |
+| `429`, a quota | waited for: 10 s, 20, 40, then a minute each, or as long as the door says, by `Retry-After` or in words ("try again in 19 s"); up to `CONSOLIDATION_PATIENCE` a question. A longer wait is not begun | `model_busy` |
 | no answer, a `5xx` | waited for, 2 s and 8 s, 3 requests in all | `model_silent` |
 | any other `4xx` of the model's door | the run stops at once | `model_refused` |
 | the next request might go over the budget | it is not made | `budget` |
@@ -177,5 +194,5 @@ A malformed value stops the start.
   in front of it decides who does.
 - The model's door is shown what the owner lived. The log and the state have counts only, no words.
 - One process an owner: two at once do no harm, memory's `after` seeing to it, and ask twice.
-- After a restart nothing goes on by itself: whoever began a run begins it again.
+- After a restart nothing goes on by itself.
 - It writes no journal, and deletes nothing in memory.

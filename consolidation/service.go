@@ -146,6 +146,8 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 	r.mind.waited = func(d time.Duration) {
 		r.note(func(st *State) { st.Waited += int(d.Round(time.Second) / time.Second) })
 	}
+	r.mind.failed = func(count func(*Unreadable)) { r.note(func(st *State) { count(&st.Unreadable) }) }
+	r.mind.salvaged = func() { r.note(func(st *State) { st.Salvaged++ }) }
 	r.mind.spent = func() Budget { return r.snapshot().Spent }
 
 	if _, err := r.journal.call(ctx, http.MethodGet, "/threads/"+q.Thread, nil, nil); err != nil {
@@ -180,7 +182,7 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 		st := r.snapshot()
 		slog.Info("run", "owner", st.Owner, "state", st.State, "reason", st.Reason, "error", st.Error,
 			"from", st.From, "through", st.Through, "to", st.To, "model", st.Model, "spent", st.Spent, "waited_seconds", st.Waited,
-			"made", st.Made, "changed", st.Changed, "unchanged", st.Unchanged, "lines", st.Lines, "passed_over", len(st.PassedOver))
+			"made", st.Made, "changed", st.Changed, "unchanged", st.Unchanged, "lines", st.Lines, "passed_over", len(st.PassedOver), "unreadable", st.Unreadable, "salvaged", st.Salvaged)
 	}()
 	return r.snapshot(), nil
 }

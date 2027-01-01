@@ -54,6 +54,7 @@ const (
 	maxText   = 500
 	maxRests  = 64
 	maxMadeOf = 64
+	maxPlans  = 4 // lines of expect on a card
 )
 
 // Tally counts what became of what the model wrote.
@@ -69,12 +70,14 @@ type Tally struct {
 	Unfelt      int `json:"unfelt"`       // a feeling the owner never spoke of
 	Past        int `json:"past"`         // old lines said as past since
 	Outranked   int `json:"outranked"`    // old lines a less sure one was to replace, and did not
+	Held        int `json:"held"`         // old lines of who or what it is that something else was to replace, and did not
+	PlansGone   int `json:"plans_gone"`   // old plans and hopes that gave their place to newer ones
 }
 
 // rewrite makes a card's next lines out of the last and what the model wrote. An old line stays
 // unless a new one is put in its place that is at least as sure: what was seen does not become
 // hearsay, nor what was told a guess.
-func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []Line {
+func rewrite(old []Line, ev []evidence, ss []statement, of *subject, t *Tally) []Line {
 	gone := map[int]bool{}
 	have := map[string]bool{}
 	for _, l := range old {
@@ -112,7 +115,7 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 			}
 			s.says, by, teller = "lived", "guessed", ""
 		}
-		if self && by == "told" {
+		if of.self && by == "told" {
 			t.ToldOfSelf++ // it is on the card of who said it, as said by them
 			continue
 		}
@@ -120,6 +123,8 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 		for _, n := range s.insteadOf {
 			switch {
 			case n < 1 || n > len(old) || gone[n]:
+			case old[n-1].Says == "what" && !anew(old[n-1], s.says, text, of):
+				t.Held++ // what it was may yet be said as past
 			case sure[by] >= sure[old[n-1].By]:
 				instead = append(instead, n)
 			default:
@@ -147,10 +152,30 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 			kept = append(kept, l)
 		}
 	}
-	for i := len(kept) - 1; i >= 0 && len(fresh)+len(kept) > maxLines; i-- {
-		if kept[i].By == "guessed" {
-			kept = append(kept[:i], kept[i+1:]...)
-			t.GuessesGone++
+	// Plans and hopes do not pile up: the oldest give their place, the guessed before the told.
+	// The newest lines of a kind stand first on a card.
+	plans := 0
+	for _, l := range slices.Concat(fresh, kept) {
+		if l.Says == "expect" {
+			plans++
+		}
+	}
+	for _, guessed := range []bool{true, false} {
+		for i := len(kept) - 1; i >= 0 && plans > maxPlans; i-- {
+			if kept[i].Says == "expect" && (kept[i].By == "guessed") == guessed {
+				kept = slices.Delete(kept, i, i+1)
+				plans--
+				t.PlansGone++
+			}
+		}
+	}
+	// On a full card guesses do, of who or what it is the last; who the owner is, never.
+	for _, what := range []bool{false, true} {
+		for i := len(kept) - 1; i >= 0 && len(fresh)+len(kept) > maxLines; i-- {
+			if kept[i].By == "guessed" && (kept[i].Says == "what") == what && (!what || !of.self) {
+				kept = slices.Delete(kept, i, i+1)
+				t.GuessesGone++
+			}
 		}
 	}
 	for i := len(fresh) - 1; i >= 0 && len(fresh)+len(kept) > maxLines; i-- {
@@ -177,9 +202,45 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 // felt is what a model may say of a statement and memory does not know: it is written as lived.
 const felt = "felt"
 
+// anew: a statement says the same as an old line of who or what it is, in other words: it is of
+// the same kind and keeps something of its words, and on the owner's own card half of them.
+// Nothing else takes such a line off: who somebody is does not end in a day.
+func anew(old Line, says, text string, of *subject) bool {
+	if says != "what" {
+		return false
+	}
+	names := stems(strings.Join(of.names, " "))
+	now := stems(text)
+	all, kept := 0, 0
+	for w := range stems(old.Text) {
+		if names[w] {
+			continue
+		}
+		all++
+		if now[w] {
+			kept++
+		}
+	}
+	if of.self {
+		return all > 0 && 2*kept >= all
+	}
+	return kept > 0
+}
+
+// stems is the words of four letters or more by their first four, so that cases are one.
+func stems(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(latin(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if len(w) >= 4 {
+			out[w[:4]] = true
+		}
+	}
+	return out
+}
+
 // part tells a card's lines that can cease to be so from those of today. What was lived stays
-// lived whatever comes after.
-func part(was, now []Line) (old, fresh []Line) {
+// lived whatever comes after, and of who the owner is nobody is asked.
+func part(was, now []Line, self bool) (old, fresh []Line) {
 	had := map[string]bool{}
 	for _, l := range was {
 		had[l.Text] = true
@@ -188,7 +249,7 @@ func part(was, now []Line) (old, fresh []Line) {
 		switch {
 		case !had[l.Text]:
 			fresh = append(fresh, l)
-		case l.Says != "lived":
+		case l.Says != "lived" && (!self || l.Says != "what"):
 			old = append(old, l)
 		}
 	}
@@ -196,8 +257,10 @@ func part(was, now []Line) (old, fresh []Line) {
 }
 
 // end takes off a card the old lines that are no longer so. What was seen, and is told to have
-// changed, is not taken away by hearsay: it stays seen, and is said as past. A guess ends guesses.
-func end(now, old, fresh []Line, es []ending, t *Tally) []Line {
+// changed, is not taken away by hearsay: it stays seen, and is said as past. So is what somebody
+// was, when what they are now is said in no word of it; and a line that does not say what they
+// are ends nothing of it. A guess ends guesses.
+func end(now, old, fresh []Line, es []ending, of *subject, t *Tally) []Line {
 	gone, past := map[string]bool{}, map[string]string{}
 	for _, e := range es {
 		n := e.new - len(old)
@@ -205,13 +268,18 @@ func end(now, old, fresh []Line, es []ending, t *Tally) []Line {
 			continue
 		}
 		o, by := old[e.old-1], fresh[n-1].By
+		what := o.Says == "what"
+		held := what && fresh[n-1].Says != "what"
+		apart := what && !anew(o, fresh[n-1].Says, fresh[n-1].Text, of)
 		was := cut(strings.Join(strings.Fields(e.was), " "), maxText-1)
 		switch {
 		case gone[o.Text] || past[o.Text] != "":
-		case sure[by] >= sure[o.By]:
+		case held:
+			t.Held++
+		case sure[by] >= sure[o.By] && !apart:
 			gone[o.Text] = true
 			t.Replaced++
-		case by == "told" && was != "" && plainWords(was) != plainWords(o.Text):
+		case (by == "told" || sure[by] >= sure[o.By]) && was != "" && plainWords(was) != plainWords(o.Text):
 			past[o.Text] = was
 			t.Past++
 		default:

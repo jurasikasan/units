@@ -1,4 +1,4 @@
-// Command measure goes through the sample's two nights with a model, and holds what was written
+// Command measure goes through the sample's three nights with a model, and holds what was written
 // to the sample's key: what share of the lines the journal does not bear, and how often `by`
 // and `teller` are right. With no -url the stand-in answers, which measures the meter alone.
 //

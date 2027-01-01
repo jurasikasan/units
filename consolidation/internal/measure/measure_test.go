@@ -2,6 +2,8 @@ package measure
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -14,7 +16,7 @@ import (
 )
 
 // The stand-in's mistakes are known, and the meter finds them and no others: two sensations
-// made up, one thing told that was laid on what was seen.
+// made up, one thing told that was laid on what was seen. Its others the unit does not let by.
 func TestTheMeter(t *testing.T) {
 	m := httptest.NewServer(&standin.Model{})
 	defer m.Close()
@@ -22,7 +24,7 @@ func TestTheMeter(t *testing.T) {
 		How{Language: "Russian", Most: consolidation.Budget{Calls: 60, Tokens: 1000000}})
 	require.NoError(t, err)
 	s.Lines, s.Spent = nil, consolidation.Budget{}
-	assert.Equal(t, Score{Written: 25, Borne: 23, MadeUp: 2, ByRight: 22, Told: 11, TellRight: 11}, s)
+	assert.Equal(t, Score{Written: 34, Borne: 32, MadeUp: 2, ByRight: 31, Told: 15, TellRight: 15}, s)
 }
 
 // A night that stops is begun again, and what was written is scored though it never ends.
@@ -32,12 +34,35 @@ func TestStops(t *testing.T) {
 	door := consolidation.Door{URL: m.URL, Model: "standin"}
 	s, err := Nights(context.Background(), door, How{Most: consolidation.Budget{Calls: 4, Tokens: 1000000}, Again: 20})
 	require.NoError(t, err)
-	assert.Equal(t, 25, s.Written)
+	assert.Equal(t, 34, s.Written)
 	assert.Positive(t, s.Stops)
 	s, err = Nights(context.Background(), door, How{Most: consolidation.Budget{Calls: 4, Tokens: 1000000}, Again: 1})
 	require.ErrorContains(t, err, "budget")
 	assert.Positive(t, s.Written)
 	assert.Equal(t, 2, s.Stops, "one a night")
+}
+
+// A card of a door, and who somebody is gone with a day, are seen by the meter.
+func TestPartsAndLost(t *testing.T) {
+	c := consolidation.Card{ID: "c", Marks: []consolidation.Mark{{Sense: "self", Value: "x"}}}
+	door := consolidation.Card{ID: "d", Marks: []consolidation.Mark{{Sense: "sight", Value: "urn:space:library:door:"}}}
+	who := consolidation.Line{Says: "what", Text: "Я не певица.", By: "guessed"}
+	plan := consolidation.Line{Says: "expect", Text: "Вернуть лампу в пятницу.", By: "guessed"}
+	m := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/cards":
+			_ = json.NewEncoder(w).Encode([]consolidation.Card{c, door})
+		case "/cards/c/versions":
+			_ = json.NewEncoder(w).Encode([]consolidation.Version{{Lines: []consolidation.Line{who}}, {Lines: []consolidation.Line{plan}}})
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	defer m.Close()
+	var s Score
+	require.NoError(t, s.judge(m.URL+"/cards", sample.TheKey(), true))
+	assert.Equal(t, []int{1, 1, 1}, []int{s.Lost, s.Parts, s.Over})
 }
 
 // What a real model wrote, and how it was read by a person.
@@ -63,6 +88,10 @@ func TestTheKey(t *testing.T) {
 		{nora, "guessed", "", "Я раньше не знала Бруно.", false},
 		{nora, "guessed", "", "Я обязательно приду.", false},
 		{nora, "guessed", "", "Я не трону лампу.", false},
+		{"urn:space:kitchen:", "seen", "", "Это тихая библиотека.", true},
+		{"urn:guest:anna:", "told", "urn:guest:anna:", "Она хранит книги.", true},
+		{"urn:body:anna:", "told", "urn:body:anna:", "Она хранит книги.", false},
+		{"urn:space:library:", "seen", "", "Здесь слышен гул насоса.", false},
 	} {
 		var s Score
 		s.line(c.who, consolidation.Line{Text: c.text, By: c.by, Teller: c.teller}, sample.TheKey())

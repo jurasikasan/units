@@ -1,4 +1,4 @@
-// Package sample is two made-up days of a made-up Nora: her journal as the brain writes one,
+// Package sample is three made-up days of a made-up Nora: her journal as the brain writes one,
 // what it bears and what it does not, and what a stand-in for a model says of it.
 package sample
 

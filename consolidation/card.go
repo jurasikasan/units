@@ -227,18 +227,51 @@ func (m memory) write(ctx context.Context, id string, v VersionInput) error {
 	return err
 }
 
+// unread names the stretches of a journal the model gave nothing readable of: they stand in the
+// card's made_of under a name of their own, and the next run comes back to them.
+func unread(journal string) string { return journal + "#unread" }
+
 // goneThrough is how far into the journal the card's versions, any of them, have got: where a
-// hand wrote one and named no stretch, what was gone through stays so.
-func goneThrough(vs []Version, journal string) int {
-	n := 0
+// hand wrote one and named no stretch, what was gone through stays so. Left is what was unread
+// on the way, by the newest version that speaks of this journal.
+func goneThrough(vs []Version, journal string) (n int, left []Stretch) {
 	for _, v := range vs {
+		var here []Stretch
+		speaks := false
 		for _, s := range v.MadeOf {
-			if s.Journal == journal {
-				n = max(n, s.To)
+			switch s.Journal {
+			case unread(journal):
+				here = append(here, s)
+			case journal:
+			default:
+				continue
 			}
+			speaks = true
+			n = max(n, s.To)
+		}
+		if speaks {
+			left = here
 		}
 	}
-	return n
+	return n, left
+}
+
+// without takes from..to of one journal out of the stretches.
+func without(ss []Stretch, journal string, from, to int) []Stretch {
+	var out []Stretch
+	for _, s := range ss {
+		if s.Journal != journal || s.To < from || s.From > to {
+			out = append(out, s)
+			continue
+		}
+		if s.From < from {
+			out = append(out, Stretch{journal, s.From, from - 1})
+		}
+		if s.To > to {
+			out = append(out, Stretch{journal, to + 1, s.To})
+		}
+	}
+	return out
 }
 
 // join puts stretches together, in order, neighbours made one. Over most, the two nearest

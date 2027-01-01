@@ -36,9 +36,18 @@ var (
 	errRefused = errors.New("the model's door refuses")
 )
 
+// Unreadable counts the answers nothing could be read of, by what they were.
+type Unreadable struct {
+	Cut    int `json:"cut"`     // at the limit of its length, before one whole item
+	Empty  int `json:"empty"`   // no words, or none but thoughts
+	NoList int `json:"no_list"` // words, and no list in them
+	Other  int `json:"other"`   // a list of something else than was asked for
+}
+
 const (
 	maxAnswer = 4000 // tokens; a model that thinks aloud needs more than its answer
 	tries     = 3
+	muteAfter = 15 // unreadable answers in a row: it is the model, not them. More than one subject can take
 )
 
 // mind asks the model, within the budget.
@@ -50,8 +59,13 @@ type mind struct {
 	patience time.Duration // the longest one question waits for a quota
 	most     Budget
 	waited   func(time.Duration)
+	failed   func(func(*Unreadable))
+	salvaged func()
 	spend    func(calls, tokens int)
 	spent    func() Budget
+
+	heard bool // it has been read at least once
+	mute  int  // unreadable answers in a row
 }
 
 func newMind(d Door, hc *http.Client, timeout, pause, patience time.Duration) *mind {
@@ -66,17 +80,29 @@ func newMind(d Door, hc *http.Client, timeout, pause, patience time.Duration) *m
 	return &mind{client: openai.NewClient(opts...), model: d.Model, timeout: timeout, pause: pause, patience: patience}
 }
 
-// ask puts one question until its answer can be read: three times at most, and as often again
-// when the door does not answer. A quota is waited for: nobody is waiting for sleep. One that
+// ask puts one question until its answer can be read: so many times at most, and three when the
+// door does not answer. With shorter, a shorter question can be put instead: an answer cut at its
+// length is then not asked for again, as it would be cut again. A quota is waited for: nobody is waiting for sleep. One that
 // will not be back within the patience (a day's) ends it at once if the door says so.
-func (m *mind) ask(ctx context.Context, system, question string, readable func(string) bool) error {
+func (m *mind) ask(ctx context.Context, system, question string, times int, shorter bool, readable func(string) bool) error {
 	silent, busy := 0, 0
 	left := m.patience
-	for rubbish := 0; rubbish < tries; {
-		text, err := m.once(ctx, system, question)
+	for rubbish := 0; rubbish < times; {
+		text, short, err := m.once(ctx, system, question)
 		if err == nil {
 			if readable(text) {
+				m.heard, m.mute = true, 0
+				if short {
+					m.salvaged()
+				}
 				return nil
+			}
+			m.failed(func(u *Unreadable) { u.count(text, short) })
+			if m.mute++; m.mute >= muteAfter {
+				return errMute
+			}
+			if short && shorter {
+				return errRubbish
 			}
 			rubbish++
 			continue
@@ -117,6 +143,20 @@ func (m *mind) ask(ctx context.Context, system, question string, readable func(s
 	return errRubbish
 }
 
+func (u *Unreadable) count(text string, short bool) {
+	items, _ := list(text, "")
+	switch {
+	case short:
+		u.Cut++
+	case said(text) == "":
+		u.Empty++
+	case len(items) > 0:
+		u.Other++
+	default:
+		u.NoList++
+	}
+}
+
 var (
 	again = regexp.MustCompile(`(?i)(?:try again|retry)(?: in| after)?:?\s*((?:\d+(?:\.\d+)?\s*(?:hours?|h|minutes?|min|ms|m|seconds?|sec|s)\b?\s*)+)`)
 	span  = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(h|ms|m|s)`)
@@ -145,10 +185,11 @@ func quotaBack(e *openai.Error) time.Duration {
 	return soonest
 }
 
-func (m *mind) once(ctx context.Context, system, question string) (string, error) {
+// once makes one request; short tells that the answer was cut at the limit of its length.
+func (m *mind) once(ctx context.Context, system, question string) (answer string, short bool, err error) {
 	guess := (len(system)+len(question))/4 + 1 // tokens, near enough for Latin and Cyrillic both
 	if s := m.spent(); s.Calls+1 > m.most.Calls || s.Tokens+guess+maxAnswer > m.most.Tokens {
-		return "", errBudget
+		return "", false, errBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
@@ -163,11 +204,11 @@ func (m *mind) once(ctx context.Context, system, question string) (string, error
 		if !errors.As(err, &api) || api.StatusCode != http.StatusTooManyRequests { // turned away, it costs nothing
 			m.spend(1, guess) // it may have been read all the same
 		}
-		return "", err
+		return "", false, err
 	}
 	if len(r.Choices) == 0 {
 		m.spend(1, guess)
-		return "", nil
+		return "", false, nil
 	}
 	text := r.Choices[0].Message.Content
 	used := int(r.Usage.TotalTokens)
@@ -175,16 +216,20 @@ func (m *mind) once(ctx context.Context, system, question string) (string, error
 		used = guess + len(text)/4
 	}
 	m.spend(1, used)
-	return text, nil
+	return text, r.Choices[0].FinishReason == "length", nil
 }
 
-var thinking = regexp.MustCompile(`(?s)<think(?:ing)?>.*?</think(?:ing)?>`)
+// thinking is a thought said aloud, one whose end was cut off too.
+var thinking = regexp.MustCompile(`(?s)<think(?:ing)?>.*?(?:</think(?:ing)?>|$)`)
+
+// said is the answer without the thoughts before it.
+func said(text string) string { return strings.TrimSpace(thinking.ReplaceAllString(text, "")) }
 
 // nothing is an empty list on a line of its own, whatever is said around it.
 var nothing = regexp.MustCompile(`(?m)^\s*(?:\x60{3}(?:json)?\s*)?\[\s*\]\s*(?:\x60{3})?\s*$`)
 
 // parse finds the list the model was asked for, whatever it put around it. An empty list is an
-// answer only with nothing written beside it: inside a list cut short there are empty ones too.
+// answer only with nothing written beside it: inside an object cut short there are empty ones too.
 func parse(text string) ([]statement, bool) {
 	items, ok := list(text, "says")
 	good := ok && len(items) == 0
@@ -222,9 +267,10 @@ func parseEndings(text string) ([]ending, bool) {
 	return out, good
 }
 
-// list is the first list of objects in the text; key is a word every one of them has.
+// list is the first list of objects in the text, as far as it goes: of one cut short, the objects
+// that are whole. Key is a word every one of them has.
 func list(text, key string) ([]map[string]any, bool) {
-	text = strings.TrimSpace(thinking.ReplaceAllString(text, ""))
+	text = said(text)
 	for at := 0; ; {
 		i := strings.IndexByte(text[at:], '[')
 		if i < 0 {
@@ -232,7 +278,14 @@ func list(text, key string) ([]map[string]any, bool) {
 		}
 		at += i
 		var items []map[string]any
-		if json.NewDecoder(strings.NewReader(text[at:])).Decode(&items) == nil && len(items) > 0 {
+		dec := json.NewDecoder(strings.NewReader(text[at:]))
+		for _, err := dec.Token(); err == nil && dec.More(); {
+			var x map[string]any
+			if err = dec.Decode(&x); err == nil && x != nil {
+				items = append(items, x)
+			}
+		}
+		if len(items) > 0 {
 			return items, true
 		}
 		at++
@@ -338,7 +391,11 @@ func question(s *subject, journal, language string, old []Line, ls []line) (stri
 		b.WriteString("If they take you for somebody else, that is how they take you, and not who you are.\n")
 	}
 	if len(old) > 0 {
-		b.WriteString("What you knew stays by itself: do not write it again. When something new makes a line of it untrue (it was broken and is mended, you meant to and did), or says it better, put that line's number in instead_of.\n")
+		b.WriteString("What you knew stays by itself: do not write it again. When something new makes a line of it untrue (it was broken and is mended), or says it better, put that line's number in instead_of. " +
+			"So with each line of expect that is over: you did it, gave it up, or it came out otherwise.\n")
+		if s.self {
+			b.WriteString("Who you are does not end with a day. Put a what in the place of a what only to say the same better, keeping all of it that is so.\n")
+		}
 		if len(old) > maxLines-6 {
 			fmt.Fprintf(&b, "There is room for %d more: say several old lines in one, naming them in both lines and instead_of.\n", maxLines-len(old))
 		}
@@ -356,17 +413,18 @@ func whatEnded(who string, old, fresh []Line) string {
 		if i == len(old) {
 			b.WriteString("\nWhat you have learned today:\n")
 		}
-		how := l.By
+		how := l.Says + ", " + l.By
 		if l.Teller != "" {
 			how += " by " + nameOf(l.Teller)
 		}
 		fmt.Fprintf(&b, "%d. (%s) %s\n", i+1, how, l.Text)
 	}
 	fmt.Fprintf(&b, "\nWhich of the lines 1 to %d are no longer so, because of a line learned today? "+
-		"Such as: a thing was broken and is mended, had one look and has another, you meant to do one thing and now mean or have done another.\n", len(old))
+		"Such as: a thing was broken and is mended, had one look and has another. "+
+		"A line of expect is over when you have done it, gave it up or now mean something else, or when it came out otherwise.\n", len(old))
 	b.WriteString("Answer with a JSON array only, an object for each such line, exactly:\n" +
 		`{"old": 1, "new": 9, "was": "the old line, in its own language, said as something past"}` + "\n" +
 		"old: the number of the line no longer so. new: the number of the line learned today that shows it.\n" +
-		"Two lines that can both be true now are both kept: leave them out. If all are still so, answer [].")
+		"Two lines that can both be true now are both kept: leave them out. Who somebody is, what they do and how they look is so until a line learned today says that it changed. If all are still so, answer [].")
 	return b.String()
 }
