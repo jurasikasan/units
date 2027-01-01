@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,7 +124,7 @@ func TestTwoNights(t *testing.T) {
 	assert.Equal(t, first, w.cards(), "a second run changes nothing")
 	assert.Len(t, w.model.Asked(), asked)
 
-	w.threads.Append(sample.Journal()[40:]...)
+	w.threads.Append(sample.Journal()[40:69]...)
 	st = w.run()
 	require.Equal(t, "done", st.State, st.Error)
 	assert.Equal(t, 41, st.From)
@@ -137,10 +138,46 @@ func TestTwoNights(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, w.cards()["urn:space:workshop:"].Now.Number, "not met that day")
-	assert.Equal(t, []string{"told bruno: Бруно её починил.", "seen: Раньше она не горела."}, known(w.cards()["urn:thing:lamp:"]),
-		"what was told gives its place, what was seen is said as past")
+	assert.Equal(t, []string{"told bruno: Бруно её починил.", "told bruno: Была сломана.", "seen: Раньше она не горела."},
+		known(w.cards()["urn:thing:lamp:"]), "what it was is said as past")
 	assert.NotContains(t, known(w.cards()[me]), "guessed: Я не трону лампу.")
-	assert.Equal(t, 1, st.Lines.Past)
+	assert.Equal(t, 3, st.Lines.Past, "the lamp, twice, and how Gleb took her")
+
+	// Places with doors and a hum, two rooms, two Annas, a plan that was carried out.
+	w.threads.Append(sample.Journal()[69:95]...)
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	third := w.cards()
+	assert.Len(t, third, 12, "no card of a door, a room or a hum")
+	assert.Equal(t, []string{"seen: Библиотека с картами на стенах и атласами до потолка.", "seen: Под полом гудит насос."},
+		known(third["urn:space:library:"]), "and nothing of the kitchen's, which has a room too")
+	assert.Equal(t, []string{"seen: Кухня с медными сковородами и длинной доской."}, known(third["urn:space:kitchen:"]))
+	assert.Equal(t, []string{"told anna: Хранит библиотеку."}, known(third["urn:body:anna:"]))
+	assert.Equal(t, []string{"told anna: Повариха, в синем фартуке."}, known(third["urn:guest:anna:"]))
+	assert.Contains(t, known(third[me]), "guessed: Я не певица.", "who she is stays, whatever the model ends")
+	assert.NotContains(t, known(third[me]), "guessed: Вернуть лампу в пятницу.", "she did")
+	assert.Contains(t, known(third["urn:body:bruno:"]), "told bruno: Чинит часы в своей мастерской.")
+	assert.Equal(t, 2, st.Lines.Held)
+
+	// One named in a list, one who did not answer once, a plan given up, and much that was so for a moment.
+	w.threads.Append(sample.Journal()[95:]...)
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	fourth := w.cards()
+	assert.Equal(t, []string{"told lida: Поёт в хоре с Лидой.", "seen: Искал мои пластинки.", "told gleb: Извинился: понял, что ошибся.",
+		"told gleb: Принимал меня за другую Нору."}, known(fourth["urn:body:gleb:"]), "what was said of him is added, and nothing else of his changes")
+	assert.Equal(t, 2, st.Lines.Passing)
+	assert.Subset(t, known(fourth["urn:body:bruno:"]), []string{"told bruno: Тепло меня принял, угостил чаем.", "guessed: Не ответил на моё приветствие."})
+	assert.NotContains(t, known(fourth[me]), "guessed: Пойти в библиотеку за книгой.")
+	assert.Contains(t, known(fourth[me]), "guessed: Я не певица.", "and that is no plan")
+	assert.Equal(t, 1, st.Lines.OfTheDay)
+	whats := 0
+	for _, l := range fourth[me].Now.Lines {
+		if l.Says == "what" {
+			whats++
+		}
+	}
+	assert.Equal(t, 4, whats, "two a day")
 }
 
 func keys(m map[string]Card) (out []string) {
@@ -200,7 +237,7 @@ func (w *world) write(id string, v VersionInput) {
 func TestCardChangedMeanwhile(t *testing.T) {
 	w := newWorld(t, 40)
 	w.run()
-	w.threads.Append(sample.Journal()[40:]...)
+	w.threads.Append(sample.Journal()[40:69]...)
 	bruno := w.id("sight:urn:body:bruno:")
 	by := Line{Says: "what", Text: "By hand.", By: "seen"}
 	done := false
@@ -223,7 +260,7 @@ func TestCardChangedMeanwhile(t *testing.T) {
 	// A hand that never lets go: the run stops, and the next goes on.
 	w = newWorld(t, 40)
 	w.run()
-	w.threads.Append(sample.Journal()[40:]...)
+	w.threads.Append(sample.Journal()[40:69]...)
 	bruno = w.id("sight:urn:body:bruno:")
 	n, hand := 1, false
 	w.memory.Before = func(id string) {
@@ -261,11 +298,14 @@ func TestRubbish(t *testing.T) {
 	w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { return rubbish(rw) }
 	st = w.run()
 	assert.Equal(t, "model_unreadable", st.Reason)
-	assert.Equal(t, 9, st.Spent.Calls)
+	assert.Equal(t, muteAfter, st.Spent.Calls)
+	assert.Equal(t, muteAfter, st.Unreadable.NoList)
 	assert.Positive(t, st.Spent.Tokens, "counted though it does not say")
-	assert.Empty(t, w.cards())
 	w.wrap = nil
-	assert.Equal(t, "done", w.run().State, "nothing is taken for gone through")
+	assert.Equal(t, "done", w.run().State)
+	short := newWorld(t, 40)
+	short.run()
+	w.same(short)
 
 	w = newWorld(t, 40)
 	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
@@ -275,8 +315,117 @@ func TestRubbish(t *testing.T) {
 	}
 	st = w.run()
 	assert.Equal(t, "done", st.State, "one who cannot be told of holds up nobody")
-	assert.Equal(t, []PassedOver{{"urn:body:gleb:", 1, 40}}, st.PassedOver)
-	assert.NotContains(t, w.cards(), "urn:body:gleb:")
+	assert.Equal(t, []PassedOver{{"urn:body:gleb:", 1, 40, true}}, st.PassedOver)
+	assert.Empty(t, known(w.cards()["urn:body:gleb:"]))
+	asked := len(w.model.Asked())
+	w.wrap = nil
+	st = w.run()
+	assert.Equal(t, "done", st.State)
+	assert.Empty(t, st.PassedOver)
+	assert.Len(t, w.model.Asked(), asked+1, "the next run comes back to him, and to nobody else")
+	w.same(short)
+	assert.Equal(t, []Stretch{{"urn:threads:thread:" + thread, 1, 40}}, w.cards()["urn:body:gleb:"].Now.MadeOf)
+}
+
+// same: the lines of the cards are another world's.
+func (w *world) same(as *world) {
+	w.t.Helper()
+	got, want := w.cards(), as.cards()
+	assert.Len(w.t, got, len(want))
+	for k, c := range want {
+		assert.Equal(w.t, known(c), known(got[k]), k)
+	}
+}
+
+// reply is the door's, in the model's words, cut at the limit of its length or not.
+func reply(w http.ResponseWriter, text, finish string) bool {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": finish,
+		"message": map[string]any{"role": "assistant", "content": text}}}})
+	return true
+}
+
+// A long day with somebody, and a model that has too little room for its thoughts about it.
+func TestLongDayUnreadable(t *testing.T) {
+	long := func() *world {
+		w := newWorld(t, 0)
+		for i := 1; i <= 120; i++ {
+			e := percept(i, "hearing", "bruno", "urn:body:bruno:", fmt.Sprintf(`[10:00:00.000 hearing, bruno] "word %d. %s"`, i, strings.Repeat("о", 90)))
+			b, _ := json.Marshal(map[string]any{"seq": e.Seq, "sender": e.Sender, "kind": "create", "at": e.At, "content": []any{
+				map[string]any{"type": "text", "text": e.Content[0].Text},
+				map[string]any{"type": "data", "schema": perceptSchema, "data": e.Content[1].Data}}})
+			w.threads.Append(b)
+		}
+		return w
+	}
+	said := func(q, more string) string { // of the last line of a question, named by its number
+		m := regexp.MustCompile(`(?m)^(\d+)\. .*word (\d+)`).FindAllStringSubmatch(q, -1)
+		return `[{"says":"lived","text":"Up to ` + m[len(m)-1][2] + `.","lines":[` + m[len(m)-1][1] + `],"instead_of":[]}` + more
+	}
+	question := func(r *http.Request) string {
+		var q struct{ Messages []struct{ Content string } }
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		return q.Messages[1].Content
+	}
+
+	w, calls := long(), 0
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		calls++
+		q := question(r)
+		if len([]rune(q)) > maxPiece+4000 {
+			return reply(rw, "<think>So, bruno says [", "length")
+		}
+		if strings.Contains(q, "What you have learned") {
+			return reply(rw, "[]", "stop")
+		}
+		return reply(rw, said(q, `, {"says":"wh`), "length")
+	}
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Empty(t, st.PassedOver)
+	assert.Equal(t, Unreadable{Cut: 1}, st.Unreadable, "cut once, it is not asked the same again")
+	assert.Equal(t, calls-1, st.Salvaged)
+	assert.Equal(t, "Up to 120.", w.cards()["urn:body:bruno:"].Now.Lines[0].Text)
+	assert.Len(t, w.cards()["urn:body:bruno:"].Now.Lines, calls-1)
+
+	// One piece of it that will not be read, whatever is done.
+	w = long()
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		q := question(r)
+		if strings.Contains(q, "word 50.") {
+			return reply(rw, "", "stop")
+		}
+		return reply(rw, said(q, "]"), "stop")
+	}
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	require.Len(t, st.PassedOver, 1)
+	lost := st.PassedOver[0]
+	assert.True(t, lost.Again)
+	assert.True(t, lost.From <= 50 && 50 <= lost.To && lost.To-lost.From < 40, "%+v", lost)
+	assert.Equal(t, 5, st.Unreadable.Empty)
+	ref := "urn:threads:thread:" + thread
+	assert.Equal(t, []Stretch{{ref, 1, lost.From - 1}, {ref, lost.To + 1, 120}, {ref + "#unread", lost.From, lost.To}},
+		w.cards()["urn:body:bruno:"].Now.MadeOf)
+
+	// A night when nothing can be read at all keeps it; one when others can, and it cannot, is the last.
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Empty(t, st.PassedOver)
+	assert.Len(t, w.cards()["urn:body:bruno:"].Now.MadeOf, 3)
+	w.threads.Append(json.RawMessage(strings.Replace(string(sample.Journal()[0]), `"seq": 1,`, `"seq": 121,`, 1)))
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		if strings.Contains(question(r), "word 50.") {
+			return reply(rw, "", "stop")
+		}
+		return reply(rw, "[]", "stop")
+	}
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	require.Len(t, st.PassedOver, 1)
+	assert.False(t, st.PassedOver[0].Again)
+	assert.Equal(t, []Stretch{{ref, 1, 120}}, w.cards()["urn:body:bruno:"].Now.MadeOf)
+	assert.Zero(t, w.run().Spent.Calls)
 }
 
 func TestSilence(t *testing.T) {
@@ -345,11 +494,41 @@ func TestQuota(t *testing.T) {
 	assert.Equal(t, int32(6), n.Load())
 }
 
+// An answer may be long, and a little of the budget is kept for it: what the others took, twice.
+func TestLongAnswers(t *testing.T) {
+	w := newWorld(t, 40)
+	var asked []int
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		var q struct {
+			Max int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		asked = append(asked, q.Max)
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(rw, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"[]"}}],
+			"usage":{"prompt_tokens":1000,"completion_tokens":600,"total_tokens":1600,"completion_tokens_details":{"reasoning_tokens":550}}}`)
+		return true
+	}
+	st := w.run(Budget{Tokens: leastTokens})
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 7*550, st.Reasoning)
+	assert.Equal(t, 16000, asked[0])
+
+	// Cut because the budget had no more, it is not taken for unreadable.
+	w = newWorld(t, 40)
+	w.s.cfg.Answer = 40000
+	w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { return reply(rw, "", "length") }
+	st = w.run(Budget{Tokens: leastTokens})
+	assert.Equal(t, "budget", st.Reason)
+	assert.Zero(t, st.Unreadable)
+	assert.Empty(t, w.cards())
+}
+
 // What is no longer so cannot be read: every line stays, and the run goes on.
 func TestEndingsUnreadable(t *testing.T) {
 	w := newWorld(t, 40)
 	w.run()
-	w.threads.Append(sample.Journal()[40:]...)
+	w.threads.Append(sample.Journal()[40:69]...)
 	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
 		b, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(b))

@@ -14,6 +14,8 @@ import (
 	"github.com/jurasikasan/units/consolidation/sample"
 )
 
+var you = &subject{names: []string{"bruno"}, now: stretchOfDay{journal: "j", there: true}}
+
 const me = "5e1f0c1a-7a3b-4c52-9d0e-3b1f6a2c9d10"
 
 func entry(seq int, sender string, blocks ...Block) Entry {
@@ -129,19 +131,19 @@ func TestRewrite(t *testing.T) {
 		return
 	}
 	var n Tally
-	assert.Equal(t, old, rewrite(old, ev, nil, false, &n), "what was known stays by itself")
+	assert.Equal(t, old, rewrite(old, ev, nil, you, &n), "what was known stays by itself")
 
 	n = Tally{}
-	got := rewrite(old, ev, []statement{{"what", "No beard.", []int{4}, []int{1}}}, false, &n)
+	got := rewrite(old, ev, []statement{{"what", "No beard.", []int{4}, []int{1}}}, you, &n)
 	assert.Equal(t, []string{"No beard.", "A baker.", "Leaves soon."}, texts(got))
 
-	got = rewrite(old, ev, []statement{{"lived", "He has no beard, says he.", []int{5}, []int{1}}}, false, &n)
+	got = rewrite(old, ev, []statement{{"lived", "He has no beard, says he.", []int{5}, []int{1}}}, you, &n)
 	assert.Contains(t, texts(got), "A beard.", "hearsay does not take the place of what was seen")
 
-	got = rewrite(old, ev, []statement{{"what", "I think he is a cook.", []int{6}, []int{2}}}, false, &n)
+	got = rewrite(old, ev, []statement{{"what", "I think he is a cook.", []int{6}, []int{2}}}, you, &n)
 	assert.Contains(t, texts(got), "A baker.", "nor a guess of what was told")
 
-	got = rewrite(old, ev, []statement{{"what", "A baker once, as lida says.", []int{2, 5}, []int{2}}}, false, &n)
+	got = rewrite(old, ev, []statement{{"what", "A baker once, as lida says.", []int{2, 5}, []int{2}}}, you, &n)
 	require.Equal(t, "A baker once, as lida says.", got[0].Text)
 	assert.Equal(t, []Stretch{{"j", 2, 2}, {"j", 11, 11}}, got[0].RestsOn, "its sources go with it")
 
@@ -149,16 +151,16 @@ func TestRewrite(t *testing.T) {
 	got = rewrite(old, ev, []statement{
 		{"what", "a baker", []int{4}, nil}, {"what", "Was baking.", []int{2}, nil}, {"what", "Rich.", nil, nil},
 		{"what", "Poor.", []int{99}, nil}, {"who", "x", []int{4}, nil}, {"what", " ", []int{4}, nil},
-	}, false, &n)
+	}, you, &n)
 	assert.Equal(t, old, got)
 	assert.Equal(t, Tally{Repeated: 2, Unfounded: 2, Malformed: 2}, n)
 
 	n = Tally{}
-	assert.Empty(t, rewrite(nil, ev, []statement{{"what", "I am a singer.", []int{5}, nil}}, true, &n))
+	assert.Empty(t, rewrite(nil, ev, []statement{{"what", "I am a singer.", []int{5}, nil}}, &subject{self: true}, &n))
 	assert.Equal(t, 1, n.ToldOfSelf)
 
 	n = Tally{}
-	got = rewrite(nil, ev, []statement{{"felt", "Calm.", []int{4}, nil}, {"felt", "Hot.", []int{4, 6}, nil}}, false, &n)
+	got = rewrite(nil, ev, []statement{{"felt", "Calm.", []int{4}, nil}, {"felt", "Hot.", []int{4, 6}, nil}}, you, &n)
 	assert.Equal(t, 1, n.Unfelt, "a room does not show what one felt in it")
 	assert.Equal(t, []Line{{Says: "lived", Text: "Hot.", By: "guessed", RestsOn: []Stretch{{"j", 10, 10}, {"j", 12, 12}}}}, got)
 
@@ -175,13 +177,13 @@ func TestRewrite(t *testing.T) {
 	n = Tally{}
 	got = rewrite(full, evf, []statement{
 		{"lived", "new 1", []int{17}, nil}, {"lived", "new 2", []int{17}, nil}, {"lived", "two in one", []int{1, 17}, []int{1}},
-	}, false, &n)
+	}, you, &n)
 	assert.Len(t, got, 16)
 	assert.Equal(t, Tally{Written: 2, Replaced: 1, NoRoom: 1, GuessesGone: 1}, n)
 	assert.NotContains(t, texts(got), "fact 0")
 	assert.Equal(t, []string{"new 1", "two in one"}, texts(got)[:2])
 
-	long := rewrite(nil, ev, []statement{{"what", strings.Repeat("ж", 900), []int{4}, nil}}, false, &n)
+	long := rewrite(nil, ev, []statement{{"what", strings.Repeat("ж", 900), []int{4}, nil}}, you, &n)
 	assert.Len(t, []rune(long[0].Text), 500)
 }
 
@@ -191,17 +193,186 @@ func TestEnd(t *testing.T) {
 		{Says: "what", Text: "was seen", By: "seen"}, {Says: "what", Text: "was told", By: "told"},
 		{Says: "expect", Text: "was meant", By: "guessed"}, {Says: "lived", Text: "happened", By: "told"},
 	}
-	old, fresh := part(now[2:], now)
+	old, fresh := part(now[2:], now, false)
 	assert.Len(t, old, 3, "what happened has happened")
 	require.Len(t, fresh, 2)
 	var n Tally
-	got := end(now, old, fresh, []ending{{1, 4, "it was so once"}, {2, 4, "x"}, {3, 5, ""}, {9, 4, "x"}, {1, 1, "x"}}, &n)
+	got := end(now, old, fresh, []ending{{1, 4, "it was so once"}, {2, 4, "x"}, {3, 5, ""}, {9, 4, "x"}, {1, 1, "x"}}, you, &n)
 	assert.Equal(t, []Line{now[0], now[1], {Says: "what", Text: "it was so once", By: "seen"}, now[5]}, got)
 	assert.Equal(t, Tally{Replaced: 2, Past: 1}, n)
 	n = Tally{}
-	got = end(now, old, fresh, []ending{{1, 4, ""}, {1, 5, "no"}, {2, 5, "no"}}, &n)
+	got = end(now, old, fresh, []ending{{1, 4, ""}, {1, 5, "no"}, {2, 5, "no"}}, you, &n)
 	assert.Equal(t, now, got, "hearsay that leaves no past erases nothing, nor does a guess")
 	assert.Equal(t, 3, n.Outranked)
+}
+
+// Who or what one is goes only for the same said anew; of the owner's own nobody is asked.
+func TestWhoOneIs(t *testing.T) {
+	nora := &subject{self: true, names: []string{"Nora"}}
+	who := Line{Says: "what", Text: "Я новенькая в сером платье, зовут Нора.", By: "guessed"}
+	ev := []evidence{{kind: own, old: 1}, {kind: own, rests: []Stretch{{"j", 9, 9}}}}
+	var n Tally
+	for _, s := range []statement{{"lived", "Вернула лампу.", []int{2}, []int{1}}, {"what", "Я люблю суп.", []int{2}, []int{1}}} {
+		assert.Contains(t, rewrite([]Line{who}, ev, []statement{s}, nora, &n), who)
+	}
+	assert.Equal(t, 2, n.Held)
+	got := rewrite([]Line{who}, ev, []statement{{"what", "Я Нора, новенькая, хожу в сером платье и люблю суп.", []int{2}, []int{1}}}, nora, &n)
+	assert.Len(t, got, 1, "said better, and all of it kept")
+	name := Line{Says: "what", Text: "Я Нора.", By: "guessed"}
+	assert.Contains(t, rewrite([]Line{name}, ev, []statement{{"what", "Я повариха.", []int{2}, []int{1}}}, nora, &n), name)
+	old, _ := part([]Line{who}, []Line{who}, true)
+	assert.Empty(t, old)
+
+	clocks := Line{Says: "what", Text: "Чинит часы.", By: "told", Teller: "bruno"}
+	n = Tally{}
+	lived := Line{Says: "lived", Text: "Получил лампу.", By: "seen"}
+	assert.Equal(t, []Line{lived, clocks}, end([]Line{lived, clocks}, []Line{clocks}, []Line{lived}, []ending{{1, 2, "Чинил часы."}}, you, &n))
+	baker := Line{Says: "what", Text: "Теперь пекарь.", By: "seen"}
+	assert.Equal(t, "Чинил часы.", end([]Line{baker, clocks}, []Line{clocks}, []Line{baker}, []ending{{1, 2, "Чинил часы."}}, you, &n)[1].Text)
+	assert.Equal(t, Tally{Held: 1, Past: 1}, n)
+}
+
+// What one took oneself for by mistake goes the same day, and what is known from before does not.
+func TestSlip(t *testing.T) {
+	nora := func() *subject { return &subject{self: true, now: stretchOfDay{journal: "j", since: 10}} }
+	slip := Line{Says: "what", Text: "Я шью паруса.", By: "guessed", RestsOn: []Stretch{{"j", 12, 12}}}
+	before := Line{Says: "what", Text: "Я новенькая.", By: "guessed", RestsOn: []Stretch{{"j", 3, 3}}}
+	plan := Line{Says: "expect", Text: "Пойти за нитками.", By: "guessed"}
+	ev := []evidence{{old: 1}, {old: 2}, {old: 3}, {kind: told, teller: "lida", rests: []Stretch{{"j", 15, 15}}}}
+	var n Tally
+	got := rewrite([]Line{slip, before, plan}, ev, []statement{{over, "", []int{4}, []int{1, 2, 3}}}, nora(), &n)
+	assert.Equal(t, []Line{before}, got)
+	assert.Equal(t, Tally{Replaced: 2, Held: 1}, n)
+	n = Tally{}
+	got = rewrite([]Line{slip}, ev[:1], []statement{{over, "", []int{1}, []int{1}}}, nora(), &n)
+	assert.Len(t, got, 1, "what shows it is to be lived, not known")
+}
+
+func TestHowTheyAreToMe(t *testing.T) {
+	warm := Line{Says: "toward_me", Text: "Тепло относится ко мне.", By: "guessed"}
+	ev := []evidence{{kind: own, old: 1}, {kind: seen, of: true, rests: []Stretch{{"j", 9, 9}}}}
+	var n Tally
+	got := rewrite([]Line{warm}, ev, []statement{{"toward_me", "Не ответил.", []int{2}, []int{1}}}, you, &n)
+	assert.Len(t, got, 2, "set beside")
+	assert.Equal(t, got, end(got, []Line{warm}, got[:1], []ending{{1, 2, "Был тёплым."}}, you, &n))
+	got = rewrite([]Line{warm}, ev, []statement{{"toward_me", "Тепло относится, но однажды не ответил.", []int{1, 2}, []int{1}}}, you, &n)
+	assert.Len(t, got, 1, "says both")
+	old := []Line{{Says: "toward_me", Text: "c"}, {Says: "toward_me", Text: "b"}, {Says: "toward_me", Text: "a"}, {Says: "toward_me", Text: "first"}}
+	got = rewrite(old, []evidence{4: {kind: seen, of: true, rests: []Stretch{{"j", 9, 9}}}}, []statement{{"toward_me", "new", []int{5}, nil}}, you, &n)
+	require.Len(t, got, 4)
+	assert.Equal(t, "new first", got[0].Text+" "+got[3].Text)
+}
+
+func TestPlansDoNotPileUp(t *testing.T) {
+	var old []Line
+	for i := range 4 {
+		old = append(old, Line{Says: "expect", Text: fmt.Sprint("plan ", i), By: "guessed"})
+	}
+	old[3].By = "told"
+	var n Tally
+	got := rewrite(old, []evidence{4: {kind: own, rests: []Stretch{{"j", 9, 9}}}}, []statement{{"expect", "a new plan", []int{5}, nil}}, you, &n)
+	assert.Equal(t, []string{"a new plan", "plan 0", "plan 1", "plan 3"}, func() (out []string) {
+		for _, l := range got {
+			out = append(out, l.Text)
+		}
+		return
+	}(), "the oldest that was only guessed gives its place")
+	assert.Equal(t, 1, n.PlansGone)
+}
+
+func TestWhatASpaceSoundsLike(t *testing.T) {
+	ls := newReader(me, nil, nil).read([]Entry{
+		percept(1, "hearing", "hum", "urn:space:library:hum:", `at 15:21 you hear hum: "a pump drones"`),
+		percept(2, "hearing", "hum", "urn:space:library:hum:", `at 15:40 you hear hum: "a pump drones"`),
+		percept(3, "hearing", "voice 1", "7f3a91bc", `at 15:41 you hear voice 1: "Hello"`),
+		percept(4, "hearing", "caller", "urn:phone:caller:", `at 15:42 you hear caller: "Hello"`),
+	})
+	require.Len(t, ls, 3, "and told again in the same words it is nothing new")
+	assert.Equal(t, []kind{seen, told, told}, []kind{ls[0].kind, ls[1].kind, ls[2].kind})
+}
+
+func TestComingBack(t *testing.T) {
+	yard, gate, cafe := "urn:space:yard:", "urn:space:yard:gate:", "urn:space:cafe:"
+	var es []Entry
+	for i, s := range []string{yard, gate, yard, cafe, yard, gate} {
+		es = append(es, percept(i+1, "sight", nameOf(s), s, "at 15:21 you see "+nameOf(s)+": it is as it was"))
+	}
+	var got []int
+	for _, l := range newReader(me, nil, nil).read(es) {
+		got = append(got, l.from)
+	}
+	assert.Equal(t, []int{1, 2, 4, 5}, got)
+}
+
+func TestPartsOfAPlace(t *testing.T) {
+	for source, want := range map[string]string{"urn:space:yard:gate:": "urn:space:yard:", "urn:space:yard:": "urn:space:yard:",
+		"urn:space:yard": "urn:space:yard", "urn:thing:gate:": "urn:thing:gate:", "urn:body:x:": "urn:body:x:", "7f3a91bc": "7f3a91bc"} {
+		assert.Equal(t, want, placeOf(source))
+	}
+	read := func(sources ...string) []line {
+		var es []Entry
+		for i, s := range sources {
+			es = append(es, percept(i+1, "sight", nameOf(s), s, "at 15:21 you see "+nameOf(s)+": "+fmt.Sprint(i)))
+		}
+		return newReader(me, nil, nil).read(es)
+	}
+	ls := read("urn:space:yard:", "urn:space:yard:gate:", "urn:space:yard:clock:", "urn:space:cellar:room:")
+	gather(ls, []Card{{ID: "c", Marks: []Mark{{"sight", "urn:space:yard:clock:"}}}})
+	ss := met(ls, nil)
+	require.Len(t, ss, 3)
+	assert.Equal(t, []string{"urn:space:yard:"}, ss[0].sources)
+	assert.Equal(t, 2, ss[0].weight)
+	assert.Equal(t, []string{"urn:space:yard:clock:"}, ss[1].sources, "a part that has a card keeps it")
+	assert.Equal(t, []string{"urn:space:cellar:", "urn:space:cellar:room:"}, ss[2].sources, "with no exits it is met by its parts alone")
+	assert.Equal(t, []string{"cellar"}, ss[2].names)
+}
+
+// A door is called by where it leads, and is of the place where it stands.
+func TestTheNextPlace(t *testing.T) {
+	ls := newReader(me, nil, nil).read([]Entry{
+		percept(1, "sight", "mill", "urn:space:mill:", "at 15:21 you see mill: This is Mill."),
+		percept(2, "sight", "gate", "urn:space:mill:gate:", "at 15:21 you see gate: down to the meadow"),
+		entry(3, me, Block{Type: "tool_call", ID: "a", Name: "go", Args: json.RawMessage(`{"exit":"gate"}`)}),
+		percept(4, "sight", "meadow", "urn:space:meadow:", "at 15:22 you see meadow: This is Meadow."),
+		percept(5, "sight", "mill-gate", "urn:space:meadow:mill-gate:", "at 15:22 you see mill-gate: up to the mill"),
+		percept(6, "sight", "bench", "urn:space:meadow:bench:", "at 15:22 you see bench: a bench"),
+		percept(7, "hearing", "lida", "urn:body:lida:", `at 15:22 you hear lida: "The mill is closed"`),
+	})
+	gather(ls, nil)
+	ss := met(ls, nil)
+	callOut(ss)
+	at := func(s *subject) (out []int) {
+		got, _ := s.occurs(ls, 7, maxEvidence)
+		for _, l := range got {
+			out = append(out, l.from)
+		}
+		return
+	}
+	assert.Equal(t, []int{1, 2, 3, 7}, at(ss[0]))
+	assert.Equal(t, []int{3, 4, 5, 6, 7}, at(ss[1]))
+}
+
+func TestOneNameForTwo(t *testing.T) {
+	young, old := &subject{names: []string{"anna"}}, &subject{names: []string{"anna", "Повариха"}}
+	callOut([]*subject{young, old}, "Nora")
+	assert.False(t, young.named("Анна строгая"))
+	assert.False(t, old.named("Анна строгая"))
+	assert.True(t, old.named("позови повариху"), "a name of its own still says who")
+	namesake := &subject{names: []string{"nora"}}
+	callOut([]*subject{namesake}, "Nora")
+	assert.False(t, namesake.named("Нора, садись"), "the owner is called so")
+}
+
+func TestUnreadStretches(t *testing.T) {
+	u := unread("j")
+	n, left := goneThrough([]Version{
+		{MadeOf: []Stretch{{"j", 1, 4}, {u, 5, 9}}}, {MadeOf: []Stretch{{"another", 1, 99}}}, {},
+	}, "j")
+	assert.Equal(t, 9, n)
+	assert.Equal(t, []Stretch{{u, 5, 9}}, left, "a hand that names no stretch takes nothing back")
+	_, left = goneThrough([]Version{{MadeOf: []Stretch{{u, 5, 9}}}, {MadeOf: []Stretch{{"j", 5, 9}}}}, "j")
+	assert.Empty(t, left)
+	assert.Equal(t, []Stretch{{u, 5, 5}, {u, 8, 9}, {"j", 6, 7}}, without([]Stretch{{u, 5, 9}, {"j", 6, 7}}, u, 6, 7))
 }
 
 func TestParseEndings(t *testing.T) {
@@ -230,6 +401,7 @@ func TestParse(t *testing.T) {
 		`[{"says":"what","text":"x","lines":[1,2],"instead_of":[3]}]`:                                                        ok,
 		"Sure [1]:\n```json\n[{\"says\":\"What \",\"text\":\"x\",\"lines\":[\"1\",\"#2\"],\"instead_of\":3}]\n``` done":      ok,
 		`<think>[{"says":"what","text":"no"}]</think>{"items":[{"says":"what","text":"x","lines":"1, 2","instead_of":[3]}]}`: ok,
+		`[{"says":"what","text":"x","lines":[1,2],"instead_of":[3]},{"says":"what","text":"cut sh`:                           ok,
 		`[]`:                             nil,
 		"```json\n[]```":                 nil,
 		"Nothing new:\n```json\n[]\n```": nil,
@@ -239,7 +411,7 @@ func TestParse(t *testing.T) {
 		assert.Equal(t, want, got, in)
 	}
 	for _, in := range []string{"", "nothing", "null", "I keep [] of it", `[1,2]`, `[{"text":"no says"}]`,
-		`[{"says":"what","text":"cut short","lines":[1],"instead_of":[]},{"says":"wh`,
+		`[{"says":"what","text":"cut in the first","lines":[1],"instead_of":[]`, "<think>[{\"says\":\"what\",\"text\":\"a draft\"}] or",
 		"[{\"says\": \"what\", \"lines\":\n[]\n"} {
 		_, good := parse(in)
 		assert.False(t, good, in)
@@ -252,9 +424,10 @@ func TestJoin(t *testing.T) {
 }
 
 func TestNamed(t *testing.T) {
-	s := &subject{names: []string{"bruno", "lida", "xy"}}
+	s := &subject{names: []string{"bruno", "lida", "xy", "mira"}}
+	callOut([]*subject{s})
 	for text, want := range map[string]bool{"А Бруно был пекарем": true, "видела Лиду": true, "in Bruno's hands": true,
-		"solid": false, "xy": false, "Глеб": false} {
+		"solid": false, "этот мир": false, "мирно": false, "у Миры": true, "с Мирой": true, "xy": false, "Глеб": false} {
 		assert.Equal(t, want, s.named(text), text)
 	}
 }

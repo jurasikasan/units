@@ -1,4 +1,4 @@
-// Package sample is two made-up days of a made-up Nora: her journal as the brain writes one,
+// Package sample is four made-up days of a made-up Nora: her journal as the brain writes one,
 // what it bears and what it does not, and what a stand-in for a model says of it.
 package sample
 
@@ -40,7 +40,9 @@ type Key struct {
 	Cards   map[string]struct {
 		Bears []Fact `json:"bears"`
 		Not   []Fact `json:"not"`
-		Over  []Fact `json:"over"` // what is no longer so after the last night
+		// Moment is what was so for a moment, and is not who the owner is.
+		Moment []Fact `json:"moment"`
+		Over   []Fact `json:"over"` // what is no longer so after the last night
 	} `json:"cards"`
 }
 

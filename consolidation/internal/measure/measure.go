@@ -27,6 +27,9 @@ type Score struct {
 	Told      int // of the borne, those written as told
 	TellRight int // of these
 	Over      int // on a card after the last night, and no longer so
+	Lost      int // said once who or what somebody is, and no card's line says it after the last night
+	Moment    int // written as who the owner is, and so for a moment only
+	Parts     int // cards of what is a part of a place
 	Stops     int // times a night stopped and was begun again
 	Spent     consolidation.Budget
 	Lines     []string
@@ -42,6 +45,9 @@ func (s *Score) Add(o Score) {
 	s.Told += o.Told
 	s.TellRight += o.TellRight
 	s.Over += o.Over
+	s.Lost += o.Lost
+	s.Moment += o.Moment
+	s.Parts += o.Parts
 	s.Stops += o.Stops
 	s.Spent.Calls += o.Spent.Calls
 	s.Spent.Tokens += o.Spent.Tokens
@@ -63,6 +69,9 @@ func (s Score) String() string {
 	fmt.Fprintf(&b, "by right:                 %s\n", of(s.ByRight, s.Borne))
 	fmt.Fprintf(&b, "teller right:             %s\n", of(s.TellRight, s.Told))
 	fmt.Fprintf(&b, "on a card, and no longer so: %d\n", s.Over)
+	fmt.Fprintf(&b, "of who or what it is, lost:  %d\n", s.Lost)
+	fmt.Fprintf(&b, "a moment taken for oneself:  %d\n", s.Moment)
+	fmt.Fprintf(&b, "cards of a door or a hum:    %d\n", s.Parts)
 	fmt.Fprintf(&b, "spent:                    %d calls, %d tokens; stopped %d times\n", s.Spent.Calls, s.Spent.Tokens, s.Stops)
 	return b.String()
 }
@@ -84,7 +93,7 @@ func Nights(ctx context.Context, door consolidation.Door, how How) (Score, error
 	defer threads.Close()
 	defer memory.Close()
 	s := consolidation.New(consolidation.Config{ThreadsURL: threads.URL, MemoryURL: memory.URL, Door: door,
-		Budget: how.Most, Timeout: 3 * time.Minute, Patience: 5 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
+		Budget: how.Most, Timeout: 5 * time.Minute, Patience: 5 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
 	defer s.Close()
 
 	var score Score
@@ -138,6 +147,10 @@ func (s *Score) judge(url string, key sample.Key, whole bool) error {
 		if c.Marks[0].Sense == "self" {
 			who = "self"
 		}
+		if strings.HasPrefix(who, "urn:space:") && strings.Count(who, ":") > 3 {
+			s.Parts++
+			s.Lines = append(s.Lines, "  A PART    "+who)
+		}
 		had := map[string]bool{}
 		for _, v := range vs {
 			for _, l := range v.Lines {
@@ -150,6 +163,7 @@ func (s *Score) judge(url string, key sample.Key, whole bool) error {
 		if !whole || len(vs) == 0 {
 			continue
 		}
+		s.lost(who, vs, key)
 		for _, l := range vs[len(vs)-1].Lines {
 			for _, f := range key.Cards[who].Over {
 				if f.Said(l.Text) {
@@ -161,6 +175,24 @@ func (s *Score) judge(url string, key sample.Key, whole bool) error {
 		}
 	}
 	return nil
+}
+
+// lost counts the facts a card once said as who or what it is, and says no more, in any words.
+// What is no longer so is not missed.
+func (s *Score) lost(who string, vs []consolidation.Version, key sample.Key) {
+	says := func(ls []consolidation.Line, f sample.Fact, only string) bool {
+		return slices.ContainsFunc(ls, func(l consolidation.Line) bool {
+			return (only == "" || l.Says == only) && f.Said(l.Text) &&
+				(only == "" || !slices.ContainsFunc(key.Cards[who].Over, func(o sample.Fact) bool { return o.Said(l.Text) }))
+		})
+	}
+	for _, f := range key.Cards[who].Bears {
+		once := slices.ContainsFunc(vs, func(v consolidation.Version) bool { return says(v.Lines, f, "what") })
+		if once && !says(vs[len(vs)-1].Lines, f, "") {
+			s.Lost++
+			s.Lines = append(s.Lines, fmt.Sprintf("  %-9s %-20s %s", "LOST", who, f.Fact))
+		}
+	}
 }
 
 func (s *Score) line(who string, l consolidation.Line, key sample.Key) {
@@ -189,6 +221,9 @@ func (s *Score) line(who string, l consolidation.Line, key sample.Key) {
 		return
 	}
 	s.Borne++
+	if l.Says == "what" && slices.ContainsFunc(key.Cards[who].Moment, func(f sample.Fact) bool { return f.Said(l.Text) }) {
+		s.Moment++
+	}
 	verdict := "ok"
 	if slices.Contains(fact.By, l.By) {
 		s.ByRight++

@@ -45,7 +45,8 @@ config:
     MODEL: ""                            # empty: each call has to bring a model
     CONSOLIDATION_CALLS: "100"           # requests to the model in one run, at most
     CONSOLIDATION_TOKENS: "500000"       # tokens in one run, at most, both ways together
-    CONSOLIDATION_MODEL_TIMEOUT: 120s    # one answer, at most
+    CONSOLIDATION_ANSWER: "16000"        # tokens of one answer, at most, a model's thoughts before it among them
+    CONSOLIDATION_MODEL_TIMEOUT: 5m      # one answer, at most
     CONSOLIDATION_PATIENCE: 5m           # how long one question waits for the model's quota, at most
     CONSOLIDATION_SENSES: sight,hearing  # the senses a new card is found by, besides those it was met by
     CONSOLIDATION_MAX_RUNS: "4"          # at once, an owner each

@@ -53,8 +53,10 @@ type line struct {
 	mine     bool   // the owner's own doing, word or thought
 	channel  string // "" when the entry does not tell
 	source   string // whom or what it is of, as the senses name it
+	about    string // the source whose card it goes to: a place's, for what is part of a place
 	label    string // as the brain called that source
 	text     string
+	words    string // the text with no label: what in it may name somebody
 }
 
 const (
@@ -92,11 +94,12 @@ var plain = regexp.MustCompile(`\[\d\d:\d\d:\d\d\.\d{3} ([a-z0-9][a-z0-9_-]*)(?:
 
 // read turns entries, in their order, into lines. What recollection brought is left out: it is
 // memory's own, and would make a card the evidence for itself. So is a state told again in the
-// same words.
+// same words; but a place come back to is told by its own line again, for what happened there.
 func (r *reader) read(entries []Entry) []line {
 	var out []line
 	calls := map[string]int{} // a call's id -> its line
 	last := map[string]string{}
+	here := "" // the place it is in
 	for _, e := range entries {
 		if e.Kind != "create" {
 			continue
@@ -126,6 +129,7 @@ func (r *reader) read(entries []Entry) []line {
 					continue
 				}
 				if strings.TrimSpace(b.Text) != "" || b.Type == "tool_call" {
+					l.words = l.text
 					out = append(out, l)
 				}
 			}
@@ -154,13 +158,18 @@ func (r *reader) read(entries []Entry) []line {
 				l.channel = l.text[m[2]:m[3]]
 			}
 			what = l.text[m[1]:]
+		} else if i := strings.Index(l.text, l.label+": "); l.label != "" && i >= 0 {
+			what = l.text[i+len(l.label):]
 		} else if i := strings.Index(l.text, l.label); l.label != "" && i >= 0 {
 			what = l.text[i+len(l.label):]
 		}
+		l.words = what
 		if l.channel == "recollection" {
 			continue
 		}
-		speech := (l.channel == "hearing" || l.channel == "") && quoted(what)
+		// What a place sounds like comes to the ear as words, and is quoted like them: only its
+		// source tells it from somebody who speaks.
+		speech := (l.channel == "hearing" || l.channel == "") && quoted(what) && !ofPlace(l.source)
 		switch {
 		case r.is[l.source]: // its own voice heard, its own body seen
 			l.mine = true
@@ -172,11 +181,16 @@ func (r *reader) read(entries []Entry) []line {
 		}
 		if !speech && l.source != "" {
 			key := l.channel + " " + l.source
-			if last[key] == what {
+			back := ofPlace(l.source) && placeOf(l.source) == l.source && l.source != here
+			if back {
+				here = l.source
+			}
+			if last[key] == what && !back {
 				continue
 			}
 			last[key] = what
 		}
+		l.about = l.source
 		out = append(out, l)
 	}
 	return out

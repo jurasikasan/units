@@ -92,7 +92,7 @@ func Answer(question string) string {
 	}
 	out := []item{}
 	for _, a := range sample.Answers() {
-		if a.About != who[1] || number(a.Text) != "" {
+		if a.About != who[1] || a.Text != "" && number(a.Text) != "" {
 			continue
 		}
 		it := item{Says: a.Says, Text: a.Text, Lines: []json.Number{}, InsteadOf: []json.Number{}}
