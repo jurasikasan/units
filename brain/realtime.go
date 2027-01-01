@@ -41,7 +41,7 @@ type passage struct {
 	mu    sync.Mutex
 	ps    []Percept // perceived, not yet taken
 	wrote []written // written, not yet told to the loop
-	hands bool      // what the body's hands hold has changed
+	anew  bool      // what is so now has changed
 	wake  chan struct{}
 }
 
@@ -75,19 +75,19 @@ func (g *passage) take() []Percept {
 	return ps
 }
 
-func (g *passage) handsChanged() {
+func (g *passage) changed() {
 	g.mu.Lock()
-	g.hands = true
+	g.anew = true
 	g.mu.Unlock()
 	poke(g.wake)
 }
 
-func (g *passage) takeHands() bool {
+func (g *passage) takeChanged() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	changed := g.hands
-	g.hands = false
-	return changed
+	anew := g.anew
+	g.anew = false
+	return anew
 }
 
 func (g *passage) waiting() int {
@@ -210,7 +210,6 @@ type seated struct {
 	mu    sync.Mutex
 	body  *Body // a session of its own: a list that fails drops no act
 	tools []openai.ChatCompletionToolUnionParam
-	hands *Hands
 	pics  map[string][]byte
 }
 
@@ -326,7 +325,7 @@ func (s *seated) sleep() time.Duration {
 // perceive takes what has come: each percept in its words, once, before the
 // person and into memory.
 func (s *seated) perceive() {
-	if s.m.live.takeHands() {
+	if s.m.live.takeChanged() {
 		s.need(s.m.now().Add(liveBeat))
 	}
 	zone := s.m.zone.Load()
@@ -503,9 +502,11 @@ func (s *seated) ask() {
 		r := reply{n: f.standing.N}
 		r.tools = s.offered(ctx)
 		s.paint(ctx, &f)
-		if h := s.holds(ctx); h != nil {
-			f.msgs = append(f.msgs, openai.UserMessage(h.Line()))
-			f.standing.IDs = append(f.standing.IDs, h.id())
+		if s.body != nil {
+			for _, now := range s.m.soNow(ctx, s.body) {
+				f.msgs = append(f.msgs, openai.UserMessage(now.Text))
+				f.standing.IDs = append(f.standing.IDs, now.id())
+			}
 		}
 		r.answer, r.err = f.model.ThinkStanding(ctx, f.msgs, r.tools, f.standing)
 		s.replies <- r
@@ -637,28 +638,6 @@ func (s *seated) offered(ctx context.Context) []openai.ChatCompletionToolUnionPa
 	}
 	s.tools = tools
 	return tools
-}
-
-// holds is what the body's hands hold now; a body that does not say soon, what
-// it said last.
-func (s *seated) holds(ctx context.Context) *Hands {
-	if s.body == nil {
-		return nil
-	}
-	hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	h, err := s.body.Hands(hctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		if ctx.Err() == nil {
-			s.m.Counts.BodyErrors.Add(1)
-			s.m.Log.Warn("body: what its hands hold not read, the last telling stands", "err", err.Error())
-		}
-		return s.hands
-	}
-	s.hands = h
-	return h
 }
 
 // paint puts the pictures in, each fetched once while it is shown.

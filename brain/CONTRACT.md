@@ -1,10 +1,5 @@
 # brain — contract
 
-Revision 31 (UNIT-274): a mind is told what its body's hands hold now, each thing by the id the
-body's acts take, in the last message of every request (§2.3); a realtime turn is asked for anew
-when that changes (§2.9). It is read of the body (its revision 26) before each thought and never
-remembered. A body that does not tell it — an earlier one, or one no space tells — leaves requests
-as they were.
 Revision 30 (UNIT-165): a policy may be a **realtime seat** (`realtime: true`,
 `BRAIN_REALTIME`; default: no): a person there lives as it goes. A turn is always held for
 them, with what there is now; what is perceived is told within a moment and remembered as it
@@ -201,8 +196,9 @@ sense keeps):
 | `*.start-of-input` | `request_id`, `input_type`, `urgency` | something is starting on the channel: holds the tick (§3) until a recognition with the same `request_id` comes, or `BRAIN_MAX_WAIT`; at `reframe` or `interrupt`, an onset (§3.1) |
 | `*.recognition-complete` | `request_id`, `started_at` (required), `ended_at` (absent or before `started_at`: = `started_at`), `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `is_state`, `visit` (§3), `frame`, `frame_error`; with no words and no frame, the scalar fields its `input_type` tells (§2.3) | a percept |
 
-`body.hands-changed` (body CONTRACT §2.2) is no percept: it has a realtime turn asked for anew
-(§2.9), and nothing in it is read. Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
+`*.current-state`, a sense saying what is so now, is no percept: it starts no thought and is
+not remembered. It has a realtime turn asked for anew (§2.9), and nothing in it is read: what is
+so now is read of the body (§2.5). Every other type is ignored and counted. An entry without `ce_type`, `ce_source` or `ce_id`,
 with `data` that is not JSON, or a recognition without `started_at`, is malformed: counted,
 logged, dropped. A recognition with no `text`, no `read` and no `frame` is told by its
 `input_type` and its scalar fields (§2.3, *Recognitions with no words*); one with nothing
@@ -290,23 +286,14 @@ default, `auto`) — some models hang on `required`, some ignore it:
   `data:` URL, so the model's side never reaches our stores. A frame not fetched is the
   text part `(the frame of this could not be fetched)` instead.
 
-- **what the hands hold**, when the body tells it (`body://hands`, §2.5): one `user` message,
-  the last of the request, after the new moments, or after the act's answer a thought goes on from
-  (§2.5):
-
-  | The hands | The message |
-  |---|---|
-  | one thing | `In your hands now: coffee-1 (a cup of black coffee).` |
-  | several | `In your hands now: coffee-1 (a cup of black coffee); phone-1 (a black phone).` |
-  | nothing | `Your hands are empty now.` |
-
-  Each by the id `drop` and `give` take, in the brackets what it looks like (left out when it has
-  no words). It is a state of now: read as the request is made, told once in it, not a percept —
-  no time, no sense, it starts no thought, and is not written to memory, so an older one is never
-  recalled beside it. Last, so that all before it still begins as the request before did. A
-  body that does not tell it, or cannot be asked, has nothing said of its hands: never that they
-  are empty. Somebody who gives a thing is seen to (space CONTRACT §6.2), and that starts a
-  thought as any percept.
+- **what is so now**, by what the body's senses say of it (`body://now`, §2.5): one `user` message
+  per sense that says something, its words as the sense gave them (`In your hands now: coffee-1
+  (a cup of black coffee).`), the last of the request, after the new moments, or after the act's
+  answer a thought goes on from (§2.5). Read as the request is made, told once in it, not a
+  percept: no time, no sense, it starts no thought, and is not written to memory, so an older one
+  is never recalled beside it. Last, so that all before it still begins as the request before did.
+  A channel whose gate is closed is left out. When nothing says it, or the body cannot be asked,
+  nothing is said, and never what was so before.
 
 **Pictures only to a model that takes them.** A model that takes no images answers a
 request with an `image_url` part with an error (a 400), and the whole thought is lost.
@@ -578,9 +565,10 @@ Without it the brain thinks and does nothing: no tools are offered, nothing is c
   thought without tools: logged and counted (`body_errors`). A
   tool call in the answer to a thought offered no tools is no act: ignored and counted
   (`ignored_calls`).
-- **Its hands.** After the tools the resource `body://hands` is read (body CONTRACT §2.3), at
-  most 2 s, and told as §2.3 says. A body that refuses it, or answers `null`, does not tell; one
-  that does not answer is counted (`body_errors`) and the thought goes without it.
+- **What is so now.** After the tools the resource `body://now` is read (body CONTRACT §2.3):
+  `[{"channel", "text", "since"}]`, at most 2 s, and told as §2.3 says. A body that refuses it has
+  nothing to tell; one that does not answer is counted (`body_errors`) and the thought goes
+  without it.
 - **Its traceparent.** Each act is called with a W3C traceparent of the brain's own in
   `_meta.traceparent`, remembered (the last 256): the body copies it onto its record of the
   act, which the brain then knows as its own (§2.1).
@@ -681,7 +669,7 @@ JSON lines on stdout. Each percept taken: `msg: percept`, `channel`, `type`, `re
 (received − ended_at), `frame`, `empty`. Each thought: `msg: thought`, `thought`,
 `span_start`, `span_end` (perception), `lag_ms` (answered − span_end), `model_ms`,
 `percepts`, `moments`, `images`, `channels`, `ce_time_first`, `ce_time_last` (transport),
-`recalled` (entries read back, §2.3), `hands` (what was told of them, absent when nothing was), `prompt_tokens` and `cached_tokens` (of them, taken from
+`recalled` (entries read back, §2.3), `now` (what was told as so now, absent when nothing was), `prompt_tokens` and `cached_tokens` (of them, taken from
 a prefix cache) when the provider tells them, `tools` (offered), `calls` (made by the model), `images_withheld` (frames not sent: the
 model takes no pictures, §2.3), `stamps_stripped` (percept line heads taken off the
 thought, §2.4), `held_ms` (a thought that was held, §3.1); with acts in a row (§2.5), `row`
@@ -910,16 +898,15 @@ of the loop's thoughts (§3, 4–7); the gate, repeats and labels are as ever.
 - **What a turn holds**: the system prompt, then the recall window (`recall`, `recall_low`),
   from the process's own copy of it, and whatever no turn has shown yet, however much. Pictures
   go with a percept when it is first shown, and while nobody has answered since, the last four.
-- **What the hands hold** is its last message, as a model's (§2.3). When it changes
-  (`body.hands-changed` on a stream the brain reads) the turn is asked for anew some 150 ms later,
-  with nothing perceived. A body that does not answer in 2 s: the last telling stands. The tools
-  of a thing just taken up come when it answers its body, which may be after that turn: they are
-  in the next.
+- **What is so now** is its last messages, as a model's (§2.3). When a sense says it anew
+  (`*.current-state` on a stream the brain reads) the turn is asked for anew some 150 ms later,
+  with nothing perceived. The tools of a thing just taken up come when it answers its body, which
+  may be after that turn: they are in the next.
 - **Ids**: `realtime.ids` names each message: `""` the system prompt; a percept, a thought and an
   act by an id that memory keeps (the note beside the line, `id`; made of the event's `ce_source`
   and `ce_id` for a percept), a call and its answer by the same; an entry from before by its
-  `seq`. The same in every turn, of a brain made anew too. What the hands hold is `hands-<ms>`, of
-  the moment it last changed: another id with each change.
+  `seq`. The same in every turn, of a brain made anew too. What is so now is
+  `now-<channel>-<ms>`, of the moment it last changed: another id with each change.
 - **Acts**: an answer is done as a model's (§2.5), one at a time in the order they were given;
   the turn is held meanwhile, and another may be given at any moment. The call is remembered as
   it begins, its answer when it is over, what was perceived in between between them. A call

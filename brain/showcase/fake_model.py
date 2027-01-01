@@ -15,8 +15,8 @@ Under /body it is a body's MCP door (UNIT-257) with one tool, speak_aloud,
 that goes on speaking for SPEAK seconds or until it is cancelled; what it
 was told to say and whether it was cut short is on GET /body/acts.
 
-Under /hands it is both (UNIT-278): a model that never stops by itself, each
-answer a call of look_around (GET /hands/requests), and a body whose one tool
+Under /restless it is both (UNIT-278): a model that never stops by itself, each
+answer a call of look_around (GET /restless/requests), and a body whose one tool
 that is, answering the same each time.
 
 A request of the model "elder" is answered with its usage (UNIT-283), as by an
@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REQUESTS = []
 SLOW_REQUESTS = []
-HANDS_REQUESTS = []
+RESTLESS_REQUESTS = []
 SLOW = 6
 ACTS = []       # {"id", "text", "done", "cancelled"}
 CANCELS = {}    # an act's JSON-RPC id -> the event that stops it
@@ -71,9 +71,9 @@ class Door(BaseHTTPRequestHandler):
             self._json(200, SLOW_REQUESTS)
         elif self.path == "/body/acts":
             self._json(200, ACTS)
-        elif self.path == "/hands/requests":
-            self._json(200, HANDS_REQUESTS)
-        elif self.path in ("/body/mcp", "/hands/mcp"):
+        elif self.path == "/restless/requests":
+            self._json(200, RESTLESS_REQUESTS)
+        elif self.path in ("/body/mcp", "/restless/mcp"):
             self._json(405, {"error": "no stream of its own"})
         elif self.path == "/v1/model/info":
             # As LiteLLM answers it: one item per deployment; the group brain
@@ -98,10 +98,10 @@ class Door(BaseHTTPRequestHandler):
         if method == "initialize":
             result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
                       "serverInfo": {"name": "fake_body", "version": "0"}}
-        elif method == "tools/list" and self.path == "/hands/mcp":
+        elif method == "tools/list" and self.path == "/restless/mcp":
             result = {"tools": [{"name": "look_around", "description": "Look around.",
                                  "inputSchema": {"type": "object"}}]}
-        elif method == "tools/call" and self.path == "/hands/mcp":
+        elif method == "tools/call" and self.path == "/restless/mcp":
             result = {"content": [{"type": "text", "text": '{"asked": ["eye"]}'}]}
         elif method == "tools/list":
             result = {"tools": [{"name": "speak_aloud", "description": "Say it aloud.",
@@ -122,19 +122,19 @@ class Door(BaseHTTPRequestHandler):
         self._json(200, {"jsonrpc": "2.0", "id": call["id"], "result": result})
 
     def do_POST(self):
-        if self.path in ("/body/mcp", "/hands/mcp"):
+        if self.path in ("/body/mcp", "/restless/mcp"):
             self._mcp()
             return
-        if self.path not in ("/v1/chat/completions", "/hands/v1/chat/completions", "/slow/v1/chat/completions"):
+        if self.path not in ("/v1/chat/completions", "/restless/v1/chat/completions", "/slow/v1/chat/completions"):
             self._json(404, {"error": "not found"})
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         s = summary(body)
-        if self.path.startswith("/hands/"):
-            HANDS_REQUESTS.append(s)
-            print(f"hands model: {len(s['messages'])} messages; it looks around", flush=True)
+        if self.path.startswith("/restless/"):
+            RESTLESS_REQUESTS.append(s)
+            print(f"restless model: {len(s['messages'])} messages; it looks around", flush=True)
             self._json(200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": "", "tool_calls": [
-                {"id": f"call_{len(HANDS_REQUESTS)}", "type": "function",
+                {"id": f"call_{len(RESTLESS_REQUESTS)}", "type": "function",
                  "function": {"name": "look_around", "arguments": "{}"}}]}}]})
             return
         if self.path.startswith("/slow/"):

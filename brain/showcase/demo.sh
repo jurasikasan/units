@@ -408,38 +408,38 @@ u.urlopen(u.Request(BRAIN + "/brains/listener", method="DELETE"))
 
 # Acts in a row (UNIT-273, UNIT-278): the bound is the policy's, over the
 # spec's (1), and the model never stops by itself.
-hands_policy = {"model_url": MODEL + "/hands/v1", "model": "hands", "timeout": "30s"}
-put(BRAIN + "/brains/hands", {"senses": ["hands_events"], "body": MODEL + "/hands", "keep": "60s",
-                              "policy": {**hands_policy, "acts_in_row": 4}})
-hands = lambda: get(MODEL + "/hands/requests")
+restless_policy = {"model_url": MODEL + "/restless/v1", "model": "restless", "timeout": "30s"}
+put(BRAIN + "/brains/restless", {"senses": ["restless_events"], "body": MODEL + "/restless", "keep": "60s",
+                              "policy": {**restless_policy, "acts_in_row": 4}})
+restless = lambda: get(MODEL + "/restless/requests")
 
 
 def shown(text):
     at = iso(datetime.now(timezone.utc))
-    publish("hands_events", "/senses/sight", "sightrecog.recognition-complete", "hands",
+    publish("restless_events", "/senses/sight", "sightrecog.recognition-complete", "restless",
             {"request_id": str(uuid.uuid4()), "completion_cause": "success", "text": text, "input_type": "description",
              "source": "urn:thing:phone:", "is_state": True, "started_at": at, "ended_at": at})
 
 
 def asked(n):
     """n requests, and no more come."""
-    ok = wait(lambda: len(hands()) >= n, 12)
+    ok = wait(lambda: len(restless()) >= n, 12)
     time.sleep(1.5)
-    return ok and len(hands()) == n
+    return ok and len(restless()) == n
 
 
 shown("Anna: hello")
-check(asked(2) and hands()[1]["messages"][-1]["role"] == "tool",
+check(asked(2) and restless()[1]["messages"][-1]["role"] == "tool",
       "it goes on from its act's answer, and stops when the same act is answered the same")
 shown("Anna: where are you?")
 check(asked(4), "a message on the phone in hand is thought about, and gone on from again")
-c = get(BRAIN + "/brains/hands")["counts"]
+c = get(BRAIN + "/brains/restless")["counts"]
 check(c["went_on"] == 2 and c["rows_repeated"] == 2 and c["rows_bounded"] == 0, "counted: two rows ended by a repeat")
-put(BRAIN + "/brains/hands/policy", {**hands_policy, "acts_in_row": 1})
+put(BRAIN + "/brains/restless/policy", {**restless_policy, "acts_in_row": 1})
 shown("Anna: well?")
 check(asked(5), "the policy at acts_in_row 1: one act, and still")
-check(get(BRAIN + "/brains/hands")["counts"]["acts"] == 5, "the same brain, changed alive")
-u.urlopen(u.Request(BRAIN + "/brains/hands", method="DELETE"))
+check(get(BRAIN + "/brains/restless")["counts"]["acts"] == 5, "the same brain, changed alive")
+u.urlopen(u.Request(BRAIN + "/brains/restless", method="DELETE"))
 
 # Recall in steps (UNIT-283): two entries a thought, its percept and itself, and
 # the join before them; what is recalled is 1, 3, 5, 7, 9 entries, then cut.
