@@ -63,6 +63,11 @@ type Going struct {
 	Exit string `json:"exit"`
 }
 
+// Doing is set_state's answer: what the body is doing now, null when cleared.
+type Doing struct {
+	State *State `json:"state"`
+}
+
 // perceiving is the perceiving organs named, in the body's order (ear, eye),
 // each once; none named, every one the body has. A mouth perceives nothing;
 // an organ the body has not, or no organ at all, is bad_argument.

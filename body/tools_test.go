@@ -73,7 +73,7 @@ func unknown(t *testing.T, cs *mcp.ClientSession, name string, args any) {
 // one. A refused call is no act.
 func TestTheToolsABodyHas(t *testing.T) {
 	r := newPhraseRig(t, Spec{Senses: []string{"hearing"},
-		Tools: &ToolFilter{Deny: []string{"pick_up", "drop", "give", "go", "look_around", "phone__dial"}}}, HostConfig{SpaceURL: "http://space.test"})
+		Tools: &ToolFilter{Deny: []string{"pick_up", "drop", "give", "go", "look_around", "set_state", "phone__dial"}}}, HostConfig{SpaceURL: "http://space.test"})
 	base := r.srv.URL + "/bodies/a"
 	offered(t, r.cs, "speak_aloud", "skip_turn")
 	unknown(t, r.cs, "give", map[string]any{"thing": "phone", "to": "b"})
@@ -112,7 +112,7 @@ func TestTheToolsABodyHas(t *testing.T) {
 		t.Fatalf("a refused change changed it: %s", raw)
 	}
 	put(`{}`, http.StatusOK)
-	offered(t, r.cs, "speak_aloud", "look_around", "pick_up", "drop", "give", "go", "skip_turn", "phone__dial")
+	offered(t, r.cs, "speak_aloud", "look_around", "pick_up", "drop", "give", "go", "set_state", "skip_turn", "phone__dial")
 	if r.hearing.openCount() != opens || len(r.hearing.closed()) != 0 || len(heldOf(t, r.srv.URL)) != 1 {
 		t.Fatal("the filter's change touched the ear's session or the hands")
 	}

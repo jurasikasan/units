@@ -64,7 +64,7 @@ func (b *Body) PickUp(ctx context.Context, id, traceparent string) error {
 	if _, err := b.have(g); err != nil {
 		return err
 	}
-	b.handsChanged()
+	b.changed()
 	return nil
 }
 
@@ -96,7 +96,7 @@ func (b *Body) part(ctx context.Context, id, how string, in map[string]string, t
 	b.asked = nil
 	if t := b.held[id]; err == nil && !a.put && t != nil {
 		b.release(t)
-		b.handsChanged()
+		b.changed()
 	}
 	return err
 }

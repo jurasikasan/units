@@ -31,6 +31,10 @@ type goIn struct {
 	Exit string `json:"exit" jsonschema:"the exit, by its name: what space calls it, the last part of urn:space:<place>:<exit>: you perceived it by"`
 }
 
+type stateIn struct {
+	Text string `json:"text" jsonschema:"what you are doing, as somebody looking at you would put it: 'sitting at a desk, writing in a notebook'; empty: nothing in particular any more"`
+}
+
 type lookIn struct {
 	Organs []string `json:"organs,omitempty" jsonschema:"which senses to take in anew through: ear, eye; none named, all you have"`
 }
@@ -81,14 +85,31 @@ func (b *Body) MCPServer() *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "go",
 		Description: "Go through an exit you perceive around you, to the place it leads to, with what you hold. " +
-			"Whether it leads anywhere is the world's: when it does, you perceive that place next. Answers at once.",
+			"Whether it leads anywhere is the world's: when it does, you perceive that place next. Answers at once. " +
+			"What you were doing (set_state) is over.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in goIn) (*mcp.CallToolResult, Going, error) {
 		if err := CheckExit(in.Exit); err != nil {
 			return nil, Going{}, fmt.Errorf("bad_argument: exit: %v", err)
 		}
-		res, err := b.act(ctx, "go", in, traceparent(req), func() (any, error) { return Going(in), nil })
+		res, err := b.act(ctx, "go", in, traceparent(req), func() (any, error) {
+			b.SetState(ctx, "") // who gets up to go sits at no desk, wherever the exit leads
+			return Going(in), nil
+		})
 		g, _ := res.(Going)
 		return nil, g, err
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "set_state",
+		Description: "Say what you are doing from now on, for others to see beside your looks: \"sitting at a desk, writing in a notebook\". " +
+			"It goes on until you set another, clear it with an empty text, or go through an exit: change it when you stop doing it. Not for what is done at once.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in stateIn) (*mcp.CallToolResult, Doing, error) {
+		text, err := CheckState(in.Text)
+		if err != nil {
+			return nil, Doing{}, err
+		}
+		res, err := b.act(ctx, "set_state", in, traceparent(req), func() (any, error) { return Doing{State: b.SetState(ctx, text)}, nil })
+		d, _ := res.(Doing)
+		return nil, d, err
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "skip_turn",

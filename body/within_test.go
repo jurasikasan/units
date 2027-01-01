@@ -97,7 +97,14 @@ func newFakeWithin(t *testing.T, rdb *redis.Client) *fakeWithin {
 			return
 		}
 		var p []felt
-		if json.Unmarshal(raw, &p) != nil || len(p) == 0 || p[0].BaseName != "urn:body:a:" || p[0].Name != "hands" ||
+		doing := ""
+		if json.Unmarshal(raw, &p) == nil && len(p) > 0 && p[0].Name == "state" && p[0].BaseName == "urn:body:a:" {
+			if doing = *p[0].VS; doing != "" {
+				doing = "doing: " + doing + "; "
+			}
+			p = p[1:]
+		}
+		if len(p) == 0 || p[0].BaseName != "urn:body:a:" || p[0].Name != "hands" ||
 			r.Header.Get("Content-Type") != "application/senml+json" {
 			w.WriteHeader(http.StatusBadRequest) // the body's asking whether the session is there, too
 			return
@@ -119,6 +126,7 @@ func newFakeWithin(t *testing.T, rdb *redis.Client) *fakeWithin {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		text = doing + text
 		line := text + did
 		f.packs = append(f.packs, line)
 		w.WriteHeader(http.StatusAccepted)

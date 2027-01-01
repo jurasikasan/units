@@ -59,6 +59,8 @@ type Self struct {
 	Ears       []Ear           `json:"ears"`
 	Eyes       []Eye           `json:"eyes"`
 	Mouth      *Mouth          `json:"mouth,omitempty"`
+	// State is what it is doing now (§2.9); nothing said: absent.
+	State *State `json:"state,omitempty"`
 	// Held is what is in its hands (§2.8), by id, never its headers; null
 	// when nobody told it.
 	Held []Held `json:"held"`
@@ -122,7 +124,10 @@ type Body struct {
 	asked   *asking           // the thing space is being asked to move; nil: none
 	space   *http.Client      // for asking space
 
-	changedAt time.Time     // when what they hold last changed
+	state     *State     // what it is doing now, under handsMu; nil: nothing said
+	stateLock sync.Mutex // one change of it at a time, its event included
+
+	changedAt time.Time     // when what they hold, or what it is doing, last changed
 	changes   []change      // what of it was not its own doing, not yet told to its sense
 	feel      chan struct{} // there is something to tell its sense
 }
@@ -197,7 +202,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
 	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Appearance: b.Cfg.Appearance, Ears: []Ear{}, Eyes: []Eye{},
-		Held: b.HeldThings()}
+		State: b.State(), Held: b.HeldThings()}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
 		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})
