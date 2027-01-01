@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// UNIT-165: somebody lives at the seat. The door here is seat's as its
-// CONTRACT §1.1 has it, no more: of a standing turn the latest request is held.
+// UNIT-165: somebody lives at the seat. The door here is as seat CONTRACT
+// §1.1 has it, no more: of a standing turn the latest request is held.
 
 type fakeSeat struct {
 	mu    sync.Mutex

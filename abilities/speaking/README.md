@@ -64,9 +64,9 @@ On the Redis stream `speech_events`, CloudEvents envelope (C0 §5),
   when a piece the engine failed, or did not deliver within the phrase's
   `synthesis_timeout_ms`, ends it there (`spoken` up to it) — the session
   goes on.
-- `speechsynth.session-closed` — `{"session_id", "reason"}`, reason `closed` (the tool),
-  `idle` (quiet longer than `SPEECH_IDLE_TIMEOUT` with nothing queued or
-  playing), or `failed`. Always the last event for the session. Closing an
+- `speechsynth.session-closed` — `{"session_id", "reason"}`, reason `closed` (the tool)
+  or `idle` (quiet longer than `SPEECH_IDLE_TIMEOUT` with nothing queued or
+  playing). Always the last event for the session. Closing an
   already closed session is `{"ok": true}` again, with no second event.
 
 ## Configure

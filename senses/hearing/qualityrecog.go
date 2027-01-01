@@ -17,7 +17,7 @@ const RecognizerQuality = "quality"
 const TypeQualityRecognitionComplete = "qualityrecog.recognition-complete"
 
 // DefaultQualityInterval is HEARING_QUALITY_INTERVAL: how often a source's
-// figures are reported while its packets come (C5 §5).
+// figures are reported while its packets come (C5 §2.1).
 const DefaultQualityInterval = 5 * time.Second
 
 // qualityOptions applies the quality recognizer's own open argument to cfg
@@ -35,7 +35,7 @@ func qualityOptions(o Options, want bool, cfg *Config) error {
 	return nil
 }
 
-// packetTap is a recognizer of the way, not the sound (C5 §8): it gets the
+// packetTap is a recognizer of the way, not the sound (C5 §3, Quality): it gets the
 // source's packets as they came, from rtpin.
 type packetTap interface {
 	packets(ctx context.Context, ps []rtpin.Packet)

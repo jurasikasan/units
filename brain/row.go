@@ -145,7 +145,7 @@ func (m *Mind) brought(p Percept) brought {
 }
 
 // brings: whether p, within a's reach in time, is what a brought, by what it
-// is and who tells it (body CONTRACT §2.8, space CONTRACT §3, §6.2):
+// is and who tells it (body CONTRACT §2.8, space CONTRACT §3, §6.5):
 //   - words said (not a state) are somebody's: news, but for a phrase, whose
 //     own voice may come back;
 //   - what a held thing shows (its state, with no visit, which what lies in a

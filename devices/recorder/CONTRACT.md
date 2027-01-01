@@ -1,6 +1,6 @@
 # recorder — contract
 
-Revision 1. A device: a tape recorder on the line.
+A device: a tape recorder on the line.
 
 ## 1. What it is
 

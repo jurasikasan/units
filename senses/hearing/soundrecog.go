@@ -21,7 +21,7 @@ const (
 	TypeSoundRecognitionComplete = "soundrecog.recognition-complete"
 )
 
-// Defaults of the sound recognizer (C5 §5).
+// Defaults of the sound recognizer (C5 §2.1, §5).
 const (
 	// DefaultSoundURL is the sound engine's base (engines/sound/sherpa).
 	DefaultSoundURL = "http://sound:8098/v1"

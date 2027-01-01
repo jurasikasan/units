@@ -187,7 +187,7 @@ type target struct {
 
 // cnameID is the local identifier of the CNAME header extension
 // (urn:ietf:params:rtp-hdrext:sdes:cname, RFC 7941) on a mouth's packets and
-// in hearing (its CONTRACT §4.1), fixed as payload type 96 is: there is no
+// in its listener (hearing CONTRACT §4.1), fixed as payload type 96 is: there is no
 // signalling between them to agree on one.
 const cnameID = 1
 

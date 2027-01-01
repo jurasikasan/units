@@ -1,13 +1,6 @@
 # web_audio_call — contract (C6)
 
-Revision 2 (UNIT-289): several senders on one `audio_in` are mixed for the browser (§4), where
-the first alone was heard and the rest dropped; the browser's track runs all the call, silence
-included; an offer that only receives audio is a call that listens, and a quiet room does not
-end it (§2, §5). One sender sounds as before, up to 60 ms later.
-Revision 1: the line.
-
-Its wire names (stream, event types, MCP server name) are still `webrtc_line`, the
-name it was born under; changing them is a contract change of its own.
+Its wire names (stream, event types, MCP server name) are `webrtc_line`.
 
 ## 1. What it is
 

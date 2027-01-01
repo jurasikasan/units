@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The code of one unit a commit: scripts/one_unit.sh says what counts and how an edit of the
+# whole repository goes through. The script is the hook's own neighbour, so that a worktree of
+# an older branch is held to it too.
+exec "$(dirname "$(readlink -f "$0")")/../one_unit.sh" message "$1"

@@ -1,7 +1,5 @@
 # sip_capture — contract
 
-Status: probe, 2026-12-05 (UNIT-183).
-
 ## 1. What it is
 
 A recorder of the wire beside one `sip_phone`. It runs in the phone's network namespace
@@ -102,7 +100,7 @@ A capture the store will not take (after five tries on 503) is logged and gets n
 
 ## 6. Tying a capture to the phone's call
 
-`sip_phone` puts `sip_call_id` on every `phone.call.*` event (its CONTRACT §3, UNIT-185).
+`sip_phone` puts `sip_call_id` on every `phone.call.*` event (sip_phone CONTRACT §3).
 A reader joins `capture.call.stored.sip_call_id` with it to find which `call_id` a
 capture is. No other key is needed. The capture knows nothing of the phone's `call_id`.
 

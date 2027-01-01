@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// What the body's own sense is told of the body (CONTRACT §2.8), and what the
-// senses say is so now (body://now).
+// What the body's own sense is told of the body (CONTRACT §2.1), and what the
+// senses say is so now (body://now, §2.3).
 
 // NowURI is the resource a head reads what is so now from.
 const NowURI = "body://now"

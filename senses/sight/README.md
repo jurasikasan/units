@@ -127,7 +127,7 @@ The image is Alpine with ffmpeg (not distroless): sight decodes through an ffmpe
 ## Not here
 
 VP8 and RTP/JPEG, PLI/FIR back to the sender, WebRTC/WHIP ingest, objects and boxes,
-ONVIF analytics as input — CONTRACT §6 says which step each belongs to.
+ONVIF analytics as input are not taken (CONTRACT §6).
 
 ## Showcase
 

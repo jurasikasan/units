@@ -1,7 +1,8 @@
 # recollection
 
 The sense that perceives inwardly: what a character's other senses tell brings
-up what its memory holds of it, told as one more percept. What it promises is
+up what its memory holds of it, told as one more percept. A textbook knows no such
+sense (there, recall is the brain's own): it is our choice. What it promises is
 `CONTRACT.md`; this file is for working inside it.
 
 - `recollection.go`: when a card comes to mind. One `mind` per session, touched

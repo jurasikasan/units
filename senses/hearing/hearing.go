@@ -55,7 +55,7 @@ const (
 )
 
 // DefaultSTTTimeout is HEARING_STT_TIMEOUT: how long one transcription may
-// take before it is given up as a recognizer-error (C5 §5).
+// take before it is given up as a recognizer-error (C5 §2.1).
 const DefaultSTTTimeout = 15 * time.Second
 
 // What becomes of a burst of speech shorter than HEARING_ONSET (C5 §3, Short).
@@ -439,7 +439,7 @@ func (s *Service) OpenWith(ctx context.Context, o Options, traceparent string) (
 		return "", "", err
 	}
 	if want.quality {
-		in.Observe() // the quality recognizer taps rtpin, not the samples (C5 §8)
+		in.Observe() // the quality recognizer taps rtpin, not the samples
 	}
 
 	id := newID("hr")

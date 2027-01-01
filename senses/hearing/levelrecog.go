@@ -24,7 +24,7 @@ const (
 	FindingLevel   = "level"
 )
 
-// Defaults of the level recognizer (C5 §5): HEARING_LEVEL_SILENCE_DBFS,
+// Defaults of the level recognizer (C5 §2.1): HEARING_LEVEL_SILENCE_DBFS,
 // HEARING_LEVEL_SILENCE, HEARING_LEVEL_INTERVAL.
 const (
 	DefaultLevelSilenceDBFS = level.DefaultSilenceDBFS

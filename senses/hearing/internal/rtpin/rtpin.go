@@ -59,7 +59,7 @@ type Frame struct {
 }
 
 // Packet is how one packet of a stream came, for whoever measures the way
-// (C5 §8: a recogniser of RTP quality taps rtpin, not the samples). Every
+// (a recogniser of RTP quality taps rtpin, not the samples). Every
 // packet of a stream's SSRC is one, whatever became of it: placed, held,
 // dropped as late or as a duplicate, or not sound at all.
 type Packet struct {

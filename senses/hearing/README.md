@@ -186,7 +186,7 @@ DTMF recognizers' (RFC 6787 §9; CONTRACT.md §7):
 | `voicerecog.recognition-complete` | `request_id` and `started_at`/`ended_at` (the utterance's), `source`, `input_type` (`voice`), `completion_cause` (`success` \| `no-match` — under `HEARING_VOICE_MIN` \| `recognizer-error`), `model`, `dim`, `embedding` (floats), `error` (on `recognizer-error`: what failed, one line; `model` then the one asked for), `joined` (the `request_id`s of the short utterances measured together; the event's own `request_id` is then new) and `speech_ms` — no start-of-input |
 | `soundrecog.start-of-input` | `request_id`, `source`, `input_type` (`sound`), `sound` (`"Music"`), `score`, `started_at` |
 | `soundrecog.recognition-complete` | `request_id`, `source`, `input_type` (`sound`), `completion_cause` (`success`), `sound`, `score` (mean), `peak_score`, `windows`, `model`, `started_at`, `ended_at` |
-| `speechrecog.session-closed` | `reason`: `closed` \| `idle` \| `failed` — the session's one end, whatever it recognised |
+| `speechrecog.session-closed` | `reason`: `closed` \| `idle` — the session's one end, whatever it recognised |
 
 Ids are `hr-`/`utt-`/`dtmf-`/`tone-`/`level-`/`quality-` plus 8 hex digits; `source` is who the sender says it is on its RTP (a CNAME header extension,
 CONTRACT §4.1), else its RTP SSRC as
@@ -254,7 +254,7 @@ Then `GET :8080/health` returns `{"status":"ok"}`, MCP speaks on
 ## Not here
 
 Partial results, echo cancellation, recognizers other than speech, dtmf, tones, level, quality, voice and sound
-(how the next ones are built is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
+(their shape is CONTRACT.md §8), out-of-band DTMF (RFC 4733), Opus,
 compose wiring, and mcp-hub are out of scope for this unit.
 
 ## Showcase
