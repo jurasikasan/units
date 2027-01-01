@@ -173,8 +173,8 @@ func TestVisits(t *testing.T) {
 	second := look()
 	same(t, "b went and came back: b only", changed(first, second), []bool{false, false, true})
 
-	r.event("b", "body.act-complete", map[string]any{"tool": "pick_up", "args": map[string]any{"thing": "book"}})
-	r.event("b", "body.act-complete", map[string]any{"tool": "drop", "args": map[string]any{"thing": "book"}})
+	r.act("b", "pick_up", map[string]string{"thing": "book"})
+	r.act("b", "drop", map[string]string{"thing": "book"})
 	same(t, "the book seen put back", marks()[book] != second[book], true)
 	third := look()
 	same(t, "the book taken and put back: the book only", changed(second, third), []bool{false, true, false})

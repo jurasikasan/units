@@ -284,31 +284,30 @@ type bodies struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	self map[string]*Self
-	// holds are the things in each body's hands, as space put them.
-	holds map[string]map[string]Hold
+	// holds is what each body holds, as space told it; full: it takes no gift.
+	holds map[string]map[string]ToHolder
+	full  map[string]bool
 	// as is whom each mouth was paired as, by "mouth>target"; puts counts
 	// the pairings asked for.
 	as   map[string]string
 	puts int
 	got  []packet
 	port int
-	// told is what each body was told its hands hold, in order; older: a
-	// body host of before, which is not told.
-	told  []string
-	older bool
+	// told is what each body was told of what it holds, in order.
+	told []string
 }
 
-// inHands is what hands hold, in short: "cup (a white cup), key (…)".
-func inHands(h *Hands) string {
-	out := []string{}
-	for _, t := range h.Things {
-		out = append(out, t.ID+" ("+t.Description+")")
+// inShort is a thing as told: "cup (a white cup)", "phone (a phone) @url".
+func inShort(g ToHolder) string {
+	out := g.ID + " (" + g.Description + ")"
+	if g.MCP != "" {
+		out += " @" + g.MCP
 	}
-	return strings.Join(out, ", ")
+	return out
 }
 
-// handsTold is what was told since the last call.
-func (b *bodies) handsTold() []string {
+// heldTold is what was told since the last call.
+func (b *bodies) heldTold() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := b.told
@@ -316,8 +315,33 @@ func (b *bodies) handsTold() []string {
 	return out
 }
 
+// now makes the body's self say what it holds; under b.mu.
+func (b *bodies) now(name string) {
+	s := b.self[name]
+	s.Held = []Held{}
+	for _, k := range sortedKeys(b.holds[name]) {
+		g := b.holds[name][k]
+		s.Held = append(s.Held, Held{ID: k, Description: g.Description, MCP: g.MCP})
+	}
+}
+
+// acted is what a body does with its own hands when space moved a thing for it.
+func (b *bodies) acted(name, tool string, g ToHolder) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tool == "pick_up" {
+		if b.holds[name] == nil {
+			b.holds[name] = map[string]ToHolder{}
+		}
+		b.holds[name][g.ID] = g
+	} else {
+		delete(b.holds[name], g.ID)
+	}
+	b.now(name)
+}
+
 func newBodies(t *testing.T) *bodies {
-	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]Hold{}, as: map[string]string{}, port: 46000}
+	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]ToHolder{}, full: map[string]bool{}, as: map[string]string{}, port: 46000}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -396,71 +420,70 @@ func newBodies(t *testing.T) *bodies {
 		delete(s.Mouth.Words, r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	})
-	m.HandleFunc("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		s := b.self[r.PathValue("name")]
-		if s == nil {
-			http.Error(w, "no such body", http.StatusNotFound)
+	// held answers as body CONTRACT §2.8 does.
+	held := func(pattern string, do func(w http.ResponseWriter, r *http.Request, name string)) {
+		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			name := r.PathValue("name")
+			if b.self[name] == nil {
+				http.Error(w, "no such body", http.StatusNotFound)
+				return
+			}
+			if b.holds[name] == nil {
+				b.holds[name] = map[string]ToHolder{}
+			}
+			do(w, r, name)
+		})
+	}
+	held("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request, name string) {
+		var g ToHolder
+		_ = json.NewDecoder(r.Body).Decode(&g)
+		if g.By != "" && b.full[name] {
+			http.Error(w, "The hands of "+name+" are full.", http.StatusConflict)
 			return
 		}
-		var h Hold
-		_ = json.NewDecoder(r.Body).Decode(&h)
-		id := r.PathValue("thing")
-		if b.holds[r.PathValue("name")] == nil {
-			b.holds[r.PathValue("name")] = map[string]Hold{}
+		g.ID = r.PathValue("thing")
+		said := name + " +" + inShort(g)
+		if g.By != "" {
+			said += " by " + g.By
 		}
-		b.holds[r.PathValue("name")][id] = h
-		s.Held = s.Held[:0:0]
-		for _, k := range sortedKeys(b.holds[r.PathValue("name")]) {
-			s.Held = append(s.Held, Held{ID: k, MCP: b.holds[r.PathValue("name")][k].MCP})
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"id": id})
+		b.told = append(b.told, said)
+		g.By = ""
+		b.holds[name][g.ID] = g
+		b.now(name)
+		w.WriteHeader(http.StatusNoContent)
 	})
-	m.HandleFunc("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		s, id := b.self[r.PathValue("name")], r.PathValue("thing")
-		if s == nil || b.holds[r.PathValue("name")][id].MCP == "" {
+	held("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request, name string) {
+		id := r.PathValue("thing")
+		if _, ok := b.holds[name][id]; !ok {
 			http.Error(w, "not held", http.StatusNotFound)
 			return
 		}
-		delete(b.holds[r.PathValue("name")], id)
-		held := s.Held[:0:0]
-		for _, h := range s.Held {
-			if h.ID != id {
-				held = append(held, h)
-			}
-		}
-		s.Held = held
+		b.told = append(b.told, name+" -"+id)
+		delete(b.holds[name], id)
+		b.now(name)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	m.HandleFunc("PUT /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		s := b.self[r.PathValue("name")]
-		if s == nil || b.older {
-			http.Error(w, "404 page not found", http.StatusNotFound)
-			return
+	held("PUT /bodies/{name}/held", func(w http.ResponseWriter, r *http.Request, name string) {
+		var in struct{ Things []ToHolder }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Things == nil {
+			t.Errorf("PUT held: %v %v", in, err)
 		}
-		var h Hands
-		if err := json.NewDecoder(r.Body).Decode(&h); err != nil || h.Things == nil {
-			t.Errorf("PUT hands: %v %v", h, err)
+		all := []string{}
+		b.holds[name] = map[string]ToHolder{}
+		for _, g := range in.Things {
+			b.holds[name][g.ID] = g
+			all = append(all, inShort(g))
 		}
-		s.Hands = &h
-		b.told = append(b.told, r.PathValue("name")+": "+inHands(&h))
-		writeJSON(w, http.StatusOK, h)
+		b.told = append(b.told, name+" ="+strings.Join(all, ", "))
+		b.now(name)
+		w.WriteHeader(http.StatusNoContent)
 	})
-	m.HandleFunc("DELETE /bodies/{name}/hands", func(w http.ResponseWriter, r *http.Request) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		s := b.self[r.PathValue("name")]
-		if s == nil || s.Hands == nil {
-			http.Error(w, "404", http.StatusNotFound)
-			return
-		}
-		s.Hands = nil
-		b.told = append(b.told, r.PathValue("name")+": untold")
+	held("DELETE /bodies/{name}/held", func(w http.ResponseWriter, r *http.Request, name string) {
+		b.told = append(b.told, name+" untold")
+		delete(b.holds, name)
+		b.self[name].Held = nil
 		w.WriteHeader(http.StatusNoContent)
 	})
 	b.srv = httptest.NewServer(m)
@@ -478,12 +501,12 @@ func (b *bodies) make(name, description string, attached bool) *Self {
 	s := &Self{Name: name,
 		Ears:  []Organ{{AudioIn: "bodies:" + itoa(b.port), HearingIn: b.srv.URL + "/bodies/" + name + "/ear/in", Open: true, Sense: attached}},
 		Eyes:  []Organ{{VideoIn: "bodies:" + itoa(b.port+2), Open: true, Sense: attached}},
-		Mouth: &Mouth{Open: true, Targets: map[string]string{}, Words: map[string]string{}}, Held: []Held{}}
+		Mouth: &Mouth{Open: true, Targets: map[string]string{}, Words: map[string]string{}}}
 	if description != "" {
 		s.Appearance = Words(description)
 	}
 	b.self[name] = s
-	delete(b.holds, name) // made anew, it holds nothing
+	delete(b.holds, name) // made anew, it knows of nothing held
 	cp := *s
 	return &cp
 }
@@ -543,11 +566,11 @@ func (b *bodies) ear(name string) string {
 	return b.self[name].Ears[0].AudioIn
 }
 
-// held is what name's hands carry: thing → its MCP and headers.
-func (b *bodies) held(name string) map[string]Hold {
+// held is what name holds, as it was told.
+func (b *bodies) held(name string) map[string]ToHolder {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := map[string]Hold{}
+	out := map[string]ToHolder{}
 	for k, v := range b.holds[name] {
 		out[k] = v
 	}

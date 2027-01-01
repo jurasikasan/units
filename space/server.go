@@ -32,6 +32,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /things/{id}", s.thing)
 	m.HandleFunc("PUT /things/{id}", s.putThing)
 	m.HandleFunc("DELETE /things/{id}", s.deleteThing)
+	m.HandleFunc("POST /things/{id}/take", s.moveThing("take"))
+	m.HandleFunc("POST /things/{id}/drop", s.moveThing("drop"))
+	m.HandleFunc("POST /things/{id}/give", s.moveThing("give"))
 	return m
 }
 
@@ -238,6 +241,38 @@ func (s *Server) deleteThing(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// moveThing is a thing moved by one in the world, its body asking: 200 with
+// the thing for who holds it now, 409 with why not.
+func (s *Server) moveThing(how string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ By, To string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil || in.By == "" || (how == "give") != (in.To != "") {
+			writeErr(w, http.StatusBadRequest, "a JSON body: by, and of a give to")
+			return
+		}
+		id, ctx := r.PathValue("id"), r.Context()
+		var t Thing
+		var err error
+		switch how {
+		case "take":
+			t, err = s.World.Take(ctx, id, in.By)
+		case "drop":
+			_, err = s.World.Drop(ctx, id, in.By)
+		case "give":
+			_, err = s.World.Give(ctx, id, in.By, in.To)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if how != "take" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, t.toHolder())
+	}
+}
+
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}
@@ -247,7 +282,12 @@ func nonNil(s []string) []string {
 
 func fail(w http.ResponseWriter, err error) {
 	var inUse InUse
+	var refusal Refusal
 	switch {
+	case errors.As(err, &refusal):
+		writeErr(w, http.StatusConflict, string(refusal))
+	case errors.Is(err, ErrNotHere):
+		writeErr(w, http.StatusNotFound, "not_found: "+err.Error())
 	case errors.As(err, &inUse):
 		writeErr(w, http.StatusConflict, "in_use: "+inUse.Error())
 	case errors.Is(err, ErrNotFound):

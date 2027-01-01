@@ -19,30 +19,16 @@ type Self struct {
 	Ears        []Organ `json:"ears"`
 	Eyes        []Organ `json:"eyes"`
 	Mouth       *Mouth  `json:"mouth"`
-	// Held is what its hands carry (body CONTRACT §2.8); nil when the body
-	// does not say.
+	// Held is what it holds as it knows it (body CONTRACT §2.8), by id; nil
+	// when nobody told it.
 	Held []Held `json:"held"`
-	// Hands is all they hold as space told it; nil when it told nothing, or
-	// the body host is one that is not told.
-	Hands *Hands `json:"hands,omitempty"`
 }
 
-// Hands is all a body's hands hold, told to it whole (body CONTRACT §2.8).
-type Hands struct {
-	Things []InHand `json:"things"`
-}
-
-// InHand is a held thing as its holder is told it: its id, and what it looks
-// like in words.
-type InHand struct {
+// Held is a thing a body holds, as far as space reads it.
+type Held struct {
 	ID          string `json:"id"`
 	Description string `json:"description,omitempty"`
-}
-
-// Held is a thing in a body's hands, as far as space reads it.
-type Held struct {
-	ID  string `json:"id"`
-	MCP string `json:"mcp"`
+	MCP         string `json:"mcp,omitempty"`
 }
 
 // Organ is an ear or an eye: where it takes input, whether it is open, and

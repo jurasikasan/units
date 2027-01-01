@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -25,11 +26,39 @@ func phone(where map[string]any) map[string]any {
 	return t
 }
 
-func (r *rig) act(body, tool string, args map[string]string) {
-	r.event(body, "body.act-complete", map[string]any{"tool": tool, "args": args, "result": args, "is_error": false})
+// act is a body's act as space comes to know it: go and look_around off its
+// stream; pick_up, drop and give asked of space by the body, which then does
+// with its own hands what the answer says. It answers the refusal, or "".
+func (r *rig) act(body, tool string, args map[string]string) string {
+	r.t.Helper()
+	path, ok := map[string]string{"pick_up": "take", "drop": "drop", "give": "give"}[tool]
+	if !ok {
+		r.event(body, "body.act-complete", map[string]any{"tool": tool, "args": args, "result": args, "is_error": false})
+		return ""
+	}
+	in := map[string]string{"by": body}
+	if to := args["to"]; to != "" {
+		in["to"] = to
+	}
+	code, out := r.do(http.MethodPost, "/things/"+args["thing"]+"/"+path, in)
+	switch code {
+	case http.StatusConflict:
+		var e struct{ Error string }
+		_ = json.Unmarshal(out, &e)
+		return e.Error
+	case http.StatusOK, http.StatusNoContent:
+		g := ToHolder{ID: args["thing"]}
+		if tool == "pick_up" {
+			_ = json.Unmarshal(out, &g)
+		}
+		r.bodies.acted(body, tool, g)
+	default:
+		r.t.Errorf("%s: %d %s", tool, code, out)
+	}
+	return ""
 }
 
-func TestThingsLieAreCarriedAndMounted(t *testing.T) {
+func TestThingsLieAndAreHeld(t *testing.T) {
 	r := newRig(t)
 	r.bodies.make("a", "a tall woman", true)
 	r.bodies.make("b", "a short man", true)
@@ -53,13 +82,13 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 		"a eye: urn:space:tavern:painting:description", "a eye: urn:thing:phone:description",
 		"a eye: urn:body:b:description"})
 
-	r.act("c", "pick_up", map[string]string{"thing": "phone"})
-	same(t, "c in the square cannot pick up the phone in the tavern: refused to its eye", r.bodies.taken(), []packet{
-		{"c", "eye", []Record{{BaseName: "urn:space:square:", Name: "description", String: "Nothing called phone can be picked up here."}}}})
+	same(t, "c in the square cannot pick up the phone in the tavern", r.act("c", "pick_up", map[string]string{"thing": "phone"}),
+		"Nothing called phone can be picked up here.")
+	same(t, "which is its act's answer: no eye is told", len(r.bodies.taken()), 0)
 
 	r.act("a", "pick_up", map[string]string{"thing": "phone"})
-	same(t, "a picks it up: mounted on a with its url and header", r.bodies.held("a"), map[string]Hold{
-		"phone": {MCP: "http://phone:8080/mcp", Headers: map[string]string{"Authorization": "Bearer t0ken"}}})
+	same(t, "a picks it up: answered what it is, its url and header", r.bodies.held("a"), map[string]ToHolder{
+		"phone": {ID: "phone", Description: "a black phone with a cracked screen", MCP: "http://phone:8080/mcp", Headers: map[string]string{"Authorization": "Bearer t0ken"}}})
 	code, out = r.do(http.MethodGet, "/things?held_by=a", nil)
 	var ts []Thing
 	_ = json.Unmarshal(out, &ts)
@@ -69,13 +98,10 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	same(t, "held, it lies there no more", got(r.bodies.taken()), []string{
 		"b eye: urn:space:tavern:painting:description", "b eye: urn:body:a:description"})
 
-	r.act("a", "give", map[string]string{"thing": "phone", "to": "c"})
-	same(t, "giving to one not here is refused", got(r.bodies.taken()), []string{"a eye: urn:space:tavern:description"})
+	same(t, "giving to one not here is refused", r.act("a", "give", map[string]string{"thing": "phone", "to": "c"}), "There is no c here.")
 	r.act("a", "give", map[string]string{"thing": "phone", "to": "b"})
 	same(t, "given to b: out of a's hands, into b's", []int{len(r.bodies.held("a")), len(r.bodies.held("b"))}, []int{0, 1})
-	r.bodies.taken()
-	r.act("a", "drop", map[string]string{"thing": "phone"})
-	same(t, "a holds it no more: its drop is refused", r.bodies.taken()[0].Pack[0].String, "You hold no phone.")
+	same(t, "a holds it no more: its drop is refused", r.act("a", "drop", map[string]string{"thing": "phone"}), "You hold no phone.")
 
 	r.put("b", "square") // its things go with it
 	r.bodies.taken()
@@ -89,30 +115,26 @@ func TestThingsLieAreCarriedAndMounted(t *testing.T) {
 	p := phone(map[string]any{"held_by": "c", "state": "broken"})
 	delete(p, "headers")
 	code, _ = r.do(http.MethodPut, "/things/phone", p)
-	same(t, "broken by whoever runs the world: not mounted", []any{code, len(r.bodies.held("c"))}, []any{200, 0})
+	same(t, "broken by whoever runs the world: held, and not reached", []any{code, r.bodies.held("c")["phone"].Description, r.bodies.held("c")["phone"].MCP}, []any{200, "a black phone with a cracked screen", ""})
 	p["state"] = "whole"
 	r.do(http.MethodPut, "/things/phone", p)
-	same(t, "mended, headers absent: mounted again with those kept", r.bodies.held("c")["phone"].Headers["Authorization"], "Bearer t0ken")
+	same(t, "mended, headers absent: reached again with those kept", r.bodies.held("c")["phone"].Headers["Authorization"], "Bearer t0ken")
 
 	r.do(http.MethodDelete, "/occupants/c", nil)
 	same(t, "c leaves the world: out of its hands", len(r.bodies.held("c")), 0)
 	_, out = r.do(http.MethodGet, "/things/phone", nil)
 	same(t, "but it still holds it", strings.Contains(string(out), `"held_by":"c"`), true)
 	r.put("c", "square")
-	same(t, "back in the world: mounted again", len(r.bodies.held("c")), 1)
+	same(t, "back in the world: told again", len(r.bodies.held("c")), 1)
 
 	made := r.bodies.make("c", "a dog", true)
 	r.event("c", "body.made", map[string]any{"body": made})
-	same(t, "c made anew: its things put back", len(r.bodies.held("c")), 1)
+	same(t, "c made anew: told all it holds", len(r.bodies.held("c")), 1)
 
-	r.bodies.mu.Lock()
-	r.bodies.holds["c"] = map[string]Hold{}
-	r.bodies.self["c"].Held = []Held{}
-	r.bodies.holds["a"] = map[string]Hold{"stray": {MCP: "http://x/mcp"}}
-	r.bodies.self["a"].Held = []Held{{ID: "stray", MCP: "http://x/mcp"}}
-	r.bodies.mu.Unlock()
+	r.bodies.acted("c", "drop", ToHolder{ID: "phone"})
+	r.bodies.acted("a", "pick_up", ToHolder{ID: "stray", MCP: "http://x/mcp"})
 	r.world.Reconcile(context.Background())
-	same(t, "a reconcile puts back a mount missed and takes one that should not be", []int{len(r.bodies.held("c")), len(r.bodies.held("a"))}, []int{1, 0})
+	same(t, "a reconcile makes good a word missed, and takes what one does not hold", []int{len(r.bodies.held("c")), len(r.bodies.held("a"))}, []int{1, 0})
 
 	code, _ = r.do(http.MethodDelete, "/things/phone", nil)
 	same(t, "a thing removed: 204, out of c's hands", []any{code, len(r.bodies.held("c"))}, []any{204, 0})
@@ -181,77 +203,81 @@ func TestThoseThereSeeWhoDidIt(t *testing.T) {
 	same(t, "put by whoever runs the world: nobody did it", seen(), none)
 }
 
-// UNIT-276: what cannot be taken is refused in words that are true, and one
-// takes no more than its hands hold.
-func TestRefusedTruthfullyAndTwoHands(t *testing.T) {
+// What cannot be taken is refused in words that are true, as the act's answer;
+// how much one holds is its body's to say.
+func TestRefusedTruthfully(t *testing.T) {
 	r := newRig(t)
 	r.bodies.make("a", "a tall woman", true)
 	r.bodies.make("b", "a short man", true)
 	r.put("a", "tavern")
 	r.put("b", "tavern")
-	put := func(id string, where map[string]any) {
-		where["description"] = "a " + id
-		if code, out := r.do(http.MethodPut, "/things/"+id, where); code >= 300 {
-			t.Fatalf("PUT %s: %d %s", id, code, out)
-		}
-	}
-	for _, id := range []string{"cup", "key", "lamp", "rope"} {
-		put(id, map[string]any{"location": "tavern"})
+	for _, id := range []string{"cup", "key", "lamp"} {
+		r.do(http.MethodPut, "/things/"+id, map[string]any{"description": "a " + id, "location": "tavern"})
 	}
 	r.bodies.taken()
-	// told is what a's eye was told of an act, refused by the place itself.
-	told := func() string {
-		t.Helper()
-		ps := r.bodies.taken()
-		if len(ps) == 0 {
-			return ""
-		}
-		same(t, "one refusal, to the actor alone, from the place", got(ps), []string{"a eye: urn:space:tavern:description"})
-		return ps[0].Pack[0].String
+	r.bodies.heldTold()
+	pick := func(who, id string) string { return r.act(who, "pick_up", map[string]string{"thing": id}) }
+
+	same(t, "what a source's words name", pick("a", "ship"), "Nothing called ship can be picked up here.")
+	same(t, "a source by its name", pick("a", "painting"), "The painting is part of the place and cannot be picked up.")
+	same(t, "no eye is told, nobody sees it", len(r.bodies.taken()), 0)
+	for _, id := range []string{"cup", "key", "lamp"} {
+		same(t, "space counts no hands: "+id, pick("a", id), "")
 	}
-	holds := func(who string) string {
-		ts, _ := r.store.Things(context.Background(), ThingFilter{HeldBy: who})
-		var ids []string
-		for _, th := range ts {
-			ids = append(ids, th.ID)
-		}
-		return strings.Join(ids, " ")
+	same(t, "one asked again, its answer lost, is its still", pick("a", "cup"), "")
+	same(t, "another reaching for it is too late", pick("b", "cup"), "Nothing called cup can be picked up here.")
+	same(t, "the one who acts is answered, not told", r.bodies.heldTold(), []string(nil))
+
+	r.bodies.full["b"] = true
+	r.bodies.taken()
+	give := map[string]string{"thing": "cup", "to": "b"}
+	same(t, "a gift its body does not take", r.act("a", "give", give), "The hands of b are full.")
+	cup, _ := r.store.Thing(context.Background(), "cup")
+	same(t, "nothing changed hands, nobody saw it", []any{cup.HeldBy, len(r.bodies.taken())}, []any{"a", 0})
+	r.bodies.full["b"] = false
+	r.bodies.letGo("b")
+	same(t, "nor one whose body is not on its host", r.act("a", "give", give), "b cannot take it now.")
+	same(t, "to itself", r.act("a", "give", map[string]string{"thing": "cup", "to": "a"}), "You hold the cup already.")
+
+	for _, c := range []struct {
+		path string
+		in   map[string]string
+		code int
+	}{
+		{"/things/cup/take", map[string]string{"by": "zed"}, http.StatusNotFound},
+		{"/things/cup/take", map[string]string{}, http.StatusBadRequest},
+		{"/things/cup/give", map[string]string{"by": "a"}, http.StatusBadRequest},
+	} {
+		code, _ := r.do(http.MethodPost, c.path, c.in)
+		same(t, c.path, code, c.code)
 	}
+}
 
-	r.act("a", "pick_up", map[string]string{"thing": "ship"}) // the painting's words name one
-	same(t, "what a source's words name", told(), "Nothing called ship can be picked up here.")
-	r.act("a", "pick_up", map[string]string{"thing": "painting"})
-	same(t, "a source by its name", told(), "The painting is part of the place and cannot be picked up.")
-
-	r.act("a", "pick_up", map[string]string{"thing": "cup"})
-	r.act("a", "pick_up", map[string]string{"thing": "cup"})
-	r.bodies.mu.Lock()
-	last := r.bodies.got[len(r.bodies.got)-1].Pack[0].String
-	r.bodies.got = nil
-	r.bodies.mu.Unlock()
-	same(t, "its own again", last, "You hold the cup already.")
-	r.act("a", "pick_up", map[string]string{"thing": "key"})
-	r.bodies.taken()
-	r.act("a", "pick_up", map[string]string{"thing": "lamp"})
-	same(t, "a third: whose hands, and with what", told(), "Your hands are full: you hold cup, key.")
-	lamp, _ := r.store.Thing(context.Background(), "lamp")
-	same(t, "nothing changed hands", []string{holds("a"), lamp.Location}, []string{"cup key", "tavern"})
-
-	put("rope", map[string]any{"held_by": "b"})
-	put("lamp", map[string]any{"held_by": "b"})
-	put("rock", map[string]any{"held_by": "b"})
-	same(t, "the world's own PUT is bound by nothing, and what is held over the bound stays held", holds("b"), "lamp rock rope")
-	r.bodies.taken()
-	r.act("a", "give", map[string]string{"thing": "cup", "to": "b"})
-	same(t, "given to full hands", told(), "The hands of b are full.")
-	same(t, "nothing changed hands", []string{holds("a"), holds("b")}, []string{"cup key", "lamp rock rope"})
-
-	r.world.Hands = 4
-	r.act("a", "give", map[string]string{"thing": "cup", "to": "b"})
-	same(t, "a wider bound", holds("b"), "cup lamp rock rope")
-	r.world.Hands = 0
-	r.act("a", "give", map[string]string{"thing": "key", "to": "b"})
-	same(t, "none", holds("b"), "cup key lamp rock rope")
+// Of many who reach for one thing at once, one has it.
+func TestTwoReachForTheSame(t *testing.T) {
+	r := newRig(t)
+	names := []string{"a", "b", "c", "d"}
+	for _, n := range names {
+		r.bodies.make(n, "", true)
+		r.put(n, "tavern")
+	}
+	r.do(http.MethodPut, "/things/cup", map[string]any{"description": "a cup", "location": "tavern"})
+	var wg sync.WaitGroup
+	got := make(chan string, len(names))
+	for _, n := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := r.world.Take(context.Background(), "cup", n); err == nil {
+				got <- n
+			}
+		}()
+	}
+	wg.Wait()
+	close(got)
+	same(t, "one of them has it", len(got), 1)
+	cup, _ := r.store.Thing(context.Background(), "cup")
+	same(t, "the one told so", cup.HeldBy, <-got)
 }
 
 func TestThingsAPI(t *testing.T) {

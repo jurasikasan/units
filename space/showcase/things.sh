@@ -8,11 +8,11 @@
 #   - a picks it up: the phone's tools appear on a's MCP, a dials through it
 #     (space's kept token reached the phone), and sees the phone's screen;
 #   - a gives it to b in the tavern: gone from a's MCP, on b's;
-#   - b asks to pick up a ship, which the painting's words name: refused in
-#     words that are true all the same, from urn:space:tavern:; and the
-#     painting, part of the place (UNIT-276);
-#   - two hands (UNIT-276): b, holding the phone and a cup, picks up no key,
-#     and a, holding nothing, is given none of b's when its hands are full;
+#   - b asks to pick up a ship, which the painting's words name, and the
+#     painting, part of the place: refused by space in words that are true,
+#     the act's own answer, which nobody sees;
+#   - two hands, the body's: b, holding the phone and a cup, picks up no key,
+#     and a, its hands full, is given none of b's;
 #   - b moves to the square, carrying it, and drops it there: gone from both
 #     a and b, and c in the square sees it lie there;
 #   - c picks it up; the world breaks it (PUT state broken, said the older
@@ -24,10 +24,11 @@
 #     by the arch, a sees it come in by the door, each once; c sees what place
 #     it is; entered_at is the walk's and an equal PUT leaves it; a wrong exit
 #     and one that leads nowhere are refused and c stays;
-#   - what the hands hold (UNIT-274): a body's head reads each thing by its id
-#     and what it looks like, the cup, which has no server, and the broken
-#     phone too, and empty hands as empty; true after pick_up, give, being
-#     given one, drop and a walk; look_around answers it;
+#   - what the hands hold, as proprioception says it: a body's head reads on
+#     body://now each thing by its id and what it looks like, the cup, which
+#     has no server, and the broken phone too, and empty hands as empty; true
+#     after pick_up, give, being given one, drop and a walk; and b, given the
+#     phone, feels it put in its hand;
 #   - space.thing-* on space_events, one for each of these.
 set -eu
 exec python3 -u - <<'PY'
@@ -57,18 +58,29 @@ def tools(name):
     return sorted(t["name"] for t in json.load(u.urlopen(req, timeout=10))["result"]["tools"])
 
 
-def hands(name):
-    """What name's head reads that its hands hold: {id: what it looks like}, None when nobody tells it."""
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "body://hands"}}).encode()
+def now_of(name):
+    """What name's head reads that its own sense says is so now; None when it says nothing."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "body://now"}}).encode()
     req = u.Request(f"{H}/bodies/{name}/mcp", data=body,
                     headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     told = json.loads(json.load(u.urlopen(req, timeout=10))["result"]["contents"][0]["text"])
-    return None if told is None else {t["id"]: t.get("description") for t in told["things"]}
+    return next((t["text"] for t in told if t["channel"] == "proprioception"), None)
 
 
 def holds(name, want, when):
-    wait(f"{name}'s head to be told it holds {want}", lambda: hands(name) == want, seconds=10)
-    check(True, f"{when}: {name}'s head reads that its hands hold {want or 'nothing'}")
+    says = "Your hands are empty now."
+    if want:
+        says = "In your hands now: " + "; ".join(f"{t} ({want[t]})" for t in sorted(want)) + "."
+    wait(f"{name}'s head to read {says!r}", lambda: now_of(name) == says, seconds=15)
+    check(True, f"{when}: {name}'s head reads {says!r}")
+
+
+def refused(name, t, args, why):
+    """The act is refused, its answer why."""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": t, "arguments": args}}
+    code, out = send("POST", f"{H}/bodies/{name}/mcp", body, {"Accept": "application/json, text/event-stream"})
+    res = out["result"]
+    check(code == 200 and res.get("isError") and res["content"][0]["text"] == why, f"{name}'s {t}({args}) is refused: {res['content'][0]['text']}")
 
 
 def has_phone(name):
@@ -94,7 +106,7 @@ def seen_after(name, mark, source, text=None):
 
 def act(name, t, args):
     out = tool(f"{H}/bodies/{name}/mcp", t, args)
-    check(out == args, f"{name}'s {t}({args}) answers at once")
+    check(out == args, f"{name}'s {t}({args}) done")
 
 
 def thing():
@@ -105,7 +117,7 @@ space0 = last_id("space_events")
 
 # --- three bodies with an eye; a and b in the tavern, c in the square -------
 for n in "abc":
-    code, out = send("PUT", f"{H}/bodies/{n}", {"description": DESC[n], "senses": ["sight"]})
+    code, out = send("PUT", f"{H}/bodies/{n}", {"description": DESC[n], "senses": ["sight", "proprioception"]})
     check(code in (200, 201), f"body {n} made with an eye: {code}")
 for n in "abc":
     wait(f"{n}'s eye with sight behind it", lambda: get(f"{H}/bodies/{n}")["eyes"][0]["sense"])
@@ -143,7 +155,7 @@ did("b", mark, "a", "picks up phone")
 check(not seen_after("a", mine, "urn:body:a:"), "a, who did it, is not told")
 wait("the phone's tools on a's MCP", lambda: has_phone("a"), seconds=30)
 check(thing()["held_by"] == "a" and [t["id"] for t in get(f"{S}/things?held_by=a")] == ["phone"],
-      "space put it into a's hands: GET /things/phone held_by a, its tools on a's MCP")
+      "it is a's: GET /things/phone held_by a, its tools on a's MCP")
 held = get(f"{H}/bodies/a")["held"]
 check(held[0]["id"] == "phone" and held[0]["mcp"] == "http://phone:8080/mcp" and held[0]["answers"],
       "a's body holds it, the url from the server.json's streamable-http remote, and it answers")
@@ -163,38 +175,30 @@ wait("the phone out of a's", lambda: not has_phone("a"), seconds=30)
 check(thing()["held_by"] == "b", "given: gone from a's MCP, on b's, held by b")
 holds("a", {}, "given away")
 holds("b", {"phone": PHONE_DESC}, "given one")
+wait("b to feel it put in its hand", lambda: [e for e in r.entries("body_b_events")
+     if e["ce_type"] == "propriorecog.recognition-complete" and e["ce_source"] == "/bodies/b/proprioception"
+     and e["data"]["text"] == f"a put phone ({PHONE_DESC}) in your hand."], seconds=30)
+check(not [e for e in r.entries("body_a_events") if e["ce_type"] == "propriorecog.recognition-complete"],
+      "b feels a put the phone in its hand; a, whose own acts they were, feels nothing happen")
 
-# --- a refusal, seen by the actor's eye -------------------------------------
-mark, others = last_id("body_b_events"), last_id("body_a_events")
-act("b", "pick_up", {"thing": "ship"})
-WHY = "Nothing called ship can be picked up here."
-wait("b to see the refusal", lambda: seen_after("b", mark, "urn:space:tavern:", WHY), seconds=30)
-check(True, f"b's pick_up of the ship on the painting: b's eye sees {WHY!r} from urn:space:tavern:")
-act("b", "pick_up", {"thing": "painting"})
-wait("b to see that the painting stays", lambda: seen_after("b", mark, "urn:space:tavern:",
-     "The painting is part of the place and cannot be picked up."), seconds=30)
-check(not seen_after("a", others, "urn:body:b:"), "and its pick_up of the painting: part of the place; a is told of neither")
+# --- a refusal, the act's own answer -----------------------------------------
+others, mine = last_id("body_a_events"), last_id("body_b_events")
+refused("b", "pick_up", {"thing": "ship"}, "Nothing called ship can be picked up here.")
+refused("b", "pick_up", {"thing": "painting"}, "The painting is part of the place and cannot be picked up.")
+check(not seen_after("a", others, "urn:body:b:") and not seen_after("b", mine, "urn:space:tavern:"), "nobody sees it, b's own eye neither")
 
-# --- two hands (UNIT-276) -----------------------------------------------------
+# --- two hands, the body's ----------------------------------------------------
 for t in ("cup", "key", "rope"):
     send("PUT", f"{S}/things/{t}", {"description": f"a {t}", "location": "tavern"})
 act("b", "pick_up", {"thing": "cup"})
-wait("the cup in b's hands", lambda: get(f"{S}/things/cup").get("held_by") == "b", seconds=30)
 holds("b", {"cup": "a cup", "phone": PHONE_DESC}, "a cup, which has no server, picked up")
-check([h["id"] for h in get(f"{H}/bodies/b")["held"]] == ["phone"], "the cup is told, not mounted")
-out = tool(f"{H}/bodies/b/mcp", "look_around", {})
-check(out == {"asked": ["eye"], "hands": [{"id": "cup", "description": "a cup"}, {"id": "phone", "description": PHONE_DESC}]},
-      f"b looks around: {out}")
-mark = last_id("body_b_events")
-act("b", "pick_up", {"thing": "key"})
-wait("b to see its hands are full", lambda: seen_after("b", mark, "urn:space:tavern:", "Your hands are full: you hold cup, phone."), seconds=30)
+check([(h["id"], h.get("mcp", "")) for h in get(f"{H}/bodies/b")["held"]] == [("cup", ""), ("phone", "http://phone:8080/mcp")],
+      "GET /bodies/b tells both held, the cup with no MCP")
+refused("b", "pick_up", {"thing": "key"}, "Your hands are full: you hold cup, phone.")
 check(get(f"{S}/things/key").get("location") == "tavern", "b holds two things and picks up no third: the key lies there still")
 for t in ("key", "rope"):
     act("a", "pick_up", {"thing": t})
-    wait(f"the {t} in a's hands", lambda: get(f"{S}/things/{t}").get("held_by") == "a", seconds=30)
-mark = last_id("body_b_events")
-act("b", "give", {"thing": "cup", "to": "a"})
-wait("b to see a's hands are full", lambda: seen_after("b", mark, "urn:space:tavern:", "The hands of a are full."), seconds=30)
+refused("b", "give", {"thing": "cup", "to": "a"}, "The hands of a are full.")
 check(get(f"{S}/things/cup")["held_by"] == "b", "a's hands are full: the cup stays b's")
 for t in ("cup", "key", "rope"):
     send("DELETE", f"{S}/things/{t}")
@@ -220,12 +224,12 @@ wait("the phone in c's hands", lambda: has_phone("c"), seconds=30)
 code, out = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_by": "c", "server": SERVER, "state": "broken"})
 check(code == 200 and out["state"] == "broken", "whoever runs the world breaks it: PUT state broken, headers left as kept")
 wait("the broken phone out of c's hands", lambda: not has_phone("c"), seconds=30)
-check(get(f"{H}/bodies/c")["held"] == [] and thing()["held_by"] == "c", "broken: still c's, not mounted, its tools gone")
+check("mcp" not in get(f"{H}/bodies/c")["held"][0] and thing()["held_by"] == "c", "broken: still c's, its tools gone")
 holds("c", {"phone": PHONE_DESC}, "broken")
 code, _ = send("PUT", f"{S}/things/phone", {"description": PHONE_DESC, "held_by": "c", "server": SERVER, "state": "whole"})
 wait("the mended phone in c's hands", lambda: has_phone("c"), seconds=30)
 out = tool(f"{H}/bodies/c/mcp", "phone__dial", {"number": "911"})
-check(out == {"calling": "911"}, "mended: mounted again with the token kept, c dials")
+check(out == {"calling": "911"}, "mended: reached again with the token kept, c dials")
 
 # --- exits: c goes on foot, holding the phone (UNIT-284) ----------------------
 def way(name, to, text):
@@ -275,6 +279,6 @@ print("space_events:", got)
 check(got == ["space.thing-made phone", "space.thing-picked-up phone", "space.thing-given phone",
               "space.thing-dropped phone", "space.thing-picked-up phone", "space.thing-broken phone",
               "space.thing-mended phone"], "space.thing-* for each, the thing's id as subject")
-check(get(f"{S}/health")["counts"]["refused"] == 6, "space counted the six refusals")
+check(get(f"{S}/health")["counts"]["refused"] == 5, "space counted the five refusals that were its to tell")
 print("PASS: things")
 PY

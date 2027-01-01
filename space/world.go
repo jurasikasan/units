@@ -39,16 +39,14 @@ type Follower interface {
 
 // Counts are what space did since its start.
 type Counts struct {
-	Paired    atomic.Int64 // mouths paired with an ear
-	Unpaired  atomic.Int64
-	Sent      atomic.Int64 // packs sent to an organ's ready bus
-	Owed      atomic.Int64 // packs owed to an organ with no sense behind it, sent when one is
-	Dropped   atomic.Int64 // packs a closed organ dropped
-	Events    atomic.Int64 // body events acted on
-	Mounted   atomic.Int64 // things put into a body's hands
-	Unmounted atomic.Int64
-	Refused   atomic.Int64 // acts refused
-	Errors    atomic.Int64
+	Paired   atomic.Int64 // mouths paired with an ear
+	Unpaired atomic.Int64
+	Sent     atomic.Int64 // packs sent to an organ's ready bus
+	Owed     atomic.Int64 // packs owed to an organ with no sense behind it, sent when one is
+	Dropped  atomic.Int64 // packs a closed organ dropped
+	Events   atomic.Int64 // body events acted on
+	Refused  atomic.Int64 // acts refused
+	Errors   atomic.Int64
 }
 
 // World is who is where, as space keeps it, and the bodies made to perceive
@@ -59,7 +57,6 @@ type World struct {
 	Follow Follower
 	Client *http.Client
 	Log    *slog.Logger
-	Hands  int // how many things one picks up or is given; 0: no bound
 	// InWords: what is said is told to an ear in words beside its sound
 	// (SPACE_SPEECH=words).
 	InWords bool
@@ -96,19 +93,16 @@ func (st *state) seen() json.RawMessage {
 	return st.looks
 }
 
-// DefaultHands is how many things one holds by its own acts: two hands.
-const DefaultHands = 2
-
 // NewWorld is a world with nobody in it until Reload.
 func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
-	return &World{Store: st, Pub: pub, Follow: f, Log: log, Hands: DefaultHands,
+	return &World{Store: st, Pub: pub, Follow: f, Log: log,
 		Client: &http.Client{Timeout: 10 * time.Second}, here: map[string]*state{}}
 }
 
 var (
 	errGone    = errors.New("the body is not on its host")
 	errNoSense = errors.New("no sense behind the organ")
-	errClosed  = errors.New("the organ is closed")
+	errRefused = errors.New("refused") // an organ closed, a gift not taken
 )
 
 // Reload is space's start: every occupant as kept, its stream followed from
@@ -138,9 +132,7 @@ func (w *World) Reload(ctx context.Context) error {
 	}
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
-		if st.self != nil {
-			w.holdAll(ctx, st, st.self.Held)
-		}
+		w.tellAll(ctx, st)
 		for _, organ := range st.self.Perceiving() {
 			st.owed[organ] = true
 			w.deliver(ctx, st, organ)
@@ -181,7 +173,7 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 	if was != nil {
 		st.self = was.self
 		if was.occ.Body != now.Body {
-			w.unholdAll(ctx, was) // its things go with it, to its body where it is now
+			w.untell(ctx, was) // its things go with it, to its body where it is now
 		}
 		if was.occ.Location == now.Location {
 			st.looks = was.seen()
@@ -197,9 +189,7 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 	}
 	w.Log.Info("entered", "body", now.Name, "location", now.Location, "made", st.self != nil)
 	w.pairAll(ctx)
-	if st.self != nil {
-		w.holdAll(ctx, st, st.self.Held)
-	}
+	w.tellAll(ctx, st)
 	if how.came != "" {
 		w.showDone(ctx, st, how.came)
 	}
@@ -218,7 +208,7 @@ func (w *World) DeleteOccupant(ctx context.Context, name string) error {
 	}
 	w.publish(ctx, TypeLeft, o)
 	st := w.here[o.Name]
-	w.unholdAll(ctx, st) // it holds them still: they come back with it
+	w.untell(ctx, st)
 	delete(w.here, o.Name)
 	w.Follow.Unfollow(o.Name)
 	if st != nil && st.self != nil && st.self.Mouth != nil {
@@ -275,7 +265,7 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		st.self, st.owed = &d.Body, map[string]bool{}
 		w.Log.Info("made", "body", body)
 		w.pairAll(ctx)
-		w.holdAll(ctx, st, nil) // a body made anew holds nothing
+		w.tellAll(ctx, st)
 		w.arrive(ctx, st)
 	case "body.let-go":
 		w.Counts.Events.Add(1)
@@ -345,18 +335,14 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 			return
 		}
 		switch d.Tool {
-		case "look_around", "pick_up", "drop", "give", "go":
+		case "look_around", "go":
 		default:
 			return
 		}
 		w.Counts.Events.Add(1)
-		if d.Tool != "look_around" {
+		if d.Tool == "go" {
 			w.known(ctx, st) // its eye, for a refusal
-			if d.Tool == "go" {
-				w.walk(ctx, st, d.Args)
-			} else {
-				w.act(ctx, st, d.Tool, d.Args)
-			}
+			w.walk(ctx, st, d.Args)
 			return
 		}
 		if !w.known(ctx, st) {
@@ -397,9 +383,7 @@ func (w *World) Reconcile(ctx context.Context) {
 	}
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
-		if st.self != nil {
-			w.holdAll(ctx, st, st.self.Held)
-		}
+		w.tellAll(ctx, st)
 	}
 	for _, st := range arrived {
 		w.arrive(ctx, st)
@@ -502,7 +486,7 @@ func (w *World) sendTo(ctx context.Context, st *state, organ string, pack []Reco
 		w.Counts.Sent.Add(1)
 		w.Log.Info("sent", "body", st.occ.Name, "organ", organ, "records", len(pack), "location", st.occ.Location)
 		return true
-	case errors.Is(err, errClosed):
+	case errors.Is(err, errRefused):
 		w.Counts.Dropped.Add(1)
 		w.Log.Info("dropped: the organ is closed", "body", st.occ.Name, "organ", organ)
 		return true
@@ -632,7 +616,7 @@ func (w *World) Health() map[string]any {
 	h := map[string]any{"counts": map[string]int64{
 		"paired": c.Paired.Load(), "unpaired": c.Unpaired.Load(), "sent": c.Sent.Load(), "owed": c.Owed.Load(),
 		"dropped": c.Dropped.Load(), "events": c.Events.Load(), "errors": c.Errors.Load(),
-		"mounted": c.Mounted.Load(), "unmounted": c.Unmounted.Load(), "refused": c.Refused.Load(),
+		"refused": c.Refused.Load(),
 	}}
 	if e, _ := w.errLast.Load().(string); e != "" {
 		h["last_error"] = e
@@ -666,7 +650,8 @@ func (w *World) do(req *http.Request, out any) error {
 	case http.StatusNotFound:
 		return errGone
 	case http.StatusConflict:
-		return errClosed
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%w: %s", errRefused, strings.TrimSpace(string(b)))
 	case http.StatusServiceUnavailable:
 		return errNoSense
 	}
