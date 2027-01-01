@@ -25,9 +25,9 @@ type Counts struct {
 	IgnoredCalls atomic.Int64 // tool calls past the first in one answer
 	Skips        atomic.Int64 // answers with tools offered and no call
 	BodyErrors   atomic.Int64 // tool lists the body did not give
-	Unthought    atomic.Int64 // percepts let go at a tick with no policy to think them
+	Unthought    atomic.Int64 // percepts let go: no policy to think them at a tick, or the body fell asleep
 	OwnActs      atomic.Int64 // the body's records of the brain's own acts, passed over
-	Withdrawn    atomic.Int64 // thoughts ended by a policy change before the answer came
+	Withdrawn    atomic.Int64 // thoughts ended by a policy change, or by the body falling asleep, before the answer came
 	Reframed     atomic.Int64 // thoughts withdrawn to be framed anew with new percepts
 	Repeats      atomic.Int64 // states equal to the last from their source, dropped
 	ToldAgain    atomic.Int64 // states equal to the last from their source, that telling out of the recall

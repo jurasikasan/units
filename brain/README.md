@@ -29,6 +29,10 @@ weak model room to look first. Each act gone on from is one call more, a spoken 
 too when the body has other tools; a row takes two entries of `recall` an act. Whoever writes the prompt may say
 that after an act its answer comes, and `skip_turn` is for being done.
 
+**A body that sleeps** (body CONTRACT §2.10) is left asleep: on `body.fell-asleep` the row ends and
+what waited for a thought is dropped, or the next one, offered `wake_up` alone, would wake at once.
+What wakes it starts a thought as any percept. A realtime seat keeps its turn, with `wake_up` in it.
+
 **A long recall, cheaply**: `"recall": 200, "recall_low": 100` keeps each request beginning as
 the last one did for a hundred entries, then cuts once; `cached_tokens` beside `prompt_tokens`
 in the thought's log line says whether the provider's cache holds. An act is two entries.
@@ -72,6 +76,7 @@ working inside it.
   starts the next thought, the bound, the same act done again, what begins the count anew (`begins`,
   and `brings`: what an act may have brought about, by what a percept is and who tells it), the
   mouth withheld once it has spoken (`row_test.go`).
+- `sleep.go` — the body fell asleep: what ends with it (CONTRACT §2.5, `sleep_test.go`).
 - `realtime.go` — a realtime seat (UNIT-165, CONTRACT §2.9), which stands instead of the loop's
   thoughts while the policy is one: the loop hands it percepts through a `passage`, `seated`
   holds the standing turn and does the acts, its `scribe` writes to memory beside it

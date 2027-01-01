@@ -30,6 +30,7 @@ The **channel** is the last segment of `ce_source`.
 | `*.recognition-complete` | `started_at` (required), `ended_at`, `request_id`, `text`, `read`, `input_type`, `language`, `completion_cause`, `source`, `urgency` (§3.2), `is_state`, `visit` (§3), `frame`; with neither words nor frame, its scalar fields (§2.3) | a percept |
 | `*.current-state` | nothing | what is so now has changed: a realtime turn is made anew (§2.9); else ignored |
 | `body.act-complete` | `tool`, `args`, `is_error`, `error`, `started_at`, `ended_at` | somebody else drove the body: a percept of the channel `body`, `did <tool> <args>`, `(failed: <error>)` after a failed one. The brain's own acts, known by `ce_traceparent`, are passed over |
+| `body.fell-asleep` | nothing | §2.5 |
 
 Other types are ignored. An event without `ce_type`, `ce_source`, `ce_id` or a required field is
 dropped (`malformed`); one seen before by `ce_source` and `ce_id`, among the last 4096, too
@@ -50,8 +51,7 @@ retries, no `tool_choice`, no `parallel_tool_calls`. The messages, in order:
 1. `system`: the spec's `self`, a blank line, then its `prompt` (the host's when it has none).
 2. **Recall**: the last `recall` entries of memory (§2.4), in words, recalled frames too: the
    brain's own as `assistant`, others' as `user`. An act is an `assistant` message with its
-   `tool_calls` and a `tool` message with the answer; when one of the two is not recalled, the
-   other is said in words.
+   `tool_calls` and a `tool` message with the answer; one without the other is said in words.
 3. **The new moments** (§3): a `user` message each, a `text` part per percept and an `image_url`
    part, a `data:` URL, per frame.
 4. **What is so now**: a `user` message for each sense of the body that says something (body
@@ -60,13 +60,12 @@ retries, no `tool_choice`, no `parallel_tool_calls`. The messages, in order:
 
 And `tools`: the body's, as it lists them at this moment.
 
-**`recall_low`.** The recall window slides with every thought, and a provider's prefix cache holds
-nothing past the system prompt. With `recall_low` its start stands still until it would hold more
-than `recall` entries, then moves on to leave `recall_low`. Entries are counted, whatever their length.
+**`recall_low`**, for a provider's prefix cache: the start of the recall stands still until it would
+hold more than `recall` entries, then moves on to leave `recall_low`.
 
 **Pictures** go only to a model that takes them: as the policy's `images` says, else as the router
 does, `GET {model_url}/model/info` (LiteLLM's), where every deployment of `model` must have
-`supports_vision: true`. Unknown is no. It is asked when a policy is set. Without pictures a percept
+`supports_vision: true`. Unknown is no. Asked when a policy is set. Without pictures a percept
 goes in its words, and one that has none ends with `(a picture you cannot see)`.
 
 **A percept's line** is `[HH:MM:SS.mmm channel, sender] what`, without `, sender` when the event
@@ -116,12 +115,12 @@ placeholders touch, and there are no other braces or line breaks. `time` is strf
 
 **The answer**: `content` is the thought, the first of `tool_calls` the act (§2.5). Line heads like a
 percept's are taken off its lines. A policy that fails
-or is over its `timeout` makes no thought and no act; the percepts are remembered all the same.
+or is over its `timeout` makes no act; the percepts are remembered.
 
 **`stream: true`**: the completion is streamed, and the `text` of a first call of `speak_aloud` goes
 to the body while it is written, as a phrase that grows (body CONTRACT §2.3). From its first word on
 it is an act: an `interrupt` stops it, nothing withdraws it. Any other answer is acted when it is
-whole. A stream that fails after a word was said is not asked again: what was said stands. Give
+whole. What was said before a stream failed stands, not asked again. Give
 the router no mid-stream fallback: it would say it twice.
 
 ### 2.4 Memory: threads
@@ -135,8 +134,7 @@ opened with a `join`. After a thought, in order ([threads](../threads/CONTRACT.m
 | the thought | the brain | `text`, the words; `tool_call` `{id, name, args}`, the act. Words that were said aloud are in the call only | of what it is about |
 | the act's answer | the brain | `tool_result` `{call_id, text, is_error}` | asked to answered |
 
-With threads down the brain goes on thinking; what it could not write is lost (at a realtime seat,
-written later, §2.9).
+With threads down the brain thinks on; what it could not write is lost (at a realtime seat, late, §2.9).
 
 ### 2.5 Acts: the body
 
@@ -167,6 +165,9 @@ starts one. What an act itself brings about (the room after `look_around`, its o
 thought as any percept and does not begin the count anew; what cannot be told from news begins it
 once per source. At `1`, the default, an answer waits for the next percept.
 
+**Asleep.** When the body falls asleep the row ends, a thought not yet answered is withdrawn and what
+waits for one is dropped (`unthought`). The next is of what wakes it.
+
 ### 2.6 The log
 
 JSON lines on stdout: `msg: percept`, `msg: thought` (with `thought`, `lag_ms`, `model_ms`,
@@ -177,8 +178,8 @@ JSON lines on stdout: `msg: percept`, `msg: thought` (with `thought`, `lag_ms`, 
 | Counts | Of |
 |---|---|
 | `read`, `ignored`, `malformed`, `duplicates`, `own_acts`, `gated`, `empty`, `repeats`, `told_again` | events, by what became of them |
-| `expired`, `overflow`, `unthought` | percepts let go: too old, too many, no policy |
-| `thoughts`, `went_on`, `turns`, `withdrawn`, `reframed`, `held`, `released`, `backchannels` | thoughts: made, started by an act's answer, framed for a realtime seat, withdrawn by a policy change, by new percepts; holds, and inputs judged a backchannel (§3.1) |
+| `expired`, `overflow`, `unthought` | percepts let go: too old, too many, no policy, asleep |
+| `thoughts`, `went_on`, `turns`, `withdrawn`, `reframed`, `held`, `released`, `backchannels` | thoughts: made, started by an act's answer, framed for a realtime seat, withdrawn by a policy change or sleep, by new percepts; holds, and inputs judged a backchannel (§3.1) |
 | `acts`, `act_errors`, `interrupted`, `ignored_calls`, `skips`, `rows_bounded`, `rows_repeated` | acts |
 | `model_errors`, `frame_errors`, `memory_errors`, `body_errors`, `event_errors` | what a neighbour did not do |
 
@@ -254,7 +255,7 @@ thoughts:
 
 - **A turn is always held**, and asked for anew, whole, 150 ms after something is perceived, what is
   so now changes, an act begins or ends, or the body, asked every second, lists other tools. The seat
-  puts each request in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency and
+  puts each request in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency, sleep and
   `acts_in_row` hold and drop nothing here; the gate and repeats do.
 - **Memory** gets each percept as it comes, answered or not; with threads down, when it is back.
 - **Acts** are done one at a time in the order they were given, the turn held meanwhile; a call being

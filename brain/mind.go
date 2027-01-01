@@ -193,6 +193,10 @@ type Mind struct {
 	// row is the acts in a row, the loop's own (row.go).
 	row row
 
+	// asleep: the body fell asleep and nothing was perceived since; slept: it
+	// fell asleep and no thought was begun since (sleep.go).
+	asleep, slept bool
+
 	// live is what passes between the loop and a realtime seat, nil under any
 	// other policy (realtime.go).
 	live *passage
@@ -321,6 +325,10 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.remembered(e.ps, e.on.wrote)
 			}
 			m.readRow()
+			if m.slept { // in the middle of this thought
+				m.letGo(e.back)
+				continue
+			}
 			m.rowAfter(e.on, e.act, e.back != nil)
 			if p := m.Policy(); e.reframed || p != nil && p.Realtime { // nothing is let go for who lives there
 				m.carry(e.back)
@@ -364,17 +372,14 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.thoughtMu.Unlock()
 				// Nobody to think them: let go, not remembered. The world
 				// does not wait for a player.
-				for _, p := range ps {
-					p.telling.lost()
-				}
-				m.Counts.Unthought.Add(int64(len(ps)))
+				m.letGo(ps)
 				m.Log.Info("no thought: no policy", "percepts", len(ps))
 				continue
 			}
 			tctx, withdraw := context.WithCancelCause(ctx)
 			m.withdraw = withdraw
 			m.thoughtMu.Unlock()
-			thinking = true
+			thinking, m.slept = true, false
 			m.writing = int64(len(ps)) + 2 // each percept, the thought, its act's answer
 			m.att.begin()
 			m.heard = nil
@@ -398,6 +403,15 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}()
 		}
 	}
+}
+
+// letGo drops percepts that no thought will have: not remembered, and a state
+// among them is told again when it comes again.
+func (m *Mind) letGo(ps []Percept) {
+	for _, p := range ps {
+		p.telling.lost()
+	}
+	m.Counts.Unthought.Add(int64(len(ps)))
 }
 
 // giveBack puts the percepts of a withdrawn thought back into their
@@ -474,6 +488,18 @@ func (m *Mind) take(ev Event) {
 	if !m.seen.add(ev.Key()) {
 		m.Counts.Duplicates.Add(1)
 		return
+	}
+	if ev.Kind == FellAsleep {
+		m.fellAsleep()
+		return
+	}
+	if ev.Kind == BodyAct && m.asleep {
+		// Somebody else put it to sleep, or tried its hands since.
+		m.Counts.Ignored.Add(1)
+		return
+	}
+	if ev.Kind == Recognition {
+		m.asleep = false // asleep nothing is perceived: this woke it
 	}
 	if m.Cfg.Closed[ev.Channel] {
 		m.Counts.Gated.Add(1)
@@ -680,6 +706,20 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			"span_start", start, "span_end", end)
 		noThought("reframed", usage)
 	}
+	fellAsleep := func(usage map[string]int64) {
+		m.Counts.Withdrawn.Add(1)
+		m.Log.Info("no thought: the body fell asleep, the thought withdrawn", "percepts", len(ps),
+			"span_start", start, "span_end", end)
+		noThought("withdrawn", usage)
+	}
+	// unacted: the answer, or some of it, is in, and is not to be acted.
+	unacted := func(usage map[string]int64) {
+		if errors.Is(context.Cause(thought), errAsleep) {
+			fellAsleep(usage)
+			return
+		}
+		reframed(usage)
+	}
 	withdrawn := func() bool {
 		switch cause := context.Cause(thought); {
 		case errors.Is(cause, errReframed):
@@ -689,6 +729,8 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			m.Log.Info("no thought: the policy changed, the thought withdrawn", "percepts", len(ps),
 				"span_start", start, "span_end", end)
 			noThought("withdrawn", nil)
+		case errors.Is(cause, errAsleep):
+			fellAsleep(nil)
 		default:
 			return false
 		}
@@ -826,7 +868,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			if ctx.Err() != nil { // the brain let go
 				return nil, nil
 			}
-			reframed(answer.Usage)
+			unacted(answer.Usage)
 			return ps, nil
 		}
 	}
@@ -892,7 +934,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			if ctx.Err() != nil { // the brain let go
 				return nil, nil
 			}
-			reframed(answer.Usage)
+			unacted(answer.Usage)
 			return ps, nil
 		}
 		m.Counts.Thoughts.Add(1)
