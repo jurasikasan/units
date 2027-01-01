@@ -24,6 +24,8 @@ type Body struct {
 
 	mu sync.Mutex
 	cs *mcp.ClientSession
+	// yields are the tools that give way, as last listed (giveway.go).
+	yields map[string]bool
 }
 
 func (b *Body) session(ctx context.Context) (*mcp.ClientSession, error) {
@@ -60,10 +62,14 @@ func (b *Body) Tools(ctx context.Context) ([]openai.ChatCompletionToolUnionParam
 		return nil, err
 	}
 	var out []openai.ChatCompletionToolUnionParam
+	yields := map[string]bool{}
 	for tool, err := range cs.Tools(ctx, nil) {
 		if err != nil {
 			b.drop(cs)
 			return nil, fmt.Errorf("body: tools/list: %w", err)
+		}
+		if tool.Meta[GivesWay] == true {
+			yields[tool.Name] = true
 		}
 		fn := shared.FunctionDefinitionParam{Name: tool.Name}
 		if tool.Description != "" {
@@ -77,7 +83,17 @@ func (b *Body) Tools(ctx context.Context) ([]openai.ChatCompletionToolUnionParam
 		}
 		out = append(out, openai.ChatCompletionFunctionTool(fn))
 	}
+	b.mu.Lock()
+	b.yields = yields
+	b.mu.Unlock()
 	return out, nil
+}
+
+// GivesWay: the tool of this name said so when the tools were last listed.
+func (b *Body) GivesWay(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.yields[name]
 }
 
 // Act calls one tool with args (a JSON object) and gives what the body

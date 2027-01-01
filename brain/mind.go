@@ -180,6 +180,9 @@ type Mind struct {
 	// event at critical does not wait for (§3.2).
 	begun  map[string]*begun
 	passed map[string]trigger
+	// rising are the inputs that have begun and may yet break off an act that
+	// gives way, by the same key (giveway.go).
+	rising map[string]rising
 	// heard is what ended while the thought was held, for the judge; nil
 	// is a start forgotten with nothing heard.
 	heard []*Percept
@@ -276,6 +279,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 	m.last = map[string]*telling{}
 	m.triggers = map[string]trigger{}
 	m.begun = map[string]*begun{}
+	m.rising = map[string]rising{}
 
 	poll := m.Cfg.Settle / 5
 	if poll < 5*time.Millisecond {
@@ -339,6 +343,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 		}
 		if thinking {
 			m.judge()
+			m.giveWay()
 		}
 		m.readRow()
 		m.liveWrote()
@@ -390,7 +395,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.passOpen()
 			}
 			for _, tr := range m.triggers {
-				m.onset(tr.level, p)
+				m.onset(tr.level, p, nil) // no act is in flight
 			}
 			go func() {
 				back, act := m.think(tctx, ctx, ps, p, &on)
@@ -525,7 +530,10 @@ func (m *Mind) take(ev Event) {
 		}
 		if l := m.attentionOf(ev.Channel, ev.InputType, urgency, pol); l > Next {
 			m.triggers[key] = trigger{at: now, level: l}
-			m.onset(l, pol)
+			m.onset(l, pol, m.why(ev.InputType, ev.From, false))
+		}
+		if m.breaksOff(ev.Channel, ev.InputType, ev.From, urgency) {
+			m.rises(key, ev, now)
 		}
 		return
 	}
@@ -534,6 +542,7 @@ func (m *Mind) take(ev Event) {
 	delete(m.triggers, key)
 	delete(m.passed, key)
 	delete(m.begun, key)
+	delete(m.rising, key)
 	p := *ev.Percept
 	p.Urgency = urgency
 	m.Log.Info("percept", "channel", p.Channel, "source", p.From, "type", p.Type, "request_id", p.RequestID,
@@ -560,12 +569,16 @@ func (m *Mind) take(ev Event) {
 			m.overtake()
 		}
 		if !opened {
-			m.onset(l, pol)
+			m.onset(l, pol, m.why(p.InputType, p.From, true))
 		}
 		if m.att.isHeld() {
 			heard := p
 			m.heard = append(m.heard, &heard)
 		}
+	}
+	if m.breaksOff(p.Channel, p.InputType, p.From, p.Urgency) && (p.Urgency >= High ||
+		!p.IsState && m.Cfg.Backchannel.Judge(p, m.att.doing()) == Turn) {
+		m.giveWayTo(m.why(p.InputType, p.From, true))
 	}
 	if m.live != nil {
 		m.live.put(p)
@@ -586,9 +599,9 @@ func (m *Mind) take(ev Event) {
 // one-shot's recognition). At interrupt an act in flight is cancelled at
 // once; at either a thought in flight, or its answer not yet acted, is held
 // until the judge decides — but not at a seat, where interrupt stops acts
-// only.
-func (m *Mind) onset(l Level, pol *Policy) {
-	if l == Interrupt && m.att.interrupt() {
+// only. why is what it is, in words.
+func (m *Mind) onset(l Level, pol *Policy, why func() string) {
+	if l == Interrupt && m.att.interrupt(why) {
 		m.Counts.Interrupted.Add(1)
 		m.Log.Info("act interrupted: an input at interrupt came, the act cancelled")
 		return
@@ -661,8 +674,9 @@ func (m *Mind) due() bool {
 	if !m.bufs.Any(m.starts) && len(m.carried) == 0 {
 		// An act's answer to go on from settles as a percept does, so that
 		// what the act brought is in the same thought; it waits for whoever
-		// is speaking, for no longer than a start is believed.
-		return m.row.from != nil && len(m.opens) == 0 && now.Sub(m.lastEvent) >= m.Cfg.Settle
+		// is speaking, for no longer than a start is believed; an act that gave
+		// way to a voice waits for its words.
+		return m.row.from != nil && len(m.opens) == 0 && (!m.row.from.Interrupted || !m.speaking()) && now.Sub(m.lastEvent) >= m.Cfg.Settle
 	}
 	if now.Sub(m.waiting) >= m.Cfg.MaxWait || m.anyCritical() {
 		return true
@@ -1026,8 +1040,10 @@ type Act struct {
 	Spoken bool
 	// Interrupted: an input at interrupt cancelled the call in flight
 	// (MCP's notifications/cancelled); its Result is the body's answer if
-	// one came first, else "cancelled".
+	// one came first, else "cancelled", or what broke it off when it GivesWay.
 	Interrupted bool
+	// GivesWay: its tool is one that gives way (giveway.go).
+	GivesWay bool
 	// Traceparent is the brain's own, sent with the act (§2.5); empty when
 	// the act was not called (bad arguments).
 	Traceparent string
@@ -1063,6 +1079,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 	if act == nil {
 		return nil
 	}
+	act.GivesWay = m.Body.GivesWay(act.Name)
 	m.perform(ctx, act, args, max(len(a.Calls)-1, 0))
 	if act.Traceparent != "" { // done on the body: what came meanwhile is told against it
 		m.lastAct = actDone(act)
@@ -1121,18 +1138,33 @@ func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignor
 		}
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		ictx, interrupt := context.WithCancelCause(actx)
-		m.att.acting(interrupt)
-		tp := newTraceparent()
-		m.markOwn(tp)
-		act.Traceparent = tp
-		result, isError, err := m.Body.Act(ictx, act.Name, args, tp)
-		m.att.acting(nil)
-		act.Interrupted = errors.Is(context.Cause(ictx), errInterrupted)
+		m.att.acting(interrupt, act.GivesWay)
+		var result string
+		var isError bool
+		var err error
+		if ictx.Err() == nil {
+			tp := newTraceparent()
+			m.markOwn(tp)
+			act.Traceparent = tp
+			result, isError, err = m.Body.Act(ictx, act.Name, args, tp)
+		} else { // what it gives way to has come already
+			m.gaveWay(context.Cause(ictx).Error())
+			err = ictx.Err()
+		}
+		m.att.acting(nil, false)
+		cause := context.Cause(ictx)
+		act.Interrupted = errors.Is(cause, errInterrupted)
 		interrupt(nil)
 		cancel()
 		switch {
+		case err != nil && act.Interrupted && act.GivesWay && act.Traceparent == "":
+			result, isError = "Not begun: "+cause.Error()+".", true
+		case err != nil && act.Interrupted && act.GivesWay:
+			result, isError = "Broken off before its end: "+cause.Error()+".", true
 		case err != nil && act.Interrupted:
 			result, isError = "cancelled", true
+		case err != nil && act.GivesWay && errors.Is(cause, context.DeadlineExceeded):
+			result, isError = "Broken off before its end: it took too long.", true
 		case err != nil:
 			result, isError = err.Error(), true
 		}

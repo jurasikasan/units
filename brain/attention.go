@@ -100,6 +100,9 @@ type Backchannel struct {
 	List  map[string]map[string]bool // language → words, lower-case
 }
 
+// any: something may be a backchannel.
+func (b *Backchannel) any() bool { return b != nil && len(b.List) > 0 }
+
 // BackchannelSpec is the spec's and the env's shape of it:
 // {"max": "700ms", "words": 2, "list": {"ru": ["угу", "ага"], "*": ["mm"]}}.
 type BackchannelSpec struct {
@@ -194,7 +197,7 @@ type Doing struct {
 // language or in "*", and no '?' in its text is a backchannel; anything
 // else is a turn. The seam where System 1 goes.
 func (b *Backchannel) Judge(p Percept, _ Doing) Verdict {
-	if b == nil || len(b.List) == 0 || p.Text == "" || strings.Contains(p.Text, "?") {
+	if !b.any() || p.Text == "" || strings.Contains(p.Text, "?") {
 		return Turn
 	}
 	if p.Ended.Sub(p.Started) > b.Max {
@@ -249,13 +252,17 @@ type attention struct {
 	cancelAct context.CancelCauseFunc
 	saying    string
 	everHeld  bool
+	// yields: the act in flight gives way; gave is what came since the thought
+	// began that one not yet begun gives way to, in words (giveway.go).
+	yields bool
+	gave   func() string
 }
 
 // begin marks a new thought in flight.
 func (a *attention) begin() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.phase, a.held, a.everHeld, a.heldFor, a.withdraw, a.cancelAct, a.saying = phaseThinking, false, false, 0, false, nil, ""
+	a.phase, a.held, a.everHeld, a.heldFor, a.withdraw, a.cancelAct, a.saying, a.gave = phaseThinking, false, false, 0, false, nil, "", nil
 }
 
 // end marks the thought done.
@@ -316,14 +323,19 @@ func (a *attention) overtake(now time.Time) bool {
 	return true
 }
 
-// interrupt cancels the act in flight; true when there was one.
-func (a *attention) interrupt() bool {
+// interrupt cancels the act in flight; true when there was one. why is told of
+// one that gives way.
+func (a *attention) interrupt(why func() string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.phase != phaseActing || a.cancelAct == nil {
 		return false
 	}
-	a.cancelAct(errInterrupted)
+	if a.yields {
+		a.cancelAct(brokenOff(why()))
+	} else {
+		a.cancelAct(errInterrupted)
+	}
 	a.cancelAct = nil
 	return true
 }
@@ -360,16 +372,21 @@ func (a *attention) mayAct(ctx context.Context, saying string) bool {
 func (a *attention) busy(acting bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.phase, a.held, a.withdraw = phaseIdle, false, false; acting {
+	if a.phase, a.held, a.withdraw, a.gave = phaseIdle, false, false, nil; acting {
 		a.phase = phaseActing
 	}
 }
 
-// acting sets how to cancel the act in flight; nil when it is over.
-func (a *attention) acting(cancel context.CancelCauseFunc) {
+// acting sets how to cancel the act in flight, and whether it gives way; nil
+// when it is over. One that gives way to what has come already is cancelled.
+func (a *attention) acting(cancel context.CancelCauseFunc, yields bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.cancelAct = cancel
+	a.cancelAct, a.yields = cancel, yields
+	if cancel != nil && yields && a.gave != nil {
+		cancel(brokenOff(a.gave()))
+		a.cancelAct = nil
+	}
 }
 
 // doing is what the brain does now, for the judge.

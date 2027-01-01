@@ -136,7 +136,7 @@ func (s *streamed) begin() {
 	actx, cancel := context.WithTimeout(s.ctx, timeout)
 	s.ictx, s.interrupt = context.WithCancelCause(actx)
 	s.cancelAct = cancel
-	m.att.acting(s.interrupt)
+	m.att.acting(s.interrupt, false)
 	tp := newTraceparent()
 	m.markOwn(tp)
 	s.act = &Act{ID: s.id, Name: Mouth, Args: json.RawMessage("{}"), Started: s.firstSpoken, Traceparent: tp}
@@ -230,7 +230,7 @@ func (s *streamed) end(answer Answer) *Act {
 	s.mu.Unlock()
 	s.poke()
 	<-s.fed
-	s.m.att.acting(nil)
+	s.m.att.acting(nil, false)
 	act := s.act
 	act.Interrupted = errors.Is(context.Cause(s.ictx), errInterrupted)
 	s.interrupt(nil)

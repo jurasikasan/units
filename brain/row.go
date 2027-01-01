@@ -222,9 +222,11 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 	if act.Name == Mouth && !act.IsError {
 		m.row.spoke, m.row.owes = true, false
 	}
-	if act.Interrupted || actDone(act).partial {
+	if act.Interrupted && !act.GivesWay || actDone(act).partial {
 		return // somebody cut in: what they say starts the next thought
 	}
+	// One that gave way may have given way to a noise: then the row goes on
+	// from it.
 	if m.row.acts >= m.row.max {
 		m.Counts.RowsBounded.Add(1)
 		m.Log.Info("still: acts in a row with nothing new perceived, waiting for a percept", "acts", m.row.acts)

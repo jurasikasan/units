@@ -14,8 +14,9 @@ var errAsleep = errors.New("the body fell asleep")
 // answered, what waits for a thought and what was still beginning. The stream
 // is in order, so all that waits now is from before. A thought that is acting
 // (it may be the one which fell asleep) is finished, and nothing goes on from it
-// (slept). A realtime seat keeps its turn: there a person wakes it.
+// (slept), but an act that gives way is broken off. A realtime seat keeps its turn: there a person wakes it.
 func (m *Mind) fellAsleep() {
+	m.giveWayTo(func() string { return "you fell asleep" })
 	if p := m.Policy(); m.live != nil || p != nil && p.Realtime {
 		return
 	}

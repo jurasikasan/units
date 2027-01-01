@@ -138,6 +138,8 @@ type Event struct {
 	// InputType is a start's or a recognition's input_type: what attention
 	// it takes is keyed by it (hearing.speech).
 	InputType string
+	// From is a start's sender, data's source.
+	From string
 	// Urgency is what data.urgency claims, UrgencySaid whether it did.
 	Urgency     Urgency
 	UrgencySaid bool
@@ -215,6 +217,7 @@ func ParseEvent(fields map[string]any, received time.Time) (Event, error) {
 	e.RequestID, e.InputType = data.RequestID, data.InputType
 	e.Urgency, e.UrgencySaid = parseUrgency(data.Urgency)
 	if e.Kind == Start {
+		e.From = strings.TrimSpace(data.Source)
 		return e, nil
 	}
 	if data.StartedAt.IsZero() {
