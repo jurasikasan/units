@@ -1,10 +1,13 @@
 package rtpin
 
 import (
+	"net"
 	"testing"
 	"time"
 
 	rtp "github.com/pion/rtp"
+
+	"github.com/jurasikasan/units/senses/hearing/internal/g711"
 )
 
 func newTestIn() *In {
@@ -381,6 +384,57 @@ func TestCNAME(t *testing.T) {
 	} {
 		if got := cname(c.pkt); got != c.want {
 			t.Fatalf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+}
+
+// UNIT-280: over a real socket every packet is read into the same memory, so
+// one held for its turn must keep its own sound and not that of a packet read
+// after it.
+func TestAHeldPacketKeepsItsOwnSound(t *testing.T) {
+	in, err := New(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Stop()
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: in.Port()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	loud := pcmu(3, 320)
+	for i := range loud.Payload {
+		loud.Payload[i] = 0x80 // the loudest of μ-law
+	}
+	for _, p := range []*rtp.Packet{pcmu(1, 0), loud, pcmu(2, 160)} {
+		b, err := p.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const want = 3*320 - 1 // 8 kHz → 16 kHz, nothing before the first sample
+	var pcm []int16
+	timeout := time.After(5 * time.Second)
+	for len(pcm) < want {
+		select {
+		case f := <-in.Out():
+			pcm = append(pcm, f.Pcm...)
+		case <-timeout:
+			t.Fatalf("%d samples came, want %d", len(pcm), want)
+		}
+	}
+	const third = 2*320 - 1 // the third packet's first sample, halfway up to it
+	for i, v := range pcm {
+		switch {
+		case i < third && v != 0:
+			t.Fatalf("sample %d is %d, want the silence of packets 1 and 2", i, v)
+		case i > third && v != g711.Ulaw(0x80):
+			t.Fatalf("sample %d is %d, want %d of packet 3", i, v, g711.Ulaw(0x80))
 		}
 	}
 }
