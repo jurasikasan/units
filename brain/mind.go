@@ -816,6 +816,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		return ps, nil
 	}
 	tools = on.offered(tools)
+	on.answersFirst(m.Body, pol, tools)
 	if on.from != nil {
 		if len(without(tools, SkipTurn)) == 0 {
 			m.still("nothing is left to do", on)
@@ -858,15 +859,16 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			answer, err = pol.Model.Think(mctx, msgs, tools)
 			modelFailed = err != nil
 		}
-		if again || err != nil || !on.last || len(answer.Calls) == 0 || !on.withholds(answer.Calls[0].Function.Name) {
+		if again || err != nil || len(answer.Calls) == 0 || !on.owed(answer.Calls[0].Function.Name) {
 			break
 		}
 		// What it recalls is full of such calls: refused as a tool refuses, it
 		// is asked once more, within the same timeout.
 		spent = answer.Usage
 		m.Counts.IgnoredCalls.Add(int64(len(answer.Calls)))
-		m.Log.Info("act: refused on the last act, asking once more", "called", answer.Calls[0].Function.Name)
-		msgs = append(msgs, refusal(answer, tools)...)
+		m.Log.Info("act: refused, who spoke is to be answered first, asking once more", "called", answer.Calls[0].Function.Name)
+		on.putOff = !on.last
+		msgs = append(msgs, refusal(answer, tools, on.putOff)...)
 	}
 	cancel()
 	for k, n := range spent {
@@ -938,7 +940,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 		noThought("model_error", answer.Usage)
-		on.last = false // it had none: who spoke is still to be answered
+		on.last, on.putOff = false, false // it had none: who spoke is still to be answered
 	} else {
 		stripped := 0
 		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text, m.sources.Labels()...)
@@ -1071,6 +1073,8 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		why := "it has spoken and the floor is the others'"
 		if on.last {
 			why = "on its last act it may answer who spoke, or skip its turn"
+		} else if on.putOff {
+			why = "who spoke is to be answered before what lasts"
 		}
 		m.Log.Info("act: none, "+why, "called", a.Calls[0].Function.Name)
 		return nil

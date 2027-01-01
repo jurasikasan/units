@@ -54,6 +54,14 @@ type turn struct {
 	// last: the row ends with this act and it owes an answer: it may speak or
 	// skip its turn, no more.
 	last bool
+	// owes: somebody who spoke waits for an answer.
+	owes bool
+	// first, when set, tells the tools that are not for before the answer:
+	// those that give way.
+	first func(tool string) bool
+	// putOff: such a tool was called and refused: what it then does instead,
+	// skip_turn too, is gone on from.
+	putOff bool
 	// bare: it goes on with nothing perceived at all, not even by a quiet
 	// channel.
 	bare bool
@@ -94,7 +102,8 @@ func (m *Mind) nextTurn(ps []Percept) turn {
 		return p.InputType == "speech" && !p.IsState && m.starts(p)
 	})
 	on.nth, on.mute = m.row.acts+1, on.from != nil && m.row.spoke
-	on.last = m.row.owes && on.nth >= m.row.max
+	on.owes = m.row.owes
+	on.last = on.owes && on.nth >= m.row.max
 	on.bare = on.from != nil && len(ps) == 0
 	return on
 }
@@ -208,10 +217,10 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 		m.row.from = on.from
 		return
 	}
-	if on.last || act != nil && act.Name == SkipTurn {
+	if on.last || act == nil && on.putOff || act != nil && act.Name == SkipTurn {
 		m.row.owes = false
 	}
-	if act == nil || act.Name == SkipTurn {
+	if act == nil || act.Name == SkipTurn && !on.putOff {
 		return
 	}
 	m.row.acts++
@@ -267,14 +276,30 @@ func (t *turn) offered(tools []openai.ChatCompletionToolUnionParam) []openai.Cha
 	return tools
 }
 
-// withholds: a tool of this name was kept from the thought.
-func (t turn) withholds(name string) bool {
-	return t.mute && name == Mouth || t.last && name != Mouth && name != SkipTurn
+// answersFirst has what gives way wait for the answer to who spoke: begun
+// before it, it would leave them unanswered for as long as it lasts, and only a
+// new voice would break it off. The list of tools stays as it is, for a prefix
+// cache. A person at a seat knows what they do; a body with no mouth cannot answer.
+func (t *turn) answersFirst(b *Body, pol *Policy, tools []openai.ChatCompletionToolUnionParam) {
+	if t.owes && !t.last && b != nil && !pol.Seat && offers(tools, Mouth) {
+		t.first = b.GivesWay
+	}
 }
 
-// refusal is a call the thought was not offered, on its last act, and the
-// answer it gets: for the model to choose again, told nowhere else.
-func refusal(a Answer, tools []openai.ChatCompletionToolUnionParam) []openai.ChatCompletionMessageParamUnion {
+// withholds: a tool of this name was kept from the thought.
+func (t turn) withholds(name string) bool {
+	return t.mute && name == Mouth || t.owed(name)
+}
+
+// owed: a tool of this name is not for now, as who spoke waits for an answer.
+func (t turn) owed(name string) bool {
+	return t.last && name != Mouth && name != SkipTurn || t.first != nil && t.first(name)
+}
+
+// refusal is a call that is not for now, as who spoke waits for an answer, and
+// the answer it gets: for the model to choose again, told nowhere else. after:
+// the call may be made again once they have been answered.
+func refusal(a Answer, tools []openai.ChatCompletionToolUnionParam, after bool) []openai.ChatCompletionMessageParamUnion {
 	call := a.Calls[0]
 	id := call.ID
 	if id == "" {
@@ -293,8 +318,14 @@ func refusal(a Answer, tools []openai.ChatCompletionToolUnionParam) []openai.Cha
 	if offers(tools, SkipTurn) {
 		may += ", or " + SkipTurn + " to say nothing"
 	}
+	may += "."
+	why := "it is not available now"
+	if after {
+		why = "it takes long"
+		may += " After that you can call " + call.Function.Name + "."
+	}
 	return []openai.ChatCompletionMessageParamUnion{{OfAssistant: &msg},
-		openai.ToolMessage("error: "+call.Function.Name+" was not done: it is not available now. Who spoke to you is still waiting for an answer. "+may+".", id)}
+		openai.ToolMessage("error: "+call.Function.Name+" was not done: "+why+". Who spoke to you is still waiting for an answer. "+may, id)}
 }
 
 // attrs are a turn's in the thought's log line.

@@ -158,12 +158,14 @@ The body's MCP. Without one, or its tools not listed, a thought does nothing.
 - when the same call is answered the same with nothing perceived between (`rows_repeated`).
 
 **Who spoke is answered.** When somebody's speech (no state) started a thought, and the brain has
-neither spoken nor called `skip_turn` since, the last act of the row is offered these two only.
-Another call is refused, not remembered, and the model asked once more; a second ends the row. The
-same call answered the same then brings that last act on. Not so for a body without `speak_aloud`.
+neither spoken nor called `skip_turn` since, the last act of the row is offered these two only, and
+until then an act that gives way (§3.3) is not begun, but by a person at a seat.
+Such a call is refused, not remembered, and the model asked once more; a second ends the row,
+`skip_turn` in place of what gives way does not. The same call answered the same brings the last act
+on. Not so for a body without `speak_aloud`.
 
-Once the brain has spoken, `speak_aloud` is not offered until a percept starts a thought. What an act brings about (the room after `look_around`) starts a thought
-and does not begin the count anew. At `1`, the default, an answer waits for the next percept.
+Once the brain has spoken, `speak_aloud` is not offered until a percept starts a thought. What an
+act brings about (the room after `look_around`) starts a thought and does not begin the count anew. At `1` an answer waits for the next percept.
 
 **Asleep.** When the body falls asleep the row ends, a thought unanswered is withdrawn and what
 waits is dropped (`unthought`).
@@ -201,19 +203,19 @@ does not answer. A name is 1–63 of `a-z 0-9 _ -`, a letter or digit first. A b
  "policy": {"model_url": "…", "model": "brain", "images": false, "images_by": "policy | router | router: unknown"}}
 ```
 
-The policy's `key` is never answered.
+`key` is never answered.
 
 - A spec that differs only in `policy` or `timezone` changes those alive; any other difference makes
   the brain anew, its buffers lost.
 - **A changed policy** (its `model_url`, `model`, `key`, `timeout` or `realtime`) withdraws the
   thought in flight and gives its percepts back to the buffers; one whose answer is in goes on.
-- With no policy the brain perceives and does not think: what a thought would have taken is let go
-  and not remembered.
+- With no policy the brain does not think: what a thought would have taken is let go,
+  not remembered.
 - **`DELETE`** destroys the group, so a brain made again under the name does not perceive what came
-  between; its stream (§2.8) stays for `BRAIN_STREAM_RETENTION`, its memory for good. The env's brain
+  between; its stream stays for `BRAIN_STREAM_RETENTION`, its memory for good. The env's brain
   keeps its group.
 
-**At a seat** (`seat: true`, a person answering slowly as a model would): `reframe` is `next` and
+**At a seat** (`seat: true`, a person answering as a model would): `reframe` is `next` and
 `interrupt` stops acts only. Give it a long
 `timeout` and `images: true`.
 
@@ -226,19 +228,19 @@ subject. No texts.
 
 | Field | What |
 |---|---|
-| `started_by` | its percepts: `{ce_id, ce_source, channel, type, fired}`; `fired` false for one that only came along |
+| `started_by` | its percepts: `{ce_id, ce_source, channel, type, fired}`; `fired` false for one that came along |
 | `percepts`, `moments` | how many |
 | `span_start`, `span_end` | the perception time it is about |
-| `model`, `model_ms` | who answered, how long it took |
+| `model`, `model_ms` | who answered, how long |
 | `usage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, those the provider gave |
 | `act`, `traceparent` | the tool called, and the traceparent sent, also `ce_traceparent` |
-| `thread`, `entries` | where it is remembered, the entries' ids |
-| `held_ms` | how long it was held (§3.1) |
+| `thread`, `entries` | where it is remembered, ids |
+| `held_ms` | held for (§3.1) |
 | `first_token_ms`, `first_spoken_ms` | from the tick, when it streams |
 | `row`, `went_on` | with `acts_in_row` over 1: which act in the row, and whether an answer started it |
 | `realtime` | `true` at a realtime seat; then `started_by` names 64 at most, and `model_ms`, `moments`, `thread`, `entries` are absent |
 
-A field with nothing to say is absent.
+Empty fields are absent.
 
 **`brain.no-thought`**: `reason` (`model_error`, `withdrawn`, `reframed`), `model`, and when known
 `model_ms`, `usage`, `held_ms`, `row`, `went_on`.
@@ -250,12 +252,12 @@ thoughts:
 
 - **A turn is always held**, and asked for anew, whole, 150 ms after something is perceived, what is
   so now changes, an act begins or ends, or the body, asked every second, lists other tools. The seat
-  puts each request in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency, sleep and
+  puts each in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency, sleep and
   `acts_in_row` hold and drop nothing here; the gate and repeats do.
 - **Memory** gets each percept as it comes, answered or not, late with threads down.
 - **Acts** are done one at a time in the order they were given, the turn held meanwhile; a call being
-  done stands in it with no answer yet. An input at `interrupt` stops the act (§3.3 too).
-- **`realtime.ids`** names each message, the same in every turn and for a brain made anew: `""` the
+  done stands in it unanswered. An input at `interrupt` stops the act (§3.3 too).
+- **`realtime.ids`** names each message, the same in every turn, for a brain made anew too: `""` the
   system prompt; one id a percept, a thought, a call with its answer; `now-<channel>-<ms>` what is so
   now, another with each change.
 - Pictures are in the turn that first shows them, and the last four while nobody has answered since.
@@ -334,7 +336,7 @@ spoke.` A row goes on from it if no words come.
 ## 4. Config
 
 A spec's fields, and the variables that say the same of the one brain made from the environment at
-start, when `BRAIN_SENSES` is set. They are no defaults for the brains that are `PUT`.
+start, when `BRAIN_SENSES` is set. No defaults for brains that are `PUT`.
 
 | Field | Variable | Meaning | Default |
 |---|---|---|---|
