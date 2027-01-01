@@ -1,0 +1,83 @@
+name: body-sleep
+
+# Sleep, on its own: one body with an ear, an eye and a sense of itself, a
+# brain behind it and the brain's memory. No voice, no engines: what is said
+# comes to the ear in words (its hearing recognises nothing in sound), and
+# the mind is a script in the demo.
+#
+# sleep.sh is the application, space, Tikhon and the model.
+#   docker compose -f body/showcase/sleep.yaml up --build --abort-on-container-exit --exit-code-from demo
+#   docker compose -f body/showcase/sleep.yaml down -v
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 1s, retries: 30}
+
+  threads_db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: threads, POSTGRES_PASSWORD: threads, POSTGRES_DB: threads}
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "threads"], interval: 1s, retries: 30}
+
+  threads:
+    build: ../../threads
+    image: units-threads:${UNITS_TAG:-local}
+    environment:
+      DATABASE_URL: postgres://threads:threads@threads_db:5432/threads?sslmode=disable
+    depends_on:
+      threads_db: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8085/ready"], interval: 1s, retries: 30}
+
+  hearing:
+    build: ../../senses/hearing
+    image: units-hearing:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379"}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  sight:
+    build: ../../senses/sight
+    image: units-senses-sight:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379"}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  proprioception:
+    build: ../../senses/proprioception
+    image: units-senses-proprioception:${UNITS_TAG:-local}
+    environment: {REDIS_ADDR: "redis:6379"}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  bodies:
+    build: ..
+    image: units-body:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      HEARING_MCP_URL: http://hearing:8080/mcp
+      SIGHT_MCP_URL: http://sight:8080/mcp
+      PROPRIOCEPTION_MCP_URL: http://proprioception:8080/mcp
+      BODY_ORGAN_HOST: bodies
+      BODY_URL: http://bodies:8080
+    depends_on:
+      hearing: {condition: service_started}
+      sight: {condition: service_started}
+      proprioception: {condition: service_started}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  brains:
+    build: ../../brain
+    image: units-brain:${UNITS_TAG:-local}
+    environment:
+      REDIS_ADDR: redis:6379
+      THREADS_URL: http://threads:8085
+    depends_on:
+      threads: {condition: service_healthy}
+      bodies: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"], interval: 1s, retries: 30}
+
+  demo:
+    image: python:3.12-alpine
+    depends_on:
+      brains: {condition: service_healthy}
+    volumes: [./sleep.sh:/sleep.sh:ro, ./lib.py:/lib.py:ro]
+    entrypoint: ["sh", "/sleep.sh"]

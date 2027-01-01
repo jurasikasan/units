@@ -229,11 +229,16 @@ func (b *Body) have(g Given) (fresh bool, err error) {
 
 // Put is a thing come to the body's hands by somebody else's doing: given by
 // another (By), and refused when they are full (ErrFull), or put there by the
-// world, whose word is never refused. One held already is told anew.
+// world, whose word is never refused. One held already is told anew. One put
+// into a sleeper's hands wakes it.
 func (b *Body) Put(g Given) (fresh bool, err error) {
 	if err := g.check(); err != nil {
 		return false, err
 	}
+	told := func(context.Context) {}
+	b.stateLock.Lock() // it may wake the body, and what it was told of it goes in one
+	defer b.stateLock.Unlock()
+	defer func() { told(context.Background()) }()
 	b.handsMu.Lock()
 	defer b.handsMu.Unlock()
 	was := b.held[g.ID]
@@ -249,6 +254,13 @@ func (b *Body) Put(g Given) (fresh bool, err error) {
 	}
 	b.meanwhile(g.ID, true)
 	if fresh {
+		w := waking{by: byHand, why: "the " + g.ID + " was put in your hand"}
+		if g.By != "" {
+			w.source, w.why = "urn:body:"+g.By+":", g.By+" gave you the "+g.ID
+		}
+		if t := b.wakes(w); t != nil {
+			told = t
+		}
 		b.changed(change{What: "put", Thing: inHand{ID: g.ID, Description: g.Description}, By: g.By})
 	} else {
 		b.changed()
@@ -266,6 +278,10 @@ func (b *Body) meanwhile(id string, held bool) {
 // Take is a thing gone from the body's hands by nobody's act of its own: its
 // tools off /mcp, its client closed. false: it held none of that id.
 func (b *Body) Take(id string) bool {
+	told := func(context.Context) {}
+	b.stateLock.Lock()
+	defer b.stateLock.Unlock()
+	defer func() { told(context.Background()) }()
 	b.handsMu.Lock()
 	defer b.handsMu.Unlock()
 	t := b.held[id]
@@ -280,6 +296,9 @@ func (b *Body) Take(id string) bool {
 	looks := t.described()
 	b.release(t)
 	b.Log.Info("hands: taken", "thing", id)
+	if t := b.wakes(waking{by: byHand, why: "the " + id + " was taken from your hand"}); t != nil {
+		told = t
+	}
 	b.changed(change{What: "taken", Thing: inHand{ID: id, Description: looks}})
 	return true
 }

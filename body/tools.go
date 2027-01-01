@@ -63,15 +63,19 @@ func (b *Body) SetTools(f ToolFilter) error {
 // filterTools keeps the filter at the MCP door, the one place every tool
 // passes, whoever put it on the server and whenever: one left out is not
 // listed, and called is refused as the SDK refuses a tool it does not know.
+// Of what it leaves, one asleep has only wake_up, and one awake all but that.
 func (b *Body) filterTools(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && !b.Tools().Has(call.Params.Name) && !b.ofOpenPhrase(call) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", call.Params.Name)}
 		}
+		if call, ok := req.(*mcp.CallToolRequest); ok && b.asleep() && call.Params.Name != wakeUp && !b.ofOpenPhrase(call) {
+			return toolError(errAsleep.Error()), nil
+		}
 		res, err := next(ctx, method, req)
 		if list, ok := res.(*mcp.ListToolsResult); ok && err == nil {
-			f := b.Tools()
-			list.Tools = slices.DeleteFunc(list.Tools, func(t *mcp.Tool) bool { return !f.Has(t.Name) })
+			f, asleep := b.Tools(), b.asleep()
+			list.Tools = slices.DeleteFunc(list.Tools, func(t *mcp.Tool) bool { return !f.Has(t.Name) || asleep != (t.Name == wakeUp) })
 		}
 		return res, err
 	}

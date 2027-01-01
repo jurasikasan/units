@@ -39,12 +39,14 @@ type Now struct {
 // inHand is a held thing as the body's own sense is told it.
 type inHand struct{ ID, Description string }
 
-// change is what came to the hands or left them by no act of the body's own.
+// change is what came to the hands or left them by no act of the body's own,
+// or what the body felt of itself, in words.
 type change struct {
 	At    time.Time
-	What  string // put, taken
+	What  string // put, taken; description
 	Thing inHand
 	By    string
+	Words string // a description's
 }
 
 // felt is one SenML record for the body's own sense (proprioception CONTRACT
@@ -80,6 +82,10 @@ func (b *Body) howItIs(at time.Time, state *State, held []inHand, changes []chan
 		pack = append(pack, felt{BaseName: ThingURN(h.ID), BaseTime: when(at), Name: "held", VS: &h.Description})
 	}
 	for _, c := range changes {
+		if c.Words != "" {
+			pack = append(pack, felt{BaseName: self, BaseTime: when(c.At), Name: c.What, VS: &c.Words})
+			continue
+		}
 		pack = append(pack, felt{BaseName: ThingURN(c.Thing.ID), BaseTime: when(c.At), Name: c.What, VS: &c.Thing.Description, By: c.By})
 	}
 	return pack

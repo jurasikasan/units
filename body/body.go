@@ -70,13 +70,15 @@ type Self struct {
 type Counts struct {
 	Relayed  atomic.Int64 // percepts of its own sessions republished
 	Unlisted atomic.Int64 // its own sessions' events of a type its manifest does not name, republished all the same
-	Opened   atomic.Int64 // sense sessions opened (reopened included)
-	OpenErrs atomic.Int64
-	Lost     atomic.Int64 // sense sessions found gone without a word: the sense restarted (UNIT-285)
-	Acts     atomic.Int64
-	ActErrs  atomic.Int64
-	Errors   atomic.Int64 // reads, publishes, acks that failed
-	BargeIns atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent), or not begun over another
+	// SleptThrough: percepts that came while it slept and did not wake it.
+	SleptThrough atomic.Int64
+	Opened       atomic.Int64 // sense sessions opened (reopened included)
+	OpenErrs     atomic.Int64
+	Lost         atomic.Int64 // sense sessions found gone without a word: the sense restarted (UNIT-285)
+	Acts         atomic.Int64
+	ActErrs      atomic.Int64
+	Errors       atomic.Int64 // reads, publishes, acks that failed
+	BargeIns     atomic.Int64 // phrases cut by its ear hearing another (barge_in_occurred sent), or not begun over another
 }
 
 // Snapshot is the counts as JSON.
@@ -85,7 +87,7 @@ func (c *Counts) Snapshot() map[string]int64 {
 		"relayed": c.Relayed.Load(), "unlisted": c.Unlisted.Load(),
 		"opened": c.Opened.Load(), "open_errors": c.OpenErrs.Load(), "lost": c.Lost.Load(),
 		"acts": c.Acts.Load(), "act_errors": c.ActErrs.Load(), "errors": c.Errors.Load(),
-		"barge_ins": c.BargeIns.Load(),
+		"barge_ins": c.BargeIns.Load(), "slept_through": c.SleptThrough.Load(),
 	}
 }
 

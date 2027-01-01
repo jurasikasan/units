@@ -40,7 +40,7 @@ A_LOOKS = [{"type": "text", "text": "a tall woman in a grey coat, holding an umb
            {"type": "image_url", "image_url": {"url": PNG}}]
 bodies = {
     "a": {"appearance": A_LOOKS, "senses": ["hearing"], "voice": "piper_ljspeech", "language": "en",
-          "tools": {"deny": ["pick_up", "drop", "give", "go", "set_state", "look_around"]}},
+          "tools": {"deny": ["pick_up", "drop", "give", "go", "set_state", "fall_asleep", "look_around"]}},
     "b": {"description": "a small man in a yellow raincoat", "senses": ["hearing"],
           "voice": "piper_ljspeech", "language": "en"},
 }

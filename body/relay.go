@@ -82,7 +82,9 @@ func (b *Body) take(ctx context.Context, stream string, f map[string]any) {
 	if !named[typ] {
 		b.Counts.Unlisted.Add(1)
 	}
-	if err := b.republish(ctx, s, f); err != nil {
+	if !b.reaches(ctx, typ, str("data")) {
+		b.Counts.SleptThrough.Add(1)
+	} else if err := b.republish(ctx, s, f); err != nil {
 		b.Counts.Errors.Add(1)
 		b.Log.Warn("relay: not republished", "type", typ, "session", subject, "err", err.Error())
 	} else {

@@ -427,6 +427,9 @@ func (b *Body) actGrowing(ctx context.Context, tool string, args any, traceparen
 func (b *Body) actCore(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
+	if b.asleep() && (thing != "" || tool != wakeUp) {
+		return nil, errAsleep // it fell asleep while the act waited its turn
+	}
 	actID := uuid.NewString()
 	started := time.Now()
 	start := map[string]any{"act_id": actID, "tool": tool, "args": args, "started_at": stamp(started)}
