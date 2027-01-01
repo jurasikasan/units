@@ -454,6 +454,7 @@ func (s *seated) act() {
 			m.publish(s.ctx, TypeThought, "", s.span)
 			continue
 		}
+		act.GivesWay = s.body != nil && s.body.GivesWay(act.Name)
 		s.acting, s.before = act, m.lastAct
 		if args != nil {
 			// What is perceived meanwhile is told against it, not over yet.

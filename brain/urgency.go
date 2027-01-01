@@ -67,6 +67,8 @@ type begun struct {
 	// passed: a thought an event at critical started is in flight, and this
 	// input was open before it: it does not hold that thought.
 	passed bool
+	// speech: somebody is speaking.
+	speech bool
 }
 
 // begin remembers a start for its recognition.
@@ -76,7 +78,7 @@ func (m *Mind) begin(key string, ev Event, now time.Time) {
 			delete(m.begun, k)
 		}
 	}
-	m.begun[key] = &begun{at: now, urgency: ev.Urgency, said: ev.UrgencySaid}
+	m.begun[key] = &begun{at: now, urgency: ev.Urgency, said: ev.UrgencySaid, speech: ev.InputType == "speech"}
 }
 
 // urgencyOf is an input's urgency once recognised: what its start had, that

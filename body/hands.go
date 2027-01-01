@@ -35,6 +35,9 @@ import (
 // soon one gone silent is noticed, and a changed list seen without a word.
 const DefaultThingCheck = 10 * time.Second
 
+// cutGrace is what the word of a call cut short has to reach the thing in.
+const cutGrace = time.Second
+
 // thingSep joins a thing's id and its tool's name on the body's /mcp.
 const thingSep = "__"
 
@@ -114,8 +117,11 @@ type thing struct {
 	headers map[string]string
 	n       thingCounts
 
+	gone   context.Context // ends when it is let go
 	cancel context.CancelFunc
 	done   chan struct{}
+	calls  atomic.Int64  // calls of its tools under way
+	cut    atomic.Bool   // one was cut short by its being let go
 	lost   chan struct{} // a call failed below the tool: connect again
 	look   chan struct{} // tools/list_changed or resources/list_changed came
 
@@ -215,7 +221,7 @@ func (b *Body) have(g Given) (fresh bool, err error) {
 		b.release(old)
 	}
 	ctx, cancel := context.WithCancel(b.lifeCtx)
-	t := &thing{id: g.ID, mcp: g.MCP, headers: g.Headers, looks: g.Description, cancel: cancel, done: make(chan struct{}),
+	t := &thing{id: g.ID, mcp: g.MCP, headers: g.Headers, looks: g.Description, gone: ctx, cancel: cancel, done: make(chan struct{}),
 		lost: make(chan struct{}, 1), look: make(chan struct{}, 1)}
 	b.held[g.ID] = t
 	if t.mcp == "" {
@@ -454,7 +460,17 @@ func (b *Body) carryOnce(ctx context.Context, t *thing) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = cs.Close() }()
+	// Closing waits for what is under way, so whoever takes the thing out of the
+	// hand does not wait for it. A call cut short goes first: the SDK tells the
+	// thing of it on its own time, and no more once the client is closing.
+	defer func() {
+		go func() {
+			if t.calls.Load() > 0 || t.cut.Load() {
+				time.Sleep(cutGrace)
+			}
+			_ = cs.Close()
+		}()
+	}()
 	if err := b.mount(ctx, t, cs); err != nil {
 		return false, err
 	}
@@ -564,7 +580,9 @@ func (b *Body) offer(t *thing, full string, tool *mcp.Tool) (err error) {
 	if tool.InputSchema == nil {
 		return errors.New("no input schema")
 	}
-	b.srv.AddTool(&mcp.Tool{Name: full, Title: tool.Title, Description: tool.Description,
+	// _meta goes on whole: what a thing says of its tool there is between it and
+	// the head.
+	b.srv.AddTool(&mcp.Tool{Meta: tool.Meta, Name: full, Title: tool.Title, Description: tool.Description,
 		InputSchema: tool.InputSchema, OutputSchema: tool.OutputSchema, Annotations: tool.Annotations},
 		b.thingTool(t, tool.Name))
 	return nil
@@ -620,7 +638,8 @@ func toolError(msg string) *mcp.CallToolResult {
 }
 
 // callThing calls the thing's own tool. One that fails below the tool is
-// taken for silent: its client is connected again.
+// taken for silent: its client is connected again. A call its caller cancels is
+// cancelled at the thing, which is none the worse for it.
 func (b *Body) callThing(ctx context.Context, t *thing, name string, args any, tp string) (*mcp.CallToolResult, error) {
 	cs := t.session()
 	if cs == nil {
@@ -628,12 +647,22 @@ func (b *Body) callThing(ctx context.Context, t *thing, name string, args any, t
 	}
 	ctx, cancel := detached(ctx)
 	defer cancel()
+	t.calls.Add(1)
+	defer t.calls.Add(-1)
+	stop := context.AfterFunc(t.gone, cancel) // or closing its client would wait for the answer
+	defer stop()
 	params := &mcp.CallToolParams{Name: name, Arguments: args}
 	if tp != "" {
 		params.Meta = mcp.Meta{"traceparent": tp}
 	}
 	res, err := cs.CallTool(ctx, params)
-	if err != nil {
+	switch {
+	case err != nil && t.gone.Err() != nil:
+		t.cut.Store(true)
+		return nil, fmt.Errorf("thing: you do not hold the %s any more", t.id)
+	case err != nil && ctx.Err() != nil:
+		return nil, fmt.Errorf("cancelled: %s was broken off by who called it", name)
+	case err != nil:
 		poke(t.lost)
 		return nil, fmt.Errorf("thing: %s: %v", t.id, err)
 	}

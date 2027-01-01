@@ -85,7 +85,8 @@ working inside it.
   it; and one MCP client per thing that has one (official Go SDK), kept connected and
   asked for its tools every `BODY_THING_CHECK`; their tools mounted on the body's server
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
-  subscribed, an updated one read and posted to the eye's ready bus as SenML.
+  subscribed, an updated one read and posted to the eye's ready bus as SenML. A call cancelled, or
+  its thing taken away, is cancelled at the thing; its client is closed after that, waited for by nobody.
 - `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
   space. What space tells meanwhile of the same thing is newer than its answer, and holds.
 - `state.go` — what it is doing now: `SetState`, each change one `body.state-changed`; a `go` clears it (`server.go`).
@@ -152,6 +153,8 @@ thing held later included; changed on a living body, its ear's session and its h
 phrase begun is finished.
 Sleep (`sleep_test.go`): talk, looks and sounds go by, its name wakes it; a gift, a theft, an alarm,
 its head, its application; an act that waited its turn is not done; what its sense is told.
+Acts that last (`lasting_test.go`): a call cancelled stops at the thing, with sessions and without,
+and its tools stay; taken in the middle of its act, a thing ends it, and whoever takes it does not wait.
 Hands (`hands_test.go`): a fake third-party MCP server (tools, subscribable text, image
 and audio resources, a header it checks) held by `PUT`, its tools called through the
 body's MCP, its updates arriving at sight's fake ready input as `urn:thing:phone:`, audio
@@ -285,4 +288,15 @@ her hand does:
 ```bash
 docker compose -f showcase/sleep.yaml up --build --abort-on-container-exit --exit-code-from demo
 docker compose -f showcase/sleep.yaml down -v
+```
+
+Acts that last, `showcase/lasting.yaml`: two characters with real hearing, speaking in the silent
+voice, brains with a scripted model and memory, each with a book (`showcase/book`) whose page and
+whose search take 12 seconds. Pasha begins to speak: Alice's reading, which gives way, is broken off,
+and she answers; Boris's search, which does not, goes on, and he answers after it. Her memory says
+what broke it off; she goes on from where she was; an "mhm" breaks nothing off:
+
+```bash
+docker compose -f showcase/lasting.yaml up --build --abort-on-container-exit --exit-code-from demo
+docker compose -f showcase/lasting.yaml down -v
 ```

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,8 @@ type handyBody struct {
 	answer func(tool string) string
 	// only, when set, is the tools it has.
 	only []string
+	// yields are those of them that say they give way.
+	yields []string
 	// srv is the body's MCP once it has a URL: tools may come and go.
 	srv *mcp.Server
 	// gone: it does not answer.
@@ -54,7 +57,7 @@ func (f *handyBody) url(t *testing.T) string {
 		})
 	}
 	door := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.gone.Load() {
 			http.Error(w, "gone", http.StatusServiceUnavailable)
@@ -63,13 +66,17 @@ func (f *handyBody) url(t *testing.T) string {
 		door.ServeHTTP(w, r)
 	}))
 	t.Cleanup(s.Close)
-	return s.URL
+	return s.URL + "/bodies/ann"
 }
 
 // gets gives it tools.
 func (f *handyBody) gets(names ...string) {
 	for _, name := range names {
-		f.srv.AddTool(&mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
+		var meta mcp.Meta
+		if slices.Contains(f.yields, name) {
+			meta = mcp.Meta{GivesWay: true}
+		}
+		f.srv.AddTool(&mcp.Tool{Meta: meta, Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)},
 			func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				f.mu.Lock()
 				f.calls = append(f.calls, name)
