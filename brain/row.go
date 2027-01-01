@@ -3,6 +3,7 @@ package brain
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -34,6 +35,9 @@ type row struct {
 	doubted map[string]bool
 	// spoke: it has spoken since a percept last started a thought.
 	spoke bool
+	// owes: somebody spoke, and since then it has neither spoken, nor skipped
+	// its turn, nor had a last act to do one of the two with.
+	owes bool
 }
 
 // turn is a thought's place in a row.
@@ -45,6 +49,9 @@ type turn struct {
 	nth int
 	// mute: it goes on, and has spoken already: the floor is the others'.
 	mute bool
+	// last: the row ends with this act and it owes an answer: it may speak or
+	// skip its turn, no more.
+	last bool
 	// bare: it goes on with nothing perceived at all, not even by a quiet
 	// channel.
 	bare bool
@@ -81,7 +88,11 @@ func (m *Mind) nextTurn(ps []Percept) turn {
 	if anyOf(ps, m.starts) {
 		on.from, m.row.spoke = nil, false
 	}
+	m.row.owes = m.row.owes || anyOf(ps, func(p Percept) bool {
+		return p.InputType == "speech" && !p.IsState && m.starts(p)
+	})
 	on.nth, on.mute = m.row.acts+1, on.from != nil && m.row.spoke
+	on.last = m.row.owes && on.nth >= m.row.max
 	on.bare = on.from != nil && len(ps) == 0
 	return on
 }
@@ -194,6 +205,9 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 		m.row.from = on.from
 		return
 	}
+	if on.last || act != nil && act.Name == SkipTurn {
+		m.row.owes = false
+	}
 	if act == nil || act.Name == SkipTurn {
 		return
 	}
@@ -203,7 +217,7 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 		m.row.done = m.row.done[max(0, len(m.row.done)-doneKept):]
 	}
 	if act.Name == Mouth && !act.IsError {
-		m.row.spoke = true
+		m.row.spoke, m.row.owes = true, false
 	}
 	if act.Interrupted || actDone(act).partial {
 		return // somebody cut in: what they say starts the next thought
@@ -213,7 +227,10 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 		m.Log.Info("still: acts in a row with nothing new perceived, waiting for a percept", "acts", m.row.acts)
 		return
 	}
-	if on.bare && sameAct(on.from, act) {
+	if on.bare && sameAct(on.from, act) && m.row.owes {
+		m.Log.Info("the same act answered the same: one act is left, to answer who spoke", "acts", m.row.acts, "after", act.Name)
+		m.row.acts = m.row.max - 1
+	} else if on.bare && sameAct(on.from, act) {
 		m.Counts.RowsRepeated.Add(1)
 		m.Log.Info("still: the same act answered the same, waiting for a percept", "acts", m.row.acts, "after", act.Name)
 		return
@@ -229,6 +246,25 @@ func (m *Mind) rowAfter(on turn, act *Act, withdrawn bool) {
 func (m *Mind) still(why string, on *turn) {
 	m.Log.Info("still: "+why, "acts", on.nth-1, "after", on.from.Name)
 	on.from = nil
+}
+
+// offered is what of the body's tools the thought is offered. A body with no
+// mouth cannot answer whoever spoke, and its last act is as any.
+func (t *turn) offered(tools []openai.ChatCompletionToolUnionParam) []openai.ChatCompletionToolUnionParam {
+	if t.last = t.last && offers(tools, Mouth); t.last {
+		return slices.DeleteFunc(slices.Clone(tools), func(tl openai.ChatCompletionToolUnionParam) bool {
+			return tl.OfFunction == nil || tl.OfFunction.Function.Name != Mouth && tl.OfFunction.Function.Name != SkipTurn
+		})
+	}
+	if t.mute {
+		return without(tools, Mouth)
+	}
+	return tools
+}
+
+// withholds: a tool of this name was kept from the thought.
+func (t turn) withholds(name string) bool {
+	return t.mute && name == Mouth || t.last && name != Mouth && name != SkipTurn
 }
 
 // attrs are a turn's in the thought's log line.

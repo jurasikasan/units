@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -237,12 +238,12 @@ func TestTheBound(t *testing.T) {
 	body := &handyBody{}
 	r := rowRig(t, 3, body, callsInTurn("look_around", "phone__read", "phone__send", "look_around", "phone__read", "phone__send"),
 		func(c *Config) { c.MaxWait = 100 * time.Millisecond })
-	r.hearNow("u1", "hm")
+	r.see("s1", "a cat", time.Now().UTC(), "")
 	r.quiet(3)
 	if c := r.mind.Counts.Snapshot(); c["rows_bounded"] != 1 || c["went_on"] != 2 || c["acts"] != 3 {
 		t.Fatalf("counts: %v", c)
 	}
-	r.hearNow("u2", "hm again")
+	r.see("s2", "a dog", time.Now().UTC(), "")
 	r.quiet(6)
 }
 
@@ -267,8 +268,8 @@ func TestWhatItsOwnActBringsDoesNotResetTheBound(t *testing.T) {
 		r.events <- ev
 	}
 	r = rowRig(t, 3, body, callsInTurn("look_around"), nil)
-	r.hearNow("u1", "look")
-	r.quiet(7) // the utterance, then the six scenes; the seventh look brings nothing
+	r.see("s0", "a cat", time.Now().UTC(), "")
+	r.quiet(7) // the cat, then the six scenes; the seventh look brings nothing
 	c := r.mind.Counts.Snapshot()
 	if c["went_on"] != 0 || c["rows_bounded"] != 5 {
 		t.Fatalf("counts: %v", c)
@@ -360,7 +361,7 @@ func TestWhatBeginsTheCount(t *testing.T) {
 func TestAMessageAtTheBoundIsAnswered(t *testing.T) {
 	body := &handyBody{}
 	r := rowRig(t, 2, body, callsInTurn("look_around", "pick_up", "phone__read", "phone__send", "skip_turn"), nil)
-	r.hearNow("u1", "hm")
+	r.see("s0", "a cat", time.Now().UTC(), "")
 	r.quiet(2)
 	now := time.Now().UTC()
 	r.send("/senses/sight", "sightrecog.recognition-complete", map[string]any{
@@ -377,19 +378,19 @@ func TestAMessageAtTheBoundIsAnswered(t *testing.T) {
 func TestTheSameActAnsweredTheSameEndsTheRow(t *testing.T) {
 	body := &handyBody{}
 	r := rowRig(t, 6, body, callsInTurn("phone__set_alarm", "look_around"), nil)
-	r.hearNow("u1", "wake me at seven")
+	r.see("s1", "a cat", time.Now().UTC(), "")
 	r.quiet(3)
 	if c := r.mind.Counts.Snapshot(); c["rows_repeated"] != 1 || c["rows_bounded"] != 0 ||
 		len(r.log.lines("still: the same act answered the same, waiting for a percept")) != 1 {
 		t.Fatalf("counts: %v", c)
 	}
-	r.hearNow("u2", "hm")
+	r.see("s2", "a dog", time.Now().UTC(), "")
 	r.quiet(5)
 
 	n := 0
 	other := &handyBody{answer: func(string) string { n++; return strconv.Itoa(n) }}
 	r = rowRig(t, 4, other, callsInTurn("look_around"), nil)
-	r.hearNow("u1", "hm")
+	r.see("s1", "a cat", time.Now().UTC(), "")
 	r.quiet(4)
 	if c := r.mind.Counts.Snapshot(); c["rows_repeated"] != 0 || c["rows_bounded"] != 1 {
 		t.Fatalf("other answers: %v", c)
@@ -617,5 +618,67 @@ func TestSpecTakesActsInRow(t *testing.T) {
 		if _, err := h.Build("a", bad); err == nil {
 			t.Errorf("%+v taken", bad)
 		}
+	}
+}
+
+// While somebody waits for an answer, the same act answered the same does not
+// end the row but brings its last act on; spoken or skipped, a row is as ever.
+func TestWhoSpokeIsAnsweredBeforeTheRowEnds(t *testing.T) {
+	const all = "look_around phone__read phone__send phone__set_alarm pick_up skip_turn speak_aloud"
+	for _, c := range []struct {
+		name        string
+		calls       []string
+		did, offers string // what was done, and what the last request offered
+		asked       int
+	}{
+		{"repeats itself", []string{"look_around", "look_around", "speak_aloud"}, "look_around look_around speak_aloud", "skip_turn speak_aloud", 3},
+		{"skips its turn", []string{"look_around", "skip_turn"}, "look_around skip_turn", all, 2},
+		{"has spoken", []string{"speak_aloud", "look_around", "phone__read", "phone__send", "pick_up"},
+			"speak_aloud look_around phone__read phone__send", strings.TrimSuffix(all, " speak_aloud"), 4},
+		{"calls what it is not offered", []string{"look_around", "phone__read", "phone__send", "pick_up"},
+			"look_around phone__read phone__send", "skip_turn speak_aloud", 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := &handyBody{}
+			r := rowRig(t, 4, body, callsInTurn(c.calls...), nil)
+			r.hearNow("u1", "is it a man's or a woman's?")
+			r.quiet(c.asked)
+			if body.did() != c.did || toolNames(r.model.got()[c.asked-1]) != c.offers {
+				t.Fatalf("did %s, offered last %s", body.did(), toolNames(r.model.got()[c.asked-1]))
+			}
+		})
+	}
+}
+
+// A body with no mouth cannot answer: its row is as any.
+func TestSpokenToWithNoMouth(t *testing.T) {
+	body := &handyBody{only: []string{"look_around", "phone__read", "skip_turn"}}
+	r := rowRig(t, 2, body, callsInTurn("look_around", "phone__read"), nil)
+	r.hearNow("u1", "hello")
+	r.quiet(2)
+	if body.did() != "look_around phone__read" {
+		t.Fatalf("did: %s", body.did())
+	}
+}
+
+// What an act brings starts the last thought as well as its answer does, and a
+// model that failed had no last act: who spoke is answered by the next.
+func TestTheLastActIsStillOwed(t *testing.T) {
+	m := &Mind{Cfg: Config{MaxWait: time.Second}, Counts: &Counts{}, Log: slog.New(slog.DiscardHandler)}
+	m.row = row{max: 2, acts: 1, owes: true, done: []*doneAct{{start: time.Now(), end: time.Now(), tool: "look_around"}}}
+	scene := []Percept{{Channel: "sight", From: "urn:space:hall:", IsState: true, Started: time.Now().Add(10 * time.Millisecond)}}
+	on := m.nextTurn(scene)
+	if !on.last || on.from != nil {
+		t.Fatalf("the last act: %+v", on)
+	}
+	failed := on
+	failed.last = false // as think leaves it when the model failed
+	m.rowAfter(failed, nil, false)
+	if on = m.nextTurn(scene); !on.last {
+		t.Fatal("the model failed, and nobody is owed an answer")
+	}
+	m.rowAfter(on, nil, false)
+	if on = m.nextTurn(scene); on.last {
+		t.Fatal("it had its last act")
 	}
 }

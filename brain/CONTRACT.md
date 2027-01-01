@@ -22,7 +22,7 @@ buffers age by it, the model is told it, memory keeps it as `occurred`. **Transp
 Redis streams (a spec's `senses`, or its body's stream), in the envelope of
 [`contracts/events.md`](../contracts/events.md), read by the group `brain_<name>`. A new group
 begins at the stream's end; a restart resumes where it left off, what was not acknowledged first.
-The **channel** is the last segment of `ce_source`: `/bodies/a/hearing` is `hearing`.
+The **channel** is the last segment of `ce_source`.
 
 | `ce_type` | Read of `data` | What it is |
 |---|---|---|
@@ -62,8 +62,7 @@ And `tools`: the body's, as it lists them at this moment.
 
 **`recall_low`.** The recall window slides with every thought, and a provider's prefix cache holds
 nothing past the system prompt. With `recall_low` its start stands still until it would hold more
-than `recall` entries, then moves on to leave `recall_low`. It never begins with an answer whose
-call was cut. Entries are counted, not characters: a long one (a screen, a chat) is still one.
+than `recall` entries, then moves on to leave `recall_low`. Entries are counted, whatever their length.
 
 **Pictures** go only to a model that takes them: as the policy's `images` says, else as the router
 does, `GET {model_url}/model/info` (LiteLLM's), where every deployment of `model` must have
@@ -116,14 +115,14 @@ placeholders touch, and there are no other braces or line breaks. `time` is strf
 explains the plain line: a `form` wants a `prompt` of its own.
 
 **The answer**: `content` is the thought, the first of `tool_calls` the act (§2.5). Line heads like a
-percept's are taken off its lines, so that a thought cannot pass for a perception. A policy that fails
+percept's are taken off its lines. A policy that fails
 or is over its `timeout` makes no thought and no act; the percepts are remembered all the same.
 
 **`stream: true`**: the completion is streamed, and the `text` of a first call of `speak_aloud` goes
 to the body while it is written, as a phrase that grows (body CONTRACT §2.3). From its first word on
 it is an act: an `interrupt` stops it, nothing withdraws it. Any other answer is acted when it is
-whole. A stream that fails after a word was said is not asked again: what was said stands. So give
-the router no mid-stream fallback for such a policy, it would say it twice.
+whole. A stream that fails after a word was said is not asked again: what was said stands. Give
+the router no mid-stream fallback: it would say it twice.
 
 ### 2.4 Memory: threads
 
@@ -157,6 +156,11 @@ The body's MCP. Without one, or when it does not list its tools, a thought does 
 - after `acts_in_row` acts with nothing new perceived (`rows_bounded`);
 - when the same call is answered the same with nothing perceived between (`rows_repeated`).
 
+**Who spoke is answered.** When somebody's speech (no state) started a thought, and the brain has
+neither spoken nor called `skip_turn` since, the last act of the row is offered these two only;
+another call is not done and ends the row. The same call answered the same then brings that last act
+on instead of ending the row. Not so for a body without `speak_aloud`.
+
 Once the brain has spoken, the thoughts that go on are not offered `speak_aloud`, until a percept
 starts one. What an act itself brings about (the room after `look_around`, its own voice) starts a
 thought as any percept and does not begin the count anew; what cannot be told from news begins it
@@ -166,8 +170,8 @@ once per source. At `1`, the default, an answer waits for the next percept.
 
 JSON lines on stdout: `msg: percept`, `msg: thought` (with `thought`, `lag_ms`, `model_ms`,
 `prompt_tokens`, `cached_tokens`, `recalled`, `images_withheld`), `msg: act` (with `tool`, `args`,
-`result`, `is_error`, `act_ms`), `msg: "no thought: …"` with the reason. For people: what a program
-reads is §2.8 and `GET /health`, whose `counts` are:
+`result`, `is_error`, `act_ms`), `msg: "no thought: …"` with the reason. A program reads
+§2.8 and `GET /health`, whose `counts` are:
 
 | Counts | Of |
 |---|---|
@@ -213,13 +217,13 @@ The policy's `key` is never answered.
   keeps its group.
 
 **At a seat** (`seat: true`, a person answering slowly as a model would): `reframe` is `next` and
-`interrupt` stops acts only, so that no turn is taken from under their hands. Give it a long
+`interrupt` stops acts only. Give it a long
 `timeout` and `images: true`.
 
 ### 2.8 Out: the brain's own stream
 
 `brain_<name>_events`, the last 2000 or so, `ce_source` `/brains/<name>`, `ce_subject` the brain's
-subject. No texts: those are in memory and in the body's own `body.act-complete`.
+subject. No texts: those are in memory.
 
 **`brain.thought`**, after memory is written:
 
@@ -274,7 +278,7 @@ thoughts:
 4. **Tick.** When nothing is being thought and a percept that starts thoughts waits: once `settle` has
    passed since the last event with no start open, or `max_wait` after it came. It takes everything
    buffered, by perception time. A channel at `no` in `tick` starts no thought and holds none; its
-   percepts go with the next. Give one that waits long a longer `keep` and a larger `buffer_max`.
+   percepts go with the next.
 5. **Moments.** Percepts of different channels within `bind` of each other are one moment.
 6. **Thought**, its act, memory, its event. One at a time: the next waits until the act is answered.
 

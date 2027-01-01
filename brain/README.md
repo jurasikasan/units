@@ -23,7 +23,9 @@ else did through its body is perceived on the channel `body` and remembered as t
 the env's) lets it read a chat and then answer it, or promise aloud and then set the alarm.
 `acts_in_row` in the policy goes over the spec's and changes alive: `1` for a person at a
 seat, who then keeps their mouth after each phrase. A small number is right for a weak model, which seldom stops by itself: it is the most acts,
-and calls, for one thing perceived; the same act answered the same ends the row sooner. Each act gone on from is one call more, a spoken reply
+and calls, for one thing perceived; the same act answered the same ends the row sooner. Who spoke is not left without an answer: until
+it has spoken or skipped its turn, the last act of the row can be nothing else, so 3 or 4 leaves a
+weak model room to look first. Each act gone on from is one call more, a spoken reply
 too when the body has other tools; a row takes two entries of `recall` an act. Whoever writes the prompt may say
 that after an act its answer comes, and `skip_turn` is for being done.
 
@@ -110,7 +112,9 @@ is tested through its HTTP API (`host_test.go`): a brain made, its policy change
 away, made anew, let go; specs refused. `images_test.go` has a door shaped as LiteLLM
 v1.108.0 answers `/model/info` (probed with a virtual key): a group that sees gets the
 frames, a text-only one the words and no 400, unknown is no pictures, the policy's
-`images` wins, the router asked once per policy.
+`images` wins, the router asked once per policy. `spoken_to_test.go` plays one scene, a character
+asked about what it cannot find, and with `BRAIN_TEST_MODEL_URL` and `BRAIN_TEST_MODEL` set plays it
+on a real model, ten times whole and ten times from the last act of the row, and counts the answers.
 
 ```bash
 bash check.sh
