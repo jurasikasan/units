@@ -5,7 +5,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 )
 
@@ -140,7 +142,8 @@ func (m *Mind) begins(ps []Percept) bool {
 
 // brought is the most any of the last acts may have to do with p. An act
 // reaches what begins while it is done and within BRAIN_MAX_WAIT after it; a
-// phrase only what begins while it is said.
+// phrase only what begins while it is said. A sense stamps to the millisecond:
+// what comes in the act's first one is not before it.
 func (m *Mind) brought(p Percept) brought {
 	most := notBrought
 	for _, a := range m.row.done {
@@ -148,7 +151,7 @@ func (m *Mind) brought(p Percept) brought {
 		if a.tool != Mouth {
 			until = until.Add(m.Cfg.MaxWait)
 		}
-		if !p.Started.Before(a.start) && p.Started.Before(until) {
+		if !p.Started.Before(a.start.Truncate(time.Millisecond)) && p.Started.Before(until) {
 			most = max(most, a.brings(p))
 		}
 	}
@@ -265,6 +268,31 @@ func (t *turn) offered(tools []openai.ChatCompletionToolUnionParam) []openai.Cha
 // withholds: a tool of this name was kept from the thought.
 func (t turn) withholds(name string) bool {
 	return t.mute && name == Mouth || t.last && name != Mouth && name != SkipTurn
+}
+
+// refusal is a call the thought was not offered, on its last act, and the
+// answer it gets: for the model to choose again, told nowhere else.
+func refusal(a Answer, tools []openai.ChatCompletionToolUnionParam) []openai.ChatCompletionMessageParamUnion {
+	call := a.Calls[0]
+	id := call.ID
+	if id == "" {
+		id = "call_" + uuid.NewString()
+	}
+	msg := openai.ChatCompletionAssistantMessageParam{ToolCalls: []openai.ChatCompletionMessageToolCallUnionParam{{
+		OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{ID: id,
+			Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{Name: call.Function.Name, Arguments: call.Function.Arguments}}}}}
+	if json.Unmarshal([]byte(call.Function.Arguments), &map[string]any{}) != nil { // some doors refuse a call that is no JSON
+		msg.ToolCalls[0].OfFunction.Function.Arguments = "{}"
+	}
+	if a.Text != "" {
+		msg.Content.OfString = openai.String(a.Text)
+	}
+	may := "Call " + Mouth + " to answer"
+	if offers(tools, SkipTurn) {
+		may += ", or " + SkipTurn + " to say nothing"
+	}
+	return []openai.ChatCompletionMessageParamUnion{{OfAssistant: &msg},
+		openai.ToolMessage("error: "+call.Function.Name+" was not done: it is not available now. Who spoke to you is still waiting for an answer. "+may+".", id)}
 }
 
 // attrs are a turn's in the thought's log line.

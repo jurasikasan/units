@@ -789,18 +789,36 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	var answer Answer
 	var sp *streamed
 	modelFailed := false
-	if pol.Stream && !pol.Seat {
-		// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
-		// written, and the thought may be acting before the answer is in.
-		sp = m.newStreamed(ctx, cancel, tools, ticked)
-		answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
-		// cancelled by the brain (cut, withdrawn) is not the model failing
-		modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
-	} else {
-		answer, err = pol.Model.Think(mctx, msgs, tools)
-		modelFailed = err != nil
+	var spent map[string]int64
+	for again := false; ; again = true {
+		if pol.Stream && !pol.Seat {
+			// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
+			// written, and the thought may be acting before the answer is in.
+			sp = m.newStreamed(ctx, cancel, tools, ticked)
+			answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
+			// cancelled by the brain (cut, withdrawn) is not the model failing
+			modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
+		} else {
+			answer, err = pol.Model.Think(mctx, msgs, tools)
+			modelFailed = err != nil
+		}
+		if again || err != nil || !on.last || len(answer.Calls) == 0 || !on.withholds(answer.Calls[0].Function.Name) {
+			break
+		}
+		// What it recalls is full of such calls: refused as a tool refuses, it
+		// is asked once more, within the same timeout.
+		spent = answer.Usage
+		m.Counts.IgnoredCalls.Add(int64(len(answer.Calls)))
+		m.Log.Info("act: refused on the last act, asking once more", "called", answer.Calls[0].Function.Name)
+		msgs = append(msgs, refusal(answer, tools)...)
 	}
 	cancel()
+	for k, n := range spent {
+		if answer.Usage == nil {
+			answer.Usage = map[string]int64{}
+		}
+		answer.Usage[k] += n
+	}
 	var streamedAct *Act
 	if sp != nil {
 		streamedAct = sp.end(answer)

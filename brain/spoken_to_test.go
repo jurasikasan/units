@@ -25,8 +25,11 @@ import (
 // skeleton, and every act it can do about it is refused or shows what it has
 // seen. It is played by a stand-in, and by a real model when one is named:
 //
-//	BRAIN_TEST_MODEL_URL=…/v1 BRAIN_TEST_MODEL=… [BRAIN_TEST_MODEL_KEY=…] \
+//	BRAIN_TEST_MODEL_URL=… BRAIN_TEST_MODEL=… [BRAIN_TEST_MODEL_KEY=…] \
 //	  go test -count=1 -v -timeout 30m -parallel 2 -run TestSpokenToLive .
+//
+// The URL is what comes before /chat/completions, as in a policy's model_url:
+// with /v1 or whatever the door has in its place.
 const (
 	sceneAsks = "Let's do the skeleton: is it a woman's or a man's, how does one tell?"
 	sceneSelf = "You are Nell, a student of anatomy. You are in the library with Otto, who studies with you."
@@ -45,6 +48,24 @@ func (s *scene) did() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.acts)
+}
+
+// The log's words for a call its last act was not offered: asked once more, and
+// let go.
+const (
+	refusedCall = "act: refused on the last act, asking once more"
+	ignoredCall = "act: none, on its last act it may answer who spoke, or skip its turn"
+)
+
+// refused are the calls its last act was not offered, in words.
+func (s *scene) refused() string {
+	var out string
+	for _, msg := range []string{refusedCall, ignoredCall} {
+		for _, l := range s.r.log.lines(msg) {
+			out += fmt.Sprintf(" (called %v, not offered)", l["called"])
+		}
+	}
+	return out
 }
 
 // tells sends what is perceived of source now.
@@ -230,20 +251,20 @@ func TestSpokenToLive(t *testing.T) {
 						s.tells("urn:body:otto:", sceneAsks, "speech", false)
 						over := func() bool {
 							c := s.r.mind.Counts.Snapshot()
-							return c["rows_bounded"]+c["rows_repeated"]+c["model_errors"]+c["ignored_calls"]+c["skips"] > 0
+							return c["rows_bounded"]+c["rows_repeated"]+c["model_errors"]+c["skips"] > 0 || len(s.r.log.lines(ignoredCall)) > 0
 						}
 						for end := time.Now().Add(8 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 							did := s.did()
 							if slices.Contains(did, Mouth) || slices.Contains(did, SkipTurn) {
 								answered.Add(1)
-								t.Logf("answered: %s", strings.Join(did, " "))
+								t.Logf("answered: %s%s", strings.Join(did, " "), s.refused())
 								return
 							}
 							if over() {
 								break
 							}
 						}
-						t.Logf("SILENT: %s; %v", strings.Join(s.did(), " "), s.r.mind.Counts.Snapshot())
+						t.Logf("SILENT: %s%s; %v", strings.Join(s.did(), " "), s.refused(), s.r.mind.Counts.Snapshot())
 					})
 				}
 			})

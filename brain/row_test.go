@@ -291,7 +291,7 @@ func TestWhatItsOwnActBringsDoesNotResetTheBound(t *testing.T) {
 // What an act may have brought about, by when it began, what it is and who
 // tells it (UNIT-278).
 func TestWhatAnActBrings(t *testing.T) {
-	at := time.Now()
+	at := time.Now().Truncate(time.Millisecond).Add(700 * time.Microsecond)
 	const soon, late = 1500 * time.Millisecond, 5 * time.Second // the act takes 1 s, max wait is 3 s
 	voice := Percept{Channel: "hearing", InputType: "speech", From: "3735928559"}
 	named := Percept{Channel: "hearing", InputType: "speech", From: "urn:body:mira:"}
@@ -315,6 +315,7 @@ func TestWhatAnActBrings(t *testing.T) {
 		{"the phone lying there, looked at", "look_around", lying, soon, surelyBrought},
 		{"the phone lying there, dropped", "drop", lying, soon, surelyBrought},
 		{"the scene looked at", "look_around", scene, soon, surelyBrought},
+		{"the scene looked at, stamped to the millisecond", "look_around", scene, at.Truncate(time.Millisecond).Sub(at), surelyBrought},
 		{"what the bard sings, listened to", "look_around", bard, soon, surelyBrought},
 		{"the scene after an act through a thing", "lamp__toggle", scene, soon, maybeBrought},
 		{"a refusal", "pick_up", refusal, soon, surelyBrought},
@@ -425,7 +426,7 @@ func TestThePolicysActsInRow(t *testing.T) {
 	body := &handyBody{}
 	r := rowRig(t, 1, body, func(k int) map[string]any {
 		return callsInTurn([]string{"phone__read", "phone__send", "look_around"}[(k-1)%3])(k)
-	}, nil)
+	}, func(c *Config) { c.MaxWait = 100 * time.Millisecond })
 	set := func(n *int) {
 		p := *r.mind.Policy()
 		p.ActsInRow = n
@@ -433,16 +434,16 @@ func TestThePolicysActsInRow(t *testing.T) {
 	}
 	three, one := 3, 1
 	set(&three)
-	r.hearNow("u1", "hm")
+	r.see("s1", "cat 1", time.Now().UTC(), "")
 	r.quiet(3)
 	set(&one)
-	r.hearNow("u2", "hm")
+	r.see("s2", "cat 2", time.Now().UTC(), "")
 	r.quiet(4)
 	set(nil) // the spec's, 1
-	r.hearNow("u3", "hm")
+	r.see("s3", "cat 3", time.Now().UTC(), "")
 	r.quiet(5)
 	set(&three)
-	r.hearNow("u4", "hm")
+	r.see("s4", "cat 4", time.Now().UTC(), "")
 	r.quiet(8)
 	if c := r.mind.Counts.Snapshot(); c["withdrawn"] != 0 || c["went_on"] != 4 {
 		t.Fatalf("counts: %v", c)
@@ -647,8 +648,8 @@ func TestWhoSpokeIsAnsweredBeforeTheRowEnds(t *testing.T) {
 		{"skips its turn", []string{"look_around", "skip_turn"}, "look_around skip_turn", all, 2},
 		{"has spoken", []string{"speak_aloud", "look_around", "phone__read", "phone__send", "pick_up"},
 			"speak_aloud look_around phone__read phone__send", strings.TrimSuffix(all, " speak_aloud"), 4},
-		{"calls what it is not offered", []string{"look_around", "phone__read", "phone__send", "pick_up"},
-			"look_around phone__read phone__send", "skip_turn speak_aloud", 4},
+		{"calls what it is not offered, twice", []string{"look_around", "phone__read", "phone__send", "pick_up"},
+			"look_around phone__read phone__send", "skip_turn speak_aloud", 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			body := &handyBody{}
@@ -659,6 +660,48 @@ func TestWhoSpokeIsAnsweredBeforeTheRowEnds(t *testing.T) {
 				t.Fatalf("did %s, offered last %s", body.did(), toolNames(r.model.got()[c.asked-1]))
 			}
 		})
+	}
+}
+
+// A call that the last act is not offered is refused as a tool refuses, and the
+// model asked once more, streamed or not; the refused call is not remembered,
+// and both requests are paid for.
+func TestTheLastActIsAskedOnceMore(t *testing.T) {
+	r := rowRig(t, 2, &handyBody{}, callsInTurn("look_around", "pick_up", "speak_aloud"), nil)
+	r.model.usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}
+	r.hearNow("u1", "is it a man's or a woman's?")
+	r.quiet(3)
+	msgs := r.model.got()[2]["messages"].([]any)
+	call, answer := msgs[len(msgs)-2].(map[string]any), msgs[len(msgs)-1].(map[string]any)
+	if fn := call["tool_calls"].([]any)[0].(map[string]any); fn["id"] != "call_2" || fn["function"].(map[string]any)["name"] != "pick_up" ||
+		answer["role"] != "tool" || answer["tool_call_id"] != "call_2" || !strings.HasPrefix(textOf(answer), "error: pick_up was not done") {
+		t.Fatalf("refused with %v, %v", call, answer)
+	}
+	if kept := strings.Join(r.kept(), "\n"); strings.Contains(kept, "pick_up") || !strings.Contains(kept, "call speak_aloud") {
+		t.Fatalf("remembered: %s", kept)
+	}
+	if l := r.log.lines("thought"); len(l) != 2 || l[1]["prompt_tokens"] != 20.0 || l[1]["row"] != 2.0 {
+		t.Fatalf("the thought: %v", l)
+	}
+	if c := r.mind.Counts.Snapshot(); c["ignored_calls"] != 1 || c["thoughts"] != 2 || c["acts"] != 2 {
+		t.Fatalf("counts: %v", c)
+	}
+
+	model := &fakeStream{script: func(k int) []step {
+		name := []string{"look_around", "pick_up", "speak_aloud"}[min(k, 3)-1]
+		return []step{callStart(0, "call_"+strconv.Itoa(k), name, `{"text":"By the pelvis"}`, 0), done()}
+	}}
+	body := &handyBody{}
+	r = newRigWith(t, func(c *Config) { c.ActsInRow, c.Recall = 2, 20 }, func(r *rig) {
+		ms := httptest.NewServer(model)
+		t.Cleanup(ms.Close)
+		r.mind.SetPolicy(&Policy{Model: Model{URL: ms.URL + "/v1", Name: "brain"}, Stream: true})
+		r.mind.Body = &Body{URL: body.url(t)}
+	})
+	r.hearNow("u1", "is it a man's or a woman's?")
+	eventually(t, "spoken", func() bool { return strings.HasPrefix(body.did(), "look_around speak_aloud") })
+	if n := len(model.got()); n != 3 {
+		t.Fatalf("streamed: asked %d times", n)
 	}
 }
 

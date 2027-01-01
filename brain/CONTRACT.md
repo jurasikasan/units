@@ -95,7 +95,7 @@ and after it for whoever is still recalled:
 
 **What it overlapped** is said before the line: `(while you were saying "<text>")`, with
 `, cut after "<spoken>"` when the phrase was cut, `(while you were doing <tool>)`, `(while you were
-deciding what to do)`. The act's span is the brain's clock, the percept's the sense's: they have to
+deciding what to do)`. The act's span is the brain's clock, the percept's the sense's: they must
 agree.
 
 **`timezone` and `form`** change how a line is written:
@@ -111,8 +111,8 @@ A channel's missing template is `*`'s, then the line above. In a template `{what
 last, `{time}` before it; there may be `{sense}`, and `{sender}` in `with_sender`; no two
 placeholders touch, and there are no other braces or line breaks. `time` is strftime:
 `%Y %y %m %d %e %j %B %b %A %a %u %V %H %I %k %l %M %S %L %p %P %F %T %R %z %:z %Z %%`, and
-`%-m %-d %-j %-H %-I %-M %-S` without the zero. Anything else is refused. The unit's own prompt
-explains the plain line: a `form` wants a `prompt` of its own.
+`%-m %-d %-j %-H %-I %-M %-S` without the zero. Anything else is refused. A `form` wants a
+`prompt` that explains it.
 
 **The answer**: `content` is the thought, the first of `tool_calls` the act (§2.5). Line heads like a
 percept's are taken off its lines. A policy that fails
@@ -135,8 +135,8 @@ opened with a `join`. After a thought, in order ([threads](../threads/CONTRACT.m
 | the thought | the brain | `text`, the words; `tool_call` `{id, name, args}`, the act. Words that were said aloud are in the call only | of what it is about |
 | the act's answer | the brain | `tool_result` `{call_id, text, is_error}` | asked to answered |
 
-With threads down the brain goes on thinking; what it could not write is lost to memory (at a
-realtime seat it is written later, §2.9).
+With threads down the brain goes on thinking; what it could not write is lost (at a realtime seat,
+written later, §2.9).
 
 ### 2.5 Acts: the body
 
@@ -157,9 +157,10 @@ The body's MCP. Without one, or when it does not list its tools, a thought does 
 - when the same call is answered the same with nothing perceived between (`rows_repeated`).
 
 **Who spoke is answered.** When somebody's speech (no state) started a thought, and the brain has
-neither spoken nor called `skip_turn` since, the last act of the row is offered these two only;
-another call is not done and ends the row. The same call answered the same then brings that last act
-on instead of ending the row. Not so for a body without `speak_aloud`.
+neither spoken nor called `skip_turn` since, the last act of the row is offered these two only.
+Another call is not done: the model is asked once more, with that call and a `tool` answer
+refusing it, not remembered; a second ends the row. The same call answered the same then brings that last act
+on. Not so for a body without `speak_aloud`.
 
 Once the brain has spoken, the thoughts that go on are not offered `speak_aloud`, until a percept
 starts one. What an act itself brings about (the room after `look_around`, its own voice) starts a
