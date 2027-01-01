@@ -35,9 +35,12 @@ type Key struct {
 	Name   string   `json:"name"`
 	Is     []string `json:"is"`
 	Nights []int    `json:"nights"` // the last entry before each sleep
-	Cards  map[string]struct {
+	// Nowhere is what no card may say.
+	Nowhere []Fact `json:"nowhere"`
+	Cards   map[string]struct {
 		Bears []Fact `json:"bears"`
 		Not   []Fact `json:"not"`
+		Over  []Fact `json:"over"` // what is no longer so after the last night
 	} `json:"cards"`
 }
 
@@ -48,6 +51,10 @@ type Answer struct {
 	Text      string   `json:"text"`
 	Lines     []string `json:"lines"`
 	InsteadOf []string `json:"instead_of"`
+	Ends      []struct {
+		Old string `json:"old"`
+		Was string `json:"was"`
+	} `json:"ends"` // the old lines it makes untrue, when it is asked that
 }
 
 // Journal is the entries, one a seq from 1.

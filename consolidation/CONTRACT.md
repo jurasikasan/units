@@ -26,9 +26,10 @@ Begins a run for the owner, a uuid: whose memory it is. `202` with the state (§
 | `subject` | the `sender` of the owner's own entries there | the owner |
 | `is` | the sources by which the owner perceives itself: `["urn:body:nora:"]`. Its voice heard is then its own word, and no card of a stranger is begun for it | those on its own card |
 | `language` | what the cards are written in, in English words: `Russian` | as most of the lines |
+| `voice` | who speaks, in English words, up to 200 characters: `a woman`. Without it the model has the owner's own words to see it from, and where they do not show it is asked to word it so that nothing does | |
 | `senders` | `{channel: sender}`, when the brain was given `senders` of its own | as the brain derives them |
 | `model` | `{url, model, key?}`, an OpenAI chat door with its `/v1` | the config's |
-| `budget` | `{calls?, tokens?}`, tokens 20000 or more; never over the config's | the config's |
+| `budget` | `{calls?, tokens?}`, 2 and 30000 or more; never over the config's | the config's |
 
 | Code | When |
 |---|---|
@@ -51,8 +52,9 @@ is remembered.
 | `reason`, `error` | why it stopped (§4) |
 | `from`, `to`, `through` | entries of the thread: the first to go through, the last there was at the beginning, and the one up to which all is gone through. `from` over `to`: nothing was lived since |
 | `model`, `budget`, `spent` | `{calls, tokens}` |
+| `waited_seconds` | how long it has waited for the model's door, in all |
 | `cards_made`, `cards_changed`, `cards_unchanged` | versions written, by what they brought |
-| `lines` | `written`, `replaced`, and what the model wrote that was not taken: `malformed`, `unfounded` (named no line), `repeated`, `told_of_self` (§2.3), `no_room`; `guesses_gone` gave their place on a full card |
+| `lines` | `written`, `replaced`, and what the model wrote that was not taken: `malformed`, `unfounded` (named no line), `repeated`, `told_of_self` (§2.3), `unfelt` (§2.2), `no_room`. Of old lines: `past`, said as past; `outranked`, were to give place to one less sure and did not (§2.3); `guesses_gone`, gave it on a full card |
 | `passed_over` | `{source, from, to}`: of whom nothing readable was had in this stretch (§4) |
 | `owner`, `thread`, `started_at`, `ended_at` | |
 
@@ -94,12 +96,26 @@ names for each statement the lines it rests on. From those, not from the model:
 on nothing is not written. What an act answered is `seen`, whatever words it brought: a message read
 off a phone is not told apart.
 
+**What the owner felt** is written only when one of the lines it rests on is the owner's own word, as
+`lived`, `guessed`: a percept of a place does not show what was felt there. It is the model that says a
+statement is of a feeling; one it passes off as something else is not told apart.
+
 What [recollection](../senses/recollection/CONTRACT.md) brought is left out of the journal as it is read.
 
 ### 2.3 What stays
 
 An old line stays as it is, sources and all, unless a new one is put in its place that is at least as
-sure: `seen`, then `told`, then `guessed`. On a full card (16 lines) the oldest guesses give their
+sure: `seen`, then `told`, then `guessed`. When a card with old lines gets new ones, the model is asked
+once more, which of the old are no longer so:
+
+| The old line | Ended by | Then |
+|---|---|---|
+| any | one at least as sure | it gives its place |
+| `seen` | `told` | it stays `seen`, its sources too, and is said as past: "was broken" |
+| `seen` or `told` | `guessed` | it stays as it is |
+| `lived` | | it is not asked about: what happened has happened |
+
+An answer to this that cannot be read changes no old line. On a full card (16 lines) the oldest guesses give their
 place, and then there is no room. `what` lines come first, then the newest.
 
 **On the owner's own card nothing is `told`**: what somebody takes the owner for is on that
@@ -114,7 +130,7 @@ A card is gone through up to the last `to` of this journal in the `made_of` of a
 the journal up to that of the owner's own card, which is written last. So:
 
 - a run again over the same stretch asks nothing and changes nothing;
-- stopped anywhere, the next run goes on from there. The answer in hand is lost, no other;
+- stopped anywhere, the next run goes on from there. The subject in hand is asked about again, no other;
 - a card written by hand, with no `made_of`, takes nothing back;
 - the owner's card deleted, its journal is gone through from the beginning, but for what each card
   says of itself.
@@ -129,13 +145,14 @@ appended while a run goes does too.
 | memory answers `409` or `404` to a version: the card was changed or forgotten meanwhile | it is read and thought over again as it is now, 3 times in all; then the run stops | `card_changing` |
 | an answer with no list in it | asked again, 3 times in all; then the subject is passed over for this stretch and told in `passed_over`. Its lines there are not come back to | |
 | 3 subjects in a row so, or none yet readable when all were asked | the run stops, the stretch stays open | `model_unreadable` |
-| no answer, a `429`, a `5xx` | waited for (2 s, 8 s, or `Retry-After` up to 2 min), 3 requests in all | `model_silent` |
+| `429`, a quota | waited for: 10 s, 20, 40, then a minute each, or longer when the door says so, by `Retry-After` or in words ("try again in 19 s"); up to `CONSOLIDATION_PATIENCE` a question. A wait that would go over it is not begun: a day's quota ends the run at once where the door says when it is back, else within that time | `model_busy` |
+| no answer, a `5xx` | waited for, 2 s and 8 s, 3 requests in all | `model_silent` |
 | any other `4xx` of the model's door | the run stops at once | `model_refused` |
 | the next request might go over the budget | it is not made | `budget` |
 | threads or memory do not answer, 4 times; or refuse | the run stops | `neighbour_silent`, `neighbour_refused` |
 | `DELETE`, or the process ends | the run stops | `asked` |
 
-Every request counts as a call, answered or not. Tokens are the door's `usage`, or a quarter of the
+Every request counts as a call, answered or not, but for a `429`. Tokens are the door's `usage`, or a quarter of the
 bytes when it gives none. A question is at most some 14000 characters of journal, a longer day taking
 several; an answer, 4000 tokens.
 
@@ -147,6 +164,7 @@ several; an answer, 4000 tokens.
 | `MODEL_URL`, `MODEL`, `MODEL_KEY` | the door, when a call brings none | `http://litellm:4000/v1`, none, none |
 | `CONSOLIDATION_CALLS`, `CONSOLIDATION_TOKENS` | the most one run may spend | `100`, `500000` |
 | `CONSOLIDATION_MODEL_TIMEOUT` | one answer at most | `120s` |
+| `CONSOLIDATION_PATIENCE` | how long one question waits for a quota at most | `5m` |
 | `CONSOLIDATION_SENSES` | the senses of §2.1's marks | `sight,hearing` |
 | `CONSOLIDATION_MAX_RUNS` | at once, an owner each | `4` |
 | `PORT` | | `8080` |

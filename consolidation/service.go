@@ -25,6 +25,7 @@ type Config struct {
 	Door                  Door
 	Budget                Budget // the most of one run, and what it has when it names none
 	Timeout               time.Duration
+	Patience              time.Duration // the longest one question waits for the model's quota
 	Senses                []string
 	MaxRuns               int
 	Version               string
@@ -61,8 +62,11 @@ func (s *Service) Close() {
 	}
 }
 
-// leastTokens is what one question with a full card and its answer may take.
-const leastTokens = 20000
+// The least a run may be given, so that it gets somewhere: one subject takes two questions.
+const (
+	leastCalls  = 2
+	leastTokens = 30000
+)
 
 var senseName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
@@ -97,6 +101,9 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 	if len([]rune(q.Language)) > 50 {
 		return State{}, refuse(400, "bad_argument: language is over 50 characters")
 	}
+	if len([]rune(q.Voice)) > 200 {
+		return State{}, refuse(400, "bad_argument: voice is over 200 characters")
+	}
 	for c := range q.Senders {
 		if !senseName.MatchString(c) {
 			return State{}, refuse(400, "bad_argument: senders: %q is no channel", c)
@@ -109,8 +116,8 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 	if u, err := url.Parse(door.URL); err != nil || u.Host == "" || door.Model == "" {
 		return State{}, refuse(400, "bad_argument: no model: url and model are needed, in the call or in the config")
 	}
-	if q.Budget.Calls < 0 || q.Budget.Tokens < 0 || (q.Budget.Tokens > 0 && q.Budget.Tokens < leastTokens) {
-		return State{}, refuse(400, "bad_argument: budget: calls of 1 or more, tokens of %d or more", leastTokens)
+	if b := q.Budget; b.Calls != 0 && b.Calls < leastCalls || b.Tokens != 0 && b.Tokens < leastTokens {
+		return State{}, refuse(400, "bad_argument: budget: calls of %d or more, tokens of %d or more", leastCalls, leastTokens)
 	}
 	most := s.cfg.Budget
 	if q.Budget.Calls > 0 {
@@ -124,7 +131,7 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 		req:     q,
 		journal: journal{neighbour{"threads", s.cfg.ThreadsURL, s.http, s.cfg.Pause}},
 		memory:  memory{neighbour{"memory", s.cfg.MemoryURL, s.http, s.cfg.Pause}, owner},
-		mind:    newMind(door, s.http, s.cfg.Timeout, s.cfg.Pause),
+		mind:    newMind(door, s.http, s.cfg.Timeout, s.cfg.Pause, s.cfg.Patience),
 		reader:  newReader(strings.ToLower(q.Subject), q.Is, q.Senders),
 		senses:  s.cfg.Senses,
 		ref:     "urn:threads:thread:" + q.Thread,
@@ -135,6 +142,9 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 	r.mind.most = most
 	r.mind.spend = func(calls, tokens int) {
 		r.note(func(st *State) { st.Spent.Calls += calls; st.Spent.Tokens += tokens })
+	}
+	r.mind.waited = func(d time.Duration) {
+		r.note(func(st *State) { st.Waited += int(d.Round(time.Second) / time.Second) })
 	}
 	r.mind.spent = func() Budget { return r.snapshot().Spent }
 
@@ -169,7 +179,7 @@ func (s *Service) Start(ctx context.Context, owner string, q Request) (State, er
 		r.start(runCtx)
 		st := r.snapshot()
 		slog.Info("run", "owner", st.Owner, "state", st.State, "reason", st.Reason, "error", st.Error,
-			"from", st.From, "through", st.Through, "to", st.To, "model", st.Model, "spent", st.Spent,
+			"from", st.From, "through", st.Through, "to", st.To, "model", st.Model, "spent", st.Spent, "waited_seconds", st.Waited,
 			"made", st.Made, "changed", st.Changed, "unchanged", st.Unchanged, "lines", st.Lines, "passed_over", len(st.PassedOver))
 	}()
 	return r.snapshot(), nil
@@ -261,8 +271,8 @@ func (c Config) Check() error {
 			return fmt.Errorf("CONSOLIDATION_SENSES: %q is no sense", s)
 		}
 	}
-	if c.Budget.Tokens < leastTokens {
-		return fmt.Errorf("CONSOLIDATION_TOKENS: %d at least", leastTokens)
+	if c.Budget.Tokens < leastTokens || c.Budget.Calls < leastCalls {
+		return fmt.Errorf("CONSOLIDATION_CALLS: %d at least; CONSOLIDATION_TOKENS: %d", leastCalls, leastTokens)
 	}
 	return nil
 }

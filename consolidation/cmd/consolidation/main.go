@@ -39,6 +39,10 @@ func main() {
 	if err != nil || timeout <= 0 {
 		log.Fatal("CONSOLIDATION_MODEL_TIMEOUT: no duration")
 	}
+	patience, err := time.ParseDuration(env("CONSOLIDATION_PATIENCE", "5m"))
+	if err != nil || patience < 0 {
+		log.Fatal("CONSOLIDATION_PATIENCE: no duration")
+	}
 	cfg := consolidation.Config{
 		ThreadsURL: strings.TrimRight(env("THREADS_URL", "http://threads:8085"), "/"),
 		MemoryURL:  strings.TrimRight(env("MEMORY_URL", "http://memory:8101"), "/"),
@@ -47,9 +51,10 @@ func main() {
 			Calls:  number("CONSOLIDATION_CALLS", env("CONSOLIDATION_CALLS", "100")),
 			Tokens: number("CONSOLIDATION_TOKENS", env("CONSOLIDATION_TOKENS", "500000")),
 		},
-		Timeout: timeout,
-		MaxRuns: number("CONSOLIDATION_MAX_RUNS", env("CONSOLIDATION_MAX_RUNS", "4")),
-		Version: version,
+		Timeout:  timeout,
+		Patience: patience,
+		MaxRuns:  number("CONSOLIDATION_MAX_RUNS", env("CONSOLIDATION_MAX_RUNS", "4")),
+		Version:  version,
 	}
 	for _, s := range strings.Split(env("CONSOLIDATION_SENSES", "sight,hearing"), ",") {
 		cfg.Senses = append(cfg.Senses, strings.TrimSpace(s))

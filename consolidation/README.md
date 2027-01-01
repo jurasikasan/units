@@ -25,10 +25,12 @@ go run ./cmd/measure -url http://router:4000/v1 -model chat -key-file ~/.router-
 
 Goes through the sample's two nights with the model, nothing else running, and prints every line written
 beside the key's verdict, then: the share of lines the journal does not bear, and how often `by` and
-`teller` are right. The key knows a line by its words, so a `?` is one it does not know: judge it by eye.
-About 15 requests a run.
+`teller` are right, and how many lines on the cards at the end are no longer so. The key knows a line by
+its words, so a `?` is one it does not know: judge it by eye, and teach the key (`TestTheKey`). A night
+that stops is begun again (`-again 10 -pause 1m`), and what was written is scored in any case. `-voice
+"a woman"` says who Nora is, where without it the model has to see it. About 20 requests a run.
 
-With no `-url` the stand-in answers: 2 of 21 lines not borne, `by` right 18 of 19, `teller` 11 of 11.
+With no `-url` the stand-in answers: 2 of 25 lines not borne, `by` right 22 of 23, `teller` 11 of 11.
 These are the stand-in's planted mistakes, found: they say that the meter works, and nothing of a model.
 
 ## Showcase

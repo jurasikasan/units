@@ -17,6 +17,7 @@ import (
 var (
 	numbered = regexp.MustCompile(`(?m)^(\d+)\. (.*)$`)
 	about    = regexp.MustCompile(`(?m)^Write what you keep in mind about ([^ :]+)`)
+	knew     = regexp.MustCompile(`^What you knew of ([^ :]+) until today`)
 )
 
 // Model answers. Every Stumble-th answer is prose with no list in it; 0 is never.
@@ -67,6 +68,9 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // Answer is the list for one question.
 func Answer(question string) string {
+	if m := knew.FindStringSubmatch(question); m != nil {
+		return ends(m[1], question)
+	}
 	who := about.FindStringSubmatch(question)
 	if who == nil {
 		return "[]"
@@ -109,4 +113,29 @@ func Answer(question string) string {
 	}
 	b, _ := json.Marshal(out)
 	return "Here it is:\n```json\n" + string(b) + "\n```"
+}
+
+// ends answers which of the old lines are no longer so.
+func ends(who, question string) string {
+	before, today, _ := strings.Cut(question, "What you have learned today:")
+	find := func(part, words string) json.Number {
+		for _, l := range numbered.FindAllStringSubmatch(part, -1) {
+			if strings.Contains(l[2], words) {
+				return json.Number(l[1])
+			}
+		}
+		return ""
+	}
+	out := []map[string]any{}
+	for _, a := range sample.Answers() {
+		if by := find(today, a.Text); a.About == who && by != "" {
+			for _, e := range a.Ends {
+				if old := find(before, e.Old); old != "" {
+					out = append(out, map[string]any{"old": old, "new": by, "was": e.Was})
+				}
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return "```json\n" + string(b) + "\n```"
 }

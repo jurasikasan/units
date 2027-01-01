@@ -1,6 +1,7 @@
 package consolidation
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -65,6 +66,9 @@ type Tally struct {
 	ToldOfSelf  int `json:"told_of_self"` // somebody's words of the owner, on the owner's own card
 	NoRoom      int `json:"no_room"`      // the card was full
 	GuessesGone int `json:"guesses_gone"` // old guesses that gave their place on a full card
+	Unfelt      int `json:"unfelt"`       // a feeling the owner never spoke of
+	Past        int `json:"past"`         // old lines said as past since
+	Outranked   int `json:"outranked"`    // old lines a less sure one was to replace, and did not
 }
 
 // rewrite makes a card's next lines out of the last and what the model wrote. An old line stays
@@ -80,7 +84,7 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 	var stands []bool // whether the fresh line stands in place of an old one
 	for _, s := range ss {
 		text := cut(strings.Join(strings.Fields(s.text), " "), maxText-1)
-		if text == "" || !knownSays[s.says] {
+		if text == "" || !knownSays[s.says] && s.says != felt {
 			t.Malformed++
 			continue
 		}
@@ -100,14 +104,26 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 			continue
 		}
 		by, teller := learned(s.says, on)
+		if s.says == felt {
+			// Nothing but the owner's own word shows what it felt.
+			if !slices.ContainsFunc(on, func(e evidence) bool { return e.kind == own }) {
+				t.Unfelt++
+				continue
+			}
+			s.says, by, teller = "lived", "guessed", ""
+		}
 		if self && by == "told" {
 			t.ToldOfSelf++ // it is on the card of who said it, as said by them
 			continue
 		}
 		var instead []int
 		for _, n := range s.insteadOf {
-			if n >= 1 && n <= len(old) && !gone[n] && sure[by] >= sure[old[n-1].By] {
+			switch {
+			case n < 1 || n > len(old) || gone[n]:
+			case sure[by] >= sure[old[n-1].By]:
 				instead = append(instead, n)
+			default:
+				t.Outranked++
 			}
 		}
 		if have[plainWords(text)] || (!fromJournal && len(instead) == 0) {
@@ -154,6 +170,63 @@ func rewrite(old []Line, ev []evidence, ss []statement, self bool, t *Tally) []L
 				}
 			}
 		}
+	}
+	return out
+}
+
+// felt is what a model may say of a statement and memory does not know: it is written as lived.
+const felt = "felt"
+
+// part tells a card's lines that can cease to be so from those of today. What was lived stays
+// lived whatever comes after.
+func part(was, now []Line) (old, fresh []Line) {
+	had := map[string]bool{}
+	for _, l := range was {
+		had[l.Text] = true
+	}
+	for _, l := range now {
+		switch {
+		case !had[l.Text]:
+			fresh = append(fresh, l)
+		case l.Says != "lived":
+			old = append(old, l)
+		}
+	}
+	return old, fresh
+}
+
+// end takes off a card the old lines that are no longer so. What was seen, and is told to have
+// changed, is not taken away by hearsay: it stays seen, and is said as past. A guess ends guesses.
+func end(now, old, fresh []Line, es []ending, t *Tally) []Line {
+	gone, past := map[string]bool{}, map[string]string{}
+	for _, e := range es {
+		n := e.new - len(old)
+		if e.old < 1 || e.old > len(old) || n < 1 || n > len(fresh) {
+			continue
+		}
+		o, by := old[e.old-1], fresh[n-1].By
+		was := cut(strings.Join(strings.Fields(e.was), " "), maxText-1)
+		switch {
+		case gone[o.Text] || past[o.Text] != "":
+		case sure[by] >= sure[o.By]:
+			gone[o.Text] = true
+			t.Replaced++
+		case by == "told" && was != "" && plainWords(was) != plainWords(o.Text):
+			past[o.Text] = was
+			t.Past++
+		default:
+			t.Outranked++
+		}
+	}
+	var out []Line
+	for _, l := range now {
+		if gone[l.Text] {
+			continue
+		}
+		if was := past[l.Text]; was != "" {
+			l.Text = was
+		}
+		out = append(out, l)
 	}
 	return out
 }

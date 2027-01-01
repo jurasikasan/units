@@ -100,6 +100,7 @@ func TestTwoNights(t *testing.T) {
 	st := w.run()
 	require.Equal(t, "done", st.State, st.Error)
 	assert.Equal(t, []int{1, 40, 40}, []int{st.From, st.Through, st.To})
+	assert.Equal(t, 1, st.Lines.Unfelt, "calm, and she never said so")
 	first := w.cards()
 	assert.ElementsMatch(t, []string{"urn:space:workshop:", "urn:body:bruno:", "urn:thing:lamp:", "urn:thing:cup:", "urn:body:lida:", "urn:body:gleb:", me}, keys(first),
 		"and no card of a voice with no name that lasts")
@@ -108,7 +109,7 @@ func TestTwoNights(t *testing.T) {
 	assert.Equal(t, []Mark{{"self", me}}, first[me].Marks)
 	assert.Equal(t, []string{"told bruno: Чинит часы в своей мастерской.", "told lida: Раньше был пекарем.", "seen: Высокий, с седой бородой.",
 		"told bruno: Тепло меня принял, угостил чаем."}, known(first["urn:body:bruno:"]))
-	assert.Equal(t, []string{"guessed: Я не певица."}, known(first[me]), "what Gleb takes her for is not she")
+	assert.Equal(t, []string{"guessed: Я не певица.", "guessed: Лида мне по душе.", "guessed: Я не трону лампу."}, known(first[me]), "what Gleb takes her for is not she")
 	assert.Equal(t, []string{"told gleb: Принял меня за другую Нору, певицу."}, known(first["urn:body:gleb:"]))
 	assert.Contains(t, known(first["urn:thing:cup:"]), "guessed: Чашка была горячая.", "she said so; nobody felt it")
 	for _, q := range w.model.Asked() {
@@ -136,6 +137,10 @@ func TestTwoNights(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, w.cards()["urn:space:workshop:"].Now.Number, "not met that day")
+	assert.Equal(t, []string{"told bruno: Бруно её починил.", "seen: Раньше она не горела."}, known(w.cards()["urn:thing:lamp:"]),
+		"what was told gives its place, what was seen is said as past")
+	assert.NotContains(t, known(w.cards()[me]), "guessed: Я не трону лампу.")
+	assert.Equal(t, 1, st.Lines.Past)
 }
 
 func keys(m map[string]Card) (out []string) {
@@ -145,7 +150,7 @@ func keys(m map[string]Card) (out []string) {
 	return
 }
 
-// Stopped before each write in turn: nothing answered is lost but the one in hand.
+// Stopped before each write in turn: nothing answered is lost but the one in hand, two questions at most.
 func TestStoppedHalfway(t *testing.T) {
 	whole := newWorld(t, 40)
 	whole.run()
@@ -163,7 +168,7 @@ func TestStoppedHalfway(t *testing.T) {
 		st := w.run()
 		require.Equal(t, "done", st.State, st.Error)
 		assert.Equal(t, want, w.cards(), "stopped at write %d", stop)
-		assert.LessOrEqual(t, len(w.model.Asked()), asked+1)
+		assert.LessOrEqual(t, len(w.model.Asked()), asked+2)
 	}
 }
 
@@ -172,7 +177,7 @@ func TestBudgetInPieces(t *testing.T) {
 	whole.run()
 	w := newWorld(t, 69)
 	st := State{}
-	for range 20 {
+	for range 40 {
 		if st = w.run(Budget{Calls: 2}); st.State == "done" {
 			break
 		}
@@ -181,7 +186,7 @@ func TestBudgetInPieces(t *testing.T) {
 	}
 	assert.Equal(t, "done", st.State)
 	assert.Equal(t, whole.cards(), w.cards())
-	assert.Len(t, w.model.Asked(), len(whole.model.Asked()))
+	assert.Less(t, len(w.model.Asked()), 2*len(whole.model.Asked()))
 }
 
 func (w *world) write(id string, v VersionInput) {
@@ -278,7 +283,7 @@ func TestSilence(t *testing.T) {
 	for code, want := range map[int]struct {
 		reason string
 		calls  int
-	}{503: {"model_silent", 3}, 429: {"model_silent", 3}, 401: {"model_refused", 1}} {
+	}{503: {"model_silent", 3}, 401: {"model_refused", 1}} {
 		w := newWorld(t, 40)
 		w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool { rw.WriteHeader(code); return true }
 		st := w.run()
@@ -296,6 +301,65 @@ func TestSilence(t *testing.T) {
 		return true
 	}
 	assert.Equal(t, "done", w.run().State, "a door that fails twice and answers is waited for")
+}
+
+func TestQuota(t *testing.T) {
+	quota := func(w *world, times int, words, header string) *atomic.Int32 {
+		var n atomic.Int32
+		w.wrap = func(rw http.ResponseWriter, _ *http.Request) bool {
+			if int(n.Add(1)) > times {
+				return false
+			}
+			if header != "" {
+				rw.Header().Set("Retry-After", header)
+			}
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(429)
+			_, _ = io.WriteString(rw, `{"error":{"message":"Rate limit reached. `+words+`","type":"tokens"}}`)
+			return true
+		}
+		return &n
+	}
+	// A minute's: waited for as often as it takes, and it costs no call.
+	w := newWorld(t, 40)
+	w.s.cfg.Patience = time.Second
+	quota(w, 6, "Please try again in 19ms.", "")
+	st := w.run()
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 7, st.Spent.Calls)
+
+	// A day's: when the door says so, at once; when it does not, as long as the patience.
+	for _, c := range [][2]string{{"Please try again in 7h12m3.5s.", ""}, {"", "86400"}} {
+		w = newWorld(t, 40)
+		w.s.cfg.Patience = 5 * time.Minute
+		n := quota(w, 1<<30, c[0], c[1])
+		st = w.run()
+		assert.Equal(t, "model_busy", st.Reason)
+		assert.Equal(t, int32(1), n.Load())
+		assert.Zero(t, st.Spent.Calls)
+	}
+	w = newWorld(t, 40)
+	w.s.cfg.Patience = 100 * time.Millisecond // of a pause of 1 ms: 5, 10, 20, 30, 30
+	n := quota(w, 1<<30, "No deployments available, try again in 5 ms.", "")
+	assert.Equal(t, "model_busy", w.run().Reason)
+	assert.Equal(t, int32(6), n.Load())
+}
+
+// What is no longer so cannot be read: every line stays, and the run goes on.
+func TestEndingsUnreadable(t *testing.T) {
+	w := newWorld(t, 40)
+	w.run()
+	w.threads.Append(sample.Journal()[40:]...)
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		return strings.Contains(string(b), "What you knew of") && rubbish(rw)
+	}
+	st := w.run()
+	assert.Equal(t, "done", st.State, st.Error)
+	assert.Empty(t, st.PassedOver)
+	assert.Contains(t, known(w.cards()["urn:thing:lamp:"]), "seen: Она не горит.")
+	assert.Contains(t, known(w.cards()["urn:thing:lamp:"]), "told bruno: Бруно её починил.")
 }
 
 func TestLongDay(t *testing.T) {
@@ -356,6 +420,7 @@ func TestHTTP(t *testing.T) {
 		`{}`: 400, `{"thread":"x","name":"n"}`: 400, `{"thread":"` + thread + `"}`: 400, good + `1`: 400,
 		`{"thread":"` + thread + `","name":"n","who":1}`:                       400,
 		`{"thread":"` + thread + `","name":"n","budget":{"tokens":5}}`:         400,
+		`{"thread":"` + thread + `","name":"n","budget":{"calls":1}}`:          400,
 		`{"thread":"` + thread + `","name":"n","model":{"url":"","model":""}}`: 400,
 		`{"thread":"0b6c2f0e-51d4-4f43-8a53-1f2f0a7f2b12","name":"n"}`:         404,
 	} {

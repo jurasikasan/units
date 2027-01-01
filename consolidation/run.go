@@ -17,6 +17,7 @@ type Request struct {
 	Subject  string            `json:"subject,omitempty"`
 	Is       []string          `json:"is,omitempty"`
 	Language string            `json:"language,omitempty"`
+	Voice    string            `json:"voice,omitempty"`
 	Senders  map[string]string `json:"senders,omitempty"`
 	Model    *Door             `json:"model,omitempty"`
 	Budget   Budget            `json:"budget"`
@@ -42,6 +43,7 @@ type State struct {
 	Model      string       `json:"model"`
 	Budget     Budget       `json:"budget"`
 	Spent      Budget       `json:"spent"`
+	Waited     int          `json:"waited_seconds"` // for the model's door, in all
 	Made       int          `json:"cards_made"`
 	Changed    int          `json:"cards_changed"`
 	Unchanged  int          `json:"cards_unchanged"`
@@ -312,7 +314,9 @@ func (r *run) thinkOver(ctx context.Context, s *subject, ls []line, after, last 
 		var tally Tally
 		if len(lines) > 0 {
 			q, ev := question(s, r.ref, r.req.Language, old, lines)
-			ss, err := r.mind.ask(ctx, systemFor(r.req.Name), q)
+			var ss []statement
+			system := systemFor(r.req.Name, r.req.Voice)
+			err := r.mind.ask(ctx, system, q, func(text string) (ok bool) { ss, ok = parse(text); return })
 			switch {
 			case errors.Is(err, errRubbish):
 				if r.mute++; r.mute >= muteAfter || s.self && !r.heard {
@@ -334,6 +338,18 @@ func (r *run) thinkOver(ctx context.Context, s *subject, ls []line, after, last 
 			default:
 				r.mute, r.heard = 0, true
 				v.Lines = rewrite(old, ev, ss, s.self, &tally)
+				if were, fresh := part(old, v.Lines); len(were) > 0 && len(fresh) > 0 {
+					who := "yourself"
+					if !s.self {
+						who = s.names[0]
+					}
+					var es []ending
+					err := r.mind.ask(ctx, system, whatEnded(who, were, fresh), func(text string) (ok bool) { es, ok = parseEndings(text); return })
+					if err != nil && !errors.Is(err, errRubbish) {
+						return err
+					}
+					v.Lines = end(v.Lines, were, fresh, es, &tally) // not readable: all stay
+				}
 			}
 		}
 		v.MadeOf = join(append(slices.Clone(v.MadeOf), Stretch{r.ref, got + 1, through}), maxMadeOf)
@@ -387,6 +403,9 @@ func (t *Tally) add(o Tally) {
 	t.ToldOfSelf += o.ToldOfSelf
 	t.NoRoom += o.NoRoom
 	t.GuessesGone += o.GuessesGone
+	t.Unfelt += o.Unfelt
+	t.Past += o.Past
+	t.Outranked += o.Outranked
 }
 
 // reason names why a run stopped short.
@@ -397,6 +416,8 @@ func reason(err error) string {
 		return "budget"
 	case errors.Is(err, errSilent):
 		return "model_silent"
+	case errors.Is(err, errBusy):
+		return "model_busy"
 	case errors.Is(err, errRefused):
 		return "model_refused"
 	case errors.Is(err, errMute):

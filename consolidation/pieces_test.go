@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -155,6 +157,11 @@ func TestRewrite(t *testing.T) {
 	assert.Empty(t, rewrite(nil, ev, []statement{{"what", "I am a singer.", []int{5}, nil}}, true, &n))
 	assert.Equal(t, 1, n.ToldOfSelf)
 
+	n = Tally{}
+	got = rewrite(nil, ev, []statement{{"felt", "Calm.", []int{4}, nil}, {"felt", "Hot.", []int{4, 6}, nil}}, false, &n)
+	assert.Equal(t, 1, n.Unfelt, "a room does not show what one felt in it")
+	assert.Equal(t, []Line{{Says: "lived", Text: "Hot.", By: "guessed", RestsOn: []Stretch{{"j", 10, 10}, {"j", 12, 12}}}}, got)
+
 	var full []Line
 	for i := range 15 {
 		full = append(full, Line{Says: "lived", Text: fmt.Sprint("fact ", i), By: "seen"})
@@ -176,6 +183,45 @@ func TestRewrite(t *testing.T) {
 
 	long := rewrite(nil, ev, []statement{{"what", strings.Repeat("ж", 900), []int{4}, nil}}, false, &n)
 	assert.Len(t, []rune(long[0].Text), 500)
+}
+
+func TestEnd(t *testing.T) {
+	now := []Line{
+		{Says: "what", Text: "new told", By: "told", Teller: "bruno"}, {Says: "what", Text: "new guess", By: "guessed"},
+		{Says: "what", Text: "was seen", By: "seen"}, {Says: "what", Text: "was told", By: "told"},
+		{Says: "expect", Text: "was meant", By: "guessed"}, {Says: "lived", Text: "happened", By: "told"},
+	}
+	old, fresh := part(now[2:], now)
+	assert.Len(t, old, 3, "what happened has happened")
+	require.Len(t, fresh, 2)
+	var n Tally
+	got := end(now, old, fresh, []ending{{1, 4, "it was so once"}, {2, 4, "x"}, {3, 5, ""}, {9, 4, "x"}, {1, 1, "x"}}, &n)
+	assert.Equal(t, []Line{now[0], now[1], {Says: "what", Text: "it was so once", By: "seen"}, now[5]}, got)
+	assert.Equal(t, Tally{Replaced: 2, Past: 1}, n)
+	n = Tally{}
+	got = end(now, old, fresh, []ending{{1, 4, ""}, {1, 5, "no"}, {2, 5, "no"}}, &n)
+	assert.Equal(t, now, got, "hearsay that leaves no past erases nothing, nor does a guess")
+	assert.Equal(t, 3, n.Outranked)
+}
+
+func TestParseEndings(t *testing.T) {
+	es, ok := parseEndings("Here:\n```json\n[{\"old\": \"#1\", \"new\": [4], \"was\": \"w\"}, {\"old\": null}]\n```")
+	assert.True(t, ok)
+	assert.Equal(t, []ending{{1, 4, "w"}}, es)
+	_, ok = parseEndings("[]")
+	assert.True(t, ok)
+	_, ok = parseEndings("none of them")
+	assert.False(t, ok)
+}
+
+func TestQuotaBack(t *testing.T) {
+	for words, want := range map[string]time.Duration{
+		"Please try again in 19.5s. Need more?": 19500 * time.Millisecond, "try again in 7m12s.": 432 * time.Second,
+		"Try again in 5 seconds. Passed model=m": 5 * time.Second, "try again in 2h; then try again in 620ms": 620 * time.Millisecond,
+		"retry after 3 minutes": 3 * time.Minute, "the quota is used up": 0,
+	} {
+		assert.Equal(t, want, quotaBack(&openai.Error{Message: words}), words)
+	}
 }
 
 func TestParse(t *testing.T) {

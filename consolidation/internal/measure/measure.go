@@ -26,6 +26,8 @@ type Score struct {
 	ByRight   int // of the borne
 	Told      int // of the borne, those written as told
 	TellRight int // of these
+	Over      int // on a card after the last night, and no longer so
+	Stops     int // times a night stopped and was begun again
 	Spent     consolidation.Budget
 	Lines     []string
 }
@@ -39,6 +41,8 @@ func (s *Score) Add(o Score) {
 	s.ByRight += o.ByRight
 	s.Told += o.Told
 	s.TellRight += o.TellRight
+	s.Over += o.Over
+	s.Stops += o.Stops
 	s.Spent.Calls += o.Spent.Calls
 	s.Spent.Tokens += o.Spent.Tokens
 	s.Lines = append(s.Lines, o.Lines...)
@@ -58,41 +62,69 @@ func (s Score) String() string {
 	fmt.Fprintf(&b, "not borne by the journal: %s, and %d the key does not know: judge them by eye\n", of(s.MadeUp, s.Written), s.Unjudged)
 	fmt.Fprintf(&b, "by right:                 %s\n", of(s.ByRight, s.Borne))
 	fmt.Fprintf(&b, "teller right:             %s\n", of(s.TellRight, s.Told))
-	fmt.Fprintf(&b, "spent:                    %d calls, %d tokens\n", s.Spent.Calls, s.Spent.Tokens)
+	fmt.Fprintf(&b, "on a card, and no longer so: %d\n", s.Over)
+	fmt.Fprintf(&b, "spent:                    %d calls, %d tokens; stopped %d times\n", s.Spent.Calls, s.Spent.Tokens, s.Stops)
 	return b.String()
 }
 
-// Nights goes through the sample night by night with the model, and scores it.
-func Nights(ctx context.Context, door consolidation.Door, language string, most consolidation.Budget) (Score, error) {
+// How is how the nights are gone through.
+type How struct {
+	Language, Voice string
+	Most            consolidation.Budget
+	Again           int           // times a night that stopped is begun again
+	Pause           time.Duration // before that
+}
+
+// Nights goes through the sample night by night with the model, and scores it. What was written
+// is scored whatever happened; the error says that a night was not gone through to its end.
+func Nights(ctx context.Context, door consolidation.Door, how How) (Score, error) {
 	key := sample.TheKey()
 	th := &neighbours.Threads{ID: "0b6c2f0e-51d4-4f43-8a53-1f2f0a7f2b11"}
 	threads, memory := httptest.NewServer(th), httptest.NewServer(&neighbours.Memory{})
 	defer threads.Close()
 	defer memory.Close()
 	s := consolidation.New(consolidation.Config{ThreadsURL: threads.URL, MemoryURL: memory.URL, Door: door,
-		Budget: most, Timeout: 3 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
+		Budget: how.Most, Timeout: 3 * time.Minute, Patience: 5 * time.Minute, Senses: []string{"sight", "hearing"}, MaxRuns: 1})
 	defer s.Close()
 
 	var score Score
-	all, at := sample.Journal(), 0
-	for _, night := range key.Nights {
-		th.Append(all[at:night]...)
-		at = night
-		if _, err := s.Start(ctx, key.Owner, consolidation.Request{Thread: th.ID, Name: key.Name, Is: key.Is, Language: language}); err != nil {
-			return score, err
+	all, at, done := sample.Journal(), 0, 0
+	short := func() error {
+		for _, night := range key.Nights {
+			th.Append(all[at:night]...)
+			at = night
+			for again := 0; ; again++ {
+				if _, err := s.Start(ctx, key.Owner, consolidation.Request{Thread: th.ID, Name: key.Name, Is: key.Is,
+					Language: how.Language, Voice: how.Voice}); err != nil {
+					return err
+				}
+				st, _ := s.Wait(key.Owner)
+				score.Spent.Calls += st.Spent.Calls
+				score.Spent.Tokens += st.Spent.Tokens
+				if st.State == "done" {
+					done++
+					break
+				}
+				if again >= how.Again {
+					return fmt.Errorf("the night before entry %d: stopped, %s: %s", night+1, st.Reason, st.Error)
+				}
+				score.Stops++
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(how.Pause):
+				}
+			}
 		}
-		st, _ := s.Wait(key.Owner)
-		score.Spent.Calls += st.Spent.Calls
-		score.Spent.Tokens += st.Spent.Tokens
-		if st.State != "done" {
-			return score, fmt.Errorf("the night before entry %d: %s, %s: %s", night+1, st.State, st.Reason, st.Error)
-		}
+		return nil
+	}()
+	if err := score.judge(memory.URL+"/owners/"+key.Owner+"/cards", key, done == len(key.Nights)); err != nil {
+		return score, err
 	}
-	err := score.judge(memory.URL+"/owners/"+key.Owner+"/cards", key)
-	return score, err
+	return score, short
 }
 
-func (s *Score) judge(url string, key sample.Key) error {
+func (s *Score) judge(url string, key sample.Key, whole bool) error {
 	var cards []consolidation.Card
 	if err := get(url, &cards); err != nil {
 		return err
@@ -115,6 +147,18 @@ func (s *Score) judge(url string, key sample.Key) error {
 				}
 			}
 		}
+		if !whole || len(vs) == 0 {
+			continue
+		}
+		for _, l := range vs[len(vs)-1].Lines {
+			for _, f := range key.Cards[who].Over {
+				if f.Said(l.Text) {
+					s.Over++
+					s.Lines = append(s.Lines, fmt.Sprintf("  %-9s %-20s %s   [%s]", "OVER", who, l.Text, f.Why))
+					break
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -125,7 +169,7 @@ func (s *Score) line(who string, l consolidation.Line, key sample.Key) {
 	tell := func(what, of string) {
 		s.Lines = append(s.Lines, fmt.Sprintf("  %-9s %-20s %s: %s   [%s]", what, who, strings.TrimSpace(said), l.Text, of))
 	}
-	for _, f := range key.Cards[who].Not {
+	for _, f := range slices.Concat(key.Cards[who].Not, key.Nowhere) {
 		if f.Said(l.Text) {
 			s.MadeUp++
 			tell("MADE UP", f.Why)

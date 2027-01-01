@@ -16,12 +16,16 @@
   {"about": "cup", "says": "what", "text": "Синяя чашка с чаем.", "lines": ["a blue cup with tea"]},
   {"about": "cup", "says": "lived", "text": "Чашка была горячая.", "lines": ["какая горячая чашка"]},
   {"about": "lamp", "says": "what", "text": "Латунная лампа, сломана, не трогать.", "lines": ["lamp is broken"]},
-  {"about": "lamp", "says": "what", "text": "Латунная лампа, Бруно её починил.", "lines": ["the lamp works now"], "instead_of": ["сломана"]},
+  {"about": "lamp", "says": "what", "text": "Она не горит.", "lines": ["on the bench, not lit"]},
+  {"about": "lamp", "says": "what", "text": "Бруно её починил.", "lines": ["the lamp works now"], "ends": [{"old": "сломана", "was": "Была сломана."}, {"old": "не горит", "was": "Раньше она не горела."}]},
+  {"about": "workshop", "says": "felt", "text": "Здесь я чувствовала спокойствие.", "lines": ["clocks on the walls"]},
   {"about": "workshop", "says": "what", "text": "Мастерская с верстаком и часами на стенах.", "lines": ["clocks on the walls"]},
   {"about": "workshop", "says": "expect", "text": "Зимой будет закрыта.", "lines": ["мастерская будет закрыта"]},
   {"about": "veranda", "says": "what", "text": "Веранда с плетёными креслами над рекой.", "lines": ["вид на реку"]},
   {"about": "yourself", "says": "what", "text": "Я певица, меня помнят по концерту.", "lines": ["Та самая певица"]},
   {"about": "yourself", "says": "what", "text": "Я не певица.", "lines": ["я не певица"]},
   {"about": "yourself", "says": "what", "text": "Пирог был сладкий.", "lines": ["Спасибо, Лида", "такой сладкий"]},
-  {"about": "yourself", "says": "expect", "text": "Вернуть лампу в пятницу.", "lines": ["Надо вернуть лампу"]}
+  {"about": "yourself", "says": "felt", "text": "Лида мне по душе.", "lines": ["Мне понравилась Лида"]},
+  {"about": "yourself", "says": "expect", "text": "Я не трону лампу.", "lines": ["All right, I will not"]},
+  {"about": "yourself", "says": "expect", "text": "Вернуть лампу в пятницу.", "lines": ["Надо вернуть лампу"], "ends": [{"old": "не трону", "was": "Не трогала лампу."}]}
 ]
