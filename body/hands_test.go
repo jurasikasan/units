@@ -143,6 +143,7 @@ func heldOf(t *testing.T, base string) []Held {
 // recorded with the thing; what it shows comes to the eye, the thing named
 // as the source; let go, its tools are gone.
 func TestHandsCarryAThing(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sight := &fakeSense{kind: "sight"}
 	ss := sight.server()
@@ -251,6 +252,7 @@ func TestHandsCarryAThing(t *testing.T) {
 // A thing that stops answering: its tools gone until it answers again,
 // counted; then they are back.
 func TestAThingGoneSilent(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a"})
 	phone := newFakeThing(t)
@@ -287,6 +289,7 @@ func TestAThingGoneSilent(t *testing.T) {
 // UNIT-284: go is an act answered at once: the body records it, and does not
 // know what exits are around it or where they lead.
 func TestGo(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a"})
 	head := client(t, a.srv.URL)

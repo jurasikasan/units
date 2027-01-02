@@ -11,6 +11,7 @@ import (
 // find it out by asking, with nothing said or shown meanwhile, and open their
 // sessions again; the organs, their taps and whoever is paired with them stay.
 func TestASenseRestartedWithoutAWord(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
 	hs, ss := hearing.server(), sight.server()
@@ -70,6 +71,7 @@ func TestASenseRestartedWithoutAWord(t *testing.T) {
 // interval of the checks; its sender is told no sense is there, not that the
 // body is not. A 404 of somebody else's says nothing of the session.
 func TestALostSessionIsNoticedByAPack(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -103,6 +105,7 @@ func TestALostSessionIsNoticedByAPack(t *testing.T) {
 // Whoever was speaking when hearing went is reported no more: a body with
 // barge_in is not kept silent for it.
 func TestALostSessionEndsWhoWasSpeaking(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, speaking := &fakeSense{kind: "hearing"}, &fakeSpeaking{rdb: rdb}
 	hs, sp := hearing.server(), speaking.server()

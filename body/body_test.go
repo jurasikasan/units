@@ -31,17 +31,35 @@ import (
 // starts. speaking's fake reports speak-complete on speech_events as
 // speaking does.
 
+// testDBs are the databases of that Redis, each lent to one test at a time and
+// emptied for it: the streams' names are the contract's, so tests that run
+// together are kept apart by the database, not by the name.
+var testDBs = func() chan int {
+	dbs := make(chan int, 16) // as many as a Redis has unless told otherwise
+	for i := range cap(dbs) {
+		dbs <- i
+	}
+	return dbs
+}()
+
+var sayNoRedis = sync.OnceFunc(func() {
+	fmt.Println("BODY_TEST_REDIS_ADDR not set: most of body's tests SKIP; bash check.sh starts a Redis and runs them all")
+})
+
 func testRedis(t *testing.T) *redis.Client {
 	t.Helper()
 	addr := os.Getenv("BODY_TEST_REDIS_ADDR")
 	if addr == "" {
+		sayNoRedis()
 		t.Skip("BODY_TEST_REDIS_ADDR not set: no Redis for the stream tests")
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	db := <-testDBs
+	t.Cleanup(func() { testDBs <- db })
+	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: db})
+	t.Cleanup(func() { _ = rdb.Close() })
 	if err := rdb.FlushDB(context.Background()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = rdb.Close() })
 	return rdb
 }
 
@@ -424,7 +442,9 @@ func (f *fakeSpeaking) complete(pub events.Redis, id, rid, text string) {
 		time.Sleep(wait)
 		f.mu.Lock()
 		still := f.playing[id] == rid
-		delete(f.playing, id)
+		if still { // cut, it is over: what plays now is another's
+			delete(f.playing, id)
+		}
 		f.mu.Unlock()
 		if still {
 			_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
@@ -693,6 +713,7 @@ func types(t *testing.T, rdb *redis.Client, stream string) []string {
 // tells; it republishes its own sessions' events — only its own —
 // unchanged but for source and subject.
 func TestSelfAndItsOwnPerceptionOnly(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
 	hs, ss := hearing.server(), sight.server()
@@ -768,6 +789,7 @@ func TestSelfAndItsOwnPerceptionOnly(t *testing.T) {
 // unchanged — the eye RTP and RTCP each to its own port; closed, they let
 // nothing through, and opening and closing are recorded on the stream.
 func TestTheEarAndTheEyeRelay(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
 	hs, ss := hearing.server(), sight.server()
@@ -827,6 +849,7 @@ func TestTheEarAndTheEyeRelay(t *testing.T) {
 // The ready buses: words already heard or seen go through the organ to the
 // sense's ready input as they came; closed, they do not.
 func TestTheReadyBuses(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
 	hs, ss := hearing.server(), sight.server()
@@ -874,6 +897,7 @@ func TestTheReadyBuses(t *testing.T) {
 // sense is opened again; the ear stays where it was and relays to the new
 // session.
 func TestASenseIsOpenedAgain(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -913,6 +937,7 @@ func TestASenseIsOpenedAgain(t *testing.T) {
 // where the senses would close a session opened without it every idle
 // timeout.
 func TestAnEarAndAnEyeInSilenceStay(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing", rdb: rdb, idleAfter: 100 * time.Millisecond}
 	hs := hearing.server()
@@ -951,6 +976,7 @@ func TestAnEarAndAnEyeInSilenceStay(t *testing.T) {
 // A sense that is down at the start is asked again until it opens; the
 // ear is there all along, with no sense behind it, and drops what comes.
 func TestASenseDownAtStartIsAskedAgain(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	inner := hearing.server()
@@ -998,6 +1024,7 @@ func TestASenseDownAtStartIsAskedAgain(t *testing.T) {
 // mouth, and the mouth sends it to every target paired with it, under its
 // own SSRC, going on across speaking's sessions. Pairing is recorded.
 func TestTheMouthSpeaksToItsTargets(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb}
 	sp := speaking.server()
@@ -1112,6 +1139,7 @@ func TestTheMouthSpeaksToItsTargets(t *testing.T) {
 // The mouth's stream goes on across speaking's sessions: the timestamp
 // moves by the wall time between them, the sequence by one.
 func TestTheVoiceGoesOn(t *testing.T) {
+	t.Parallel()
 	v := voiceState{ssrc: 42}
 	at := time.Unix(1000, 0)
 	p := rtp(1, 65535, 4294967000, "")
@@ -1138,6 +1166,7 @@ func TestTheVoiceGoesOn(t *testing.T) {
 // The head discovers the tools; skip_turn does nothing and says so at once;
 // the body describes itself as a resource. Without a mouth, no speak_aloud.
 func TestToolsSkipTurnAndSelfResource(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a", Appearance: Words("a cat"), SpeakingURL: "http://127.0.0.1:1/", Voice: "piper_lessac"})
 	quiet := startBody(t, rdb, Config{Name: "q"})
@@ -1206,6 +1235,7 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 // sees is_error, nothing to say aloud, and no listeners reached — and records
 // the act failed. A phrase with words is said to the listeners there.
 func TestSpeakAloud_NothingToSayAloud(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb}
 	sp := speaking.server()
@@ -1243,6 +1273,7 @@ func TestSpeakAloud_NothingToSayAloud(t *testing.T) {
 // named) and answers at once with them; it is an act like any, on the
 // stream. A body with no ear and no eye has no look_around.
 func TestLookAround(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing, sight := &fakeSense{kind: "hearing"}, &fakeSense{kind: "sight"}
 	hs, vs := hearing.server(), sight.server()

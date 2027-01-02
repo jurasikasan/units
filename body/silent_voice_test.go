@@ -11,6 +11,7 @@ import (
 // silent voice, and in the body's own while one takes the sound; with no
 // silent voice configured, always in its own.
 func TestASilentVoiceWhenNobodyTakesTheSound(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb}
 	sp := speaking.server()
@@ -67,6 +68,7 @@ func TestASilentVoiceWhenNobodyTakesTheSound(t *testing.T) {
 }
 
 func TestCheckVoice(t *testing.T) {
+	t.Parallel()
 	for v, ok := range map[string]bool{"silent_any": true, "zonos3_ru_vera": true, "silent": false, "_any": false, "silent_": false} {
 		if err := CheckVoice(v); (err == nil) != ok {
 			t.Errorf("%q: %v", v, err)

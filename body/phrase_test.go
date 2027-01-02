@@ -104,6 +104,7 @@ func newPhraseRig(t *testing.T, spec Spec, hc HostConfig) *phraseRig {
 // answered at once, open; the last once it is spoken, for all of it; one act
 // on the stream, its text all of it.
 func TestAPhraseGrows(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{}, HostConfig{})
 	r.speaking.speakFor = 100 * time.Millisecond
 
@@ -146,6 +147,7 @@ func TestAPhraseGrows(t *testing.T) {
 
 // A phrase is one act: another act waits until it is answered.
 func TestAnActWaitsForAPhrase(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{}, HostConfig{})
 	more(t, r.cs, "p1", "Hello, ")
 	eventually(t, "it plays", func() bool { r.b.mu.Lock(); defer r.b.mu.Unlock(); return r.b.playing != "" })
@@ -171,6 +173,7 @@ func TestAnActWaitsForAPhrase(t *testing.T) {
 // A barge-in cuts the phrase: the next piece is answered at once with what
 // was spoken, and its text is not said.
 func TestABargeInEndsAPhrase(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{Senses: []string{"hearing"}, BargeIn: true}, HostConfig{})
 	r.speaking.speakFor = 5 * time.Second
 	more(t, r.cs, "p1", "Hello, ")
@@ -204,6 +207,7 @@ func TestABargeInEndsAPhrase(t *testing.T) {
 // A phrase opened while someone else speaks says nothing; each call of it
 // comes to barge-in.
 func TestAPhraseNotOverAnother(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{Senses: []string{"hearing"}, BargeIn: true}, HostConfig{})
 	publish(t, r.rdb, HearingStream, "/senses/hearing", "speechrecog.start-of-input", "hs-1",
 		map[string]any{"session_id": "hs-1", "request_id": "utt-1", "source": "0000a11c"})
@@ -220,6 +224,7 @@ func TestAPhraseNotOverAnother(t *testing.T) {
 // The closing call cancelled stops the phrase, as a cancelled speak_aloud
 // does; so does a piece with stop, for a head with no call in flight.
 func TestACancelledGrowingPhraseStops(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{}, HostConfig{})
 	r.speaking.speakFor = 5 * time.Second
 
@@ -249,6 +254,7 @@ func TestACancelledGrowingPhraseStops(t *testing.T) {
 // A phrase nobody closes is closed by the body after PhraseIdle, and what
 // came of it is said.
 func TestAPhraseLeftOpenIsClosed(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{}, HostConfig{PhraseIdle: 200 * time.Millisecond})
 	more(t, r.cs, "p1", "Hello, who is there?")
 	act := lastAct(t, r.rdb, "body_a_events", 1)

@@ -19,6 +19,7 @@ import (
 // says of it: cancelled, spoken so far. A phrase nobody cancels plays out as
 // before.
 func TestACancelledPhraseStops(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb, speakFor: 2 * time.Second}
 	sp := speaking.server()

@@ -71,6 +71,7 @@ func (f *fakeSpeaking) spoken() (speaks, asked int) {
 // error soon after it is back, with what is known to have been said; whoever
 // was told the phrase began is told the same; the next act is done.
 func TestSpeakingDiesInThePhrase(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	r, speaking, ear, cs := voiceRig(t, rdb, HostConfig{})
 	out := saying(cs, "One. Two. Three.")
@@ -112,6 +113,7 @@ func TestSpeakingDiesInThePhrase(t *testing.T) {
 // Speaking that stays away is given up after a few questions; one that was
 // away for one of them is not.
 func TestSpeakingAwayInThePhrase(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	r, speaking, ear, cs := voiceRig(t, rdb, HostConfig{SenseCheck: 200 * time.Millisecond})
 	out := saying(cs, "One.")
@@ -137,6 +139,7 @@ func TestSpeakingAwayInThePhrase(t *testing.T) {
 
 // A phrase that was reported spoken before speaking went is spoken.
 func TestSpeakingDiesAfterItsLastWord(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	_, speaking, _, cs := voiceRig(t, rdb, HostConfig{})
 	out := saying(cs, "One.")

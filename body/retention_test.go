@@ -13,6 +13,7 @@ import (
 // then expires; a body made again under that name before then keeps it;
 // with no retention it stays for ever.
 func TestALetGoBodysStreamExpires(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -65,6 +66,7 @@ func TestALetGoBodysStreamExpires(t *testing.T) {
 // percept republished — trims it to about the host's cap (MAXLEN ~: whole
 // nodes of Redis's, so a little above it); with no cap it keeps all.
 func TestABodysStreamIsCapped(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	ctx := context.Background()
 	const writes = 300

@@ -78,6 +78,7 @@ func complete(t *testing.T, rdb *redis.Client, session, request, spoken string) 
 // not there at the beginning, or refused it, is not told the words; who is
 // taken away meanwhile is told it ended.
 func TestTheMouthIsToldInWords(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb}
 	sp := speaking.server()
@@ -169,6 +170,7 @@ func TestTheMouthIsToldInWords(t *testing.T) {
 // One who is slow to take a beginning is told each phrase in order all the
 // same, and holds back nobody else.
 func TestWordsKeepTheirOrder(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := (&fakeSpeaking{rdb: rdb}).server()
 	defer sp.Close()
@@ -198,6 +200,7 @@ func TestWordsKeepTheirOrder(t *testing.T) {
 // A mouth paired with a to only is as it was: no post, no other key told or
 // recorded, whatever speaking reports.
 func TestAMouthPairedBySoundOnlyIsAsItWas(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := (&fakeSpeaking{rdb: rdb}).server()
 	defer sp.Close()
@@ -235,6 +238,7 @@ func TestAMouthPairedBySoundOnlyIsAsItWas(t *testing.T) {
 // Whoever began in words before the ear closed may end unheard: a closed ear
 // holds no mouth back.
 func TestAClosedEarHoldsNoMouthBack(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hs := (&fakeSense{kind: "hearing"}).server()
 	defer hs.Close()
@@ -257,6 +261,7 @@ func TestAClosedEarHoldsNoMouthBack(t *testing.T) {
 
 // Another's phrase is taken to last as long as one of this host's may.
 func TestAnInputIsOpenAsLongAsAPhrase(t *testing.T) {
+	t.Parallel()
 	b := &Body{Cfg: Config{BargeIn: true, SpeakTimeout: 3 * time.Minute}}
 	b.talking = map[string]openInput{"utt-1": {since: time.Now().Add(-3 * time.Minute)}}
 	if !b.othersTalking() {

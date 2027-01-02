@@ -12,6 +12,7 @@ import (
 )
 
 func TestWakeWords(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		wake []string
 		text string
@@ -37,6 +38,7 @@ func TestWakeWords(t *testing.T) {
 }
 
 func TestHowASleeperIsSeen(t *testing.T) {
+	t.Parallel()
 	for how, want := range map[string]string{
 		"":                              "asleep",
 		" her head\n on the desk. ":     "asleep, her head on the desk",
@@ -146,6 +148,7 @@ func (s *sleeper) told() string {
 // One lies down by its own act, is seen asleep and may only wake up; talk goes
 // by it and its name wakes it, which it is told.
 func TestOneSleepsUntilItsNameIsSaid(t *testing.T) {
+	t.Parallel()
 	s := newSleeper(t)
 	s.says("tikhon", "good night")
 	eventually(t, "talk heard awake", func() bool { return strings.HasSuffix(s.percepts(), "* good night") })
@@ -190,6 +193,7 @@ func TestOneSleepsUntilItsNameIsSaid(t *testing.T) {
 // A thing put into a hand, taken from it, or showing something wakes a sleeper;
 // being told all it holds does not. So does its head, by its one act.
 func TestWhatWakesBesideWords(t *testing.T) {
+	t.Parallel()
 	s := newSleeper(t)
 	falls := func() {
 		t.Helper()
@@ -237,6 +241,7 @@ func TestWhatWakesBesideWords(t *testing.T) {
 // Whoever runs the host puts a body to sleep and wakes it; what it is doing is
 // not theirs to say meanwhile. An act that waited its turn is not done.
 func TestTheHostPutsToSleepAndWakes(t *testing.T) {
+	t.Parallel()
 	s := newSleeper(t)
 	s.api(http.MethodPut, "state", map[string]any{"text": "reading"}, 200)
 	s.body.actLock.Lock()

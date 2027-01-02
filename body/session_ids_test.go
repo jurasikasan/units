@@ -12,6 +12,7 @@ import (
 // GET /body — so whoever made it learns its hearing session's id before any
 // audio, and the new one when the sense is opened again.
 func TestTheBodySaysItsSessions(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
