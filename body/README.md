@@ -61,7 +61,8 @@ working inside it.
   closed on the way out.
 - `acts.go` — the acts: `speak_aloud` through the mouth, `look_around`'s organs, `act`
   (and `actOn`, through a held thing) that records each on the stream — `body.act-start`
-  when its turn comes, `body.act-complete` when it ends, paired by a body-made `act_id`; the barge-in
+  when its turn comes, `body.act-complete` when it ends, paired by a body-made `act_id`; one given up
+  before its turn is neither done nor recorded; the barge-in
   reflex (`startOfInput`): another's start-of-input while a phrase plays calls speaking's
   `barge_in_occurred`; it stays open (`talking`) until its recognition-complete
   (`endOfInput`), and `speak_aloud` begins no phrase while one is (`othersTalking`).
@@ -87,9 +88,9 @@ working inside it.
   as `<thing>__<tool>` and taken off when it falls silent or is let go; its resources
   subscribed, an updated one read and posted to the eye's ready bus as SenML. A call cancelled, or
   its thing taken away, is cancelled at the thing; its client is closed after that, waited for by nobody.
-- `reach.go` — what it does with its hands itself: `PickUp`, `Drop`, `Give`, each asked of
-  space. What space tells meanwhile of the same thing is newer than its answer, and holds.
-- `state.go` — what it is doing now: `SetState`, each change one `body.state-changed`; a `go` clears it (`server.go`).
+- `reach.go` — what it does with its hands itself, and its feet: `PickUp`, `Drop`, `Give`, `Go`, each
+  asked of space and answered as it answers. What space tells meanwhile of the same thing is newer than its answer, and holds.
+- `state.go` — what it is doing now: `SetState`, each change one `body.state-changed`; a `go` that went clears it (`reach.go`).
 - `sleep.go` — sleep: `FallAsleep`, `Wake`; `reaches`, asked by the relay of every event, is what goes
   by a sleeper and what wakes it (a wake word, a held thing's picture); a hand wakes it in `Put` and
   `Take` (`hands.go`), in one telling with the thing. That it can only wake up is kept at the MCP door

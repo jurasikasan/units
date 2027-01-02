@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -286,32 +287,152 @@ func TestAThingGoneSilent(t *testing.T) {
 	}
 }
 
-// UNIT-284: go is an act answered at once: the body records it, and does not
-// know what exits are around it or where they lead.
+// UNIT-327: go is answered when space has answered: through, or the reason in
+// its words, as the act on the stream has it.
 func TestGo(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
-	a := startBody(t, rdb, Config{Name: "a"})
+	sp := newFakeSpace(t)
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL})
 	head := client(t, a.srv.URL)
-	if out := call(t, head, "go", map[string]any{"exit": "door"}); out["exit"] != "door" || len(out) != 1 {
+	asked, let := make(chan struct{}), make(chan struct{})
+	sp.answers(func(string, string) (int, string) {
+		close(asked)
+		<-let
+		return http.StatusNoContent, ""
+	})
+	answered := make(chan map[string]any, 1)
+	go func() {
+		res, err := head.CallTool(context.Background(), &mcp.CallToolParams{Name: "go", Arguments: map[string]any{"exit": "door"}})
+		if err != nil || res.IsError {
+			t.Errorf("go: %v %v", res, err)
+		}
+		out, _ := res.StructuredContent.(map[string]any)
+		answered <- out
+	}()
+	<-asked
+	select {
+	case out := <-answered:
+		t.Fatalf("answered before space did: %v", out)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(let)
+	if out := <-answered; out["exit"] != "door" || len(out) != 1 {
 		t.Fatalf("go: %v", out)
 	}
-	res, err := head.CallTool(context.Background(), &mcp.CallToolParams{Name: "go", Arguments: map[string]any{"exit": "The Door"}})
-	if err != nil || !res.IsError || !strings.HasPrefix(text(res), "bad_argument: exit:") {
-		t.Fatalf("no exit's name: %v %v", res, err)
+	sp.answers(func(_, exit string) (int, string) {
+		return http.StatusConflict, `{"error": "There is no exit called ` + exit + ` here."}`
+	})
+	if got := does(t, head, "go", map[string]any{"exit": "room-1"}); got != "There is no exit called room-1 here." {
+		t.Fatalf("no such exit: %q", got)
 	}
-	var got []string
+	if got := does(t, head, "go", map[string]any{"exit": "The Door"}); !strings.HasPrefix(got, "bad_argument: exit:") {
+		t.Fatalf("no exit's name: %q", got)
+	}
+	if got := strings.Join(sp.was(), " | "); got != "a goes from inn by door | a goes from inn by room-1" {
+		t.Fatalf("space was asked: %s", got)
+	}
+	if d := lastAct(t, rdb, "body_a_events", 1); d["tool"] != "go" || d["args"].(map[string]any)["exit"] != "door" || d["is_error"] != false {
+		t.Fatalf("its act: %v", d)
+	}
+	if d := lastAct(t, rdb, "body_a_events", 2); d["is_error"] != true || d["error"] != "There is no exit called room-1 here." || d["result"] != nil {
+		t.Fatalf("the one refused: %v", d)
+	}
+}
+
+// UNIT-327: what waits for the body's one turn. A step is made where the body
+// was when it was asked for, and space is told so; an act its caller gave up
+// meanwhile is not done when the turn comes, nor is it on the stream.
+func TestWaitingItsTurn(t *testing.T) {
+	t.Parallel()
+	rdb := testRedis(t)
+	sp := newFakeSpace(t)
+	speaking := &fakeSpeaking{rdb: rdb}
+	voice := speaking.server()
+	defer voice.Close()
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, SpeakingURL: voice.URL, Voice: "piper_lessac"})
+	head := client(t, a.srv.URL)
+	line := newSink(t, 1)
+	do(t, http.MethodPut, a.srv.URL+"/bodies/a/mouth/targets/line", map[string]any{"to": line.addr()})
+
+	a.body.actLock.Lock() // another act lasts
+	ctx, cancel := context.WithCancel(context.Background())
+	var given sync.WaitGroup
+	for tool, args := range map[string]map[string]any{
+		"pick_up": {"thing": "rock"}, "go": {"exit": "window"}, "speak_aloud": {"text": "hello"}, "set_state": {"text": "reading"}} {
+		given.Go(func() {
+			if _, err := head.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args}); err == nil {
+				t.Errorf("%s: answered", tool)
+			}
+		})
+	}
+	more(t, head, "p1", "Hello, ")
+	stopped := make(chan map[string]any, 1)
+	go func() {
+		out, _ := piece(t, context.Background(), head, "p1", "", map[string]any{"stop": true})
+		stopped <- out
+	}()
+	step := make(chan string, 1)
+	go func() {
+		res, err := head.CallTool(context.Background(), &mcp.CallToolParams{Name: "go", Arguments: map[string]any{"exit": "door"}})
+		if err != nil {
+			t.Error(err)
+		} else if res.IsError {
+			t.Error(text(res))
+		}
+		step <- ""
+	}()
+	time.Sleep(200 * time.Millisecond) // all of them wait
+	cancel()
+	given.Wait()
+	sp.moves("yard")
+	time.Sleep(100 * time.Millisecond) // the body has heard that they are given up
+	a.body.actLock.Unlock()
+	<-step
+	if out := <-stopped; out["completion_cause"] != "cancelled" || out["spoken"] != "" {
+		t.Fatalf("the phrase stopped: %v", out)
+	}
+	time.Sleep(100 * time.Millisecond)
+	a.body.actLock.Lock() // whatever still waited has had its turn
+	defer a.body.actLock.Unlock()
+	if got := strings.Join(sp.was(), " | "); got != "a goes from inn by door" {
+		t.Fatalf("space was asked: %s", got)
+	}
+	_, speaks, _ := speaking.snapshot()
+	acts := 0
 	for _, e := range entries(t, rdb, "body_a_events") {
-		if e["ce_type"] == actComplete {
-			got = append(got, e["data"].(string))
+		if e["ce_type"] == actStart {
+			acts++
 		}
 	}
-	var d struct {
-		Tool    string            `json:"tool"`
-		Args    map[string]string `json:"args"`
-		IsError bool              `json:"is_error"`
+	if len(speaks) != 0 || a.body.State() != nil || acts != 1 {
+		t.Fatalf("said %v, doing %v, %d acts begun", speaks, a.body.State(), acts)
 	}
-	if len(got) != 1 || json.Unmarshal([]byte(got[0]), &d) != nil || d.Tool != "go" || d.Args["exit"] != "door" || d.IsError {
-		t.Fatalf("its act: %v", got)
+}
+
+// UNIT-327: a voice that failed before a word went out said nothing: the act
+// is not done, and why. One that failed later is broken off, with what was said.
+func TestTheVoiceFails(t *testing.T) {
+	t.Parallel()
+	rdb := testRedis(t)
+	speaking := &fakeSpeaking{rdb: rdb, fails: true}
+	voice := speaking.server()
+	defer voice.Close()
+	a := startBody(t, rdb, Config{Name: "a", SpeakingURL: voice.URL, Voice: "piper_lessac"})
+	head := client(t, a.srv.URL)
+	line := newSink(t, 1)
+	do(t, http.MethodPut, a.srv.URL+"/bodies/a/mouth/targets/line", map[string]any{"to": line.addr()})
+	const why = "speaking: the voice failed, and nothing was said"
+	if got := does(t, head, "speak_aloud", map[string]any{"text": "hello"}); got != why {
+		t.Fatalf("speak_aloud: %q", got)
+	}
+	if d := lastAct(t, rdb, "body_a_events", 1); d["is_error"] != true || d["error"] != why {
+		t.Fatalf("its act: %v", d)
+	}
+	speaking.mu.Lock()
+	speaking.saidOf = "Hello,"
+	speaking.mu.Unlock()
+	if out := call(t, head, "speak_aloud", map[string]any{"text": "Hello, all."}); out["completion_cause"] != "error" || out["spoken"] != "Hello," {
+		t.Fatalf("failed later: %v", out)
 	}
 }

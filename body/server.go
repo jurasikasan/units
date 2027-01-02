@@ -46,7 +46,8 @@ type lookIn struct {
 // MCPServer is what a head sees of the body: its acts as tools — the list is
 // the body's to declare, so a head lists them — and itself as a resource.
 // speak_aloud is offered only by a body with a mouth, look_around by one
-// with an ear or an eye, pick_up, drop and give by one with a space to ask. A held thing's tools come and go on it (hands.go).
+// with an ear or an eye, pick_up, drop, give and go by one with a space to
+// ask. A held thing's tools come and go on it (hands.go).
 // What of all these the head sees and may call is the filter's (tools.go).
 func (b *Body) MCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "body", Title: "Body " + b.Cfg.Name, Version: Version}, nil)
@@ -85,25 +86,8 @@ func (b *Body) MCPServer() *mcp.Server {
 	}
 	if b.Cfg.SpaceURL != "" {
 		b.offerHands(srv)
+		b.offerGo(srv)
 	}
-	mcp.AddTool(srv, &mcp.Tool{
-		Name: "go",
-		Description: "Go through an exit you perceive around you, to the place it leads to, with what you hold. " +
-			"Whether it leads anywhere is the world's: when it does, you perceive that place next. Answers at once. " +
-			"What you were doing (set_state) is over.",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in goIn) (*mcp.CallToolResult, Going, error) {
-		if err := CheckExit(in.Exit); err != nil {
-			return nil, Going{}, fmt.Errorf("bad_argument: exit: %v", err)
-		}
-		res, err := b.act(ctx, "go", in, traceparent(req), func() (any, error) {
-			// Who gets up to go sits at no desk, wherever the exit leads; one
-			// put to sleep at this very moment stays asleep.
-			_, _ = b.SetState(ctx, "")
-			return Going(in), nil
-		})
-		g, _ := res.(Going)
-		return nil, g, err
-	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "set_state",
 		Description: "Say what you are doing from now on, for others to see beside your looks: \"sitting at a desk, writing in a notebook\". " +
@@ -213,6 +197,30 @@ func (b *Body) offerHands(srv *mcp.Server) {
 		res, err := b.act(ctx, "give", in, tp, func() (any, error) { return Handed(in), b.Give(ctx, in.Thing, in.To, tp) })
 		h, _ := res.(Handed)
 		return nil, h, err
+	})
+}
+
+// offerGo offers going through an exit, answered when the body is through it,
+// or with why it is not. Where it is made is asked before it waits its turn: a
+// body moved elsewhere meanwhile does not go by an exit of that name there.
+func (b *Body) offerGo(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "go",
+		Description: "Go through an exit you perceive around you, to the place it leads to, with what you hold. " +
+			"Answers once you are through, or with why you are not; the place you come to you perceive. " +
+			"Once through, what you were doing (set_state) is over.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in goIn) (*mcp.CallToolResult, Going, error) {
+		if err := CheckExit(in.Exit); err != nil {
+			return nil, Going{}, fmt.Errorf("bad_argument: exit: %v", err)
+		}
+		tp := traceparent(req)
+		from, err := b.whereabouts(ctx, tp)
+		if err != nil {
+			return nil, Going{}, err
+		}
+		res, err := b.act(ctx, "go", in, tp, func() (any, error) { return Going(in), b.Go(ctx, from, in.Exit, tp) })
+		g, _ := res.(Going)
+		return nil, g, err
 	})
 }
 

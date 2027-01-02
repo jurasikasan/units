@@ -9,12 +9,13 @@ import (
 
 // What the body is doing is set by its head and by whoever runs the host, the
 // last one right; each change is one event, in order, the same again none; the
-// body shows it, its own sense is told it beside the hands, and a go ends it.
+// body shows it, its own sense is told it beside the hands, and a go that went ends it.
 func TestWhatTheBodyIsDoing(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
 	in := newFakeWithin(t, rdb)
-	a := startBody(t, rdb, Config{Name: "a", ProprioceptionURL: in.srv.URL})
+	sp := newFakeSpace(t)
+	a := startBody(t, rdb, Config{Name: "a", ProprioceptionURL: in.srv.URL, SpaceURL: sp.srv.URL})
 	head := client(t, a.srv.URL)
 	api := func(method string, body any, want int) string {
 		t.Helper()
@@ -58,6 +59,14 @@ func TestWhatTheBodyIsDoing(t *testing.T) {
 		t.Fatalf("too long: %q", got)
 	}
 	shown("asleep, her head on the desk")
+	sp.answers(func(string, string) (int, string) {
+		return http.StatusConflict, `{"error": "There is no exit called door here."}`
+	})
+	if got := does(t, head, "go", map[string]any{"exit": "door"}); got != "There is no exit called door here." {
+		t.Fatalf("go: %q", got)
+	}
+	shown("asleep, her head on the desk") // it went nowhere, and does what it did
+	sp.answers(func(string, string) (int, string) { return http.StatusNoContent, "" })
 	call(t, head, "go", map[string]any{"exit": "door"})
 	shown("")
 	call(t, head, "set_state", map[string]any{"text": "waiting"})
@@ -93,7 +102,7 @@ func TestWhatTheBodyIsDoing(t *testing.T) {
 		}
 	}
 	want := "- > writing at a desk | writing at a desk > asleep, her head on the desk | " +
-		"body.act-start | asleep, her head on the desk > - | body.act-complete | " +
+		"body.act-start | body.act-complete | body.act-start | asleep, her head on the desk > - | body.act-complete | " +
 		"- > waiting | waiting > - | - > waiting | waiting > -"
 	if s := strings.Join(got, " | "); s != want {
 		t.Fatalf("the stream:\n%s\nwant\n%s", s, want)

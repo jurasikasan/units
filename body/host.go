@@ -25,8 +25,8 @@ import (
 // have), its consumer group on their streams, and the bodies' timings.
 type HostConfig struct {
 	HearingURL, SightURL, ProprioceptionURL, SpeakingURL string
-	// SpaceURL is where its bodies' things are moved; empty: they pick up,
-	// drop and give nothing. Hands is how many things each holds; 0: no bound.
+	// SpaceURL is where its bodies and their things are moved; empty: they pick
+	// up, drop and give nothing, and go nowhere. Hands is how many things each holds; 0: no bound.
 	SpaceURL string
 	Hands    int
 	// Group is the host's consumer group on the senses' and speaking's

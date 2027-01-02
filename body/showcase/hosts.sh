@@ -113,13 +113,13 @@ check(by_b2 and by_b2[0]["said"] == 1 and by_b2[0]["tool_messages"],
 
 TWO = ["skip_turn", "speak_aloud"]
 check(all(q["tools"] == TWO for q in by_a), f"A's model was offered only what its body was left: {by_a[0]['tools']}")
-check({"go", "look_around"} <= set(by_b[0]["tools"]), f"B's was offered all at first: {by_b[0]['tools']}")
+check({"set_state", "look_around"} <= set(by_b[0]["tools"]), f"B's was offered all at first: {by_b[0]['tools']}")
 check(all(q["tools"] == TWO for q in by_b2), f"and only the two since: {by_b2[0]['tools']}")
 code, out = send("POST", f"{BODIES}/bodies/a/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                 "params": {"name": "go", "arguments": {"exit": "door"}}},
+                 "params": {"name": "set_state", "arguments": {"text": "reading"}}},
                  {"Accept": "application/json, text/event-stream"})
-print("A's go called all the same:", code, out)
-check("unknown tool" in str(out) and not acts(r.entries("body_a_events"), "go"), "a denied act is refused, and is no act")
+print("A's set_state called all the same:", code, out)
+check("unknown tool" in str(out) and not acts(r.entries("body_a_events"), "set_state"), "a denied act is refused, and is no act")
 
 thread = get(f"{THREADS}/threads?member={BRAIN_B}")
 check(len(thread) == 1, "B has one thread, the same before and after the change")

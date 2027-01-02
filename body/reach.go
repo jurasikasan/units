@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// The body's own acts with its hands (CONTRACT §2.3): whether there is room
-// is the body's to say, whether the thing moves is space's, so each is asked
-// of it and answered with what came of it.
+// The body's own acts with its hands and on its feet (CONTRACT §2.3): whether
+// there is room is the body's to say, whether the thing moves, or the body, is
+// space's, so each is asked of it and answered with what came of it.
 
 // spaceWait bounds one asking of space, which may itself ask another body.
 const spaceWait = 20 * time.Second
@@ -101,18 +101,52 @@ func (b *Body) part(ctx context.Context, id, how string, in map[string]string, t
 	return err
 }
 
-// askSpace asks space to move a thing. Its refusal (409) is in words for the
-// one who acts, answered as they are. Once asked it is waited for, whoever
-// called having gone or not: the thing may have moved.
+// whereabouts is the location the body is in, as space has it now: the body
+// keeps none of its own.
+func (b *Body) whereabouts(ctx context.Context, traceparent string) (string, error) {
+	var at struct {
+		Location string `json:"location"`
+	}
+	err := b.callSpace(ctx, http.MethodGet, "/occupants/"+b.Cfg.Name, nil, traceparent, &at)
+	return at.Location, err
+}
+
+// Go goes through an exit of from, the location the step was made in. Through
+// it, what the body was doing is over, unless it is doing something else by
+// now: put to sleep meanwhile, it sleeps. Refused, it does what it did.
+func (b *Body) Go(ctx context.Context, from, exit, traceparent string) error {
+	was := b.State()
+	if err := b.callSpace(ctx, http.MethodPost, "/occupants/"+b.Cfg.Name+"/go", map[string]string{"from": from, "exit": exit}, traceparent, nil); err != nil {
+		return err
+	}
+	if b.State() == was {
+		_, _ = b.SetState(ctx, "")
+	}
+	return nil
+}
+
+// askSpace asks space to move a thing.
 func (b *Body) askSpace(ctx context.Context, id, how string, in any, traceparent string, out any) error {
+	return b.callSpace(ctx, http.MethodPost, "/things/"+url.PathEscape(id)+"/"+how, in, traceparent, out)
+}
+
+// callSpace is one call of space. Its refusal (409) is in words for the one
+// who acts, answered as they are. Once asked it is waited for, whoever called
+// having gone or not: the thing, or the body, may have moved.
+func (b *Body) callSpace(ctx context.Context, method, path string, in any, traceparent string, out any) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spaceWait)
 	defer cancel()
-	raw, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.Cfg.SpaceURL+"/things/"+url.PathEscape(id)+"/"+how, bytes.NewReader(raw))
+	var raw []byte
+	if in != nil {
+		raw, _ = json.Marshal(in)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, b.Cfg.SpaceURL+path, bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("space: %v", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if traceparent != "" {
 		req.Header.Set("traceparent", traceparent)
 	}
