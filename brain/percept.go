@@ -119,6 +119,11 @@ type Percept struct {
 	Visit string
 	// telling is, for a state with a source, where this telling of it is.
 	telling *telling
+	// Ref is where it was read, to be acknowledged when it is done with.
+	Ref Ref
+	// seq is its entry in memory when it is there already: read again after a
+	// restart, or owed an answer.
+	seq int64
 }
 
 // Empty is a recognition with nothing in it to think about: no words, no
@@ -147,6 +152,8 @@ type Event struct {
 	Traceparent string
 	// Percept is set for a Recognition and a BodyAct.
 	Percept *Percept
+	// Ref is where it was read.
+	Ref Ref
 }
 
 // Key identifies an event for deduplication: contracts/events.md, source + id.

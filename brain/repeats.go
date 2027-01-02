@@ -80,6 +80,6 @@ func (m *Mind) remembered(ps []Percept, seqs []int64) {
 		}
 	}
 	if n := len(seqs); n > 0 {
-		m.wrote = seqs[n-1]
+		m.wrote = max(m.wrote, seqs[n-1])
 	}
 }

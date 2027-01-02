@@ -12,7 +12,7 @@ import (
 const (
 	DefaultPort         = 8080
 	DefaultGroup        = "brain"
-	DefaultKeep         = 4 * time.Second
+	DefaultKeep         = 10 * time.Minute
 	DefaultBufferMax    = 32
 	DefaultSettle       = 500 * time.Millisecond
 	DefaultMaxWait      = 3 * time.Second

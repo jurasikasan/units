@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -231,6 +232,103 @@ func (m *Memory) Append(ctx context.Context, e Entry) (string, int64, error) {
 	}
 	err = m.call(ctx, http.MethodPost, "/threads/"+id+"/entries", e, &written)
 	return written.ID, written.Seq, err
+}
+
+// journal writes what one thought leaves in memory, in order; once an entry
+// could not be written the rest are not. It outlives the brain let go for long
+// enough to write what it has.
+type journal struct {
+	m       *Mind
+	ctx     context.Context
+	going   sync.WaitGroup
+	failed  bool
+	thread  string
+	written []string
+	seqs    []int64
+}
+
+// lastWords is how long a brain let go has to write what it remembers.
+const lastWords = 3 * time.Second
+
+func (m *Mind) journal(ctx context.Context) (*journal, context.CancelFunc) {
+	jctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-jctx.Done():
+		case <-time.After(lastWords):
+			cancel()
+		}
+	})
+	return &journal{m: m, ctx: jctx}, func() { stop(); cancel() }
+}
+
+// beside writes es while the thought goes on.
+func (j *journal) beside(es []Entry) { j.going.Go(func() { j.append(es) }) }
+
+// write writes es after what is being written.
+func (j *journal) write(es []Entry) {
+	j.going.Wait()
+	j.append(es)
+}
+
+func (j *journal) append(es []Entry) {
+	m := j.m
+	if j.failed || len(es) == 0 {
+		return
+	}
+	id, opened, err := m.Memory.Resolve(j.ctx)
+	if err != nil {
+		j.failed = true
+		m.Counts.MemoryErrs.Add(1)
+		m.Log.Warn("memory: no thread, nothing written", "err", err.Error())
+		return
+	}
+	if opened {
+		m.Log.Info("memory: thread opened", "thread", id, "self", m.Cfg.Self.String())
+	}
+	if j.thread = id; j.written == nil {
+		j.written = []string{}
+	}
+	for _, e := range es {
+		if e.Seq > 0 { // it is there
+			j.seqs = append(j.seqs, e.Seq)
+			continue
+		}
+		eid, seq, err := m.Memory.Append(j.ctx, e)
+		if err != nil {
+			j.failed = true
+			m.Counts.MemoryErrs.Add(1)
+			m.Log.Warn("memory: append failed, the rest not written", "err", err.Error())
+			return
+		}
+		j.written, j.seqs = append(j.written, eid), append(j.seqs, seq)
+	}
+}
+
+// close gives the thread, and the ids and seqs of the entries, as far as they
+// were written.
+func (j *journal) close() (thread string, written []string, seqs []int64) {
+	j.going.Wait()
+	return j.thread, j.written, j.seqs
+}
+
+// inMemory finds those of ps that the recall holds already, read again after a
+// restart for want of an answer. They are told as what is new and not written
+// twice, so their entries leave the recall.
+func inMemory(recall []Entry, ps []Percept) []Entry {
+	at := make(map[string]int, len(ps))
+	for i, p := range ps {
+		at[noteOf(p).ID] = i
+	}
+	return slices.DeleteFunc(slices.Clone(recall), func(e Entry) bool {
+		for _, b := range e.Content {
+			if i, again := at[noteID(b)]; again {
+				ps[i].seq = e.Seq
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (m *Memory) call(ctx context.Context, method, path string, in, out any) error {

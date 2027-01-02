@@ -3,7 +3,6 @@ package brain
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -182,8 +181,8 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 	if !ok {
 		t.Fatal("no note")
 	}
-	if _, ok := noteOf(Percept{}).block(); ok {
-		t.Fatal("a note of nobody")
+	if note := noteOf(Percept{}); note.Sender != "" || note.Source != "" {
+		t.Fatalf("a note of nobody: %+v", note)
 	}
 	es := []Entry{
 		words("ear", `at Sun 20:30 you hear voice 4: "voice 7, hello, voice 8]"`, note),
@@ -192,8 +191,12 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 		words("ear", `[21:00:12.500 hearing] "it was voice 9"`),
 		words("me", `[21:00:12.500 hearing, voice 30] I made this up`),
 	}
-	if got := fmt.Sprint(sendersOf(es, "me")); got != "[{voice 4  } {voice 2  } {source 3  }]" {
-		t.Fatalf("senders: %s", got)
+	var got []string
+	for _, note := range sendersOf(es, "me") {
+		got = append(got, note.Sender+note.Source)
+	}
+	if strings.Join(got, ", ") != "voice 4, voice 2, source 3" {
+		t.Fatalf("senders: %q", got)
 	}
 }
 

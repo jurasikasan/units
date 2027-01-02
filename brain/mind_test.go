@@ -287,6 +287,13 @@ func (r *rig) hear(id, text string, start, end time.Time) {
 		"started_at": stamp(start), "ended_at": stamp(end)})
 }
 
+// policyAt has another model answer from now on.
+func (r *rig) policyAt(m *fakeModel) {
+	srv := httptest.NewServer(m)
+	r.t.Cleanup(srv.Close)
+	r.mind.SetPolicy(&Policy{Model: Model{URL: srv.URL + "/v1", Name: "next"}})
+}
+
 func (r *rig) startHearing(id string, start time.Time) {
 	r.send("/senses/hearing", "speechrecog.start-of-input", map[string]any{"request_id": id, "started_at": stamp(start)})
 }
@@ -398,7 +405,7 @@ func TestOneMomentThroughEveryWall(t *testing.T) {
 	if sight["sender"] != DerivedSubject("channel:sight").String() {
 		t.Fatalf("sight entry sender: %v", sight["sender"])
 	}
-	block := sight["content"].([]any)[1].(map[string]any)
+	block := sight["content"].([]any)[2].(map[string]any)
 	if block["type"] != "image" || block["sha256"] != sha || !strings.HasSuffix(block["url"].(string), "/v1/_sha256/"+sha) {
 		t.Fatalf("image block: %v", block)
 	}
