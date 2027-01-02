@@ -40,9 +40,10 @@ a change replaces what it makes untrue: [contracts/README.md](contracts/README.m
 - A unit that is a service carries `unit.yaml` (what it provides, consumes and
   needs as config). `scripts/check_unit.py` holds the manifest to the code.
 - Every unit has `check.sh` (build, vet, gofmt, lint if present, tests, swagger
-  freshness, manifest). Services have a `showcase/` (`compose.yaml` +
-  `demo.sh`) that shows them working on their own; `engines/showcase` covers
-  the engines together.
+  freshness, manifest). Where tests need Redis, Postgres or ffmpeg, a skipped one
+  fails it: they run through `scripts/go_tests.py`, on what `scripts/test_services.sh`
+  starts. Services have a `showcase/` (`compose.yaml` + `demo.sh`) that shows them
+  working on their own; `engines/showcase` covers the engines together.
 - Generated code from a standard's own source stays as it comes, with our
   changes as patches on top. Never edit it by hand, and do not read it to
   learn the unit — only when the work is about that edge.
