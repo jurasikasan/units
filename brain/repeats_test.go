@@ -102,8 +102,8 @@ func TestLookingAroundMakesNoLoop(t *testing.T) {
 	}
 }
 
-// A state let go before any thought took it was told to nobody: with no
-// policy, or out of its buffer. One that waits, or is being thought about, is
+// A state let go before any thought took it was told to nobody: the body fell
+// asleep, or it was pushed out of its buffer. One that waits, or is being thought about, is
 // a repeat.
 func TestAStateNobodyWasToldIsNew(t *testing.T) {
 	t.Parallel()
@@ -111,6 +111,7 @@ func TestAStateNobodyWasToldIsNew(t *testing.T) {
 	pol := r.mind.Policy()
 	r.mind.SetPolicy(nil)
 	r.room(1, "a kitchen")
+	r.fellAsleep()
 	eventually(t, "let go", func() bool { return r.mind.Counts.Unthought.Load() == 1 })
 	r.mind.SetPolicy(pol)
 	r.room(2, "a kitchen")

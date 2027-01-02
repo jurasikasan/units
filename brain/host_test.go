@@ -52,7 +52,7 @@ func startHost(t *testing.T, threads string) (*Host, string) {
 
 // A brain made through the API thinks its body's perception and acts
 // through it; its policy changes alone, memory and all kept; with no policy
-// it perceives and does not think; the same spec changes nothing, another
+// it perceives and does not think, and the next policy has what waits; the same spec changes nothing, another
 // makes it anew and it finds its memory again; DELETE lets it go.
 func TestHostBrainAndItsPolicy(t *testing.T) {
 	t.Parallel()
@@ -128,7 +128,7 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 		t.Fatal("acts_in_row in the policy made the brain anew or withdrew a thought")
 	}
 
-	// No policy: perceived, not thought, not remembered.
+	// No policy: perceived, not thought, not remembered yet.
 	if code, raw := call(t, http.MethodPut, base+"/brains/a/policy", "null"); code != http.StatusOK || !strings.Contains(string(raw), `"policy":null`) {
 		t.Fatalf("no policy: %d %s", code, raw)
 	}
@@ -143,25 +143,27 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 		return settled
 	})
 	hear("anyone?")
-	eventually(t, "unthought", func() bool { return first.Counts.Unthought.Load() == 1 })
+	eventually(t, "it waits", func() bool { return first.Buffered() == 1 })
 	if len(m1.got())+len(m2.got()) != 2 || len(threads.all()) != written {
 		t.Fatalf("thought or remembered with no policy: %d %d", len(m1.got())+len(m2.got()), len(threads.all()))
 	}
 
-	// The same spec changes nothing but the policy it names.
+	// The same spec changes nothing but the policy it names, which has what
+	// waited.
 	if code, _ := call(t, http.MethodPut, base+"/brains/a", spec); code != http.StatusOK || h.Mind("a") != first {
 		t.Fatalf("same spec: %d", code)
 	}
 	if p := h.Mind("a").Policy(); p == nil || p.Model.Name != "one" {
 		t.Fatalf("the spec's policy: %+v", p)
 	}
+	eventually(t, "the tail thought about", func() bool { return len(m1.got()) == 2 && len(body.got()) == 3 })
 	// Another spec makes it anew; it finds its thread again by its subject.
 	spec.Prompt = "be another mind"
 	if code, _ := call(t, http.MethodPut, base+"/brains/a", spec); code != http.StatusOK || h.Mind("a") == first {
 		t.Fatalf("another spec: %d", code)
 	}
 	hear("again")
-	eventually(t, "the new brain thought", func() bool { return len(m1.got()) == 2 })
+	eventually(t, "the new brain thought", func() bool { return len(m1.got()) == 3 })
 	if len(threads.opened) != 1 {
 		t.Fatalf("threads opened: %v", threads.opened)
 	}

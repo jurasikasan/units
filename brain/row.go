@@ -65,6 +65,9 @@ type turn struct {
 	// bare: it goes on with nothing perceived at all, not even by a quiet
 	// channel.
 	bare bool
+	// missed is how many percepts were let go unthought since the last thought
+	// that was answered; the thought sets it to 0 when it is.
+	missed int
 	// wrote is the seqs of the entries the thought wrote.
 	wrote []int64
 }

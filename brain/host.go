@@ -97,10 +97,13 @@ type Spec struct {
 	Keep        string           `json:"keep,omitempty"`
 	Senders     string           `json:"senders,omitempty"`
 	BufferMax   int              `json:"buffer_max,omitempty"`
-	Settle      string           `json:"settle,omitempty"`
-	MaxWait     string           `json:"max_wait,omitempty"`
-	Bind        string           `json:"bind,omitempty"`
-	Recall      *int             `json:"recall,omitempty"`
+	// TellMissed: a thought is told how many percepts were let go unthought
+	// before those it has (CONTRACT §2.3).
+	TellMissed bool   `json:"tell_missed,omitempty"`
+	Settle     string `json:"settle,omitempty"`
+	MaxWait    string `json:"max_wait,omitempty"`
+	Bind       string `json:"bind,omitempty"`
+	Recall     *int   `json:"recall,omitempty"`
 	// RecallLow is what a cut leaves of recall entries, the window standing
 	// still between cuts (CONTRACT §2.3); 0: it slides.
 	RecallLow  int    `json:"recall_low,omitempty"`
@@ -348,6 +351,7 @@ func (h *Host) Build(name string, spec Spec) (Built, error) {
 	} else if spec.BufferMax > 0 {
 		cfg.BufferMax = spec.BufferMax
 	}
+	cfg.TellMissed = spec.TellMissed
 	cfg.Recall = DefaultRecall
 	if spec.Recall != nil {
 		if *spec.Recall < 0 || *spec.Recall > 1000 {

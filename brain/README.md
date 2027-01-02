@@ -33,6 +33,11 @@ that after an act its answer comes, and `skip_turn` is for being done.
 what waited for a thought is dropped, or the next one, offered `wake_up` alone, would wake at once.
 What wakes it starts a thought as any percept. A realtime seat keeps its turn, with `wake_up` in it.
 
+**Nobody plays it** (the policy is `null`): the last 32 percepts of each channel, of 10 minutes,
+wait for whoever takes over and start their first thought; the older are counted (`overflow`,
+`expired` in `/health`). `"tell_missed": true` tells the mind in a line how many it was not conscious
+of. It is off until it is known to do a mind good.
+
 **A long recall, cheaply**: `"recall": 200, "recall_low": 100` keeps each request beginning as
 the last one did for a hundred entries, then cuts once; `cached_tokens` beside `prompt_tokens`
 in the thought's log line says whether the provider's cache holds. An act is two entries.
@@ -47,8 +52,9 @@ working inside it.
   place that reads a sense's data, with `told.go`: a recognition with no words (keys, a
   tone, a silence, a level, a sound, quality) told in a line from its `input_type` and
   scalar fields.
-- `buffer.go` — the buffers (lifetime on each channel's own clock, a cap), `Bind` into
-  moments, the counts.
+- `buffer.go` — the buffers (a cap a channel, and a term on the channel's own clock), `Bind` into
+  moments, the counts. They guard a mind against a flood when it comes back to what went on without
+  it: a long thought, or nobody playing it (`tail_test.go`).
 - `mind.go` — the loop: gate, repeats (`repeats.go`: a state equal to the last its source told is
   dropped while the mind still has that telling before it, told again once it is out of the recall; an occurrence never is), buffers, tick (settle, max wait, one thought in flight; a quiet channel,
   `BRAIN_TICK` `no`, never starts one), the

@@ -113,7 +113,7 @@ func (m *Mind) liveBegins(ctx context.Context) (context.Context, *Policy) {
 	tctx, withdraw := context.WithCancelCause(ctx)
 	m.withdraw = withdraw
 	m.live = newPassage(byPerception(append(m.carried, m.bufs.Take()...)))
-	m.carried, m.recognized, m.waiting = nil, false, time.Time{}
+	m.carried, m.recognized, m.waiting, m.bufs.Missed = nil, false, time.Time{}, 0
 	m.row = row{}
 	m.att.busy(false)
 	m.buffered.Store(int64(m.live.waiting()))

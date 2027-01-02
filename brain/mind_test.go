@@ -287,6 +287,13 @@ func (r *rig) hear(id, text string, start, end time.Time) {
 		"started_at": stamp(start), "ended_at": stamp(end)})
 }
 
+// policyAt has another model answer from now on.
+func (r *rig) policyAt(m *fakeModel) {
+	srv := httptest.NewServer(m)
+	r.t.Cleanup(srv.Close)
+	r.mind.SetPolicy(&Policy{Model: Model{URL: srv.URL + "/v1", Name: "next"}})
+}
+
 func (r *rig) startHearing(id string, start time.Time) {
 	r.send("/senses/hearing", "speechrecog.start-of-input", map[string]any{"request_id": id, "started_at": stamp(start)})
 }

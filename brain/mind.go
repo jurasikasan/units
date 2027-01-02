@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,11 +33,14 @@ type Config struct {
 	// Quiet channels (BRAIN_TICK channel:no) never start a thought: their
 	// percepts are buffered as any and go with the next thought.
 	Quiet map[string]bool
-	// Keep is each channel's lifetime in perception time; KeepDefault any other's.
+	// Keep is each channel's term in perception time; KeepDefault any other's.
 	Keep        map[string]time.Duration
 	KeepDefault time.Duration
 	// BufferMax bounds each channel's buffer, the oldest pushed out.
 	BufferMax int
+	// TellMissed: a thought is told in a line how many percepts were let go
+	// unthought before those it has (MissedLine).
+	TellMissed bool
 	// Settle: a tick fires this long after the last event, with a
 	// recognition buffered and no start-of-input open.
 	Settle time.Duration
@@ -150,10 +154,16 @@ type Mind struct {
 	bufs      *Buffers
 	sources   Sources // who sent what, as the model reads it
 	// carried are the percepts of a thought withdrawn to be framed anew:
-	// they go into the next thought whatever their channel's lifetime.
+	// they go into the next thought whatever their channel's term.
 	carried []Percept
-	opens   map[string]time.Time // channel + request_id of a start-of-input → when it came
-	seen    *recent
+	// missed is when it was last logged how many were let go, and how many
+	// had been by then.
+	missed struct {
+		at  time.Time
+		all int64
+	}
+	opens map[string]time.Time // channel + request_id of a start-of-input → when it came
+	seen  *recent
 	// last is, per channel and source, the last state it told: a state equal
 	// to it is a repeat while the mind still has it (repeats.go). In the
 	// process only.
@@ -330,9 +340,11 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			}
 			m.readRow()
 			if m.slept { // in the middle of this thought
+				m.bufs.Missed += e.on.missed
 				m.letGo(e.back)
 				continue
 			}
+			m.bufs.Missed += e.on.missed // 0 when it was told
 			m.rowAfter(e.on, e.act, e.back != nil)
 			if p := m.Policy(); e.reframed || p != nil && p.Realtime { // nothing is let go for who lives there
 				m.carry(e.back)
@@ -347,6 +359,7 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 		}
 		m.readRow()
 		m.liveWrote()
+		m.logMissed()
 		if !thinking {
 			if tctx, p := m.liveBegins(ctx); p != nil {
 				thinking = true
@@ -356,10 +369,21 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				}()
 			}
 		}
-		if !thinking && m.due() {
+		if !thinking && m.Policy() == nil {
+			m.nobody()
+		} else if !thinking && m.due() {
+			m.thoughtMu.Lock()
+			p := m.Policy()
+			if p == nil { // taken away just now
+				m.thoughtMu.Unlock()
+				continue
+			}
+			tctx, withdraw := context.WithCancelCause(ctx)
+			m.withdraw = withdraw
+			m.thoughtMu.Unlock()
 			ps := m.bufs.Take()
 			if len(m.carried) > 0 {
-				ps = byPerception(append(m.carried, ps...))
+				ps = m.bufs.Bound(byPerception(append(m.carried, ps...)))
 				m.carried = nil
 			}
 			m.buffered.Store(0)
@@ -367,23 +391,15 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			on := m.nextTurn(ps)
 			if len(ps) == 0 {
 				if on.from == nil {
+					m.thoughtMu.Lock()
+					m.withdraw = nil
+					m.thoughtMu.Unlock()
+					withdraw(nil)
 					continue
 				}
 				ps = []Percept{} // not nil: given back, it is still a thought withdrawn
 			}
-			m.thoughtMu.Lock()
-			p := m.Policy()
-			if p == nil {
-				m.thoughtMu.Unlock()
-				// Nobody to think them: let go, not remembered. The world
-				// does not wait for a player.
-				m.letGo(ps)
-				m.Log.Info("no thought: no policy", "percepts", len(ps))
-				continue
-			}
-			tctx, withdraw := context.WithCancelCause(ctx)
-			m.withdraw = withdraw
-			m.thoughtMu.Unlock()
+			on.missed, m.bufs.Missed = m.bufs.Missed, 0
 			thinking, m.slept = true, false
 			m.writing = int64(len(ps)) + 2 // each percept, the thought, its act's answer
 			m.att.begin()
@@ -413,14 +429,52 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 // letGo drops percepts that no thought will have: not remembered, and a state
 // among them is told again when it comes again.
 func (m *Mind) letGo(ps []Percept) {
-	for _, p := range ps {
-		p.telling.lost()
+	m.bufs.drop(&m.Counts.Unthought, ps...)
+}
+
+// nobody is the loop's turn while there is no policy. What is perceived waits
+// as it does during a long thought, for whoever takes over: the first thought
+// of a policy is due at once if anything that starts thoughts waits, settled as
+// ever. An act's answer is not gone on from by another mind, and an input whose
+// end never came is forgotten.
+func (m *Mind) nobody() {
+	now := m.now()
+	m.waiting, m.row.from = now, nil
+	for k, at := range m.opens {
+		if now.Sub(at) > m.Cfg.MaxWait {
+			delete(m.opens, k)
+		}
 	}
-	m.Counts.Unthought.Add(int64(len(ps)))
+	for k, tr := range m.triggers {
+		if now.Sub(tr.at) > m.Cfg.MaxWait {
+			delete(m.triggers, k)
+		}
+	}
+}
+
+// logMissed says how many percepts were let go unthought since it last did,
+// once a minute at most: a flood is one line.
+func (m *Mind) logMissed() {
+	expired, overflow, unthought := m.Counts.Expired.Load(), m.Counts.Overflow.Load(), m.Counts.Unthought.Load()
+	all, now := expired+overflow+unthought, m.now()
+	if all == m.missed.all || now.Sub(m.missed.at) < time.Minute {
+		return
+	}
+	m.Log.Info("percepts let go unthought", "since_last", all-m.missed.all, "expired", expired, "overflow", overflow, "unthought", unthought)
+	m.missed.at, m.missed.all = now, all
+}
+
+// MissedLine tells a mind how many percepts were let go before those it is
+// given (CONTRACT §2.3).
+func MissedLine(n int) string {
+	if n == 1 {
+		return "(1 thing happened before this that you were not conscious of)"
+	}
+	return "(" + strconv.Itoa(n) + " things happened before this that you were not conscious of)"
 }
 
 // giveBack puts the percepts of a withdrawn thought back into their
-// buffers: those still within their channel's lifetime wait for the next
+// buffers: those still within their channel's term wait for the next
 // thought; the rest are dropped and counted (expired, overflow), as any.
 func (m *Mind) giveBack(ps []Percept) {
 	if len(ps) == 0 {
@@ -440,8 +494,7 @@ func (m *Mind) giveBack(ps []Percept) {
 
 // carry keeps the percepts of a thought withdrawn to be framed anew for
 // the next thought, beside what is buffered: they were taken into a thought
-// already, so their channel's lifetime no longer drops them — a seat may
-// have held them for a minute.
+// already, so their channel's term no longer drops them; the cap still does.
 func (m *Mind) carry(ps []Percept) {
 	if len(ps) == 0 { // it went on from an act: rowAfter keeps that
 		return
@@ -775,6 +828,9 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		// Written once: memory keeps the line the model was shown.
 		ps[i].Line = m.Cfg.Form.Line(ps[i], zone)
 	}
+	if m.Cfg.TellMissed && on.missed > 0 {
+		msgs = append(msgs, openai.UserMessage(MissedLine(on.missed)))
+	}
 	moments := Bind(ps, m.Cfg.Bind)
 	images, withheld := 0, 0
 	for _, moment := range moments {
@@ -898,7 +954,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		"lag_ms", answered.Sub(end).Milliseconds(), "model_ms", answered.Sub(asked).Milliseconds(),
 		"percepts", len(ps), "moments", len(moments), "images", images, "images_withheld", withheld, "channels", channels(ps),
 		"ce_time_first", sentFirst, "ce_time_last", sentLast, "tools", len(tools), "calls", len(answer.Calls),
-		"recalled", len(recall),
+		"recalled", len(recall), "missed", on.missed,
 	}
 	for _, k := range []string{"prompt_tokens", "cached_tokens"} {
 		if n, told := answer.Usage[k]; told {
@@ -970,6 +1026,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	thread, written, seqs := m.remember(ctx, ps, words, act, start, end)
 	on.wrote = seqs
 	if err == nil {
+		on.missed = 0
 		// The thought's passport, after memory is written (§2.8).
 		data := map[string]any{
 			"started_by": m.takenRefs(ps), "percepts": len(ps), "moments": len(moments),

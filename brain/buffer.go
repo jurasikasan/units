@@ -14,7 +14,7 @@ type Counts struct {
 	Duplicates   atomic.Int64 // an event seen before (source + id)
 	Gated        atomic.Int64 // dropped at a closed gate
 	Empty        atomic.Int64 // recognitions with no words and no frame
-	Expired      atomic.Int64 // outlived their channel's lifetime in the buffer
+	Expired      atomic.Int64 // outlived their channel's term in the buffer
 	Overflow     atomic.Int64 // pushed out of a full buffer
 	Thoughts     atomic.Int64 // thoughts made
 	ModelErrors  atomic.Int64 // ticks the model did not answer
@@ -25,7 +25,7 @@ type Counts struct {
 	IgnoredCalls atomic.Int64 // tool calls past the first in one answer
 	Skips        atomic.Int64 // answers with tools offered and no call
 	BodyErrors   atomic.Int64 // tool lists the body did not give
-	Unthought    atomic.Int64 // percepts let go: no policy to think them at a tick, or the body fell asleep
+	Unthought    atomic.Int64 // percepts let go: the body fell asleep
 	OwnActs      atomic.Int64 // the body's records of the brain's own acts, passed over
 	Withdrawn    atomic.Int64 // thoughts ended by a policy change, or by the body falling asleep, before the answer came
 	Reframed     atomic.Int64 // thoughts withdrawn to be framed anew with new percepts
@@ -59,23 +59,36 @@ func (c *Counts) Snapshot() map[string]int64 {
 	}
 }
 
-// Buffers are sensory memory: one per channel, ordered by perception time,
-// each percept living for its channel's lifetime in perception time.
+// Buffers are what is perceived and not yet thought about: one per channel,
+// ordered by perception time. They guard the mind against a flood when it comes
+// back to what went on without it, so a percept waits by how many newer ones
+// its channel has: Max, the oldest pushed out, and a term over that, Keep.
 //
-// A percept's age is measured on its own channel's clock — the latest
-// ended_at that channel has reported — not on the brain's: a sense whose
-// words come seconds after what they tell of (a vision model's latency) is
-// not aged by that lag, and a backlog read after a restart keeps only the
-// last lifetime of each channel. Bounded twice: by lifetime, and by Max
-// percepts per channel, the oldest pushed out.
+// The term is measured on its own channel's clock — the latest ended_at that
+// channel has reported — not on the brain's: a sense whose words come seconds
+// after what they tell of (a vision model's latency) is not aged by that lag,
+// and the last thing heard before a silence is not forgotten for the silence.
 type Buffers struct {
 	Keep        map[string]time.Duration // per channel
 	KeepDefault time.Duration            // any other channel
 	Max         int                      // percepts per channel
 	Counts      *Counts
 
+	// Missed is how many were let go with no thought made of them since it was
+	// last set to 0; the loop's.
+	Missed int
+
 	bufs  map[string][]Percept
 	clock map[string]time.Time
+}
+
+// drop lets go of percepts no thought will have, counted under why.
+func (b *Buffers) drop(why *atomic.Int64, ps ...Percept) {
+	for _, p := range ps {
+		p.telling.lost()
+	}
+	why.Add(int64(len(ps)))
+	b.Missed += len(ps)
 }
 
 func (b *Buffers) keep(ch string) time.Duration {
@@ -99,14 +112,25 @@ func (b *Buffers) Add(p Percept) {
 	sort.SliceStable(buf, func(i, j int) bool { return buf[i].Started.Before(buf[j].Started) })
 	b.bufs[ch] = buf
 	b.expire(ch)
-	if max := b.Max; max > 0 && len(b.bufs[ch]) > max {
-		over := len(b.bufs[ch]) - max
-		b.Counts.Overflow.Add(int64(over))
-		for _, p := range b.bufs[ch][:over] {
-			p.telling.lost()
-		}
-		b.bufs[ch] = append([]Percept(nil), b.bufs[ch][over:]...)
+	b.bufs[ch] = b.Bound(b.bufs[ch])
+}
+
+// Bound keeps the last Max of each channel in ps, which are in the order of
+// perception, and lets the older go.
+func (b *Buffers) Bound(ps []Percept) []Percept {
+	over := map[string]int{}
+	for _, p := range ps {
+		over[p.Channel]++
 	}
+	kept := make([]Percept, 0, len(ps))
+	for _, p := range ps {
+		if over[p.Channel]--; b.Max > 0 && over[p.Channel] >= b.Max {
+			b.drop(&b.Counts.Overflow, p)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return kept
 }
 
 func (b *Buffers) expire(ch string) {
@@ -114,8 +138,7 @@ func (b *Buffers) expire(ch string) {
 	kept := b.bufs[ch][:0]
 	for _, p := range b.bufs[ch] {
 		if now.Sub(p.Ended) > keep {
-			b.Counts.Expired.Add(1)
-			p.telling.lost()
+			b.drop(&b.Counts.Expired, p)
 			continue
 		}
 		kept = append(kept, p)
