@@ -1,7 +1,6 @@
 package consolidation
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -57,6 +56,8 @@ type line struct {
 	label    string // as the brain called that source
 	text     string
 	words    string // the text with no label: what in it may name somebody
+	put      string // what the owner's act says in words: they too may name somebody
+	word     string // what of it is the owner's own word, whatever the rest is
 }
 
 const (
@@ -73,10 +74,11 @@ type reader struct {
 	subject string            // whose entries are the owner's own
 	is      map[string]bool   // the sources by which the owner perceives itself
 	senders map[string]string // sender -> channel
+	words   map[string]int    // what its acts said in words, and the entry that first did
 }
 
 func newReader(subject string, is []string, senders map[string]string) *reader {
-	r := &reader{subject: subject, is: map[string]bool{}, senders: map[string]string{}}
+	r := &reader{subject: subject, is: map[string]bool{}, senders: map[string]string{}, words: map[string]int{}}
 	for _, c := range channels {
 		r.senders[uuid.NewSHA1(uuid.NameSpaceURL, []byte("urn:units:brain:channel:"+c)).String()] = c
 	}
@@ -96,8 +98,10 @@ var plain = regexp.MustCompile(`\[\d\d:\d\d:\d\d\.\d{3} ([a-z0-9][a-z0-9_-]*)(?:
 // memory's own, and would make a card the evidence for itself. So is a state told again in the
 // same words; but a place come back to is told by its own line again, for what happened there.
 func (r *reader) read(entries []Entry) []line {
+	r.remember(entries)
 	var out []line
-	calls := map[string]int{} // a call's id -> its line
+	calls := map[string]int{}    // a call's id -> its line
+	put := map[string][]string{} // and its words
 	last := map[string]string{}
 	here := "" // the place it is in
 	for _, e := range entries {
@@ -116,14 +120,14 @@ func (r *reader) read(entries []Entry) []line {
 					if b.Name == "skip_turn" || b.Name == "look_around" {
 						continue // what a look shows comes as percepts
 					}
-					l.kind, l.text = call(b)
+					put[b.ID] = call(&l, b)
 					calls[b.ID] = len(out)
 				case "tool_result":
 					i, ok := calls[b.CallID]
 					if !ok {
 						continue
 					}
-					answer(&out[i], b, e.Seq)
+					r.answer(&out[i], b, put[b.CallID], e.Seq)
 					continue
 				default:
 					continue
@@ -190,6 +194,12 @@ func (r *reader) read(entries []Entry) []line {
 			}
 			last[key] = what
 		}
+		if !speech { // a page of its own seen, its own state
+			var again []string
+			if l.text, again = r.without(l.text, nil, e.Seq); len(again) > 0 {
+				l.word = saidBefore + quote(again)
+			}
+		}
 		l.about = l.source
 		out = append(out, l)
 	}
@@ -211,30 +221,47 @@ func quoted(what string) bool {
 	return strings.HasSuffix(what, `"`) && strings.Count(what, `"`) >= 2
 }
 
-func call(b Block) (kind, string) {
+const saidBefore = "you said before, and it came back to you: "
+
+// call is the line of an act, and the words put in it. Speaking, which the brain's contract knows by
+// name too, is its words and nothing else; of any other act that it was done is seen.
+func call(l *line, b Block) []string {
+	names, words := putIn(b.Args)
+	l.put = strings.Join(words, " ")
 	if b.Name == "speak_aloud" {
 		var a struct{ Text string }
 		if json.Unmarshal(b.Args, &a) == nil && a.Text != "" {
-			return own, fmt.Sprintf("you said: %q", a.Text)
+			l.kind, l.text = own, fmt.Sprintf("you said: %q", a.Text)
+			return words
 		}
 	}
-	var c bytes.Buffer
-	_ = json.Compact(&c, b.Args)
-	args := c.String()
-	if args == "null" || args == "{}" {
-		args = ""
+	l.text = strings.TrimSpace("you did " + b.Name + " " + names)
+	if len(words) > 0 {
+		l.word = "you said by " + b.Name + ": " + quote(words)
 	}
-	return seen, strings.TrimSpace("you did " + b.Name + " " + args)
+	return words
 }
 
-// answer joins an act's answer to its line; the line then rests on both entries.
-func answer(l *line, b Block, seq int) {
-	text := strings.Join(strings.Fields(b.Text), " ")
+// answer joins an act's answer to its line; the line then rests on both entries. What in it is the
+// owner's own words, told back or read again, is no answer.
+func (r *reader) answer(l *line, b Block, put []string, seq int) {
+	text, again := r.without(b.Text, put, l.from)
+	text = strings.Join(strings.Fields(text), " ")
 	switch {
 	case b.IsError:
-		l.text += " (it did not work: " + cut(text, 200) + ")"
+		no := " (it did not work: " + cut(text, 200) + ")"
+		l.text += no
+		if l.word != "" {
+			l.word += no
+		}
 	case l.kind != own && text != "":
 		l.text += ": " + cut(text, 200)
+	}
+	if len(again) > 0 && l.kind != own {
+		if l.word != "" {
+			l.word += "; "
+		}
+		l.word += saidBefore + quote(again)
 	}
 	if seq == l.to+1 {
 		l.to = seq

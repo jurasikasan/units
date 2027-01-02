@@ -173,7 +173,7 @@ func (s *subject) in(l line) bool {
 	if s.is(l.about) {
 		return true
 	}
-	return !ofPlace(l.source) && (!s.place() || l.kind != seen) && s.named(l.words)
+	return s.named(l.put) || !ofPlace(l.source) && (!s.place() || l.kind != seen) && s.named(l.words)
 }
 
 // callOut leaves each of the subjects the names that it alone bears. Where two are called Anna,
@@ -235,8 +235,9 @@ const (
 )
 
 // occurs is the lines where the subject is, each with the one before it and two after: what it
-// was an answer to, and what came of it. For the owner it is its own doings, each with the one
-// before, and with what was said to it right after: there it is put right. They are cut where the question would be over most characters; through is the last
+// was an answer to, and what came of it. For the owner it is its own doings and what was perceived
+// with no source, each with the one before, and with what was said to it right after: there it is
+// put right. They are cut where the question would be over most characters; through is the last
 // entry covered, and the rest is for the next question.
 func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	keep := make([]bool, len(ls))
@@ -247,8 +248,8 @@ func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	some := false
 	for i, l := range ls {
 		if s.self {
-			if !l.mine {
-				continue
+			if !l.mine && l.source != "" {
+				continue // of somebody; what is of nobody that can be named happened to the owner
 			}
 		} else if !s.in(l) {
 			continue
@@ -291,7 +292,13 @@ func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	return out, end
 }
 
-func shown(l line) int { return min(utf8.RuneCountInString(l.text), maxShown) + 8 }
+func shown(l line) int {
+	n := min(utf8.RuneCountInString(l.text), maxShown) + 8
+	if l.word != "" {
+		n += min(utf8.RuneCountInString(l.word), maxShown) + 8
+	}
+	return n
+}
 
 func sizeOf(ls []line) (n int) {
 	for _, l := range ls {

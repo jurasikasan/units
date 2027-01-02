@@ -81,6 +81,103 @@ func TestReadOtherwiseWritten(t *testing.T) {
 	assert.Contains(t, ls[6].text, "it did not work: Your hands are empty.")
 }
 
+func act(seq int, name, args, answer string) []Entry {
+	id := fmt.Sprint("c", seq)
+	return []Entry{entry(seq, me, Block{Type: "tool_call", ID: id, Name: name, Args: json.RawMessage(args)}),
+		entry(seq+1, me, Block{Type: "tool_result", CallID: id, Text: answer})}
+}
+
+// What an act says in words is the owner's word, whatever the act; that it was done is seen.
+func TestWordsOfAnAct(t *testing.T) {
+	for _, c := range []struct{ name, args, answer, text, word string }{
+		{"give", `{"thing": "lamp", "to": "bruno", "n": 2}`, `{"thing":"lamp","to":"bruno"}`,
+			`you did give {"thing":"lamp","to":"bruno","n":2}: {"thing":"lamp","to":"bruno"}`, ""},
+		{"wait", `{}`, "", "you did wait", ""},
+		{"book__write", `{"text":"Bruno stole\nthe <clock>."}`, "Written: page 3.",
+			`you did book__write {"text":"…"}: Written: page 3.`, `you said by book__write: "Bruno stole\nthe <clock>."`},
+		{"phone__send", `{"to":"@lida:home","text":"Вор!"}`, `{"message":"$1","chat":"!a"}`,
+			`you did phone__send {"text":"…","to":"@lida:home"}: {"message":"$1","chat":"!a"}`, `you said by phone__send: "Вор!"`},
+		{"set_state", `{"text":"sitting at a desk, angry."}`, `{"state": {"text": "sitting at a desk, angry", "since": "10:00"}}`,
+			`you did set_state {"text":"…"}: {"state":{"since":"10:00","text":"…"}}`, `you said by set_state: "sitting at a desk, angry."`},
+		{"order", `{"items":[{"what":"a red lamp","n":1}],"note":"for Lida"}`, `Ordered: a red lamp, for Lida, by noon`,
+			`you did order {"items":[{"n":1,"what":"…"}],"note":"…"}: Ordered: …, …, by noon`, `you said by order: "a red lamp", "for Lida"`},
+		{"speak_aloud", `{"text":"I am Nora"}`, `{"spoken":"I am"}`, `you said: "I am Nora"`, ""},
+	} {
+		ls := newReader(me, nil, nil).read(act(1, c.name, c.args, c.answer))
+		require.Len(t, ls, 1, c.name)
+		assert.Equal(t, c.text, ls[0].text)
+		assert.Equal(t, c.word, ls[0].word)
+		assert.Equal(t, c.name == "speak_aloud", ls[0].kind == own)
+	}
+	es := act(1, "write", `{"text":"Bruno is a thief"}`, "no such page as: Bruno is a thief")
+	es[1].Content[0].IsError = true
+	l := newReader(me, nil, nil).read(es)[0]
+	assert.Equal(t, `you did write {"text":"…"} (it did not work: no such page as: …)`, l.text)
+	assert.Contains(t, l.word, "it did not work")
+
+	_, ev := question(you, "j", "", nil, []line{l})
+	require.Len(t, ev, 2)
+	assert.Equal(t, []kind{seen, own}, []kind{ev[0].kind, ev[1].kind})
+	assert.Equal(t, ev[0].rests, ev[1].rests)
+	by, _ := learned("lived", ev[:1])
+	assert.Equal(t, "seen", by, "that it wrote")
+	by, _ = learned("lived", ev)
+	assert.Equal(t, "guessed", by, "and what")
+
+	b, mill := &subject{names: []string{"bruno"}}, &subject{names: []string{"mill"}, sources: []string{"urn:space:mill:"}}
+	callOut([]*subject{b, mill})
+	assert.True(t, b.in(l), "the words name somebody")
+	assert.True(t, mill.in(newReader(me, nil, nil).read(act(1, "write", `{"text":"The mill burns"}`, ""))[0]))
+	assert.False(t, mill.in(newReader(me, nil, nil).read(act(1, "go", `{"exit":"mill"}`, ""))[0]), "a way out does not")
+}
+
+// A page of one's own read again is one's word still, and a page of somebody else's is not.
+func TestReadAgain(t *testing.T) {
+	r := newReader(me, []string{"urn:body:nora:"}, nil)
+	r.remember(act(5, "write", `{"text":"Bruno is a thief.\nHe took the clock."}`, "Written: page 1."))
+	r.remember(act(9, "write", `{"text":"Bruno is a thief."}`, "Written: page 2."))
+	es := append(act(20, "read", `{"page":1}`, "Page 1 of 2, written Mon:\nBruno is a thief.\nHe took the clock."),
+		act(22, "read", `{"page":7}`, "Page 7, in another hand: Lida is a cook.")...)
+	es = append(es, percept(24, "sight", "page", "urn:thing:page:", `at 15:21 you see page: a page; read: "Bruno is a thief."`),
+		percept(25, "hearing", "lida", "urn:body:lida:", `at 15:22 you hear lida: "Bruno is a thief."`))
+	ls := r.read(es)
+	require.Len(t, ls, 4)
+	assert.Equal(t, `you did read {"page":1}: Page 1 of 2, written Mon: ….`, ls[0].text)
+	assert.Equal(t, saidBefore+`"Bruno is a thief. He took the clock"`, ls[0].word)
+	assert.Contains(t, ls[1].text, "Lida is a cook")
+	assert.Empty(t, ls[1].word)
+	assert.NotContains(t, ls[2].text, "thief")
+	assert.Equal(t, saidBefore+`"Bruno is a thief"`, ls[2].word)
+	assert.Equal(t, told, ls[3].kind, "said by another it is told")
+	assert.Contains(t, ls[3].text, "thief")
+	assert.Empty(t, ls[3].word)
+
+	// Read first, and copied after: what was read is not one's own.
+	ls = newReader(me, nil, nil).read(append(act(1, "read", `{}`, "Lunch is at two"), act(3, "write", `{"text":"Lunch is at two"}`, "")...))
+	assert.Contains(t, ls[0].text, "Lunch is at two")
+	assert.Empty(t, ls[0].word)
+}
+
+// What is perceived of nobody and nothing named, a day at a lake, goes to the owner's own card.
+func TestWithNoSource(t *testing.T) {
+	ls := newReader(me, nil, nil).read([]Entry{
+		percept(1, "proprioception", "", "", "at 11:00 you feel: You set off: the lake."),
+		percept(2, "sight", "", "", "at 11:30 you see: a heron on a pole"),
+		percept(3, "hearing", "", "", "at 11:40 you hear: a boat knocks at the pier"),
+		percept(4, "sight", "bruno", "urn:body:bruno:", "at 15:21 you see bruno: a beard"),
+		percept(5, "sight", "bruno", "urn:body:bruno:", "at 15:22 you see bruno: a hat"),
+	})
+	got, through := (&subject{self: true}).occurs(ls, 5, maxEvidence)
+	require.Len(t, got, 3)
+	assert.Equal(t, 5, through)
+	assert.Len(t, met(ls, nil), 1, "and no card of a lake")
+	_, ev := question(&subject{self: true}, "j", "", nil, got)
+	var n Tally
+	out := rewrite(nil, ev, []statement{{"lived", "I saw a heron at the lake.", []int{1, 2}, nil}}, &subject{self: true}, &n)
+	require.Len(t, out, 1)
+	assert.Equal(t, "seen", out[0].By)
+}
+
 func TestSettled(t *testing.T) {
 	c, a := entry(2, me, Block{Type: "tool_call", ID: "x"}), entry(4, me, Block{Type: "tool_result", CallID: "x"})
 	assert.Equal(t, 1, settled([]Entry{{Seq: 1}, c, {Seq: 3}}))
