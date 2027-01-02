@@ -247,15 +247,19 @@ type journal struct {
 	seqs    []int64
 }
 
-// lastWords is how long a brain let go has to write what it remembers.
-const lastWords = 3 * time.Second
+// A brain let go has lastDeed for the act it is in to end by itself, and lastWords
+// more to write what it remembers.
+const (
+	lastDeed  = 3 * time.Second
+	lastWords = 3 * time.Second
+)
 
 func (m *Mind) journal(ctx context.Context) (*journal, context.CancelFunc) {
 	jctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() {
 		select {
 		case <-jctx.Done():
-		case <-time.After(lastWords):
+		case <-time.After(lastDeed + lastWords):
 			cancel()
 		}
 	})

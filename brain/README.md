@@ -116,7 +116,9 @@ working inside it.
   before the act, as an act done twice is worse than one cut short; its entries in memory are
   written beside the act (`journal`, in `memory.go`). Who spoke stays pending until answered
   (`row.owes`), and is known when read again by the `id` in memory's note (`inMemory`).
-  `restart_test.go` kills a brain that is a process of its own, at each of these points.
+  `restart_test.go` kills a brain that is a process of its own, at each of these points, and lets one
+  go in the middle of an act: `perform` (`mind.go`) outlives the brain by `lastDeed`, so memory has
+  the act's outcome.
 - `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
   `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per

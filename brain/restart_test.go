@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -303,34 +304,104 @@ func TestTheTailOutlivesARestart(t *testing.T) {
 	l.pending(0)
 }
 
-// A brain let go in the middle of an act writes what it perceived and what it
-// was doing; what came of it is not known, and not said.
+// UNIT-327: a brain let go in the middle of an act leaves in memory what it
+// heard, the call and its one outcome. An act that ends soon is let end; one
+// that gives way is broken off at once, and one that lasts, after a while.
 func TestLetGoInTheMiddleOfAnAct(t *testing.T) {
 	t.Parallel()
-	body := &handyBody{}
-	began := make(chan struct{})
+	soon := func(context.Context) { time.Sleep(300 * time.Millisecond) }
+	lasts := func(ctx context.Context) { <-ctx.Done() }
+	for name, c := range map[string]struct {
+		tool, outcome string
+		during        func(context.Context)
+		within        time.Duration
+		live          bool
+	}{
+		"ends":                 {"look_around", `answer {"done":"look_around"}`, soon, 2 * time.Second, false},
+		"ends, a live seat":    {"look_around", `answer {"done":"look_around"}`, soon, 2 * time.Second, true},
+		"gives way":            {"phone__read", "answer Broken off before its end: you were stopped.", lasts, 2 * time.Second, false},
+		"a long phrase":        {Mouth, "answer Broken off before its end: you were stopped.", lasts, 5 * time.Second, false},
+		"no telling how it is": {"look_around", "answer Broken off: you were stopped before it was known how it ended.", lasts, 5 * time.Second, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			body := &handyBody{yields: []string{"phone__read"}}
+			began := make(chan struct{})
+			body.during = func(ctx context.Context, _ string) {
+				close(began)
+				c.during(ctx)
+			}
+			threads := &fakeThreads{}
+			ts := httptest.NewServer(threads)
+			defer ts.Close()
+			door := &fakeSeat{}
+			var model http.Handler = &fakeModel{answer: callsInTurn(c.tool)}
+			if c.live {
+				model = door
+			}
+			ms := httptest.NewServer(model)
+			defer func() { ms.CloseClientConnections(); ms.Close() }()
+			h, _ := startHost(t, ts.URL)
+			stream, name := "letgo_"+uuid.NewString()[:8], "letgo-"+uuid.NewString()[:8]
+			t.Cleanup(func() { h.Redis.Del(context.Background(), stream, StreamFor(name)) })
+			if _, _, err := h.Put(context.Background(), name, Spec{Body: body.url(t), Senses: []string{stream}, Settle: "20ms",
+				Policy: &PolicySpec{ModelURL: ms.URL + "/v1", Model: "m", Images: no(), Realtime: c.live}}); err != nil {
+				t.Fatal(err)
+			}
+			(&life{t: t, c: h.Redis, stream: stream}).hears("hello")
+			if c.live {
+				eventually(t, "a turn", func() bool { return door.now() != nil && door.now().has("hello") })
+				door.says(c.tool, "")
+			}
+			<-began
+			at := time.Now()
+			h.Delete(context.Background(), name)
+			if took := time.Since(at); took > c.within {
+				t.Fatalf("let go in %s", took)
+			}
+			got := (&rig{threads: threads}).kept()
+			if len(got) != 3 || !strings.Contains(got[0], `"hello"`) || !strings.HasPrefix(got[1], "call "+c.tool) || got[2] != c.outcome {
+				t.Fatalf("memory:\n%s", strings.Join(got, "\n"))
+			}
+			if body.did() != c.tool {
+				t.Fatalf("done: %s", body.did())
+			}
+		})
+	}
+}
+
+// A phrase said while it is written is stopped, and its outcome is what the
+// body says of it.
+func TestLetGoWhileAStreamedPhraseIsSaid(t *testing.T) {
+	t.Parallel()
+	const cut = `{"spoken":"Good day","completion_cause":"cancelled","listeners":1}`
+	body := &handyBody{answer: func(string) string { return cut }}
+	began := make(chan struct{}, 8)
 	body.during = func(ctx context.Context, _ string) {
-		close(began)
-		<-ctx.Done()
+		began <- struct{}{}
+		if len(strings.Fields(body.did())) == 1 { // the first piece; the next call stops it
+			<-ctx.Done()
+		}
 	}
 	threads := &fakeThreads{}
 	ts := httptest.NewServer(threads)
 	defer ts.Close()
-	m := &fakeModel{answer: callsInTurn("look_around")}
-	ms := httptest.NewServer(m)
-	defer ms.Close()
+	ms := httptest.NewServer(&fakeStream{script: func(int) []step {
+		return []step{callStart(0, "call_s", Mouth, `{"text":"Good day`, 0), callArgs(0, ` to you"}`, time.Minute)}
+	}})
+	defer func() { ms.CloseClientConnections(); ms.Close() }()
 	h, _ := startHost(t, ts.URL)
 	stream, name := "letgo_"+uuid.NewString()[:8], "letgo-"+uuid.NewString()[:8]
 	t.Cleanup(func() { h.Redis.Del(context.Background(), stream, StreamFor(name)) })
 	if _, _, err := h.Put(context.Background(), name, Spec{Body: body.url(t), Senses: []string{stream}, Settle: "20ms",
-		Policy: &PolicySpec{ModelURL: ms.URL + "/v1", Model: "m", Images: no()}}); err != nil {
+		Policy: &PolicySpec{ModelURL: ms.URL + "/v1", Model: "m", Images: no(), Stream: true}}); err != nil {
 		t.Fatal(err)
 	}
 	(&life{t: t, c: h.Redis, stream: stream}).hears("hello")
 	<-began
 	h.Delete(context.Background(), name)
-	got := strings.Join((&rig{threads: threads}).kept(), "\n")
-	if !strings.Contains(got, `"hello"`) || !strings.Contains(got, "call look_around") || strings.Contains(got, "answer") {
-		t.Fatalf("memory:\n%s", got)
+	got := (&rig{threads: threads}).kept()
+	if len(got) != 3 || !strings.Contains(got[0], `"hello"`) || got[1] != `call speak_aloud {"text":"Good day"}` || got[2] != "answer "+cut {
+		t.Fatalf("memory:\n%s", strings.Join(got, "\n"))
 	}
 }

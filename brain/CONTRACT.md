@@ -122,14 +122,13 @@ is over its `timeout` makes no act; the percepts are remembered.
 
 **`stream: true`**: the completion is streamed, and the `text` of a first call of `speak_aloud` goes
 to the body while it is written, as a phrase that grows (body CONTRACT §2.3). From its first word on
-it is an act: an `interrupt` stops it, nothing withdraws it. Any other answer is acted when it is
-whole. What was said before a stream failed stands, not asked again: give the router no mid-stream
-fallback.
+it is an act: an `interrupt` stops it, nothing withdraws it. Another answer is acted when
+whole. What was said before a stream failed stands: give the router no mid-stream fallback.
 
 ### 2.4 Memory: threads
 
 One thread a brain: the spec's `thread`, else the newest `subject` is a member of, else one opened
-with a `join`. Once an answer is in, beside its act, in order ([threads](../threads/CONTRACT.md)'s entries, `kind` `create`):
+with a `join`. Once an answer is in, beside its act ([threads](../threads/CONTRACT.md)'s entries, `kind` `create`):
 
 | Entry | `sender` | `content` | `occurred` |
 |---|---|---|---|
@@ -138,17 +137,18 @@ with a `join`. Once an answer is in, beside its act, in order ([threads](../thre
 | the act's answer | the brain | `tool_result` `{call_id, text, is_error}` | asked to answered |
 
 With threads down the brain thinks on; what was not written is lost (but §2.9). A brain let go in
-mid-act writes all but an answer it did not get.
+mid-act writes its outcome too, waiting up to 3 s for it, but not for one that gives way (§3.3):
+`Broken off before its end: you were stopped.`, for speech too; else `Broken off: you were stopped
+before it was known how it ended.`; uncalled, `Not begun: you were stopped.`
 
 ### 2.5 Acts: the body
 
-The body's MCP. Without one, or its tools not listed, a thought does nothing.
+The body's MCP. Without it a thought does nothing.
 
-- **One act a thought**: the first tool call. Arguments that are no JSON
-  object are not sent: the result is `bad_arguments: …`.
-- **Words with no call are said aloud** through `speak_aloud`; with no such tool, or no words,
-  nothing is done. Words beside a call are not heard.
-- **The answer** reaches the next thought by recall.
+- **One act a thought**: the first tool call. Arguments that are no JSON object: `bad_arguments: …`,
+  not sent.
+- **Words with no call are said aloud** through `speak_aloud`, if there is one. Words beside a call
+  are not heard.
 - Each call carries a W3C `_meta.traceparent` of its own and may take `act_timeout`. One cancelled
   (§3.1) is cancelled over MCP; its result is `cancelled`, or words (§3.3), unless the body answered
   first.
@@ -213,8 +213,7 @@ does not answer. A name is 1–63 of `a-z 0-9 _ -`, a letter or digit first. A b
 - **A changed policy** (its `model_url`, `model`, `key`, `timeout` or `realtime`) withdraws the
   thought in flight, its percepts back to the buffers; one whose answer is in goes on.
 - With no policy what is perceived waits as during a long thought (§3), written nowhere. A policy
-  set is asked about it at once, if any of it starts thoughts: whoever takes over is not blind until
-  something more happens, and who spoke last is answered.
+  set is asked about it at once, if any of it starts thoughts, and who spoke last is answered.
 - **`DELETE`** destroys the group: a brain made again under the name does not perceive what came
   between. Its stream stays `BRAIN_STREAM_RETENTION`, its memory for good. The env's brain
   keeps its group.
@@ -331,8 +330,8 @@ Whatever `attention` says, its act is cancelled by
 Not by what starts no thought, nor the body's own voice, `urn:body:<name>:` by its URL.
 
 The result: `Broken off before its end: pasha began to speak.`, or `pasha spoke`, `something
-urgent came from phone`, `you fell asleep`, `it took too long` (past `act_timeout`). If somebody spoke since the thought began, it is not called: `Not begun: pasha
-spoke.` A row goes on from it if no words come.
+urgent came from phone`, `you fell asleep`, `it took too long` (past `act_timeout`). If somebody
+spoke since the thought began, it is not called: `Not begun: pasha spoke.` A row goes on from it if no words come.
 
 ## 4. Config
 
