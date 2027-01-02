@@ -12,6 +12,7 @@ import (
 // however long it is: RFC 3550 §5.1, the timestamp reflects the sampling
 // instant. A listener places perception time by it.
 func TestTimestampCarriesTheSilenceBetweenPhrases(t *testing.T) {
+	t.Parallel()
 	ln, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)

@@ -296,7 +296,7 @@ func spokenAtWordBoundary(t *testing.T, spoken, text string) {
 	}
 }
 
-func TestOpenSayClose_RTPAndEvents(t *testing.T) {
+func TestOpenSayClose_RTPAndEvents(t *testing.T) { // not parallel: it measures the pace of the packets
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -393,6 +393,7 @@ func TestOpenSayClose_RTPAndEvents(t *testing.T) {
 // its sentence (x-litellm-model-id) and whether a cache had it; the
 // speak-complete names them all, in sentence order.
 func TestEachSentenceNamesTheModelThatSaidIt(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "zonos3_anna")
 	g.deployment = func(text string) string {
 		if strings.HasPrefix(text, "Раз") {
@@ -431,6 +432,7 @@ func TestEachSentenceNamesTheModelThatSaidIt(t *testing.T) {
 }
 
 func TestTwoSays_SpokenInSayOrder(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_alena")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -465,7 +467,7 @@ func TestTwoSays_SpokenInSayOrder(t *testing.T) {
 	require.NoError(t, sp.Close(id))
 }
 
-func TestGap_TimestampKeepsAdvancing(t *testing.T) {
+func TestGap_TimestampKeepsAdvancing(t *testing.T) { // not parallel: it measures the pace of the packets
 	g := newFakeGateway(t, "piper_denis")
 	g.slowContains = "second"
 	g.slowDur = time.Second // the gap: synthesis takes ~1 s
@@ -502,6 +504,7 @@ func TestGap_TimestampKeepsAdvancing(t *testing.T) {
 }
 
 func TestCloseMidUtterance_CutsDropsAndCancels(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	g.slowContains = "slow" // the second sentence takes 3 s, so it is in flight at close
 	pub := &fakePub{}
@@ -519,7 +522,7 @@ func TestCloseMidUtterance_CutsDropsAndCancels(t *testing.T) {
 
 	// let a few frames of u1 go out, then cut while u1's next sentence is
 	// still being synthesised and u2 is only queued.
-	time.Sleep(150 * time.Millisecond)
+	tap.take(t, 8, 15*time.Second)
 	require.NoError(t, sp.Close(id))
 
 	waitFor(t, 5*time.Second, "all three events", func() bool {
@@ -558,6 +561,7 @@ func TestCloseMidUtterance_CutsDropsAndCancels(t *testing.T) {
 
 // BARGE-IN-OCCURRED cuts as stop does; the requests it cut say barge-in.
 func TestBargeInOccurred_CauseIsBargeIn(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	g.slowContains = "slow"
 	pub := &fakePub{}
@@ -571,7 +575,7 @@ func TestBargeInOccurred_CauseIsBargeIn(t *testing.T) {
 	_, err = sp.Speak(id, "queued utterance")
 	require.NoError(t, err)
 
-	time.Sleep(150 * time.Millisecond)
+	tap.take(t, 8, 15*time.Second)
 	require.NoError(t, sp.BargeInOccurred(id))
 	l := pub.list()
 	require.Len(t, l, 2)
@@ -582,6 +586,7 @@ func TestBargeInOccurred_CauseIsBargeIn(t *testing.T) {
 // stop cuts what is playing and drops the queue like close, but the session
 // stays: no session-closed, and the next speak goes out on the same RTP stream.
 func TestStopMidUtterance_SessionGoesOn(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	g.slowContains = "slow"
 	pub := &fakePub{}
@@ -597,10 +602,9 @@ func TestStopMidUtterance_SessionGoesOn(t *testing.T) {
 	u2, err := sp.Speak(id, "queued utterance")
 	require.NoError(t, err)
 
-	time.Sleep(150 * time.Millisecond)
+	before := tap.take(t, 8, 15*time.Second)
 	require.NoError(t, sp.Stop(id))
-	before := tap.quiesce(t, 150*time.Millisecond)
-	require.NotEmpty(t, before)
+	before = append(before, tap.quiesce(t, 150*time.Millisecond)...)
 
 	l := pub.list()
 	require.Len(t, l, 2, "stop returns once both requests have their speak-complete")
@@ -632,6 +636,7 @@ func TestStopMidUtterance_SessionGoesOn(t *testing.T) {
 }
 
 func TestTTSError_EndsUtteranceSessionGoesOn(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	g.failContains = "broken" // the second sentence of u1 gets a 500
 	pub := &fakePub{}
@@ -674,6 +679,7 @@ func TestTTSError_EndsUtteranceSessionGoesOn(t *testing.T) {
 }
 
 func TestErrorCodes(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	tap := startTap(t)
@@ -722,6 +728,7 @@ func TestErrorCodes(t *testing.T) {
 }
 
 func TestIdleTimeout_EndsTheSession(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	ctx := context.Background()
 	tap := startTap(t)
@@ -776,6 +783,7 @@ func (t *slowTTS) Synth(context.Context, string, string) (tts.Synthesis, error) 
 // manager holds nothing — the old ids are unknown_session and 4 fresh
 // sessions fit again.
 func TestOpenCloseCycling_FreesSlotsAndForgetsSessions(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{MaxSessions: 4}, g, pub)
@@ -807,6 +815,7 @@ func TestOpenCloseCycling_FreesSlotsAndForgetsSessions(t *testing.T) {
 // 20 concurrent opens at a limit of 4: exactly 4
 // succeed, the other 16 fail with capacity.
 func TestConcurrentOpen_ExactlyTheLimitWin(t *testing.T) {
+	t.Parallel()
 	tts := &slowTTS{delay: 100 * time.Millisecond, voices: map[string]bool{"piper_denis": true}}
 	pub := &fakePub{}
 	sp := speech.New(speech.Config{MaxSessions: 4}, tts, pub)
@@ -846,6 +855,7 @@ func TestConcurrentOpen_ExactlyTheLimitWin(t *testing.T) {
 // back: with 3 of 4 taken, a failing open, then a valid one — the valid one
 // succeeds.
 func TestFailedOpen_GivesItsSlotBack(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{MaxSessions: 4}, g, pub)
@@ -873,6 +883,7 @@ func TestFailedOpen_GivesItsSlotBack(t *testing.T) {
 // codec is exactly "L16": "l16" and "L16 " are unsupported; empty and
 // absent mean L16.
 func TestCodecStrictlyL16(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)

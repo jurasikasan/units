@@ -27,6 +27,7 @@ func fakeVoices(t *testing.T, _ ...string) *tts.Client {
 }
 
 func TestSessionEnd_ClosesItsSocket(t *testing.T) {
+	t.Parallel()
 	sp := New(Config{MaxSessions: 1}, fakeVoices(t, "piper_v1"), nullPub{})
 	id, err := sp.Open(context.Background(), "127.0.0.1:9", "piper_v1", "", "")
 	require.NoError(t, err)

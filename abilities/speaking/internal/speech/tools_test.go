@@ -57,6 +57,7 @@ func callTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 // (utterance.spoken and session.closed) carries exactly the traceparent
 // given to open in the call's _meta.
 func TestOpenWithTraceparent_EventsCarryIt(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -97,6 +98,7 @@ func TestOpenWithTraceparent_EventsCarryIt(t *testing.T) {
 // An open whose call has no _meta traceparent: the session's events have
 // no traceparent at all — never a made-up value.
 func TestOpenWithoutTraceparent_NoField(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -130,6 +132,7 @@ func TestOpenWithoutTraceparent_NoField(t *testing.T) {
 // Two sessions opened under two different traceparents: each session's
 // events carry its own, and no event carries the other one's.
 func TestTwoSessions_EachKeepsItsOwnTraceparent(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -192,6 +195,7 @@ func TestTwoSessions_EachKeepsItsOwnTraceparent(t *testing.T) {
 // its own synthesis_timeout_ms — cause error, spoken up to the stalled piece,
 // the engine's request cancelled — and the phrase after it is spoken whole.
 func TestSpeak_SynthesisTimeoutFailsThePhrase(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	g.slowContains = "stall"
 	g.slowDur = time.Minute // an engine that has hung
@@ -233,6 +237,7 @@ func TestSpeak_SynthesisTimeoutFailsThePhrase(t *testing.T) {
 }
 
 func TestSpeak_SynthesisTimeoutMustBePositive(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	sp := newSpeech(t, speech.Config{}, g, &fakePub{})
 	tap := startTap(t)
@@ -249,6 +254,7 @@ func TestSpeak_SynthesisTimeoutMustBePositive(t *testing.T) {
 // UNIT-164: text with no letter or digit makes no sound, so it is refused up
 // front — no request, no speak-complete; a phrase with words is spoken.
 func TestSpeak_NothingToSayAloud_Refused(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -277,6 +283,7 @@ func TestSpeak_NothingToSayAloud_Refused(t *testing.T) {
 // on after barge_in_occurred and finishes whole, its speak-complete saying it
 // was kept; the phrase queued behind it, which a barge-in may cut, is cut.
 func TestSpeak_KillOnBargeInFalse_KeptPhraseFinishes(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -321,6 +328,7 @@ func TestSpeak_KillOnBargeInFalse_KeptPhraseFinishes(t *testing.T) {
 // next phrase without one. The line does not notice: one SSRC, the sequence
 // +1 and the timestamp going forward packet by packet across all three.
 func TestSpeak_VoiceNameForThisPhraseOnly(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis", "zonos3_en")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -361,6 +369,7 @@ func TestSpeak_VoiceNameForThisPhraseOnly(t *testing.T) {
 // UNIT-193: a voice_name that is not <engine>_<voice> is unknown_voice at
 // speak, as at open — no request, no speak-complete, nothing synthesised.
 func TestSpeak_MalformedVoiceName_UnknownVoice(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
@@ -384,6 +393,7 @@ func TestSpeak_MalformedVoiceName_UnknownVoice(t *testing.T) {
 // speak-complete with all of it spoken; an append after that is not_open, and
 // a speak with more still needs something to say.
 func TestSpeak_MoreAndAppend_OnePhrase(t *testing.T) {
+	t.Parallel()
 	g := newFakeGateway(t, "piper_denis")
 	pub := &fakePub{}
 	sp := newSpeech(t, speech.Config{}, g, pub)
