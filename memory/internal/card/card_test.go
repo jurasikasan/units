@@ -20,7 +20,7 @@ import (
 )
 
 // The routes over a real Postgres when MEMORY_TEST_DATABASE_URL names one;
-// check.sh starts one when docker is there. Each test has owners of its own.
+// check.sh starts one. Each test has owners of its own.
 
 type served struct {
 	t *testing.T
@@ -31,7 +31,7 @@ func serve(t *testing.T) served {
 	t.Helper()
 	dsn := os.Getenv("MEMORY_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("MEMORY_TEST_DATABASE_URL not set")
+		t.Skip("MEMORY_TEST_DATABASE_URL not set, SKIPPED: bash check.sh starts a Postgres and runs it")
 	}
 	pool, err := pgxpool.New(context.Background(), dsn)
 	require.NoError(t, err)

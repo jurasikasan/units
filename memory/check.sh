@@ -35,21 +35,11 @@ if command -v golangci-lint &>/dev/null; then
 fi
 
 # The cards' SQL is tested against a real Postgres (internal/card/
-# card_test.go); one is started here when nobody named one and docker
-# is there. Without either, those tests skip and say so.
-PG=""
-if [ -z "${MEMORY_TEST_DATABASE_URL:-}" ] && command -v docker >/dev/null 2>&1; then
-  PG=$(docker run -d --rm -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t -e POSTGRES_DB=t \
-       -p 127.0.0.1::5432 postgres:16-alpine 2>/dev/null || true)
-  if [ -n "$PG" ]; then
-    trap 'docker rm -f "$PG" >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
-    export MEMORY_TEST_DATABASE_URL="postgres://t:t@$(docker port "$PG" 5432 | head -1)/t?sslmode=disable"
-  fi
-fi
-[ -n "${MEMORY_TEST_DATABASE_URL:-}" ] || echo "  - no Postgres: the live repository tests will skip"
+# card_test.go). A test skipped is a failure.
+. ../scripts/test_services.sh
+service postgres MEMORY_TEST_DATABASE_URL
 
-run "test" go test -count=1 ./...
+run "test" python3 ../scripts/go_tests.py -count=1 ./...
 
 swag_check() {
   git ls-files --error-unmatch docs/swagger.json >/dev/null 2>&1 || return 0
