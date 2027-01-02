@@ -110,7 +110,13 @@ working inside it.
   /v1/_sha256/{hex}`); `memory.go` — threads (find or open the thread, recall, append), and
   `Window`, which entries are recalled (`window_test.go`) and where they begin (`begins_test.go`:
   a cut at every entry).
-- `streams.go` — the consumer group: the unacknowledged first, then new entries.
+- `streams.go` — the consumer group: the unacknowledged first, then new entries. `ledger.go` — what
+  is done with, acknowledged: a percept that waits, or whose thought is in flight, stays pending on
+  its stream, so the buffers outlive the process with nothing kept beside them. It is acknowledged
+  before the act, as an act done twice is worse than one cut short; its entries in memory are
+  written beside the act (`journal`, in `memory.go`). Who spoke stays pending until answered
+  (`row.owes`), and is known when read again by the `id` in memory's note (`inMemory`).
+  `restart_test.go` kills a brain that is a process of its own, at each of these points.
 - `events.go` — the brain's own stream, `brain_<name>_events`: `brain.thought` and
   `brain.no-thought`, a thought's passport and never its texts (`events_test.go`).
 - `host.go` — the host: a spec read into a brain (`Build`), `ResolveImages` (once per

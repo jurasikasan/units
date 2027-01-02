@@ -556,9 +556,10 @@ local = lambda at, **off: f"{at + timedelta(**off):%a %H:%M}"
 at1 = said_on_the_road(1, "1111", "is it voice 9 again?")
 tokyo = f'at {local(at1, hours=9)} you hear voice 1: "is it voice 9 again?"'
 check(sent(road()[0]) == [tokyo], f"in Tokyo's time, in its own form: {tokyo}")
+named = lambda block: {k: v for k, v in block["data"].items() if k != "id"}  # the id is the event's
 kept = remembered_by("traveller", 1)[0]["content"]
 print("remembered:", json.dumps(kept))
-check(kept[0]["text"] == tokyo and kept[1]["type"] == "data" and kept[1]["data"] == {"sender": "voice 1"},
+check(kept[0]["text"] == tokyo and kept[1]["type"] == "data" and named(kept[1]) == {"sender": "voice 1"},
       "memory holds the line as shown, and beside it whom it names")
 put(BRAIN + "/brains/traveller/timezone", "Asia/Kolkata")
 check(get(BRAIN + "/brains/traveller")["spec"]["timezone"] == "Asia/Kolkata"
@@ -586,7 +587,7 @@ fifth = sent(road()[4])
 check(f'at {local(at4, hours=9)} you hear bard: "Ragnar sailed west"' in fifth and fifth[-1] == bard2,
       "another bard in another town is bard 2")
 kept = remembered_by("traveller", 5)[-1]["content"]
-check(kept[1]["data"] == {"sender": "bard 2", "source": tokyo_bard}, "memory holds whom bard 2 names")
+check(named(kept[1]) == {"sender": "bard 2", "source": tokyo_bard}, "memory holds whom bard 2 names")
 put(BRAIN + "/brains/traveller", traveller)
 at6 = said_on_the_road(6, tokyo_bard, "The moon is down")
 check(sent(road()[5])[-1] == f'at {local(at6, hours=9)} you hear bard 2: "The moon is down"',

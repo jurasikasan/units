@@ -139,6 +139,8 @@ type Mind struct {
 	// Events is the brain's own stream (brain.thought, brain.no-thought,
 	// CONTRACT §2.8); nil: nothing is published.
 	Events Publisher
+	// Acks takes the events that are done with (ledger.go); nil: nobody.
+	Acks Acks
 	// Now is the brain's clock; time.Now when nil.
 	Now func() time.Time
 
@@ -205,6 +207,9 @@ type Mind struct {
 
 	// row is the acts in a row, the loop's own (row.go).
 	row row
+	// owed are the events of who spoke and waits for an answer (row.owes):
+	// thought about, and not done with until they have it.
+	owed []Ref
 
 	// asleep: the body fell asleep and nothing was perceived since; slept: it
 	// fell asleep and no thought was begun since (sleep.go).
@@ -283,7 +288,7 @@ func (m *Mind) now() time.Time {
 
 // Run takes events until ctx ends or events is closed, and thinks.
 func (m *Mind) Run(ctx context.Context, events <-chan Event) {
-	m.bufs = &Buffers{Keep: m.Cfg.Keep, KeepDefault: m.Cfg.KeepDefault, Max: m.Cfg.BufferMax, Counts: m.Counts}
+	m.bufs = &Buffers{Keep: m.Cfg.Keep, KeepDefault: m.Cfg.KeepDefault, Max: m.Cfg.BufferMax, Counts: m.Counts, Done: m.done}
 	m.opens = map[string]time.Time{}
 	m.seen = newRecent(4096)
 	m.last = map[string]*telling{}
@@ -339,6 +344,8 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 				m.remembered(e.ps, e.on.wrote)
 			}
 			m.readRow()
+			// Given back they are not thought about yet, and wait as any.
+			m.owed = withoutRefs(m.owed, refsOf(e.back))
 			if m.slept { // in the middle of this thought
 				m.bufs.Missed += e.on.missed
 				m.letGo(e.back)
@@ -358,6 +365,9 @@ func (m *Mind) Run(ctx context.Context, events <-chan Event) {
 			m.giveWay()
 		}
 		m.readRow()
+		if !thinking {
+			m.answeredOwed()
+		}
 		m.liveWrote()
 		m.logMissed()
 		if !thinking {
@@ -525,43 +535,51 @@ func (m *Mind) isOwn(tp string) bool {
 	return tp != "" && m.own != nil && m.own.set[tp]
 }
 
-// take passes one event through the gate into the buffers.
+// take takes one event; one that no thought is to have is done with.
 func (m *Mind) take(ev Event) {
+	if !m.kept(ev) {
+		m.done(ev.Ref)
+	}
+}
+
+// kept passes one event through the gate into the buffers; false when it is
+// not there.
+func (m *Mind) kept(ev Event) bool {
 	if ev.Kind == Ignored {
 		m.Counts.Ignored.Add(1)
-		return
+		return false
 	}
 	if ev.Kind == Current {
 		// Read with each thought; only a turn that stands has to be told.
 		if m.live != nil && !m.Cfg.Closed[ev.Channel] {
 			m.live.changed()
 		}
-		return
+		return false
 	}
 	if ev.Kind == BodyAct && m.isOwn(ev.Traceparent) {
 		// The brain's own act: it remembers it itself (§2.4).
 		m.Counts.OwnActs.Add(1)
-		return
+		return false
 	}
 	if !m.seen.add(ev.Key()) {
 		m.Counts.Duplicates.Add(1)
-		return
+		return false
 	}
 	if ev.Kind == FellAsleep {
 		m.fellAsleep()
-		return
+		return false
 	}
 	if ev.Kind == BodyAct && m.asleep {
 		// Somebody else put it to sleep, or tried its hands since.
 		m.Counts.Ignored.Add(1)
-		return
+		return false
 	}
 	if ev.Kind == Recognition {
 		m.asleep = false // asleep nothing is perceived: this woke it
 	}
 	if m.Cfg.Closed[ev.Channel] {
 		m.Counts.Gated.Add(1)
-		return
+		return false
 	}
 	now := m.now()
 	key := ev.Channel + "\x00" + ev.RequestID
@@ -588,7 +606,7 @@ func (m *Mind) take(ev Event) {
 		if m.breaksOff(ev.Channel, ev.InputType, ev.From, urgency) {
 			m.rises(key, ev, now)
 		}
-		return
+		return false
 	}
 	delete(m.opens, key)
 	_, opened := m.triggers[key]
@@ -604,12 +622,12 @@ func (m *Mind) take(ev Event) {
 		"urgency", p.Urgency.String())
 	if p.Empty() {
 		m.Counts.Empty.Add(1)
-		return
+		return false
 	}
 	if m.repeat(&p) {
 		m.Counts.Repeats.Add(1)
 		m.Log.Debug("percept: a repeat, dropped", "channel", p.Channel, "source", p.From, "request_id", p.RequestID)
-		return
+		return false
 	}
 	if b != nil && b.passed && p.Urgency < High {
 		// Open before the thought an event at critical started: its end does
@@ -636,7 +654,7 @@ func (m *Mind) take(ev Event) {
 	if m.live != nil {
 		m.live.put(p)
 		m.buffered.Store(int64(m.live.waiting()))
-		return
+		return true
 	}
 	if starts {
 		if !m.bufs.Any(m.starts) {
@@ -646,6 +664,7 @@ func (m *Mind) take(ev Event) {
 	}
 	m.bufs.Add(p)
 	m.buffered.Store(int64(m.bufs.Len()))
+	return true
 }
 
 // onset: an input at reframe or interrupt has begun (its start, or a
@@ -818,6 +837,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		m.still("the act's answer is not in memory", on)
 		return ps, nil
 	}
+	recall = inMemory(recall, ps)
 	msgs = append(msgs, m.recallMessages(recall)...)
 	m.sources.Recalled(sendersOf(recall, m.Cfg.Self.String()))
 	for i := range ps {
@@ -897,6 +917,21 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	if timeout <= 0 {
 		timeout = m.Cfg.ModelTimeout
 	}
+	notes, letGo := m.journal(ctx)
+	defer letGo()
+	// settle is called once the thought is known to have been: before its act
+	// begins, or when there is none. What it was about is done with, but who
+	// spoke and is not answered by it; killed from here on, the brain does not
+	// think it again.
+	settle := func(act *Act, failed bool) {
+		refs := refsOf(ps)
+		if on.owes && offers(tools, Mouth) && (failed || act != nil && act.Name != Mouth && act.Name != SkipTurn) {
+			refs = withoutRefs(refs, on.owing)
+		} else {
+			refs = append(refs, on.owing...)
+		}
+		m.doneNow(ctx, refs...)
+	}
 	mctx, cancel := context.WithTimeout(thought, timeout)
 	asked = m.now()
 	var answer Answer
@@ -908,6 +943,10 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			// Streamed (UNIT-243): speak_aloud's text goes to the body as it is
 			// written, and the thought may be acting before the answer is in.
 			sp = m.newStreamed(ctx, cancel, tools, ticked)
+			sp.before = func(act *Act) {
+				settle(act, false)
+				notes.beside(m.perceptEntries(ps)) // the call is not whole yet
+			}
 			answer, err = pol.Model.ThinkStream(mctx, msgs, tools, sp.chunk)
 			// cancelled by the brain (cut, withdrawn) is not the model failing
 			modelFailed = err != nil && !errors.Is(mctx.Err(), context.Canceled)
@@ -946,6 +985,10 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 	}
 	if streamedAct == nil && err != nil && withdrawn() {
 		return ps, nil
+	}
+	if streamedAct == nil && err != nil && ctx.Err() != nil {
+		m.Log.Info("no thought: the brain is let go, what it was about comes again", "percepts", len(ps))
+		return nil, nil
 	}
 	answered := m.now()
 	sentFirst, sentLast := sentSpan(ps)
@@ -992,20 +1035,24 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 		}
 		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
 		act = streamedAct
+		notes.write(m.mine(answer.Text, act, start, end))
 	} else if err != nil {
 		m.Counts.ModelErrors.Add(1)
 		m.Log.Warn("no thought: the model did not answer", append(attrs, "err", err.Error())...)
 		noThought("model_error", answer.Usage)
 		on.last, on.putOff = false, false // it had none: who spoke is still to be answered
+		settle(nil, true)
+		notes.write(m.perceptEntries(ps))
 	} else {
 		stripped := 0
 		answer.Text, stripped = m.Cfg.Form.StripStamps(answer.Text, m.sources.Labels()...)
 		// The answer is in; held, it waits for the judge: a turn withdraws
 		// it, and nothing of it is acted or remembered (§3, Attention).
-		if !m.att.mayAct(ctx, answer.Text) {
-			if ctx.Err() != nil { // the brain let go
-				return nil, nil
-			}
+		may := m.att.mayAct(ctx, answer.Text)
+		if ctx.Err() != nil { // the brain let go
+			return nil, nil
+		}
+		if !may {
 			unacted(answer.Usage)
 			return ps, nil
 		}
@@ -1015,15 +1062,20 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			attrs = append(attrs, "held_ms", m.att.heldMs())
 		}
 		m.Log.Info("thought", append([]any{"thought", answer.Text, "stamps_stripped", stripped}, attrs...)...)
-		act = m.actOn(ctx, answer, tools, *on)
+		// Written beside the act, which may last, and not wait for it: a brain
+		// stopped in the middle of it remembers what it was doing, and why.
+		before := func(act *Act) {
+			settle(act, false)
+			notes.beside(append(m.perceptEntries(ps), m.mine(answer.Text, act, start, end)...))
+		}
+		if act = m.actOn(ctx, answer, tools, *on, before); act == nil {
+			before(nil)
+		}
 	}
-
-	words := answer.Text
-	if act != nil && act.Spoken {
-		// The words are the act: remembered once, as the call (§2.4).
-		words = ""
+	if act != nil && !act.cutOff {
+		notes.write([]Entry{m.answerEntry(act)})
 	}
-	thread, written, seqs := m.remember(ctx, ps, words, act, start, end)
+	thread, written, seqs := notes.close()
 	on.wrote = seqs
 	if err == nil {
 		on.missed = 0
@@ -1106,6 +1158,9 @@ type Act struct {
 	// Traceparent is the brain's own, sent with the act (§2.5); empty when
 	// the act was not called (bad arguments).
 	Traceparent string
+	// cutOff: the brain was let go before the body answered, so what came of it
+	// is not known.
+	cutOff bool
 }
 
 // PictureUnseen follows the line of a percept whose frame is not sent and
@@ -1123,8 +1178,8 @@ const Mouth = "speak_aloud"
 // body answers is logged and remembered, never sent back to the model within
 // this thought: the next turn sees what came of it through the senses, and
 // through memory. A call of a tool withheld from the thought, on its turn in a
-// row, is no act.
-func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam, on turn) *Act {
+// row, is no act. before is called with the act chosen, before it is done.
+func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletionToolUnionParam, on turn, before func(*Act)) *Act {
 	if len(a.Calls) > 0 && on.withholds(a.Calls[0].Function.Name) {
 		m.Counts.IgnoredCalls.Add(int64(len(a.Calls)))
 		why := "it has spoken and the floor is the others'"
@@ -1141,6 +1196,7 @@ func (m *Mind) actOn(ctx context.Context, a Answer, tools []openai.ChatCompletio
 		return nil
 	}
 	act.GivesWay = m.Body.GivesWay(act.Name)
+	before(act)
 	m.perform(ctx, act, args, max(len(a.Calls)-1, 0))
 	if act.Traceparent != "" { // done on the body: what came meanwhile is told against it
 		m.lastAct = actDone(act)
@@ -1229,7 +1285,7 @@ func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignor
 		case err != nil:
 			result, isError = err.Error(), true
 		}
-		act.Result, act.IsError = result, isError
+		act.Result, act.IsError, act.cutOff = result, isError, err != nil && ctx.Err() != nil
 	}
 	act.Ended = m.now()
 	m.Counts.Acts.Add(1)
@@ -1324,48 +1380,30 @@ func offers(tools []openai.ChatCompletionToolUnionParam, name string) bool {
 	return false
 }
 
-// remember appends each percept, then the thought with its act's call, then
-// what the act answered, each with occurred; it gives the thread and the
-// ids and seqs of the entries written, as far as they were.
-func (m *Mind) remember(ctx context.Context, ps []Percept, thought string, act *Act, start, end time.Time) (thread string, written []string, seqs []int64) {
-	id, opened, err := m.Memory.Resolve(ctx)
-	if err != nil {
-		m.Counts.MemoryErrs.Add(1)
-		m.Log.Warn("memory: no thread, nothing written", "err", err.Error())
-		return "", nil, nil
-	}
-	if opened {
-		m.Log.Info("memory: thread opened", "thread", id, "self", m.Cfg.Self.String())
-	}
-	var entries []Entry
+// perceptEntries are a thought's percepts as memory keeps them.
+func (m *Mind) perceptEntries(ps []Percept) []Entry {
+	out := make([]Entry, 0, len(ps)+2)
 	for _, p := range ps {
-		entries = append(entries, m.perceptEntry(p, noteOf(p)))
+		e := m.perceptEntry(p, noteOf(p))
+		e.Seq = p.seq
+		out = append(out, e)
 	}
-	var mine []Block
-	if thought != "" {
-		mine = append(mine, Block{Type: "text", Text: thought})
+	return out
+}
+
+// mine is the thought with its act's call, none when it had neither.
+func (m *Mind) mine(thought string, act *Act, start, end time.Time) []Entry {
+	var blocks []Block
+	if thought != "" && (act == nil || !act.Spoken) { // words that are the act are remembered once, as the call (§2.4)
+		blocks = append(blocks, Block{Type: "text", Text: thought})
 	}
 	if act != nil {
-		mine = append(mine, Block{Type: "tool_call", ID: act.ID, Name: act.Name, Args: act.Args})
+		blocks = append(blocks, Block{Type: "tool_call", ID: act.ID, Name: act.Name, Args: act.Args})
 	}
-	if len(mine) > 0 {
-		entries = append(entries, Entry{Sender: m.Cfg.Self.String(), Kind: "create",
-			Content: mine, Occurred: &Occurred{Start: start, End: &end}})
+	if len(blocks) == 0 {
+		return nil
 	}
-	if act != nil {
-		entries = append(entries, m.answerEntry(act))
-	}
-	written = []string{}
-	for _, e := range entries {
-		eid, seq, err := m.Memory.Append(ctx, e)
-		if err != nil {
-			m.Counts.MemoryErrs.Add(1)
-			m.Log.Warn("memory: append failed, the rest not written", "err", err.Error())
-			return id, written, seqs
-		}
-		written, seqs = append(written, eid), append(seqs, seq)
-	}
-	return id, written, seqs
+	return []Entry{{Sender: m.Cfg.Self.String(), Kind: "create", Content: blocks, Occurred: &Occurred{Start: start, End: &end}}}
 }
 
 // perceptEntry is a percept as memory keeps it: its line, the brain's note
@@ -1510,8 +1548,9 @@ func resultFor(es []Entry, i int, callID, self string) *Block {
 
 // Memory's note of a percept for the brain itself, beside its line: a data
 // block (threads CONTRACT §1) with the sender as the line names it, and, for a
-// named sender, its source: whom that label names. What a realtime seat was
-// shown carries its id there too (realtime.go). It is never told to the model.
+// named sender, its source: whom that label names. Its id is the event's, by
+// which one read again is known, and what names it at a realtime seat
+// (realtime.go). It is never told to the model.
 const perceptSchema = "urn:units:brain:percept:1"
 
 type perceptNote struct {
@@ -1520,13 +1559,11 @@ type perceptNote struct {
 	ID     string `json:"id,omitempty"`
 }
 
-// noteOf is a percept's note, for one whose sender is labelled.
+// noteOf is a percept's note: which event it was and, when its sender is
+// labelled, who.
 func noteOf(p Percept) perceptNote {
-	if p.Label == "" {
-		return perceptNote{}
-	}
-	note := perceptNote{Sender: p.Label}
-	if senderName(p.From) != "" {
+	note := perceptNote{ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(p.Source+"\x00"+p.ID)).String(), Sender: p.Label}
+	if p.Label != "" && senderName(p.From) != "" {
 		note.Source = p.From
 	}
 	return note

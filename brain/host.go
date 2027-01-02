@@ -504,6 +504,8 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 	memory := &Memory{URL: h.Cfg.ThreadsURL, Client: client, Self: b.Cfg.Self, Thread: b.Thread}
 	x.mind = &Mind{Cfg: b.Cfg, Store: Store{URL: h.Cfg.ArtifactURL, Client: client}, Memory: memory,
 		Body: x.body, Counts: counts, Log: log}
+	ledger := NewLedger(streams.Client, streams.Group, log)
+	streams.Ledger, x.mind.Acks = ledger, ledger
 	if h.Redis != nil {
 		x.mind.Events = Outbox{Client: h.Redis, Stream: StreamFor(name), Source: SourceFor(name)}
 	}
@@ -524,8 +526,14 @@ func (h *Host) start(name string, b Built, streams Streams) *hostedBrain {
 		streams.Run(ctx, events, counts, log)
 	}()
 	go func() { defer wg.Done(); x.mind.Run(ctx, events) }()
+	acking, acked := context.WithCancel(context.Background())
+	go ledger.Run(acking)
 	go func() {
 		wg.Wait()
+		acked()
+		if err := ledger.flushSoon(acking); err != nil {
+			log.Warn("streams: not all acknowledged, what was done with comes again", "err", err.Error())
+		}
 		if x.body != nil {
 			x.body.Close()
 		}

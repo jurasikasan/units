@@ -21,7 +21,9 @@ import (
 // before it, attention holds and withdraws it as ever; after it, the act is
 // in flight, a barge-in at the body cuts it, and an interrupt cancels it.
 type streamed struct {
-	m           *Mind
+	m *Mind
+	// before is called with the act before its first word goes out.
+	before      func(*Act)
 	ctx         context.Context // the brain's: the act lives in it
 	cancelModel context.CancelFunc
 	offered     bool // the body offers speak_aloud
@@ -143,6 +145,7 @@ func (s *streamed) begin() {
 	if s.act.ID == "" {
 		s.act.ID = "call_" + uuid.NewString()
 	}
+	s.before(s.act)
 	go s.feed()
 }
 

@@ -80,6 +80,13 @@ func (g *passage) take() []Percept {
 	return ps
 }
 
+// written tells the loop that an entry is in memory.
+func (g *passage) written(t *telling, seq int64) {
+	g.mu.Lock()
+	g.wrote = append(g.wrote, written{telling: t, seq: seq})
+	g.mu.Unlock()
+}
+
 func (g *passage) changed() {
 	g.mu.Lock()
 	g.anew = true
@@ -115,6 +122,7 @@ func (m *Mind) liveBegins(ctx context.Context) (context.Context, *Policy) {
 	m.live = newPassage(byPerception(append(m.carried, m.bufs.Take()...)))
 	m.carried, m.recognized, m.waiting, m.bufs.Missed = nil, false, time.Time{}, 0
 	m.row = row{}
+	m.answeredOwed() // it is before the person, in what is remembered
 	m.att.busy(false)
 	m.buffered.Store(int64(m.live.waiting()))
 	return tctx, p
@@ -307,6 +315,9 @@ func (s *seated) remembers(es []Entry) {
 			}
 		}
 		t.seq.Store(e.Seq)
+		if s.told(t.id) != nil { // read again after a restart
+			continue
+		}
 		old = append(old, t)
 	}
 	s.past = append(old, s.past...)
@@ -346,8 +357,12 @@ func (s *seated) perceive() {
 		p.While = s.m.overlap(p)
 		p.Line = s.m.Cfg.Form.Line(p, zone)
 		note := noteOf(p)
-		note.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(p.Source+"\x00"+p.ID)).String()
-		s.write(&told{entry: s.m.perceptEntry(p, note), id: note.ID, p: &p, fresh: true}, p.telling)
+		if t := s.told(note.ID); t != nil { // remembered before a restart
+			s.m.live.written(p.telling, t.seq.Load())
+			s.m.done(p.Ref)
+		} else {
+			s.write(&told{entry: s.m.perceptEntry(p, note), id: note.ID, p: &p, fresh: true}, p.telling)
+		}
 		s.came++
 		if len(s.refs) < liveRefs {
 			s.refs = append(s.refs, s.m.takenRefs([]Percept{p})...)
@@ -365,6 +380,16 @@ func (s *seated) perceive() {
 func (s *seated) write(t *told, state *telling) {
 	s.past = append(s.past, t)
 	s.scribe.put(line{t: t, telling: state})
+}
+
+// told is what is before the person by this id, nil for nothing.
+func (s *seated) told(id string) *told {
+	for _, t := range s.past {
+		if t.id == id {
+			return t
+		}
+	}
+	return nil
 }
 
 // mine is an entry of the brain's own, named for the feed.
@@ -741,6 +766,8 @@ type scribe struct {
 	mu      sync.Mutex
 	lines   []line
 	closing bool
+	// had are the entries recalled at the start, by the ids noted in them.
+	had map[string]int64
 }
 
 // line is an entry to be written.
@@ -796,6 +823,12 @@ func (c *scribe) run() {
 	for fails := 0; ; fails++ {
 		es, err := c.m.Memory.Recall(c.ctx, c.m.Cfg.Window())
 		if err == nil {
+			c.had = map[string]int64{}
+			for _, e := range es {
+				if id := entryID(e); id != "" {
+					c.had[id] = e.Seq
+				}
+			}
 			c.recalled <- es
 			break
 		}
@@ -832,7 +865,7 @@ func (c *scribe) run() {
 // write writes one entry until it is there; false: it was let go.
 func (c *scribe) write(l line) bool {
 	for fails := 0; ; fails++ {
-		var seq int64
+		seq := c.had[entryID(l.t.entry)]
 		var err error
 		if fails > 0 { // the last try may have got there, its answer lost
 			seq, err = c.find(l.t.entry)
@@ -842,10 +875,10 @@ func (c *scribe) write(l line) bool {
 		}
 		if err == nil {
 			l.t.seq.Store(seq)
-			g := c.m.live
-			g.mu.Lock()
-			g.wrote = append(g.wrote, written{telling: l.telling, seq: seq})
-			g.mu.Unlock()
+			c.m.live.written(l.telling, seq)
+			if l.t.p != nil {
+				c.m.done(l.t.p.Ref)
+			}
 			return true
 		}
 		if !c.pause(fails, "append failed", err) {
@@ -874,6 +907,16 @@ func (c *scribe) find(e Entry) (int64, error) {
 		}
 	}
 	return 0, nil
+}
+
+// entryID is the id noted in an entry, or "".
+func entryID(e Entry) string {
+	for _, b := range e.Content {
+		if id := noteID(b); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 // noteID is the id in the brain's note, or "".

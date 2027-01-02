@@ -77,6 +77,8 @@ type Buffers struct {
 	// Missed is how many were let go with no thought made of them since it was
 	// last set to 0; the loop's.
 	Missed int
+	// Done, when set, takes those let go: nothing more will come of them.
+	Done func(...Ref)
 
 	bufs  map[string][]Percept
 	clock map[string]time.Time
@@ -86,6 +88,9 @@ type Buffers struct {
 func (b *Buffers) drop(why *atomic.Int64, ps ...Percept) {
 	for _, p := range ps {
 		p.telling.lost()
+	}
+	if b.Done != nil {
+		b.Done(refsOf(ps)...)
 	}
 	why.Add(int64(len(ps)))
 	b.Missed += len(ps)

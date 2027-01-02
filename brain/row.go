@@ -65,6 +65,8 @@ type turn struct {
 	// bare: it goes on with nothing perceived at all, not even by a quiet
 	// channel.
 	bare bool
+	// owing are the events of who waits, those of thoughts before it too.
+	owing []Ref
 	// missed is how many percepts were let go unthought since the last thought
 	// that was answered; the thought sets it to 0 when it is.
 	missed int
@@ -101,14 +103,35 @@ func (m *Mind) nextTurn(ps []Percept) turn {
 	if anyOf(ps, m.starts) {
 		on.from, m.row.spoke = nil, false
 	}
-	m.row.owes = m.row.owes || anyOf(ps, func(p Percept) bool {
-		return p.InputType == "speech" && !p.IsState && m.starts(p)
-	})
+	for _, p := range ps {
+		if p.InputType == "speech" && !p.IsState && m.starts(p) {
+			m.row.owes = true
+			m.owed = append(withoutRefs(m.owed, []Ref{p.Ref}), p.Ref)
+		}
+	}
+	if over := len(m.owed) - m.Cfg.BufferMax; over > 0 && m.Cfg.BufferMax > 0 { // no more than could wait
+		m.done(m.owed[:over]...)
+		m.owed = m.owed[over:]
+	}
+	on.owing = slices.Clone(m.owed)
 	on.nth, on.mute = m.row.acts+1, on.from != nil && m.row.spoke
 	on.owes = m.row.owes
 	on.last = on.owes && on.nth >= m.row.max
 	on.bare = on.from != nil && len(ps) == 0
 	return on
+}
+
+// answeredOwed: nobody waits for an answer any more, or never will have it, and
+// what they said is done with. Not while a thought of it is in flight.
+func (m *Mind) answeredOwed() {
+	if !m.row.owes && len(m.owed) > 0 {
+		m.done(m.owed...)
+		m.owed = nil
+	}
+}
+
+func withoutRefs(refs, those []Ref) []Ref {
+	return slices.DeleteFunc(refs, func(r Ref) bool { return slices.Contains(those, r) })
 }
 
 // brought: whether an act may have brought a percept about.

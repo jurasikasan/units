@@ -19,8 +19,11 @@ buffers age by it, the model is told it, memory keeps it as `occurred`. **Transp
 ### 2.1 In: the senses' events
 
 Redis streams (a spec's `senses`, or its body's stream), in the envelope of
-[`contracts/events.md`](../contracts/events.md), read by the group `brain_<name>`. A new group
-begins at the stream's end; a restart resumes where it left off, what was not acknowledged first.
+[`contracts/events.md`](../contracts/events.md), read by the group `brain_<name>`, one process at a
+time. A new group begins at the stream's end. An event is acknowledged when dropped, or once its
+thought is answered, before the act: after a restart or a kill what was not yet thought about comes
+again, unless trimmed off its stream, and nothing is answered twice. Who spoke (§2.5) is
+acknowledged when answered.
 The **channel** is the last segment of `ce_source`.
 
 | `ce_type` | Read of `data` | What it is |
@@ -31,16 +34,16 @@ The **channel** is the last segment of `ce_source`.
 | `body.act-complete` | `tool`, `args`, `is_error`, `error`, `started_at`, `ended_at` | somebody else drove the body: a percept of the channel `body`, `did <tool> <args>`, `(failed: <error>)` after a failed one. The brain's own acts, known by `ce_traceparent`, are passed over |
 | `body.fell-asleep` | nothing | §2.5 |
 
-Others are ignored. Dropped: an event without `ce_type`, `ce_source`, `ce_id` or a
-required field (`malformed`); one of the last 4096 again, by `ce_source` and `ce_id`
-(`duplicates`). A recognition with nothing to tell only ends its start (`empty`).
+Others are ignored. Dropped: one without `ce_type`, `ce_source`, `ce_id` or a required field
+(`malformed`); one of the last 4096 again, by `ce_source` and `ce_id` (`duplicates`). A recognition
+with nothing to tell only ends its start (`empty`).
 
 `frame` is sight's reference (sight CONTRACT §3): `sha256` and `content_type` are used.
 
 ### 2.2 Frames: artifact_store
 
-`GET {ARTIFACT_URL}/v1/_sha256/{sha256}`, at most 16 MiB. One not
-had is told as `(the frame of this could not be fetched)`.
+`GET {ARTIFACT_URL}/v1/_sha256/{sha256}`, at most 16 MiB; else `(the frame of this could not be
+fetched)`.
 
 ### 2.3 Out: the model
 
@@ -67,10 +70,10 @@ And `tools`: the body's, as it lists them at this moment.
 **`recall_low`**, for a provider's prefix cache: the recall's start stands still until it would
 hold more than `recall` entries, then leaves `recall_low`, or fewer (above).
 
-**Pictures** go only to a model that takes them: as the policy's `images` says, else as the router
-does, `GET {model_url}/model/info` (LiteLLM's), where every deployment of `model` must have
-`supports_vision: true`. Unknown is no. Without pictures a percept
-with no words ends with `(a picture you cannot see)`.
+**Pictures** go only to a model that takes them: as the policy's `images` says, else the router's
+`GET {model_url}/model/info` (LiteLLM's), where every deployment of `model` must have
+`supports_vision: true`. Unknown is no. Else a percept with no words ends with `(a picture you
+cannot see)`.
 
 **A percept's line** is `[HH:MM:SS.mmm channel, sender] what`, without `, sender` when the event
 names no `source`. `what` is `text`, quoted when `input_type` is `speech`; then `read: "…"`; with
@@ -79,8 +82,8 @@ neither, what is told below, else `(no words)` or `(no words: <completion_cause>
 **The sender** is a label of the event's `source`, the same on every channel for the brain's life
 and while it is recalled:
 
-- a name with colons goes by its last segment, `urn:zone:tavern:bard:` is `bard`; another source of
-  the same short name is `bard 2`;
+- a name with colons goes by its last segment, `urn:zone:tavern:bard:` is `bard`, another such
+  `bard 2`;
 - a source with no colon (an SSRC) is `voice 1`, `voice 2`… for speech, `source 1`… for anything
   else, numbered on from the highest recalled.
 
@@ -96,10 +99,9 @@ and while it is recalled:
 | `voice` | nothing: it is empty | |
 | any other | `smell: odour=smoke, ppm=40` | every scalar field, by key, but those §2.1 names and `frame_error`, `clock` |
 
-**What it overlapped** is said before the line: `(while you were saying "<text>")`, with
-`, cut after "<spoken>"` when the phrase was cut, `(while you were doing <tool>)`, `(while you were
-deciding what to do)`. The act's span is the brain's clock, the percept's the sense's: they must
-agree.
+**What it overlapped** goes before the line: `(while you were saying "<text>")`, with
+`, cut after "<spoken>"` when it was, `(while you were doing <tool>)`, `(while you were
+deciding what to do)`. The brain's clock and the sense's must agree.
 
 **`timezone` and `form`** change how a line is written:
 
@@ -127,15 +129,16 @@ fallback.
 ### 2.4 Memory: threads
 
 One thread a brain: the spec's `thread`, else the newest `subject` is a member of, else one opened
-with a `join`. After a thought, in order ([threads](../threads/CONTRACT.md)'s entries, `kind` `create`):
+with a `join`. Once an answer is in, beside its act, in order ([threads](../threads/CONTRACT.md)'s entries, `kind` `create`):
 
 | Entry | `sender` | `content` | `occurred` |
 |---|---|---|---|
-| each percept | its channel's subject: `senders`, or uuid v5 (URL) of `urn:units:brain:channel:<channel>` | a `text` block, the line as it was shown; a `data` block, schema `urn:units:brain:percept:1`, `{"sender", "source"}`, the brain's own note; an `image` block `{url, media_type, sha256}` for a frame | the percept's |
+| each percept | its channel's subject: `senders`, or uuid v5 (URL) of `urn:units:brain:channel:<channel>` | a `text` block, the line as it was shown; a `data` block, schema `urn:units:brain:percept:1`, `{"id", "sender", "source"}`, the brain's own note; an `image` block `{url, media_type, sha256}` for a frame | the percept's |
 | the thought | the brain | `text`, the words; `tool_call` `{id, name, args}`, the act. Words that were said aloud are in the call only | of what it is about |
 | the act's answer | the brain | `tool_result` `{call_id, text, is_error}` | asked to answered |
 
-With threads down the brain thinks on; what was not written is lost (but §2.9).
+With threads down the brain thinks on; what was not written is lost (but §2.9). A brain let go in
+mid-act writes all but an answer it did not get.
 
 ### 2.5 Acts: the body
 
@@ -146,11 +149,11 @@ The body's MCP. Without one, or its tools not listed, a thought does nothing.
 - **Words with no call are said aloud** through `speak_aloud`; with no such tool, or no words,
   nothing is done. Words beside a call are not heard.
 - **The answer** reaches the next thought by recall.
-- Each call carries a W3C `_meta.traceparent` of the brain's own and may take `act_timeout`. An act
-  cancelled (§3.1) is cancelled over MCP; its result is `cancelled`, or words (§3.3),
-  unless the body answered first.
+- Each call carries a W3C `_meta.traceparent` of its own and may take `act_timeout`. One cancelled
+  (§3.1) is cancelled over MCP; its result is `cancelled`, or words (§3.3), unless the body answered
+  first.
 
-**`acts_in_row`** over 1: an act's answer starts the next thought with nothing perceived. The row ends
+**`acts_in_row`** over 1: an act's answer starts the next thought. The row ends
 
 - at `skip_turn`, an answer with no act, a policy that failed, an act cancelled (but §3.3) or a
   phrase cut short;
@@ -162,13 +165,13 @@ neither spoken nor called `skip_turn` since, the last act of the row is offered 
 until then an act that gives way (§3.3) is not begun, save by a person at a seat.
 Such a call is refused, not remembered, and the model asked once more; a second ends the row,
 `skip_turn` in place of what gives way does not. The same call answered the same brings the last act
-on. Not so for a body without `speak_aloud`.
+on. A body without `speak_aloud` is exempt.
 
 Once the brain has spoken, `speak_aloud` is not offered until a percept starts a thought. What an
 act brings about (the room after `look_around`) starts a thought and does not begin the count anew.
 
-**Asleep.** When the body falls asleep the row ends, a thought unanswered is withdrawn and what
-waits is dropped (`unthought`).
+**Asleep.** When the body falls asleep the row ends, a thought unanswered is withdrawn, what waits
+is dropped (`unthought`).
 
 ### 2.6 The log
 
@@ -184,7 +187,7 @@ JSON lines on stdout. A program reads §2.8 and `GET /health`, its `counts`:
 
 ### 2.7 The host: `/brains`
 
-The host keeps nothing: after a restart it carries what is declared again.
+The host keeps nothing: after a restart, what is declared again.
 
 | Call | Answer |
 |---|---|
@@ -206,9 +209,9 @@ does not answer. A name is 1–63 of `a-z 0-9 _ -`, a letter or digit first. A b
 `key` is never answered.
 
 - A spec that differs only in `policy` or `timezone` changes those alive; any other makes the brain
-  anew, its buffers lost.
+  anew, as a restart does.
 - **A changed policy** (its `model_url`, `model`, `key`, `timeout` or `realtime`) withdraws the
-  thought in flight and gives its percepts back to the buffers; one whose answer is in goes on.
+  thought in flight, its percepts back to the buffers; one whose answer is in goes on.
 - With no policy what is perceived waits as during a long thought (§3), written nowhere. A policy
   set is asked about it at once, if any of it starts thoughts: whoever takes over is not blind until
   something more happens, and who spoke last is answered.
@@ -217,7 +220,7 @@ does not answer. A name is 1–63 of `a-z 0-9 _ -`, a letter or digit first. A b
   keeps its group.
 
 **At a seat** (`seat: true`, a person answering as a model would): `reframe` is `next` and
-`interrupt` stops acts only. Give it a long `timeout` and `images: true`.
+`interrupt` stops acts only. It wants a long `timeout`, `images: true`.
 
 ### 2.8 Out: the brain's own stream
 
@@ -232,13 +235,13 @@ texts.
 | `percepts`, `moments` | how many |
 | `span_start`, `span_end` | the perception time it is about |
 | `model`, `model_ms` | who answered, how long |
-| `usage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, those the provider gave |
+| `usage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`, as given |
 | `act`, `traceparent` | the tool called, the traceparent sent, also `ce_traceparent` |
 | `thread`, `entries` | where it is remembered, ids |
 | `held_ms` | held for (§3.1) |
 | `first_token_ms`, `first_spoken_ms` | from the tick, when it streams |
-| `row`, `went_on` | with `acts_in_row` over 1: which act in the row, and whether an answer started it |
-| `realtime` | `true` at a realtime seat; then `started_by` names 64 at most, and `model_ms`, `moments`, `thread`, `entries` are absent |
+| `row`, `went_on` | with `acts_in_row` over 1: which act, and whether an answer started it |
+| `realtime` | `true` at a realtime seat; `started_by` names 64 at most, `model_ms`, `moments`, `thread`, `entries` are absent |
 
 Empty fields: absent.
 
@@ -247,22 +250,20 @@ Empty fields: absent.
 
 ### 2.9 A realtime seat
 
-`realtime: true`: a person lives in the body as it goes (seat CONTRACT §1.1). In place of §3's
-thoughts:
+`realtime: true`: a person lives in the body as it goes (seat CONTRACT §1.1), in place of §3:
 
 - **A turn is always held**, and asked for anew, whole, 150 ms after something is perceived, what is
   so now changes, an act begins or ends, or the body, asked every second, lists other tools. The seat
   puts each in the place of the last. Settling, `tick`, `keep`, `buffer_max`, urgency, sleep and
   `acts_in_row` hold and drop nothing here; the gate and repeats do.
 - **Memory** gets each percept as it comes, answered or not, late with threads down.
-- **Acts** are done one at a time in the order they were given, the turn held meanwhile; a call being
-  done stands in it unanswered. An input at `interrupt` stops the act (§3.3 too).
+- **Acts** are done one at a time, in order, the turn held meanwhile; a call being done stands in it
+  unanswered. An input at `interrupt` stops the act (§3.3 too).
 - **`realtime.ids`** names each message, the same in every turn, for a brain made anew too: `""` the
   system prompt; one id a percept, a thought, a call with its answer; `now-<channel>-<ms>` what is so
   now, another with each change.
 - Pictures are in the turn that first shows them, the last four while nobody has answered since.
-- A policy changed withdraws the turn; what was answered is still done. A seat that fails is asked
-  again.
+- A policy changed withdraws the turn; what was answered is done. A seat that fails is asked again.
 
 ## 3. The loop
 
@@ -316,7 +317,7 @@ An event may claim how soon it wants a reaction, `data.urgency`, over its channe
 | `critical` | starts one at once, waiting for no phrase to end and no `settle` | withdraws it at once | cancels it |
 
 A recognition may raise its start's urgency, not lower it. At a seat `high` waits for the next
-thought, `critical` stops an act only. The model is not told it.
+thought, `critical` stops an act only.
 
 ### 3.3 Acts that give way
 
@@ -330,8 +331,7 @@ Whatever `attention` says, its act is cancelled by
 Not by what starts no thought, nor the body's own voice, `urn:body:<name>:` by its URL.
 
 The result: `Broken off before its end: pasha began to speak.`, or `pasha spoke`, `something
-urgent came from phone`, `you fell asleep`, `it took too long` (`act_timeout`: set it longer
-than such acts last). If somebody spoke since the thought began, it is not called: `Not begun: pasha
+urgent came from phone`, `you fell asleep`, `it took too long` (past `act_timeout`). If somebody spoke since the thought began, it is not called: `Not begun: pasha
 spoke.` A row goes on from it if no words come.
 
 ## 4. Config

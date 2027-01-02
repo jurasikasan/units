@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestLiveStreamsReadAndResume(t *testing.T) {
 	publish(t, c, hearing, "/senses/hearing", "speechrecog.recognition-complete",
 		map[string]any{"request_id": "old", "text": "before", "started_at": stamp(ms(0))})
 
-	s := Streams{Client: c, Names: []string{hearing, sight}, Group: "brain", Consumer: "brain"}
+	s := Streams{Client: c, Names: []string{hearing, sight}, Group: "brain", Consumer: "brain", Ledger: NewLedger(c, "brain", slog.New(slog.DiscardHandler))}
 	if err := s.Ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -80,15 +81,19 @@ func TestLiveStreamsReadAndResume(t *testing.T) {
 	out, stop, done := run()
 	publish(t, c, sight, "/senses/sight", "sightrecog.recognition-complete",
 		map[string]any{"request_id": "obs-1", "text": "a hall", "started_at": stamp(ms(0))})
-	if ev := next(t, out); ev.Channel != "sight" || ev.Percept.Text != "a hall" {
-		t.Fatalf("%+v", ev)
+	seen := next(t, out)
+	if seen.Channel != "sight" || seen.Percept.Text != "a hall" || seen.Ref != seen.Percept.Ref {
+		t.Fatalf("%+v", seen)
 	}
 	_ = c.XAdd(context.Background(), &redis.XAddArgs{Stream: hearing, Values: map[string]any{"junk": "1"}}).Err()
 	publish(t, c, hearing, "/senses/hearing", "speechrecog.start-of-input",
 		map[string]any{"request_id": "utt-1", "started_at": stamp(ms(0))})
-	if ev := next(t, out); ev.Kind != Start || ev.Channel != "hearing" {
-		t.Fatalf("%+v", ev)
+	started := next(t, out)
+	if started.Kind != Start || started.Channel != "hearing" {
+		t.Fatalf("%+v", started)
 	}
+	s.Ledger.Done(seen.Ref, started.Ref)
+	flush(t, s.Ledger)
 	stop()
 	<-done
 
@@ -97,7 +102,8 @@ func TestLiveStreamsReadAndResume(t *testing.T) {
 		map[string]any{"request_id": "utt-1", "text": "while down", "started_at": stamp(ms(0))})
 	out, stop, done = run()
 	defer func() { stop(); <-done }()
-	if ev := next(t, out); ev.Percept == nil || ev.Percept.Text != "while down" {
+	ev := next(t, out)
+	if ev.Percept == nil || ev.Percept.Text != "while down" {
 		t.Fatalf("%+v", ev)
 	}
 	select {
@@ -105,12 +111,74 @@ func TestLiveStreamsReadAndResume(t *testing.T) {
 		t.Fatalf("read again: %+v", ev)
 	case <-time.After(300 * time.Millisecond):
 	}
+	s.Ledger.Done(ev.Ref)
+	flush(t, s.Ledger)
 	if counts.Malformed.Load() != 1 {
 		t.Fatalf("malformed %d", counts.Malformed.Load())
 	}
 	pending, err := c.XPending(context.Background(), hearing, "brain").Result()
 	if err != nil || pending.Count != 0 {
 		t.Fatalf("pending %+v %v", pending, err)
+	}
+}
+
+func flush(t *testing.T, l *Ledger) {
+	t.Helper()
+	if err := l.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What is pending is read once at the start, more of it than a page, on every
+// stream, before what is new; an entry its stream has trimmed is let go; what
+// could not be acknowledged is kept to be.
+func TestLiveStreamsReadAllThatIsPending(t *testing.T) {
+	t.Parallel()
+	c := liveRedis(t)
+	ctx, stop := context.WithCancel(context.Background())
+	a, b := "a_"+uuid.NewString()[:8], "b_"+uuid.NewString()[:8]
+	t.Cleanup(func() { c.Del(context.Background(), a, b) })
+	s := Streams{Client: c, Names: []string{a, b}, Group: "brain", Consumer: "brain", Ledger: NewLedger(c, "brain", slog.New(slog.DiscardHandler))}
+	if err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const n = 150
+	tell := func(stream string, i int) {
+		publish(t, c, stream, "/senses/hearing", "speechrecog.recognition-complete",
+			map[string]any{"request_id": strconv.Itoa(i), "text": strconv.Itoa(i), "started_at": stamp(ms(i))})
+	}
+	for i := range n {
+		tell(a, i)
+	}
+	tell(b, n)
+	if err := c.XReadGroup(ctx, &redis.XReadGroupArgs{Group: "brain", Consumer: "brain", Streams: []string{a, b, ">", ">"}, Block: -1}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	c.XTrimMaxLen(ctx, a, n-1)
+	tell(a, n+1)
+	out, done := make(chan Event), make(chan struct{})
+	go func() { s.Run(ctx, out, &Counts{}, slog.New(slog.DiscardHandler)); close(done) }()
+	var refs []Ref
+	got := map[string]int{}
+	for range n + 1 {
+		ev := next(t, out)
+		refs = append(refs, ev.Ref)
+		got[ev.Percept.Text]++
+	}
+	if len(got) != n+1 || got["0"] != 0 || refs[n].Stream != a {
+		t.Fatalf("read %d: %v", len(got), got)
+	}
+	stop()
+	<-done
+	s.Ledger.Done(refs...)
+	if s.Ledger.Flush(ctx) == nil {
+		t.Fatal("acknowledged with the context over")
+	}
+	flush(t, s.Ledger)
+	for _, stream := range s.Names {
+		if p, err := c.XPending(context.Background(), stream, "brain").Result(); err != nil || p.Count != 0 {
+			t.Fatalf("pending %+v %v", p, err)
+		}
 	}
 }
 
@@ -122,7 +190,7 @@ func TestLiveStreamsReadTheUnacknowledgedFirst(t *testing.T) {
 	ctx := context.Background()
 	stream := "hearing_events_" + uuid.NewString()[:8]
 	t.Cleanup(func() { c.Del(ctx, stream) })
-	s := Streams{Client: c, Names: []string{stream}, Group: "brain", Consumer: "brain"}
+	s := Streams{Client: c, Names: []string{stream}, Group: "brain", Consumer: "brain", Ledger: NewLedger(c, "brain", slog.New(slog.DiscardHandler))}
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
