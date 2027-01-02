@@ -35,34 +35,13 @@ if command -v golangci-lint &>/dev/null; then
 fi
 
 # The journal's SQL is tested against a real Postgres (internal/thread/
-# repository_test.go); one is started here when nobody named one and docker
-# is there. Without either, those tests skip and say so.
-PG=""
-if [ -z "${THREADS_TEST_DATABASE_URL:-}" ] && command -v docker >/dev/null 2>&1; then
-  PG=$(docker run -d --rm -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t -e POSTGRES_DB=t \
-       -p 127.0.0.1::5432 postgres:16-alpine 2>/dev/null || true)
-  if [ -n "$PG" ]; then
-    trap 'docker rm -f "$PG" >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
-    export THREADS_TEST_DATABASE_URL="postgres://t:t@$(docker port "$PG" 5432 | head -1)/t?sslmode=disable"
-  fi
-fi
-[ -n "${THREADS_TEST_DATABASE_URL:-}" ] || echo "  - no Postgres: the live repository tests will skip"
+# repository_test.go), and the announced event is read back off a real Redis
+# stream (announce_test.go). A test skipped is a failure.
+. ../scripts/test_services.sh
+service postgres THREADS_TEST_DATABASE_URL
+service redis THREADS_TEST_REDIS_ADDR
 
-# The announced event is read back off a real Redis stream
-# (internal/thread/announce_test.go), started the same way.
-RD=""
-if [ -z "${THREADS_TEST_REDIS_ADDR:-}" ] && command -v docker >/dev/null 2>&1; then
-  RD=$(docker run -d --rm -p 127.0.0.1::6379 redis:7-alpine 2>/dev/null || true)
-  if [ -n "$RD" ]; then
-    trap 'docker rm -f $PG $RD >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$RD" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
-    export THREADS_TEST_REDIS_ADDR="$(docker port "$RD" 6379 | head -1)"
-  fi
-fi
-[ -n "${THREADS_TEST_REDIS_ADDR:-}" ] || echo "  - no Redis: the live stream test will skip"
-
-run "test" go test -count=1 ./...
+run "test" python3 ../scripts/go_tests.py -count=1 ./...
 
 swag_check() {
   git ls-files --error-unmatch docs/swagger.json >/dev/null 2>&1 || return 0

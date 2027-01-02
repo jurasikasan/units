@@ -17,13 +17,13 @@ import (
 // The SQL is where a journal goes wrong (gaps, order, membership), and a mock
 // cannot show any of it. These run against a real Postgres when
 // THREADS_TEST_DATABASE_URL names one, and are skipped otherwise; check.sh
-// starts one when docker is there.
+// starts one.
 
 func liveService(t *testing.T) (*DefaultService, *PGXRepository) {
 	t.Helper()
 	dsn := os.Getenv("THREADS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("THREADS_TEST_DATABASE_URL not set")
+		t.Skip("THREADS_TEST_DATABASE_URL not set, SKIPPED: bash check.sh starts a Postgres and runs it")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
