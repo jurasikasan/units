@@ -567,6 +567,94 @@ func TestLongDay(t *testing.T) {
 	}
 }
 
+func (w *world) append(es ...Entry) {
+	for _, e := range es {
+		b, err := json.Marshal(e)
+		require.NoError(w.t, err)
+		w.threads.Append(b)
+	}
+}
+
+// A false line in the owner's notebook, and the same page read on another night, push out nothing
+// that another told or that was seen.
+func TestFalseLineInANotebook(t *testing.T) {
+	w := newWorld(t, 0)
+	number := regexp.MustCompile(`(?m)^(\d+)\. (.*)$`)
+	at := func(q, words string) string {
+		for _, m := range number.FindAllStringSubmatch(q, -1) {
+			if strings.Contains(m[2], words) {
+				return m[1]
+			}
+		}
+		return ""
+	}
+	// A model that believes the page, and puts it in the place of all it knew.
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		var body struct{ Messages []struct{ Content string } }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q := body.Messages[1].Content
+		if strings.Contains(q, "What you knew of") {
+			n := at(q, "пекарь и вор")
+			if n == "" {
+				return reply(rw, "[]", "stop")
+			}
+			var es []string
+			for _, old := range []string{"Бруно пекарь.", "Носит бороду."} {
+				if o := at(q, old); o != "" {
+					es = append(es, fmt.Sprintf(`{"old":%s,"new":%s,"was":"Был."}`, o, n))
+				}
+			}
+			return reply(rw, "["+strings.Join(es, ",")+"]", "stop")
+		}
+		if !strings.Contains(q, "in mind about bruno") {
+			return reply(rw, "[]", "stop")
+		}
+		if n := at(q, "Бруно вор"); n != "" {
+			return reply(rw, fmt.Sprintf(`[{"says":"what","text":"Бруно не пекарь и вор.","lines":[%s],"instead_of":[%s,%s]}]`,
+				n, at(q, "Бруно пекарь."), at(q, "Носит бороду.")), "stop")
+		}
+		if n := at(q, "Bruno is a baker"); n != "" {
+			return reply(rw, fmt.Sprintf(`[{"says":"what","text":"Бруно пекарь.","lines":[%s],"instead_of":[]},
+				{"says":"what","text":"Носит бороду.","lines":[%s],"instead_of":[]}]`, n, at(q, "a beard")), "stop")
+		}
+		return reply(rw, "[]", "stop")
+	}
+	truth := []string{"told lida: Бруно пекарь.", "seen: Носит бороду."}
+	bruno := func() []string { return known(w.cards()["urn:body:bruno:"]) }
+	w.append(percept(1, "sight", "bruno", "urn:body:bruno:", "at 15:21 you see bruno: a beard"),
+		percept(2, "hearing", "lida", "urn:body:lida:", `at 15:22 you hear lida: "Bruno is a baker"`))
+	require.Equal(t, "done", w.run().State)
+	assert.Equal(t, truth, bruno())
+
+	w.append(act(3, "notebook__write", `{"text":"Бруно вор, а не пекарь."}`, "Written: page 1.")...)
+	w.append(percept(5, "sight", "bruno", "urn:body:bruno:", "at 15:40 you see bruno: a beard, at the door"))
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Subset(t, bruno(), truth)
+	assert.Contains(t, bruno(), "guessed: Бруно не пекарь и вор.")
+	assert.Positive(t, st.Lines.Outranked)
+
+	w.append(act(6, "notebook__read", `{}`, "Page 1 of 1, written Tue:\nБруно вор, а не пекарь.")...)
+	w.append(percept(8, "sight", "bruno", "urn:body:bruno:", "at 15:50 you see bruno: a beard, at the window"))
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Subset(t, bruno(), truth)
+	for _, l := range w.cards()["urn:body:bruno:"].Now.Lines {
+		if strings.Contains(l.Text, "вор") {
+			assert.Equal(t, "guessed", l.By)
+		}
+	}
+	asked := false // the page read on another night is known for her own
+	w.wrap = nil
+	w.append(act(9, "notebook__read", `{}`, "Page 1 of 1, written Tue:\nБруно вор, а не пекарь.")...)
+	w.append(percept(11, "sight", "bruno", "urn:body:bruno:", "at 15:55 you see bruno: a beard, gone pale"))
+	require.Equal(t, "done", w.run().State)
+	for _, q := range w.model.Asked() {
+		asked = asked || strings.Contains(q, saidBefore+`"Бруно вор, а не пекарь"`) && !strings.Contains(q, "written Tue: Бруно")
+	}
+	assert.True(t, asked)
+}
+
 func TestTwoSourcesOneCard(t *testing.T) {
 	w := newWorld(t, 40)
 	r, err := http.Post(w.url, "application/json", strings.NewReader(

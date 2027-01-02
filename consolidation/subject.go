@@ -173,7 +173,7 @@ func (s *subject) in(l line) bool {
 	if s.is(l.about) {
 		return true
 	}
-	return !ofPlace(l.source) && (!s.place() || l.kind != seen) && s.named(l.words)
+	return s.named(l.put) || !ofPlace(l.source) && (!s.place() || l.kind != seen) && s.named(l.words)
 }
 
 // callOut leaves each of the subjects the names that it alone bears. Where two are called Anna,
@@ -291,7 +291,13 @@ func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	return out, end
 }
 
-func shown(l line) int { return min(utf8.RuneCountInString(l.text), maxShown) + 8 }
+func shown(l line) int {
+	n := min(utf8.RuneCountInString(l.text), maxShown) + 8
+	if l.word != "" {
+		n += min(utf8.RuneCountInString(l.word), maxShown) + 8
+	}
+	return n
+}
 
 func sizeOf(ls []line) (n int) {
 	for _, l := range ls {

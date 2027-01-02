@@ -4,6 +4,7 @@ What sleep does to memory: the journal of a day becomes cards. Named as the text
 promises is `CONTRACT.md`; this file is for working inside it.
 
 - `journal.go`: a thread's entries as lines, and what each is evidence of.
+- `word.go`: what in an act is the owner's word: told from names by its shape, and known again when it is read back.
 - `subject.go`: who was met, and the lines where they occur.
 - `mind.go`: the question, the model's door within the budget, and reading the answer.
 - `derive.go`: how a statement was learned, and what stays on a card. No model here.

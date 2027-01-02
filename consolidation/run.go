@@ -72,14 +72,15 @@ var (
 
 // run is one going through of one owner's journal.
 type run struct {
-	req     Request
-	journal journal
-	memory  memory
-	mind    *mind
-	reader  *reader
-	senses  []string  // whoever a card is begun for is found by these, besides those it was met by
-	ref     string    // the journal as memory names it
-	still   []attempt // stretches come back to and unread again, before anything was read
+	req      Request
+	journal  journal
+	memory   memory
+	mind     *mind
+	reader   *reader
+	senses   []string  // whoever a card is begun for is found by these, besides those it was met by
+	ref      string    // the journal as memory names it
+	recalled int       // up to this entry what the owner said by its acts is remembered
+	still    []attempt // stretches come back to and unread again, before anything was read
 
 	mu     sync.Mutex
 	state  State
@@ -124,6 +125,11 @@ func (r *run) goThrough(ctx context.Context) error {
 		return err
 	}
 	r.note(func(s *State) { s.From, s.Through, s.To = at+1, at, end })
+	if at < end {
+		if err := r.remember(ctx, at); err != nil {
+			return err
+		}
+	}
 	for at < end {
 		es, err := r.journal.entries(ctx, r.req.Thread, at, end, portion)
 		if err != nil {
@@ -141,6 +147,23 @@ func (r *run) goThrough(ctx context.Context) error {
 		r.note(func(s *State) { s.Through = at })
 	}
 	return r.giveUp(ctx)
+}
+
+// remember reads what the owner said by its acts up to an entry, in the nights before this one too:
+// without it a page of its own, read again, would be what it saw.
+func (r *run) remember(ctx context.Context, upTo int) error {
+	for r.recalled < upTo {
+		es, err := r.journal.entries(ctx, r.req.Thread, r.recalled, upTo, portion)
+		if err != nil {
+			return err
+		}
+		if len(es) == 0 {
+			return nil
+		}
+		r.reader.remember(es)
+		r.recalled = es[len(es)-1].Seq
+	}
+	return nil
 }
 
 // giveUp passes over for good what was unread twice, by a model that read the rest.
@@ -519,6 +542,9 @@ func (r *run) comeBack(ctx context.Context, self *subject) error {
 }
 
 func (r *run) comeBackTo(ctx context.Context, self *subject, c Card, cards []Card, l Stretch) error {
+	if err := r.remember(ctx, l.From-1); err != nil {
+		return err
+	}
 	var ls []line
 	for at := l.From - 1; at < l.To; {
 		es, err := r.journal.entries(ctx, r.req.Thread, at, l.To, portion)

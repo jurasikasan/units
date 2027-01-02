@@ -390,6 +390,11 @@ func question(s *subject, journal, language string, old []Line, ls []line) (stri
 		e.of = l.kind == seen || s.is(l.about)
 		ev = append(ev, e)
 		fmt.Fprintf(&b, "%d. %s\n", len(ev), strings.ReplaceAll(e.text, "\n", " "))
+		if l.word != "" {
+			w := evidence{text: cut(l.word, maxShown), kind: own, rests: e.rests}
+			ev = append(ev, w)
+			fmt.Fprintf(&b, "%d. %s\n", len(ev), w.text)
+		}
 	}
 	in := "in the language most of the above is in"
 	if language != "" {
