@@ -38,33 +38,12 @@ fi
 
 # The bodies are a fake host in the tests (an httptest server answering as
 # body CONTRACT §2.4 and §2.7 say). The store's SQL and the bodies' streams
-# are tested against a real Postgres and Redis, started here in docker when
-# nobody named one; without either, those tests skip and say so.
-PG=""
-RD=""
-cleanup() { docker rm -f $PG $RD >/dev/null 2>&1 || true; }
-if [ -z "${SPACE_TEST_DATABASE_URL:-}" ] && command -v docker >/dev/null 2>&1; then
-  PG=$(docker run -d --rm -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t -e POSTGRES_DB=t \
-       -p 127.0.0.1::5432 postgres:16-alpine 2>/dev/null || true)
-  if [ -n "$PG" ]; then
-    trap cleanup EXIT
-    for _ in $(seq 60); do docker exec "$PG" pg_isready -U t -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.5; done
-    export SPACE_TEST_DATABASE_URL="postgres://t:t@$(docker port "$PG" 5432 | head -1)/t?sslmode=disable"
-  fi
-fi
-[ -n "${SPACE_TEST_DATABASE_URL:-}" ] || echo "  - no Postgres: the live store test will skip"
+# are tested against a real Postgres and Redis. A test skipped is a failure.
+. ../scripts/test_services.sh
+service postgres SPACE_TEST_DATABASE_URL
+service redis SPACE_TEST_REDIS_ADDR
 
-if [ -z "${SPACE_TEST_REDIS_ADDR:-}" ] && command -v docker >/dev/null 2>&1; then
-  RD=$(docker run -d --rm -p 127.0.0.1::6379 redis:7-alpine 2>/dev/null || true)
-  if [ -n "$RD" ]; then
-    trap cleanup EXIT
-    for _ in $(seq 60); do docker exec "$RD" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
-    export SPACE_TEST_REDIS_ADDR="$(docker port "$RD" 6379 | head -1)"
-  fi
-fi
-[ -n "${SPACE_TEST_REDIS_ADDR:-}" ] || echo "  - no Redis: the live stream test will skip"
-
-run "test" go test -race -count=1 ./...
+run "test" python3 ../scripts/go_tests.py -race -count=1 ./...
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then
