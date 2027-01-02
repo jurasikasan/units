@@ -28,6 +28,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /occupants/{body}", s.occupant)
 	m.HandleFunc("PUT /occupants/{body}", s.putOccupant)
 	m.HandleFunc("DELETE /occupants/{body}", s.deleteOccupant)
+	m.HandleFunc("POST /occupants/{body}/go", s.goThrough)
 	m.HandleFunc("GET /things", s.things)
 	m.HandleFunc("GET /things/{id}", s.thing)
 	m.HandleFunc("PUT /things/{id}", s.putThing)
@@ -185,6 +186,22 @@ func (s *Server) deleteOccupant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// goThrough is an occupant going through an exit, its body asking: 200 with
+// where it is now, 409 with why it did not go.
+func (s *Server) goThrough(w http.ResponseWriter, r *http.Request) {
+	var in struct{ From, Exit string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil || in.From == "" || in.Exit == "" {
+		writeErr(w, http.StatusBadRequest, "a JSON body: from, exit")
+		return
+	}
+	now, err := s.World.Go(r.Context(), r.PathValue("body"), in.From, in.Exit)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, now)
 }
 
 func (s *Server) things(w http.ResponseWriter, r *http.Request) {

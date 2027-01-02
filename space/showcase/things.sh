@@ -244,10 +244,8 @@ for loc, exits in (("square", [way("arch", "tavern", "an arch into the tavern's 
     check(code == 200 and out["exits"] == exits, f"the {loc} written with its exits: " + ", ".join(e["name"] + " to " + e["to"] for e in exits))
 marks = {n: last_id(f"body_{n}_events") for n in "abc"}
 was = get(f"{S}/occupants/c")
-act("c", "go", {"exit": "door"})
-wait("c to see there is no door", lambda: seen_after("c", marks["c"], "urn:space:square:", "There is no exit called door here."), seconds=30)
-act("c", "go", {"exit": "well"})
-wait("c to see that the well leads nowhere", lambda: seen_after("c", marks["c"], "urn:space:square:", "The well leads nowhere."), seconds=30)
+refused("c", "go", {"exit": "door"}, "There is no exit called door here.")
+refused("c", "go", {"exit": "well"}, "The well leads nowhere.")
 check(get(f"{S}/occupants/c") == was, "a wrong exit and one that leads nowhere: c is where it was, since when it was")
 act("c", "go", {"exit": "arch"})
 did("b", marks["b"], "c", "leaves by arch")

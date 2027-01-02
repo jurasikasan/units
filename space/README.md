@@ -16,8 +16,8 @@ what it holds; the bodies' `go` answered. What it promises is
   (`is_state`), so an unchanged room is nothing new to a mind, and marked with the visit
   it is seen on (`visit`), so the room one came back into is. A new sense is a
   row here.
-- `exits.go` — an exit and its rules, and `go`: `World.walk` moves the actor through one, or
-  refuses, and says how the others see it go and come (`going`).
+- `exits.go` — an exit and its rules, and `World.Go`: a body asks to go through one, and is moved or
+  refused; it says how the others see it go and come (`going`).
 - `doing.go` — what a body is doing (its state): a change shown once (`stateChanged`), what goes on
   in the location's own record (`place`), which is why no appearance is told anew for it.
 - `plan.go` — pure: `Plan` (who hears whom: pairs to make and undo) and `Scene`
@@ -27,7 +27,8 @@ what it holds; the bodies' `go` answered. What it promises is
   body is told it (`ToHolder`: its words, the streamable-http remote's url, its
   headers' values).
 - `things.go` — what the world does with things: `PutThing`, `DeleteThing`; `Take`,
-  `Drop`, `Give`, asked by a body, done or refused (`Refusal`, in words that are true
+  `Drop`, `Give`, asked by a body, done or refused or, its caller gone before its turn
+  (`World.turn`), not begun (`Refusal`, in words that are true
   whatever the place's description names; one done is shown to the others there,
   `World.showDone`); and the holder told what it holds (`given`, `taken`, `tellAll`).
 - `world.go` — who is where in memory, and what each happening does: `PutOccupant`,
@@ -41,7 +42,7 @@ what it holds; the bodies' `go` answered. What it promises is
 
 Tests: `plan_test.go` (pairings, arrivals per sense, the table, the rules),
 `world_test.go` (the API and every event against a fake body host,
-`fake_test.go`), `exits_test.go` (gone through, refused, seen), `doing_test.go` (what others do, seen once and on a look around; what one who wakes is told), `things_test.go` (things seen, carried, given, broken;
+`fake_test.go`), `exits_test.go` (gone through, refused, seen; a step come late, an act given up before its turn), `doing_test.go` (what others do, seen once and on a look around; what one who wakes is told), `things_test.go` (things seen, carried, given, broken;
 two who reach for the same; the API's refusals), `hands_test.go` (a holder told what it holds, each time it changes and only then), `live_test.go` (the SQL on a real Postgres, the streams on a
 real Redis; `check.sh` starts both in docker and fails when it cannot).
 

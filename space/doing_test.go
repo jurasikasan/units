@@ -112,8 +112,11 @@ func TestGetsUpAndGoes(t *testing.T) {
 	r.doing("a", "sitting at a table")
 	r.bodies.taken()
 	same(t, "a place with exits is told once", told(r.looks("b"))[0], "b eye: urn:space:inn: *This is The Inn. a: sitting at a table.")
-	r.doing("a", "") // the body's own, when the go begins
+	r.goes("a", "inn", "gate")
+	same(t, "refused, it sits there still", told(r.looks("b"))[0], "b eye: urn:space:inn: *This is The Inn. a: sitting at a table.")
+	r.bodies.taken()
 	r.act("a", "go", map[string]string{"exit": "door"})
+	r.doing("a", "") // the body's own, once it has its answer
 	var others []string
 	for _, l := range told(r.bodies.taken()) {
 		if l[0] != 'a' {

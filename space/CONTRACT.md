@@ -2,11 +2,11 @@
 
 Knows where bodies are, and makes them perceive by it. Whoever runs the world puts locations,
 occupants and things through its API; space pairs mouths with ears, sends each organ what is there,
-and answers bodies that go, take, drop and give. It knows a body only by its URL and its stream.
+and answers bodies that ask to go, take, drop and give. It knows a body only by its URL and its stream.
 
 ```
  PUT locations, occupants, things ─▶ ┌───────┐ ─▶ mouth/targets   who hears whom
- POST things/{id}/take, drop, give ▶ │ space │ ─▶ ear/in, eye/in  what is there, SenML
+ POST take, drop, give, go ────────▶ │ space │ ─▶ ear/in, eye/in  what is there, SenML
  body_<name>_events ───────────────▶ └───────┘ ─▶ held            what a body holds
                                          └──────▶ space_events    entered, left, thing-*
 ```
@@ -35,8 +35,8 @@ other location's own. Say in its appearance that it is a way out.
 | `PUT /locations/{name}` | written **whole**: what is left out is cleared. `201` made, `200` written anew; with `If-None-Match: *` only made, else `412` `exists`. At most 8 MiB |
 | `DELETE /locations/{name}` | `204`; `409` while somebody is in it or a thing lies in it: `in_use: in it: a, b; lying in it: rock`. Exits that lead to it stay, and lead nowhere |
 
-What is written anew is perceived by whoever comes in or looks around next, not at once. No event
-tells of a location.
+What is written anew is perceived by whoever comes in or looks around next. No event tells
+of a location.
 
 `SEED_FILE`, a JSON array of locations with their `name`, is read at start: one not there is made, one
 there is left as it is; one deleted comes back. A seed that is refused stops the start.
@@ -52,6 +52,7 @@ is its `http(s)` URL there, `http://bodies:8080/bodies/a`.
 | `GET /occupants`, `GET /occupants/{body}` | |
 | `PUT /occupants/{body}` `{"location", "body"}` | `201` came in; `200` moved, or its URL changed; the same again: `200`, nothing happens. `400` `unknown_location`. Answers once all of §4 is done |
 | `DELETE /occupants/{body}` | left the world: `204`. It goes on holding what it held (§6.3) |
+| `POST /occupants/{body}/go` | §6.5 |
 
 `entered_at` is when it came into its location, by a PUT or on foot. A PUT naming a place the body has
 walked out of takes it back: whoever keeps places of its own reads `GET /occupants` and takes a later
@@ -91,9 +92,9 @@ What a content part becomes on an organ's ready bus, `POST {body}/<organ>/in`, a
 | the other bodies, by name | `urn:body:<name>:` | eye |
 
 A body's or a thing's `bn` is the same wherever it is. A body looks as its host tells (`appearance`, body
-CONTRACT §2.4; a host's older `description` is read as one text part). Of a body's or a thing's appearance,
-a part the eye does not take, an image by link too, is skipped. A body with none is not seen, nor what it
-does. Words beside one picture are its description, and no model is asked (sight §4.2).
+CONTRACT §2.4; a host's older `description` is read as one text part). A part the eye does not take, an
+image by link too, is skipped. A body with none is not seen, nor what it does. Words beside one picture are
+its description, and no model is asked (sight §4.2).
 
 Each of these records is a state, and carries two fields beside SenML's:
 
@@ -123,7 +124,6 @@ When a PUT moves an occupant elsewhere, or it leaves the world, those who stay s
 | `body.sense-detached` | that organ is owed what is there |
 | `body.organ-tapped`, `body.organ-untapped` | pairs anew, with `SPACE_SOUND=tapped` |
 | `body.act-complete` of `look_around` | sends what is there to the organs in `args.organs` |
-| `body.act-complete` of `go` | §6.5 |
 | `body.woke` | sends its ear and eye what is there |
 | `body.state-changed` | shows the change to the others there |
 | `body.let-go` | unpairs it; it is still an occupant, and its next `body.made` brings it back |
@@ -185,7 +185,7 @@ errors, refused}, "last_error"?}`.
 | `SPACE_SOUND` | `always` or `tapped`, which needs `SPACE_SPEECH=words` (§4.2) | `always` |
 
 Another value of the last two, or of `SPACE_RECONCILE`, stops the start. One space to a Redis and a
-Postgres: two would undo each other's pairings.
+Postgres.
 
 ## 6. Things
 
@@ -223,7 +223,8 @@ away or moved, nobody sees it go.
 ### 6.2 Moved by a body
 
 A body asks, `by` its name. Each call is done or refused, `409` `{"error": <words for the one who acts>}`
-with nothing moved and nobody told; `404` when `by` is nobody in the world.
+with nothing moved and nobody told; `404` when `by` is nobody in the world. A request closed before its
+turn is not done; one begun is done whole.
 
 | `POST /things/{id}/…` | Done when | Answer | Refused with |
 |---|---|---|---|
@@ -247,8 +248,6 @@ remote while it is whole.
 | it came in, was made anew, or at a reconcile, and has it otherwise | `PUT {body}/held` `{"things": [{"id", …}]}`, all of it |
 | it left the world, or its URL changed (told at the old one) | `DELETE {body}/held`: nobody says now |
 
-What a body did itself it has from the answer.
-
 ### 6.4 `space_events`
 
 `ce_subject` the thing's id; `data` `{"thing", "state", "location" | "held_by"}` as it is now, and more:
@@ -265,17 +264,18 @@ What a body did itself it has from the answer.
 
 ### 6.5 Going through an exit
 
-`go(exit)` (body CONTRACT §2.3) is read off the body's stream. Done, the body is in the location the exit
-leads to with all it holds, as if PUT there (§4). The others see, each an occurrence (§3):
+A body asks, as in §6.2: `POST /occupants/{body}/go` `{"from", "exit"}`, `from` the location it makes the
+step in. `200`, the occupant: it is where the exit leads with all it holds, as if PUT there (§4), doing
+nothing. The others see, each an occurrence (§3):
 
-- where it was: `leaves by <exit>`;
+- where it was: `is no longer: <state>`, if it had one, and `leaves by <exit>`;
 - where it comes: `comes in by <exit>`, the exit there that leads back when just one does, else
-  `comes in`; then its appearance, in a pack of its own.
+  `comes in`; then its appearance.
 
-Refused, it stays, and its eye is told why, from `urn:space:<location>:`: `There is no exit called <exit>
-here.` or `The <exit> leads nowhere.`
+Refused, it stays: `There is no exit called <exit> here.`, `The <exit> leads nowhere.`, or, no longer in
+`from`, `You are not in <from> any more, and did not go through its <exit>.`
 
 ## 7. Not now
 
-Everyone in a location sees and hears everyone: no walls, distance or light. A walk takes no time, and
-an exit has no lock. A thing makes no sound. What sounds or shows is only what is always there.
+Everyone in a location sees and hears everyone: no walls, distance or light. A walk takes no time, an
+exit has no lock, a thing makes no sound.
