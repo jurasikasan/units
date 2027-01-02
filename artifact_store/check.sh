@@ -81,7 +81,7 @@ if [ -z "${STORE_TEST_DATABASE_URL:-}" ]; then
   rm -f "$log"
 fi
 
-run "test" go test -count=1 ./...
+run "test" python3 ../scripts/go_tests.py -count=1 ./...
 
 # SeaweedFS keeps one collection per bucket and claims up to 7 volume slots
 # for each on its first write; with too few slots the second or third bucket
@@ -91,7 +91,7 @@ run "test" go test -count=1 ./...
 # makes an unused slot cost no disk; -volume.minFreeSpace guards the host.
 if [ -n "$S3" ]; then
   run "test, second bucket" env MINIO_BUCKET=artifact-store-second \
-    go test -count=1 -run TestMinioStoreLive ./internal/store/
+    python3 ../scripts/go_tests.py -count=1 -run TestMinioStoreLive ./internal/store/
   free_slots() {
     local status free
     status=$(docker exec "$S3" wget -qO- http://127.0.0.1:9333/dir/status) || { echo "master /dir/status did not answer"; return 1; }
