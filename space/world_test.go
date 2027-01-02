@@ -32,6 +32,7 @@ func newRig(t *testing.T) *rig {
 func (r *rig) restart() {
 	r.world = NewWorld(r.store, r.pub, r.follow, quiet())
 	r.h = (&Server{Store: r.store, World: r.world}).Handler()
+	r.bodies.space = r.h
 }
 
 func (r *rig) do(method, path string, body any) (int, []byte) {

@@ -11,7 +11,7 @@
 #   - b asks to pick up a ship, which the painting's words name, and the
 #     painting, part of the place: refused by space in words that are true,
 #     the act's own answer, which nobody sees;
-#   - two hands, the body's: b, holding the phone and a cup, picks up no key,
+#   - two hands, which space keeps to: b, holding the phone and a cup, picks up no key,
 #     and a, its hands full, is given none of b's;
 #   - b moves to the square, carrying it, and drops it there: gone from both
 #     a and b, and c in the square sees it lie there;
@@ -187,7 +187,7 @@ refused("b", "pick_up", {"thing": "ship"}, "Nothing called ship can be picked up
 refused("b", "pick_up", {"thing": "painting"}, "The painting is part of the place and cannot be picked up.")
 check(not seen_after("a", others, "urn:body:b:") and not seen_after("b", mine, "urn:space:tavern:"), "nobody sees it, b's own eye neither")
 
-# --- two hands, the body's ----------------------------------------------------
+# --- two hands --------------------------------------------------------------
 for t in ("cup", "key", "rope"):
     send("PUT", f"{S}/things/{t}", {"description": f"a {t}", "location": "tavern"})
 act("b", "pick_up", {"thing": "cup"})
@@ -277,6 +277,6 @@ print("space_events:", got)
 check(got == ["space.thing-made phone", "space.thing-picked-up phone", "space.thing-given phone",
               "space.thing-dropped phone", "space.thing-picked-up phone", "space.thing-broken phone",
               "space.thing-mended phone"], "space.thing-* for each, the thing's id as subject")
-check(get(f"{S}/health")["counts"]["refused"] == 5, "space counted the five refusals that were its to tell")
+check(get(f"{S}/health")["counts"]["refused"] == 6, "space counted the six refusals, full hands among them")
 print("PASS: things")
 PY

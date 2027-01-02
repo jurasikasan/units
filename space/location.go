@@ -62,6 +62,15 @@ type Occupant struct {
 	Entered  time.Time `json:"entered_at"`
 }
 
+// Absent is one who left the world: where it was, and its body's URL there,
+// for its coming back.
+type Absent struct {
+	Name     string    `json:"name"`
+	Location string    `json:"location"`
+	Body     string    `json:"body"`
+	Left     time.Time `json:"left_at"`
+}
+
 var (
 	ErrNotFound        = errors.New("not found")
 	ErrExists          = errors.New("a location of that name is there already")
@@ -131,14 +140,15 @@ func (l Location) Check() (Location, error) {
 	return l, nil
 }
 
-// CheckOccupant holds a PUT /occupants/{body} to the contract.
+// CheckOccupant holds a PUT /occupants/{body} to the contract. What it leaves
+// out, a location or a body, is the store's to fill in.
 func CheckOccupant(o Occupant) (Occupant, error) {
 	o.Body = strings.TrimRight(strings.TrimSpace(o.Body), "/")
 	if !bodyRule.MatchString(o.Name) {
 		return o, fmt.Errorf("%w: a body is named by lower-case letters, digits, _ and -", ErrInvalid)
 	}
-	if o.Location == "" {
-		return o, fmt.Errorf("%w: an occupant is in a location", ErrInvalid)
+	if o.Body == "" {
+		return o, nil
 	}
 	u, err := url.Parse(o.Body)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

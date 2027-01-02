@@ -29,7 +29,7 @@ func TestPGStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS things, occupants, sources, locations`); err != nil {
+	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS things, absent, occupants, sources, locations`); err != nil {
 		t.Fatal(err)
 	}
 	st, err := NewPGStore(ctx, pool)
@@ -84,6 +84,34 @@ func TestPGStore(t *testing.T) {
 		t.Fatalf("gone already: %v", err)
 	}
 
+	// UNIT-329: one that left is remembered where it was, and comes back there.
+	ab, err := st.Absent(ctx, "a")
+	same(t, "where it was", []any{ab.Location, ab.Body, ab.Left.IsZero(), err}, []any{"square", a.Body, false, error(nil)})
+	if _, _, err := st.PutOccupant(ctx, Occupant{Name: "a", Location: "attic"}); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("back to nowhere: %v", err)
+	}
+	came, prev, err := st.PutOccupant(ctx, Occupant{Name: "a"})
+	same(t, "refused once, it is remembered still, and comes in there", []any{came.Location, came.Body, prev == nil, err}, []any{"square", a.Body, true, error(nil)})
+	stays, _, _ := st.PutOccupant(ctx, Occupant{Name: "a"})
+	same(t, "asked again: where it is, since when it was", stays, came)
+	abs, _ := st.Absents(ctx)
+	same(t, "nobody is absent", len(abs), 0)
+	_, _ = st.DeleteOccupant(ctx, "a")
+	_, _ = st.PutLocation(ctx, Location{Name: "shed", Title: "Shed"}, true)
+	_, _, _ = st.PutOccupant(ctx, Occupant{Name: "a", Location: "shed"})
+	_, _ = st.DeleteOccupant(ctx, "a")
+	abs, _ = st.Absents(ctx)
+	same(t, "left from elsewhere: that is where it was", []any{len(abs), abs[0].Location}, []any{1, "shed"})
+	same(t, "a place only remembered is taken away", st.DeleteLocation(ctx, "shed"), error(nil))
+	if _, _, err := st.PutOccupant(ctx, Occupant{Name: "a"}); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("back to a place that is gone: %v", err)
+	}
+	same(t, "forgotten", st.Forget(ctx, "a"), error(nil))
+	same(t, "once", st.Forget(ctx, "a"), ErrNotFound)
+	if _, _, err := st.PutOccupant(ctx, Occupant{Name: "a", Body: a.Body}); !errors.Is(err, ErrUnknownLocation) {
+		t.Fatalf("never here, and no place named: %v", err)
+	}
+
 	var srv apiv0.ServerJSON
 	_ = json.Unmarshal([]byte(`{"name":"io.github.example/phone","version":"1","description":"A phone",
 		"remotes":[{"type":"streamable-http","url":"http://phone:8080/mcp","headers":[{"name":"Authorization","isSecret":true}]}]}`), &srv)
@@ -94,12 +122,21 @@ func TestPGStore(t *testing.T) {
 		t.Fatalf("a thing made: %+v %+v %v", th, tprev, err)
 	}
 	kept1, _, _ := st.PutThing(ctx, ph)
-	same(t, "written where it lies: since then still", kept1.Lies.Equal(th.Lies), true)
-	lay := th.Lies
+	same(t, "written where it lies: since then still", kept1.Since.Equal(th.Since), true)
+	lay := th.Since
 	ph.Location, ph.HeldBy, ph.Headers = "", "a", nil
 	th, tprev, err = st.PutThing(ctx, ph)
 	same(t, "held now, headers kept, prev where it lay", []any{th.HeldBy, th.Location, th.Headers["Authorization"], tprev.Location, err},
 		[]any{"a", "", "Bearer t", "tavern", error(nil)})
+	since := th.Since
+	ph.GivenBy = "b"
+	same2, _, _ := st.PutThing(ctx, ph)
+	same(t, "held still: since then, and who gave it", []any{same2.Since.Equal(since), same2.GivenBy}, []any{true, "b"})
+	ph.HeldBy, ph.GivenBy = "b", ""
+	other, _, _ := st.PutThing(ctx, ph)
+	same(t, "in other hands: since now, given by nobody", []any{other.Since.After(since), other.GivenBy}, []any{true, ""})
+	ph.HeldBy = "a"
+	_, _, _ = st.PutThing(ctx, ph)
 	var kept []Part
 	_ = json.Unmarshal(th.Appearance, &kept)
 	same(t, "appearance kept as parts", []any{len(kept), kept[0].Text, kept[1].ImageURL.URL}, []any{2, "a phone", "data:image/png;base64,iVBO"})
@@ -118,7 +155,7 @@ func TestPGStore(t *testing.T) {
 	}
 	ph.Location, ph.HeldBy = "tavern", ""
 	back, _, err := st.PutThing(ctx, ph)
-	same(t, "back where it lay: since now", []any{back.Lies.After(lay), back.Made.Equal(th.Made), err}, []any{true, true, error(nil)})
+	same(t, "back where it lay: since now", []any{back.Since.After(lay), back.Made.Equal(th.Made), err}, []any{true, true, error(nil)})
 	removed, err := st.DeleteThing(ctx, "phone")
 	same(t, "removed", []any{removed.ID, err}, []any{"phone", error(nil)})
 	if _, err := st.Thing(ctx, "phone"); !errors.Is(err, ErrNotFound) {

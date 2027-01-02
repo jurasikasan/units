@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/jurasikasan/units/shared/events"
@@ -34,6 +33,9 @@ var ErrNoHolder = errors.New("held_by is no occupant")
 func (w *World) PutThing(ctx context.Context, t Thing) (now Thing, created bool, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ready(ctx); err != nil {
+		return Thing{}, false, err
+	}
 	was, err := w.Store.Thing(ctx, t.ID)
 	var prev *Thing
 	switch {
@@ -41,6 +43,9 @@ func (w *World) PutThing(ctx context.Context, t Thing) (now Thing, created bool,
 		prev = &was
 		if t.Headers == nil && t.Server != nil {
 			t.Headers = was.Headers
+		}
+		if t.HeldBy == was.HeldBy {
+			t.GivenBy = was.GivenBy
 		}
 	case !errors.Is(err, ErrNotFound):
 		return Thing{}, false, err
@@ -75,13 +80,9 @@ func (w *World) PutThing(ctx context.Context, t Thing) (now Thing, created bool,
 	}
 	w.Log.Info("thing put", "thing", now.ID, "location", now.Location, "held_by", now.HeldBy, "state", now.State)
 	if prev != nil && prev.HeldBy != now.HeldBy {
-		w.taken(ctx, w.here[prev.HeldBy], now.ID)
+		w.handsChanged(ctx, w.here[prev.HeldBy])
 	}
-	if now.HeldBy != "" {
-		if err := w.given(ctx, w.here[now.HeldBy], now, ""); err != nil && !errors.Is(err, errGone) {
-			w.fail("holder not told", err, "body", now.HeldBy, "thing", now.ID)
-		}
-	}
+	w.handsChanged(ctx, w.here[now.HeldBy])
 	if now.Location != "" && (prev == nil || prev.Location != now.Location) {
 		w.showThing(ctx, now)
 	}
@@ -92,13 +93,16 @@ func (w *World) PutThing(ctx context.Context, t Thing) (now Thing, created bool,
 func (w *World) DeleteThing(ctx context.Context, id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ready(ctx); err != nil {
+		return err
+	}
 	t, err := w.Store.DeleteThing(ctx, id)
 	if err != nil {
 		return err
 	}
 	w.publishThing(ctx, TypeThingRemoved, t, nil)
 	w.Log.Info("thing removed", "thing", id)
-	w.taken(ctx, w.here[t.HeldBy], t.ID)
+	w.handsChanged(ctx, w.here[t.HeldBy])
 	return nil
 }
 
@@ -132,17 +136,26 @@ func (w *World) move(ctx context.Context, by, id string, how func(ctx context.Co
 	return now, err
 }
 
-// Take is by taking a thing that lies where it is. One it has already, its
-// body not knowing (an answer lost), is its still.
+// Take is by taking a thing that lies where it is, when its hands have room:
+// how many they hold is its body's to say, and how many they do is known here.
 func (w *World) Take(ctx context.Context, id, by string) (Thing, error) {
 	return w.move(ctx, by, id, func(ctx context.Context, st *state, t Thing, found bool) (Thing, error) {
 		if found && t.HeldBy == by {
-			return t, nil
+			return t, Refusal("You hold the " + id + " already.")
 		}
 		if !found || t.Location != st.occ.Location {
 			return t, w.notTaken(ctx, st, id)
 		}
-		t.Location, t.HeldBy = "", by
+		if w.known(ctx, st) {
+			full, what, err := w.full(ctx, by, st.self.Hands)
+			if err != nil {
+				return t, err
+			}
+			if full {
+				return t, Refusal("Your hands are full: you hold " + what + ".")
+			}
+		}
+		t.Location, t.HeldBy, t.GivenBy = "", by, ""
 		if err := w.write(ctx, &t); err != nil {
 			return t, err
 		}
@@ -158,7 +171,7 @@ func (w *World) Drop(ctx context.Context, id, by string) (Thing, error) {
 		if !found || t.HeldBy != by {
 			return t, notHeld(id)
 		}
-		t.Location, t.HeldBy = st.occ.Location, ""
+		t.Location, t.HeldBy, t.GivenBy = st.occ.Location, "", ""
 		if err := w.write(ctx, &t); err != nil {
 			return t, err
 		}
@@ -169,8 +182,8 @@ func (w *World) Drop(ctx context.Context, id, by string) (Thing, error) {
 	})
 }
 
-// Give is by giving what it holds to another there, whose body takes it or
-// does not.
+// Give is by giving what it holds to another there, whose body is on its host
+// and has room for it.
 func (w *World) Give(ctx context.Context, id, by, to string) (Thing, error) {
 	return w.move(ctx, by, id, func(ctx context.Context, st *state, t Thing, found bool) (Thing, error) {
 		other := w.here[to]
@@ -182,21 +195,22 @@ func (w *World) Give(ctx context.Context, id, by, to string) (Thing, error) {
 		case other == nil || other.occ.Location != st.occ.Location:
 			return t, Refusal("There is no " + to + " here.")
 		}
-		w.known(ctx, other)
-		t.HeldBy = to
-		if err := w.given(ctx, other, t, by); err != nil {
-			if why, ok := strings.CutPrefix(err.Error(), errRefused.Error()+": "); ok && errors.Is(err, errRefused) {
-				return t, Refusal(why)
-			}
-			if !errors.Is(err, errGone) {
-				w.fail("receiver not asked", err, "body", to, "thing", id)
-			}
+		self, err := w.self(ctx, other)
+		if err != nil {
 			return t, Refusal(to + " cannot take it now.")
 		}
-		if err := w.write(ctx, &t); err != nil {
-			w.taken(ctx, other, id)
+		full, _, err := w.full(ctx, to, self.Hands)
+		if err != nil {
 			return t, err
 		}
+		if full {
+			return t, Refusal("The hands of " + to + " are full.")
+		}
+		t.HeldBy, t.GivenBy = to, by
+		if err := w.write(ctx, &t); err != nil {
+			return t, err
+		}
+		w.handsChanged(ctx, other)
 		w.publishThing(ctx, TypeThingGiven, t, map[string]any{"from": by, "to": to})
 		w.showDone(ctx, st, "gives "+id+" to "+to)
 		return t, nil
@@ -240,78 +254,53 @@ func (w *World) write(ctx context.Context, t *Thing) error {
 // newcomer's appearance is.
 func (w *World) showThing(ctx context.Context, t Thing) {
 	w.show(ctx, t.Location, nil, func(o *state, organ string) []Record {
-		return on(visitOf(o.occ.Entered, t.Lies), ThingSeen(organ, t))
+		return on(visitOf(o.occ.Entered, t.Since), ThingSeen(organ, t))
 	})
 }
 
-// given tells st's body that it holds t now, or that t is otherwise than it
-// was: by is who gives it, whom the body may refuse (errRefused); empty, it is
-// the world's word.
-func (w *World) given(ctx context.Context, st *state, t Thing, by string) error {
-	if st == nil || st.self == nil {
-		return errGone // its coming in or body.made tells it all it holds
+// Holding is all a body in the world holds, by id, as its body is told it:
+// what it asks for, whatever came of its acts and of others'.
+func Holding(ctx context.Context, st Store, body string) ([]ToHolder, error) {
+	if _, err := st.Occupant(ctx, body); err != nil {
+		return nil, err
 	}
-	g := t.toHolder()
-	g.ID, g.By = "", by
-	if err := w.call(ctx, http.MethodPut, st.occ.Body+"/held/"+t.ID, g, nil); err != nil {
-		return err
-	}
-	w.Log.Info("holder told", "body", st.occ.Name, "thing", t.ID, "by", by)
-	return nil
-}
-
-// taken tells st's body that it holds id no more, by nobody's act.
-func (w *World) taken(ctx context.Context, st *state, id string) {
-	if st == nil || st.self == nil {
-		return
-	}
-	if err := w.call(ctx, http.MethodDelete, st.occ.Body+"/held/"+id, nil, nil); err != nil && !errors.Is(err, errGone) {
-		w.fail("holder not told", err, "body", st.occ.Name, "thing", id)
-	}
-}
-
-// tellAll tells st's body all it holds, whole, when it has it otherwise (its
-// self, just asked): a body come into the world, made anew, or that missed a
-// word.
-func (w *World) tellAll(ctx context.Context, st *state) {
-	if st == nil || st.self == nil {
-		return
-	}
-	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: st.occ.Name})
+	ts, err := st.Things(ctx, ThingFilter{HeldBy: body})
 	if err != nil {
-		w.fail("things unread", err, "body", st.occ.Name)
-		return
+		return nil, err
 	}
-	all, want := []ToHolder{}, []Held{}
+	out := make([]ToHolder, 0, len(ts))
 	for _, t := range ts {
-		g := t.toHolder()
-		all, want = append(all, g), append(want, Held{ID: g.ID, Description: g.Description, MCP: g.MCP})
+		out = append(out, t.toHolder())
 	}
-	byID := func(a, b Held) int { return strings.Compare(a.ID, b.ID) }
-	slices.SortFunc(want, byID) // the database's order may be another
-	slices.SortFunc(st.self.Held, byID)
-	if st.self.Held != nil && slices.Equal(st.self.Held, want) {
-		return
-	}
-	if err := w.call(ctx, http.MethodPut, st.occ.Body+"/held", map[string]any{"things": all}, nil); err != nil {
-		if !errors.Is(err, errGone) {
-			w.fail("holder not told", err, "body", st.occ.Name)
-		}
-		return
-	}
-	st.self.Held = want
-	w.Log.Info("holder told all", "body", st.occ.Name, "things", len(all))
+	return out, nil
 }
 
-// untell: st left the world, holding its things still; what it holds is
-// nobody's to say until it is back.
-func (w *World) untell(ctx context.Context, st *state) {
+// handsChanged has st's body ask what it holds: it is another now, by no act of
+// the body's own. A word that does not come is no harm: it asks by itself too.
+func (w *World) handsChanged(ctx context.Context, st *state) {
 	if st == nil || st.self == nil {
-		return
+		return // made, it asks
 	}
-	if err := w.call(ctx, http.MethodDelete, st.occ.Body+"/held", nil, nil); err != nil && !errors.Is(err, errGone) {
-		w.fail("holder not untold", err, "body", st.occ.Name)
+	if err := w.call(ctx, http.MethodPost, st.occ.Body+"/held", nil, nil); err != nil && !errors.Is(err, errGone) {
+		w.fail("holder not told", err, "body", st.occ.Name)
 	}
+}
+
+// full is whether a body that can hold hands things (0: no bound) holds as many,
+// and what, in words.
+func (w *World) full(ctx context.Context, body string, hands int) (bool, string, error) {
+	if hands <= 0 {
+		return false, "", nil
+	}
+	ts, err := w.Store.Things(ctx, ThingFilter{HeldBy: body})
+	if err != nil {
+		return false, "", err
+	}
+	var ids []string
+	for _, t := range ts {
+		ids = append(ids, t.ID)
+	}
+	return len(ids) >= hands, strings.Join(ids, ", "), nil
 }
 
 // inWords is an appearance's words, its text parts one after another on one
