@@ -29,6 +29,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /occupants/{body}", s.putOccupant)
 	m.HandleFunc("DELETE /occupants/{body}", s.deleteOccupant)
 	m.HandleFunc("POST /occupants/{body}/go", s.goThrough)
+	m.HandleFunc("GET /occupants/{body}/held", s.holding)
+	m.HandleFunc("GET /absent", s.absents)
+	m.HandleFunc("GET /absent/{body}", s.absent)
+	m.HandleFunc("DELETE /absent/{body}", s.forget)
 	m.HandleFunc("GET /things", s.things)
 	m.HandleFunc("GET /things/{id}", s.thing)
 	m.HandleFunc("PUT /things/{id}", s.putThing)
@@ -47,6 +51,11 @@ type view struct {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	h := s.World.Health()
+	if !s.World.read.Load() {
+		h["status"] = "starting" // who is where is not read yet
+		writeJSON(w, http.StatusServiceUnavailable, h)
+		return
+	}
 	h["status"] = "ok"
 	if occ, err := s.Store.Occupants(r.Context()); err == nil {
 		h["occupants"] = len(occ)
@@ -188,6 +197,46 @@ func (s *Server) deleteOccupant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// holding is what a body in the world holds, asked by the body: with what it
+// reaches a thing by.
+func (s *Server) holding(w http.ResponseWriter, r *http.Request) {
+	ts, err := Holding(r.Context(), s.Store, r.PathValue("body"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"things": ts})
+}
+
+func (s *Server) absents(w http.ResponseWriter, r *http.Request) {
+	all, err := s.Store.Absents(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if all == nil {
+		all = []Absent{}
+	}
+	writeJSON(w, http.StatusOK, all)
+}
+
+func (s *Server) absent(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Store.Absent(r.Context(), r.PathValue("body"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.Forget(r.Context(), r.PathValue("body")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // goThrough is an occupant going through an exit, its body asking: 200 with
 // where it is now, 409 with why it did not go.
 func (s *Server) goThrough(w http.ResponseWriter, r *http.Request) {
@@ -258,8 +307,8 @@ func (s *Server) deleteThing(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// moveThing is a thing moved by one in the world, its body asking: 200 with
-// the thing for who holds it now, 409 with why not.
+// moveThing is a thing moved by one in the world, its body asking: 204, or 409
+// with why not.
 func (s *Server) moveThing(how string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ By, To string }
@@ -268,11 +317,10 @@ func (s *Server) moveThing(how string) http.HandlerFunc {
 			return
 		}
 		id, ctx := r.PathValue("id"), r.Context()
-		var t Thing
 		var err error
 		switch how {
 		case "take":
-			t, err = s.World.Take(ctx, id, in.By)
+			_, err = s.World.Take(ctx, id, in.By)
 		case "drop":
 			_, err = s.World.Drop(ctx, id, in.By)
 		case "give":
@@ -282,11 +330,7 @@ func (s *Server) moveThing(how string) http.HandlerFunc {
 			fail(w, err)
 			return
 		}
-		if how != "take" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeJSON(w, http.StatusOK, t.toHolder())
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

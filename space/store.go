@@ -26,18 +26,26 @@ type Store interface {
 	Occupants(ctx context.Context) ([]Occupant, error)
 	Occupant(ctx context.Context, name string) (Occupant, error)
 	// PutOccupant puts the body in its location: prev is where it was (nil:
-	// it was nowhere). Entered is kept while the location is the same.
-	// ErrUnknownLocation when the location is not there.
+	// it was nowhere). Entered is kept while the location is the same. A
+	// location or a URL left out is the one it has, or, absent, had.
+	// ErrUnknownLocation when the location is not there, or none is known;
+	// ErrInvalid when no URL is.
 	PutOccupant(ctx context.Context, o Occupant) (now Occupant, prev *Occupant, err error)
-	// DeleteOccupant takes it out of the world: what it was, or ErrNotFound.
+	// DeleteOccupant takes it out of the world, where it was remembered: what
+	// it was, or ErrNotFound.
 	DeleteOccupant(ctx context.Context, name string) (Occupant, error)
+	// Absents are those who left the world and are not back, by name.
+	Absents(ctx context.Context) ([]Absent, error)
+	Absent(ctx context.Context, name string) (Absent, error)
+	// Forget is one of them not to come back where it was, or ErrNotFound.
+	Forget(ctx context.Context, name string) error
 
 	// Things by id, narrowed by f.
 	Things(ctx context.Context, f ThingFilter) ([]Thing, error)
 	Thing(ctx context.Context, id string) (Thing, error)
 	// PutThing writes it whole: prev is what it was (nil: it was not).
-	// Headers nil keeps those kept; Lies is kept while the location is the
-	// same. ErrUnknownLocation when it lies in a
+	// Headers nil keeps those kept; Since is kept while it lies or is held
+	// where it was. ErrUnknownLocation when it lies in a
 	// location that is not there.
 	PutThing(ctx context.Context, t Thing) (now Thing, prev *Thing, err error)
 	// DeleteThing takes it out of the world: what it was, or ErrNotFound.
@@ -97,6 +105,16 @@ ALTER TABLE things ADD COLUMN IF NOT EXISTS lies_since timestamptz NOT NULL DEFA
 -- UNIT-284: a location's exits, as they are told. Where one leads is no
 -- reference: it may be a location not made yet, or taken away since.
 ALTER TABLE locations ADD COLUMN IF NOT EXISTS exits jsonb NOT NULL DEFAULT '[]';
+-- UNIT-329: where one who left the world was. No reference to the location: it
+-- may be taken away meanwhile.
+CREATE TABLE IF NOT EXISTS absent (
+    body     text PRIMARY KEY,
+    location text NOT NULL,
+    url      text NOT NULL,
+    left_at  timestamptz NOT NULL DEFAULT now()
+);
+-- Who gave a held thing to its holder; '' when nobody did.
+ALTER TABLE things ADD COLUMN IF NOT EXISTS given_by text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS things_location ON things (location);
 CREATE INDEX IF NOT EXISTS things_held_by ON things (held_by);
 `
@@ -286,13 +304,23 @@ func (p *PGStore) PutOccupant(ctx context.Context, o Occupant) (Occupant, *Occup
 	case !errors.Is(err, ErrNotFound):
 		return Occupant{}, nil, err
 	}
+	var left Absent
+	if prev != nil {
+		left = Absent{Location: prev.Location, Body: prev.Body}
+	} else if left, err = scanAbsent(tx.QueryRow(ctx, `DELETE FROM absent WHERE body = $1 RETURNING `+absentCols, o.Name)); err != nil && !errors.Is(err, ErrNotFound) {
+		return Occupant{}, nil, err
+	}
+	o, err = o.filled(left)
+	if err != nil {
+		return Occupant{}, nil, err
+	}
 	now, err := scanOccupant(tx.QueryRow(ctx, `INSERT INTO occupants (body, location, url) VALUES ($1, $2, $3)
 		ON CONFLICT (body) DO UPDATE SET location = EXCLUDED.location, url = EXCLUDED.url,
 		  entered_at = CASE WHEN occupants.location = EXCLUDED.location THEN occupants.entered_at ELSE now() END
 		RETURNING `+occupantCols, o.Name, o.Location, o.Body))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
-		return Occupant{}, nil, ErrUnknownLocation
+		return Occupant{}, nil, fmt.Errorf("%w: %s", ErrUnknownLocation, o.Location)
 	}
 	if err != nil {
 		return Occupant{}, nil, err
@@ -301,15 +329,67 @@ func (p *PGStore) PutOccupant(ctx context.Context, o Occupant) (Occupant, *Occup
 }
 
 func (p *PGStore) DeleteOccupant(ctx context.Context, name string) (Occupant, error) {
-	return scanOccupant(p.pool.QueryRow(ctx, `DELETE FROM occupants WHERE body = $1 RETURNING `+occupantCols, name))
+	return scanOccupant(p.pool.QueryRow(ctx, `WITH gone AS (DELETE FROM occupants WHERE body = $1 RETURNING `+occupantCols+`),
+		kept AS (INSERT INTO absent (body, location, url) SELECT body, location, url FROM gone
+		  ON CONFLICT (body) DO UPDATE SET location = EXCLUDED.location, url = EXCLUDED.url, left_at = now())
+		SELECT `+occupantCols+` FROM gone`, name))
 }
 
-const thingCols = `id, appearance, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at, lies_since`
+// filled is o with what it leaves out as it was.
+func (o Occupant) filled(was Absent) (Occupant, error) {
+	if o.Location == "" {
+		o.Location = was.Location
+	}
+	if o.Body == "" {
+		o.Body = was.Body
+	}
+	switch {
+	case o.Location == "":
+		return o, fmt.Errorf("%w: %s was never in the world, say where it comes in", ErrUnknownLocation, o.Name)
+	case o.Body == "":
+		return o, fmt.Errorf("%w: %s was never in the world, say where its body is", ErrInvalid, o.Name)
+	}
+	return o, nil
+}
+
+const absentCols = `body, location, url, left_at`
+
+func scanAbsent(r pgx.Row) (Absent, error) {
+	var a Absent
+	err := r.Scan(&a.Name, &a.Location, &a.Body, &a.Left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Absent{}, ErrNotFound
+	}
+	a.Left = a.Left.UTC()
+	return a, err
+}
+
+func (p *PGStore) Absents(ctx context.Context) ([]Absent, error) {
+	rows, err := p.pool.Query(ctx, `SELECT `+absentCols+` FROM absent ORDER BY body`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Absent, error) { return scanAbsent(r) })
+}
+
+func (p *PGStore) Absent(ctx context.Context, name string) (Absent, error) {
+	return scanAbsent(p.pool.QueryRow(ctx, `SELECT `+absentCols+` FROM absent WHERE body = $1`, name))
+}
+
+func (p *PGStore) Forget(ctx context.Context, name string) error {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM absent WHERE body = $1`, name)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+const thingCols = `id, appearance, state, coalesce(location, ''), coalesce(held_by, ''), server, headers, made_at, lies_since, given_by`
 
 func scanThing(r pgx.Row) (Thing, error) {
 	var t Thing
 	var server, appearance []byte
-	err := r.Scan(&t.ID, &appearance, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made, &t.Lies)
+	err := r.Scan(&t.ID, &appearance, &t.State, &t.Location, &t.HeldBy, &server, &t.Headers, &t.Made, &t.Since, &t.GivenBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Thing{}, ErrNotFound
 	}
@@ -322,7 +402,7 @@ func scanThing(r pgx.Row) (Thing, error) {
 		}
 	}
 	t.Appearance = appearance
-	t.Made, t.Lies = t.Made.UTC(), t.Lies.UTC()
+	t.Made, t.Since = t.Made.UTC(), t.Since.UTC()
 	return t, nil
 }
 
@@ -361,13 +441,14 @@ func (p *PGStore) PutThing(ctx context.Context, t Thing) (Thing, *Thing, error) 
 	if t.Headers != nil {
 		headers, _ = json.Marshal(t.Headers)
 	}
-	now, err := scanThing(tx.QueryRow(ctx, `INSERT INTO things (id, appearance, state, location, held_by, server, headers)
-		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, coalesce($7::jsonb, '{}'))
+	now, err := scanThing(tx.QueryRow(ctx, `INSERT INTO things (id, appearance, state, location, held_by, server, headers, given_by)
+		VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, coalesce($7::jsonb, '{}'), $8)
 		ON CONFLICT (id) DO UPDATE SET appearance = EXCLUDED.appearance, state = EXCLUDED.state,
 		  location = EXCLUDED.location, held_by = EXCLUDED.held_by, server = EXCLUDED.server,
-		  headers = coalesce($7::jsonb, things.headers),
-		  lies_since = CASE WHEN things.location IS NOT DISTINCT FROM EXCLUDED.location THEN things.lies_since ELSE now() END
-		RETURNING `+thingCols, t.ID, []byte(t.Appearance), t.State, t.Location, t.HeldBy, server, headers))
+		  headers = coalesce($7::jsonb, things.headers), given_by = EXCLUDED.given_by,
+		  lies_since = CASE WHEN things.location IS NOT DISTINCT FROM EXCLUDED.location
+		    AND things.held_by IS NOT DISTINCT FROM EXCLUDED.held_by THEN things.lies_since ELSE now() END
+		RETURNING `+thingCols, t.ID, []byte(t.Appearance), t.State, t.Location, t.HeldBy, server, headers, t.GivenBy))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation
 		return Thing{}, nil, ErrUnknownLocation

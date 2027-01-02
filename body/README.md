@@ -24,9 +24,9 @@ process — the host — carries many bodies, made, changed and let go through
 What it is doing now it has in words beside its appearance, set by its head or through
 `/bodies/{name}/state` (`state.go`). It sleeps (`sleep.go`): its percepts stay off its stream until
 one of them, a hand, its head or its application (`/bodies/{name}/wake`) wakes it.
-What it holds is its own (`BODY_HANDS`): it picks up, drops and gives by asking space
-(`SPACE_URL`), and refuses a gift it has no room for; space tells it what it holds otherwise
-(`PUT /bodies/{name}/held`, `…/held/{thing}`). A held thing that is an MCP server has its tools
+It picks up, drops and gives by asking space (`SPACE_URL`), and asks it what it holds: when made, at its
+word (`POST /bodies/{name}/held`), after its own acts and now and then. How much fits is the host's
+(`BODY_HANDS`). On a host with no space whoever runs it tells the body (`PUT /bodies/{name}/held`, `…/held/{thing}`). A held thing that is an MCP server has its tools
 on the body's `/mcp` as `<thing>__<tool>`, every call its act, and what it shows (its resources,
 updated) on its eye as `urn:thing:<id>:`. How it is the body tells its own sense, `senses/proprioception`,
 and what its senses say is so now a head reads at `body://now`.

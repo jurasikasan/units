@@ -3,6 +3,7 @@ package space
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,12 +22,14 @@ type memStore struct {
 	mu   sync.Mutex
 	locs map[string]Location
 	occ  map[string]Occupant
+	abs  map[string]Absent
+	down bool // it fails
 	th   map[string]Thing
 	now  time.Time
 }
 
 func newMemStore(ls ...Location) *memStore {
-	m := &memStore{locs: map[string]Location{}, occ: map[string]Occupant{}, th: map[string]Thing{}, now: time.Unix(1795813200, 0).UTC()}
+	m := &memStore{locs: map[string]Location{}, occ: map[string]Occupant{}, abs: map[string]Absent{}, th: map[string]Thing{}, now: time.Unix(1795813200, 0).UTC()}
 	for _, l := range ls {
 		m.locs[l.Name] = l
 	}
@@ -92,6 +95,9 @@ func (m *memStore) DeleteLocation(_ context.Context, name string) error {
 func (m *memStore) Occupants(context.Context) ([]Occupant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.down {
+		return nil, errors.New("the store is down")
+	}
 	out := []Occupant{}
 	for _, o := range m.occ {
 		out = append(out, o)
@@ -113,13 +119,19 @@ func (m *memStore) Occupant(_ context.Context, name string) (Occupant, error) {
 func (m *memStore) PutOccupant(_ context.Context, o Occupant) (Occupant, *Occupant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var prev *Occupant
+	left := m.abs[o.Name]
+	if was, ok := m.occ[o.Name]; ok {
+		prev, left = &was, Absent{Location: was.Location, Body: was.Body}
+	}
+	o, err := o.filled(left)
+	if err != nil {
+		return Occupant{}, nil, err
+	}
 	if _, ok := m.locs[o.Location]; !ok {
 		return Occupant{}, nil, ErrUnknownLocation
 	}
-	var prev *Occupant
-	if was, ok := m.occ[o.Name]; ok {
-		prev = &was
-	}
+	delete(m.abs, o.Name)
 	m.now = m.now.Add(time.Second)
 	o.Entered = m.now
 	if prev != nil && prev.Location == o.Location {
@@ -137,7 +149,39 @@ func (m *memStore) DeleteOccupant(_ context.Context, name string) (Occupant, err
 		return Occupant{}, ErrNotFound
 	}
 	delete(m.occ, name)
+	m.now = m.now.Add(time.Second)
+	m.abs[name] = Absent{Name: name, Location: o.Location, Body: o.Body, Left: m.now}
 	return o, nil
+}
+
+func (m *memStore) Absents(context.Context) ([]Absent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Absent
+	for _, n := range sortedKeys(m.abs) {
+		out = append(out, m.abs[n])
+	}
+	return out, nil
+}
+
+func (m *memStore) Absent(_ context.Context, name string) (Absent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.abs[name]
+	if !ok {
+		return Absent{}, ErrNotFound
+	}
+	return a, nil
+}
+
+func (m *memStore) Forget(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.abs[name]; !ok {
+		return ErrNotFound
+	}
+	delete(m.abs, name)
+	return nil
 }
 
 func (m *memStore) Things(_ context.Context, f ThingFilter) ([]Thing, error) {
@@ -171,12 +215,12 @@ func (m *memStore) PutThing(_ context.Context, t Thing) (Thing, *Thing, error) {
 	}
 	var prev *Thing
 	m.now = m.now.Add(time.Second)
-	t.Made, t.Lies = m.now, m.now
+	t.Made, t.Since = m.now, m.now
 	if was, ok := m.th[t.ID]; ok {
 		prev = &was
 		t.Made = was.Made
-		if was.Location == t.Location {
-			t.Lies = was.Lies
+		if was.Location == t.Location && was.HeldBy == t.HeldBy {
+			t.Since = was.Since
 		}
 		if t.Headers == nil {
 			t.Headers = was.Headers
@@ -284,16 +328,16 @@ type bodies struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	self map[string]*Self
-	// holds is what each body holds, as space told it; full: it takes no gift.
+	// holds is what each body holds, as space answered it last.
 	holds map[string]map[string]ToHolder
-	full  map[string]bool
+	space http.Handler // whom it asks
 	// as is whom each mouth was paired as, by "mouth>target"; puts counts
 	// the pairings asked for.
 	as   map[string]string
 	puts int
 	got  []packet
 	port int
-	// told is what each body was told of what it holds, in order.
+	// told is what each body was answered of what it holds, in order.
 	told []string
 }
 
@@ -302,6 +346,9 @@ func inShort(g ToHolder) string {
 	out := g.ID + " (" + g.Description + ")"
 	if g.MCP != "" {
 		out += " @" + g.MCP
+	}
+	if g.By != "" {
+		out += " by " + g.By
 	}
 	return out
 }
@@ -315,33 +362,45 @@ func (b *bodies) heldTold() []string {
 	return out
 }
 
-// now makes the body's self say what it holds; under b.mu.
-func (b *bodies) now(name string) {
-	s := b.self[name]
-	s.Held = []Held{}
-	for _, k := range sortedKeys(b.holds[name]) {
-		g := b.holds[name][k]
-		s.Held = append(s.Held, Held{ID: k, Description: g.Description, MCP: g.MCP})
-	}
-}
-
-// acted is what a body does with its own hands when space moved a thing for it.
-func (b *bodies) acted(name, tool string, g ToHolder) {
+func (b *bodies) there(name string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if tool == "pick_up" {
-		if b.holds[name] == nil {
-			b.holds[name] = map[string]ToHolder{}
-		}
-		b.holds[name][g.ID] = g
-	} else {
-		delete(b.holds[name], g.ID)
+	return b.self[name] != nil
+}
+
+// asks is a body asking space what it holds.
+func (b *bodies) asks(name string) {
+	w := httptest.NewRecorder()
+	b.space.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/occupants/"+name+"/held", nil))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if w.Code == http.StatusNotFound {
+		b.told = append(b.told, name+" in no world")
+		delete(b.holds, name)
+		return
 	}
-	b.now(name)
+	var in struct{ Things []ToHolder }
+	if err := json.Unmarshal(w.Body.Bytes(), &in); err != nil || in.Things == nil {
+		b.t.Errorf("GET held: %d %s", w.Code, w.Body)
+	}
+	all := []string{}
+	b.holds[name] = map[string]ToHolder{}
+	for _, g := range in.Things {
+		b.holds[name][g.ID] = g
+		all = append(all, inShort(g))
+	}
+	b.told = append(b.told, name+" ="+strings.Join(all, ", "))
+}
+
+// bounds is how many things the body says it can hold.
+func (b *bodies) bounds(name string, hands int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.self[name].Hands = hands
 }
 
 func newBodies(t *testing.T) *bodies {
-	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]ToHolder{}, full: map[string]bool{}, as: map[string]string{}, port: 46000}
+	b := &bodies{t: t, self: map[string]*Self{}, holds: map[string]map[string]ToHolder{}, as: map[string]string{}, port: 46000}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bodies/{name}", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
@@ -420,71 +479,14 @@ func newBodies(t *testing.T) *bodies {
 		delete(s.Mouth.Words, r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	})
-	// held answers as body CONTRACT §2.8 does.
-	held := func(pattern string, do func(w http.ResponseWriter, r *http.Request, name string)) {
-		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			name := r.PathValue("name")
-			if b.self[name] == nil {
-				http.Error(w, "no such body", http.StatusNotFound)
-				return
-			}
-			if b.holds[name] == nil {
-				b.holds[name] = map[string]ToHolder{}
-			}
-			do(w, r, name)
-		})
-	}
-	held("PUT /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request, name string) {
-		var g ToHolder
-		_ = json.NewDecoder(r.Body).Decode(&g)
-		if g.By != "" && b.full[name] {
-			http.Error(w, "The hands of "+name+" are full.", http.StatusConflict)
+	// Its hands are another now: it asks space what they hold (body CONTRACT §2.8).
+	m.HandleFunc("POST /bodies/{name}/held", func(w http.ResponseWriter, r *http.Request) {
+		if name := r.PathValue("name"); b.there(name) {
+			b.asks(name)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		g.ID = r.PathValue("thing")
-		said := name + " +" + inShort(g)
-		if g.By != "" {
-			said += " by " + g.By
-		}
-		b.told = append(b.told, said)
-		g.By = ""
-		b.holds[name][g.ID] = g
-		b.now(name)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	held("DELETE /bodies/{name}/held/{thing}", func(w http.ResponseWriter, r *http.Request, name string) {
-		id := r.PathValue("thing")
-		if _, ok := b.holds[name][id]; !ok {
-			http.Error(w, "not held", http.StatusNotFound)
-			return
-		}
-		b.told = append(b.told, name+" -"+id)
-		delete(b.holds[name], id)
-		b.now(name)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	held("PUT /bodies/{name}/held", func(w http.ResponseWriter, r *http.Request, name string) {
-		var in struct{ Things []ToHolder }
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Things == nil {
-			t.Errorf("PUT held: %v %v", in, err)
-		}
-		all := []string{}
-		b.holds[name] = map[string]ToHolder{}
-		for _, g := range in.Things {
-			b.holds[name][g.ID] = g
-			all = append(all, inShort(g))
-		}
-		b.told = append(b.told, name+" ="+strings.Join(all, ", "))
-		b.now(name)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	held("DELETE /bodies/{name}/held", func(w http.ResponseWriter, r *http.Request, name string) {
-		b.told = append(b.told, name+" untold")
-		delete(b.holds, name)
-		b.self[name].Held = nil
-		w.WriteHeader(http.StatusNoContent)
+		http.Error(w, "no such body", http.StatusNotFound)
 	})
 	b.srv = httptest.NewServer(m)
 	t.Cleanup(b.srv.Close)

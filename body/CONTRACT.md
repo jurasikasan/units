@@ -86,7 +86,7 @@ broken off.
 | `<thing>__<tool>` | a held thing that has tools | the thing's own answer (§2.8) |
 
 Errors begin with a code: `bad_argument`, `asleep`, `nothing_to_say`, `speaking`, `timeout`,
-`space`, `thing`, `cancelled`. What hands and feet cannot do is told in plain words (§2.8).
+`space`, `thing`, `cancelled`; but see §2.8.
 
 **Which of these it has** is its application's to say: `{"allow": […], "deny": […]}`, in the spec
 (§2.6) or by `PUT /bodies/{name}/tools`, which replaces it whole on the living body: `200`, the filter
@@ -157,14 +157,15 @@ with nothing to say, or not within half a second of a change, is left out.
  "ears": [{"audio_in": "body:46000", "hearing_in": "http://body:8080/bodies/a/ear/in", "open": true, "sense": true, "session": "hs-7f…"}],
  "eyes": [{"video_in": "body:46002", "sight_in": "http://body:8080/bodies/a/eye/in", "open": true, "sense": true, "session": "sg-2c…"}],
  "mouth": {"open": true, "targets": {"b": "body:46004"}, "words": {"b": "http://body:8080/bodies/b/ear/in"}},
+ "hands": 2,
  "held": [{"id": "phone", "description": "a black phone", "mcp": "http://phone:8080/mcp", "answers": true, "tools": ["phone__dial"],
            "counts": {"connects": 1, "lost": 0, "tools_left_out": 0, "updates": 3, "posted": 3, "dropped": 0, "errors": 0}}]}
 ```
 
 `state` (§2.9) is absent when there is none. `sense`: a session is behind the organ now, `session`
 its id. `ears` and `eyes` may be empty, `mouth`, `words` and `taps` (on
-an ear or an eye, §2.7) absent. `held` is `null` when nobody told the body
-what it holds; a thing's headers are never told. A thing with no MCP has `answers: false`, no tools
+an ear or an eye, §2.7) absent. `hands` is `BODY_HANDS`; `held`
+`null` while nobody says what it holds; a thing's headers are never told. A thing with no MCP has `answers: false`, no tools
 and no `counts`.
 
 ### 2.5 `GET /bodies/<name>/events`
@@ -199,7 +200,7 @@ target or a tap, is 1–63 of `a-z0-9_-`, a letter or digit first.
 | Field | Meaning | Absent |
 |---|---|---|
 | `id` | the subject's uuid | uuid v5 (URL namespace) of `urn:units:body:<name>` |
-| `appearance` | what an observer perceives of it: OpenAI content parts, each with a `type` | none |
+| `appearance` | how it looks: OpenAI content parts, each with a `type` | none |
 | `description` | the same as one text part; not with `appearance`, and answered as `appearance` | |
 | `senses` | of `hearing`, `sight`, `proprioception`, those the host has | none |
 | `voice` | speaking's `voice_name`: it has a mouth | no mouth |
@@ -250,7 +251,7 @@ An organ it has not is `404`. `to` is a `host:port`, resolved by the `PUT`; `in`
 `409 closed`, the organ is closed; `503 no_sense`, no session is behind it; `502`, the sense did not
 answer.
 
-**A tap** is a device that gets a copy of what an ear or an eye takes: `to` its RTP (an eye's RTCP to
+**A tap** gets a copy of what an ear or an eye takes: `to` its RTP (an eye's RTCP to
 the port above), `in` its ready bus's packs, `POST`ed as they came.
 
 - A closed organ gives it nothing; an open one does, sense or no sense.
@@ -280,32 +281,37 @@ by its SSRC.
 
 ### 2.8 Hands: held things
 
-A body holds up to `BODY_HANDS` things. Where a thing is, and the body, is space's.
+Where a thing is, and the body, space alone knows; it keeps to `BODY_HANDS`.
 
-**The body asks space**, at `SPACE_URL` (space CONTRACT §6.2), with `by` its own name:
+**Its acts ask space**, at `SPACE_URL` (space CONTRACT §6.2), `by` its own name:
 
 | Act | Call | Done |
 |---|---|---|
-| `pick_up` | `POST /things/{id}/take` `{"by"}` | `200` `{"id", "description"?, "mcp"?, "headers"?}` |
+| `pick_up` | `POST /things/{id}/take` `{"by"}` | `204` |
 | `drop` | `POST /things/{id}/drop` `{"by"}` | `204` |
 | `give` | `POST /things/{id}/give` `{"by", "to"}` | `204` |
-| `go` | `POST /occupants/{name}/go` `{"from", "exit"}` (§6.5); `from` is where `GET /occupants/{name}` had it when the act was called | `200` |
+| `go` | `POST /occupants/{name}/go` `{"from", "exit"}` (§6.5); `from` is where `GET /occupants/{name}` had it at the call | `200` |
 
-Not done, the error is words for a model: the body's own (`Your hands are full: you hold
-<thing>, <thing>.`), or the `error` of space's `409`. `space: …` is any other failure, or 20 s without answer: it may have been done.
+Refused, the error is that of space's `409`, words for a model. `space: …` is any other
+failure, or 20 s without answer: it may be done.
 
-**Space tells the body**, each answered `204`:
+**What it holds** is what space answers to `GET /occupants/{name}/held` (space CONTRACT §6.3); in no
+world, `null`. It asks when made, after each act above, every `BODY_THING_CHECK`, and at
+`POST /bodies/{name}/held` (no content, `204`). While space is silent its last answer
+stands. A change that is not the body's own act is somebody else's (§2.1, §2.10).
+
+**With no `SPACE_URL`** whoever runs the host tells the body, each answered `204`; with one, `409
+space_knows: …`. Without one the `POST` is `409 no_space: …`.
 
 | Call | Meaning |
 |---|---|
-| `PUT /bodies/{name}/held/{thing}` `{"description"?, "mcp"?, "headers"?, "by"?}` | it holds this now. With `by`, a gift: `409` when the hands are full. Without, it is so. One held already is told anew |
+| `PUT /bodies/{name}/held/{thing}` `{"description"?, "mcp"?, "headers"?, "by"?}` | it holds this now. With `by`, a gift: `409` when the hands are full. One held already is told anew |
 | `DELETE /bodies/{name}/held/{thing}` | it holds it no more; `404` when it did not |
 | `PUT /bodies/{name}/held` `{"things": [{"id", …}]}` | all it holds; `[]`: nothing |
 | `DELETE /bodies/{name}/held` | nobody says now what it holds |
 
 A thing's id is 2–32 of `a-z0-9_-`, a letter first. `mcp` is an `http(s)` URL, absent for a thing
-with no tools; `headers` go with every request to it. Else `400`. A body
-made, anew too, does not know what it holds until it is told.
+with no tools; `headers` go with every request to it. Else `400`.
 
 **A thing with an `mcp`**, a streamable HTTP server, is connected after the answer. Its
 tools are then the body's, as `<thing>__<tool>`; one whose full name is not 1–64 of `a-zA-Z0-9_-`, or
@@ -318,8 +324,7 @@ answer it has none, and is asked again every `BODY_RETRY`; a call that fails on 
   sessions sees its request closed (go-sdk: `PropagateRequestCancellation`).
 - A thing taken away ends its act: `thing: you do not hold the book any more`.
 
-**What it shows**: the body subscribes to its resources, and posts each, when updated, to its own
-eye's ready bus: `bn` `urn:thing:<id>:`, `is_state: true`.
+**What it shows**: the body posts each of its resources, when updated, to its own eye's ready bus: `bn` `urn:thing:<id>:`, `is_state: true`.
 
 | Content | Record |
 |---|---|
@@ -327,8 +332,7 @@ eye's ready bus: `bn` `urn:thing:<id>:`, `is_state: true`.
 | `image/jpeg`, `image/png` | `frame`, `vd` base64url |
 | anything else | dropped |
 
-What a thing shows when picked up is not read until
-updated.
+Nothing is read before an update.
 
 ### 2.9 State
 
@@ -367,7 +371,7 @@ Asked again, nothing changes. Asleep:
 | `by` | What wakes it |
 |---|---|
 | `words` | another's speech, no `is_state`, with one of its `wake_words`, whole, in any case |
-| `hand` | a thing given, put into its hand or taken (§2.8); not the telling of all it holds |
+| `hand` | a thing given, put into its hand or taken (§2.8) |
 | `thing` | whatever a held thing shows its eye: a `silent` phone rings its alarms only |
 | `itself`, `host` | its head; its application |
 
@@ -388,7 +392,7 @@ A malformed value stops the start.
 | `REDIS_ADDR` | the streams | required |
 | `PORT` | everything over HTTP | `8080` |
 | `HEARING_MCP_URL`, `SIGHT_MCP_URL`, `PROPRIOCEPTION_MCP_URL`, `SPEAKING_MCP_URL` | the units its bodies are made of | empty: none has that |
-| `SPACE_URL` | where things are moved | empty: no `pick_up`, `drop`, `give`, `go` |
+| `SPACE_URL` | space (§2.8) | empty: no `pick_up`, `drop`, `give`, `go` |
 | `BODY_GROUP` | its consumer group; never shared by two hosts | `body_<BODY_NAME>`, or `bodies` |
 | `BODY_URL` | the base `hearing_in` and `sight_in` are given out with | `http://body:<PORT>` |
 | `BODY_ORGAN_HOST` | the host the organs are given out with | `body` |
@@ -398,9 +402,9 @@ A malformed value stops the start.
 | `BODY_SPEAK_TIMEOUT` | the longest phrase | `60s` |
 | `BODY_PAUSE_WAIT` | `pause_wait` of a spec with none | `0` |
 | `BODY_PHRASE_IDLE` | a growing phrase's wait for its next piece | `10s` |
-| `BODY_RETRY` | between tries of a sense or thing that is silent | `2s` |
+| `BODY_RETRY` | between tries of what is silent | `2s` |
 | `BODY_SENSE_CHECK` | how often a sense, and speaking in a phrase, is asked for its session | `5s` |
-| `BODY_THING_CHECK` | the same of a held thing's tools | `10s` |
+| `BODY_THING_CHECK` | the same of a held thing's tools, and of what is held | `10s` |
 | `BODY_STREAM_RETENTION` | how long a let-go body's stream stays; `0`: for ever | `24h` |
 | `BODY_STREAM_MAXLEN` | about how many entries it keeps; `0`: all | `10000` |
 

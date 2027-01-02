@@ -3,7 +3,6 @@ package body
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,12 +15,10 @@ import (
 func TestAnActsStartIsTold(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
-	a := startBody(t, rdb, Config{Name: "a", SpaceURL: "http://space.test"})
+	sp, phone := newFakeSpace(t), newFakeThing(t)
+	sp.puts(Given{ID: "phone", MCP: phone.http.URL})
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL})
 	head := client(t, a.srv.URL)
-	phone := newFakeThing(t)
-	if code, raw := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/phone", map[string]any{"mcp": phone.http.URL}); code != http.StatusNoContent {
-		t.Fatalf("PUT held/phone: %d %s", code, raw)
-	}
 	eventually(t, "the phone's tools", func() bool { return has(toolNames(t, head), "phone__dial") })
 
 	call(t, head, "skip_turn", nil)

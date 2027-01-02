@@ -27,8 +27,8 @@ func phone(where map[string]any) map[string]any {
 }
 
 // act is a body's act as space comes to know it: look_around off its stream;
-// go, pick_up, drop and give asked of space by the body, which then does with
-// its own hands what the answer says. It answers the refusal, or "".
+// go, pick_up, drop and give asked of space by the body, which then asks what it
+// holds. It answers the refusal, or "".
 func (r *rig) act(body, tool string, args map[string]string) string {
 	r.t.Helper()
 	if tool == "go" {
@@ -49,12 +49,8 @@ func (r *rig) act(body, tool string, args map[string]string) string {
 		var e struct{ Error string }
 		_ = json.Unmarshal(out, &e)
 		return e.Error
-	case http.StatusOK, http.StatusNoContent:
-		g := ToHolder{ID: args["thing"]}
-		if tool == "pick_up" {
-			_ = json.Unmarshal(out, &g)
-		}
-		r.bodies.acted(body, tool, g)
+	case http.StatusNoContent:
+		r.bodies.asks(body)
 	default:
 		r.t.Errorf("%s: %d %s", tool, code, out)
 	}
@@ -90,8 +86,9 @@ func TestThingsLieAndAreHeld(t *testing.T) {
 	same(t, "which is its act's answer: no eye is told", len(r.bodies.taken()), 0)
 
 	r.act("a", "pick_up", map[string]string{"thing": "phone"})
-	same(t, "a picks it up: answered what it is, its url and header", r.bodies.held("a"), map[string]ToHolder{
-		"phone": {ID: "phone", Description: "a black phone with a cracked screen", MCP: "http://phone:8080/mcp", Headers: map[string]string{"Authorization": "Bearer t0ken"}}})
+	tel, _ := r.store.Thing(context.Background(), "phone")
+	same(t, "a picks it up: what it is, its url and header, since when", r.bodies.held("a"), map[string]ToHolder{
+		"phone": {ID: "phone", Description: "a black phone with a cracked screen", MCP: "http://phone:8080/mcp", Headers: map[string]string{"Authorization": "Bearer t0ken"}, Since: tel.Since}})
 	code, out = r.do(http.MethodGet, "/things?held_by=a", nil)
 	var ts []Thing
 	_ = json.Unmarshal(out, &ts)
@@ -132,12 +129,8 @@ func TestThingsLieAndAreHeld(t *testing.T) {
 
 	made := r.bodies.make("c", "a dog", true)
 	r.event("c", "body.made", map[string]any{"body": made})
-	same(t, "c made anew: told all it holds", len(r.bodies.held("c")), 1)
-
-	r.bodies.acted("c", "drop", ToHolder{ID: "phone"})
-	r.bodies.acted("a", "pick_up", ToHolder{ID: "stray", MCP: "http://x/mcp"})
-	r.world.Reconcile(context.Background())
-	same(t, "a reconcile makes good a word missed, and takes what one does not hold", []int{len(r.bodies.held("c")), len(r.bodies.held("a"))}, []int{1, 0})
+	r.bodies.asks("c")
+	same(t, "c made anew asks, and holds it still", len(r.bodies.held("c")), 1)
 
 	code, _ = r.do(http.MethodDelete, "/things/phone", nil)
 	same(t, "a thing removed: 204, out of c's hands", []any{code, len(r.bodies.held("c"))}, []any{204, 0})
@@ -207,7 +200,7 @@ func TestThoseThereSeeWhoDidIt(t *testing.T) {
 }
 
 // What cannot be taken is refused in words that are true, as the act's answer;
-// how much one holds is its body's to say.
+// how much one can hold is its body's to say, how much it holds is space's.
 func TestRefusedTruthfully(t *testing.T) {
 	r := newRig(t)
 	r.bodies.make("a", "a tall woman", true)
@@ -224,20 +217,26 @@ func TestRefusedTruthfully(t *testing.T) {
 	same(t, "what a source's words name", pick("a", "ship"), "Nothing called ship can be picked up here.")
 	same(t, "a source by its name", pick("a", "painting"), "The painting is part of the place and cannot be picked up.")
 	same(t, "no eye is told, nobody sees it", len(r.bodies.taken()), 0)
-	for _, id := range []string{"cup", "key", "lamp"} {
-		same(t, "space counts no hands: "+id, pick("a", id), "")
-	}
-	same(t, "one asked again, its answer lost, is its still", pick("a", "cup"), "")
+	same(t, "a body that says no bound has none", []string{pick("a", "key"), pick("a", "cup"), pick("a", "lamp")}, []string{"", "", ""})
+	same(t, "what it holds already", pick("a", "cup"), "You hold the cup already.")
 	same(t, "another reaching for it is too late", pick("b", "cup"), "Nothing called cup can be picked up here.")
-	same(t, "the one who acts is answered, not told", r.bodies.heldTold(), []string(nil))
+	r.act("a", "drop", map[string]string{"thing": "lamp"})
+	made := r.bodies.make("a", "a tall woman", true)
+	r.bodies.bounds("a", 2)
+	made.Hands = 2
+	r.event("a", "body.made", map[string]any{"body": made})
+	same(t, "two hands, both full", pick("a", "lamp"), "Your hands are full: you hold cup, key.")
+	same(t, "told of what is not there before of its hands", pick("a", "ship"), "Nothing called ship can be picked up here.")
+	same(t, "b takes it", pick("b", "lamp"), "")
+	r.bodies.heldTold()
 
-	r.bodies.full["b"] = true
+	r.bodies.bounds("b", 1)
 	r.bodies.taken()
 	give := map[string]string{"thing": "cup", "to": "b"}
-	same(t, "a gift its body does not take", r.act("a", "give", give), "The hands of b are full.")
+	same(t, "a gift it has no room for", r.act("a", "give", give), "The hands of b are full.")
 	cup, _ := r.store.Thing(context.Background(), "cup")
-	same(t, "nothing changed hands, nobody saw it", []any{cup.HeldBy, len(r.bodies.taken())}, []any{"a", 0})
-	r.bodies.full["b"] = false
+	same(t, "nothing changed hands, nobody saw it or was told", []any{cup.HeldBy, len(r.bodies.taken()), len(r.bodies.heldTold())}, []any{"a", 0, 0})
+	r.bodies.bounds("b", 2)
 	r.bodies.letGo("b")
 	same(t, "nor one whose body is not on its host", r.act("a", "give", give), "b cannot take it now.")
 	same(t, "to itself", r.act("a", "give", map[string]string{"thing": "cup", "to": "a"}), "You hold the cup already.")

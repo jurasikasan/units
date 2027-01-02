@@ -15,6 +15,7 @@ func TestWhatTheBodyIsDoing(t *testing.T) {
 	rdb := testRedis(t)
 	in := newFakeWithin(t, rdb)
 	sp := newFakeSpace(t)
+	sp.at = "" // what it holds nobody says
 	a := startBody(t, rdb, Config{Name: "a", ProprioceptionURL: in.srv.URL, SpaceURL: sp.srv.URL})
 	head := client(t, a.srv.URL)
 	api := func(method string, body any, want int) string {

@@ -3,8 +3,9 @@
 #   - A is made with an eye (sight behind it); its tools are its own: pick_up,
 #     drop, give, go among them, nothing of a phone;
 #   - A's pick_up("phone"): its body asks space (the demo), POST
-#     /things/phone/take, which answers the phone's MCP URL and its token; one
-#     space refuses is the act's own answer, in space's words;
+#     /things/phone/take, and then what A holds, GET /occupants/a/held, which
+#     answers the phone's MCP URL and its token; one space refuses is the act's
+#     own answer, in space's words;
 #   - the phone's tools appear on A's /mcp as phone__dial, phone__hang_up;
 #     GET /bodies/a tells it held and answering, and never its token;
 #   - A calls phone__dial("112") through its own MCP: the phone's answer, and
@@ -12,10 +13,11 @@
 #   - the screen the call changed comes back as A's own sight: a
 #     sightrecog.recognition-complete from /bodies/a/sight whose source is
 #     urn:thing:phone: and whose text is the screen's;
-#   - B gives A a cup and a key (PUT /bodies/a/held/…, by b): A's two hands
-#     take the one, holding the phone, and refuse the other;
+#   - B gives A a cup: space has it, says that something changed (POST
+#     /bodies/a/held), and A asks; one put there with no word said is found by
+#     itself; nobody but space says what A holds (409 space_knows);
 #   - A's drop("phone") is asked of space too; its tools are gone from A's
-#     /mcp.
+#     /mcp, and what A holds is space's list.
 set -eu
 exec python3 -u - <<'PY'
 import json, sys, threading
@@ -31,17 +33,30 @@ r = Redis()
 ASKED = []
 
 
+LIES = {"phone": {"description": "a black phone", **PHONE}}  # where A is
+HELD = {}  # by A, as GET /occupants/a/held tells it
+
+
 class Space(BaseHTTPRequestHandler):
-    """Space, as far as a body asks it: the phone lies here, nothing else does."""
+    """Space, as far as a body asks it: what lies here, and what A holds."""
+
+    def do_GET(self):
+        if self.path == "/occupants/a/held":
+            return self.answer(200, {"things": [{"id": k, "since": "2027-01-01T00:00:00Z", **v} for k, v in sorted(HELD.items())]})
+        self.answer(404, {"error": "not_found: " + self.path})
 
     def do_POST(self):
         by = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         ASKED.append((self.path, by))
-        code, out = 204, b""
-        if not self.path.startswith("/things/phone/"):
-            code, out = 409, json.dumps({"error": "Nothing called ship can be picked up here."}).encode()
-        elif self.path.endswith("/take"):
-            code, out = 200, json.dumps({"id": "phone", "description": "a black phone", **PHONE}).encode()
+        _, _, thing, how = self.path.split("/")
+        here, there = (LIES, HELD) if how == "take" else (HELD, LIES)
+        if thing not in here:
+            return self.answer(409, {"error": f"Nothing called {thing} can be picked up here."})
+        there[thing] = here.pop(thing)
+        self.answer(204)
+
+    def answer(self, code, what=None):
+        out = b"" if what is None else json.dumps(what).encode()
         self.send_response(code)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -105,18 +120,26 @@ check(e["ce_source"] == "/bodies/a/sight" and "calling 112" in e["data"]["text"]
       and e["data"]["input_type"] == "description",
       "the screen the call changed is A's own sight, its source the phone (urn:thing:phone:)")
 
-code, _ = send("PUT", H + "/bodies/a/held/cup", {"description": "a cup", "by": "b"})
-check(code == 204, "A is given a cup")
-code, out = send("PUT", H + "/bodies/a/held/key", {"description": "a key", "by": "b"})
-check(code == 409 and out.strip() == "The hands of a are full.", f"and no third thing: {out}")
-code, _ = send("DELETE", H + "/bodies/a/held/cup")
-check(code == 204, "space takes the cup away")
+def ids():
+    return [t["id"] for t in get(H + "/bodies/a")["held"]]
+
+
+HELD["cup"] = {"description": "a cup", "by": "b"}
+code, _ = send("POST", H + "/bodies/a/held")
+check(code == 204 and ids() == ["cup", "phone"], f"b gives A a cup: at space's word A asks, and holds {ids()}")
+del HELD["cup"]
+HELD["key"] = {"description": "a key"}
+wait("A to find the cup gone and a key there, with no word said", lambda: ids() == ["key", "phone"], seconds=15)
+check("phone__dial" in tools(), "the phone stays as it was, its tools on A's MCP")
+code, out = send("PUT", H + "/bodies/a/held/stone", {"description": "a stone"})
+check(code == 409 and out.startswith("space_knows") and ids() == ["key", "phone"], f"nobody but space says what A holds: {out.strip()}")
+del HELD["key"]
 
 out = tool(MCP, "drop", {"thing": "phone"})
 check(out == {"thing": "phone"} and ASKED[-1] == ("/things/phone/drop", {"by": "a"}) and acts(r.entries("body_a_events"), "drop"),
       "A's drop(phone) asks space, and is an act on its stream")
 names = tools()
-check(not [n for n in names if n.startswith("phone__")] and get(H + "/bodies/a")["held"] == [],
+check(not [n for n in names if n.startswith("phone__")] and ids() == [],
       f"let go, the phone's tools are gone from A's MCP: {names}")
 print("PASS")
 PY

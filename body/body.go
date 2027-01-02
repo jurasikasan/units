@@ -62,8 +62,10 @@ type Self struct {
 	// State is what it is doing now (§2.9); nothing said: absent.
 	State *State `json:"state,omitempty"`
 	// Held is what is in its hands (§2.8), by id, never its headers; null
-	// when nobody told it.
+	// when nobody says.
 	Held []Held `json:"held"`
+	// Hands is how many things they can hold; 0: no bound.
+	Hands int `json:"hands"`
 }
 
 // Counts are what GET /health reports.
@@ -121,10 +123,13 @@ type Body struct {
 	srv     *mcp.Server                // what a head sees; a held thing's tools come and go on it
 	lifeCtx context.Context
 	handsMu sync.Mutex
-	held    map[string]*thing // what is in its hands, by id
-	told    bool              // it knows what they hold: somebody told it
-	asked   *asking           // the thing space is being asked to move; nil: none
+	held    map[string]*thing // what is in its hands, by id, as space answered last, or was told
+	told    bool              // it knows what they hold
+	own     string            // the thing an act of its own is moving; empty: none
 	space   *http.Client      // for asking space
+	askLock sync.Mutex        // one asking of what the hands hold at a time
+	// askAgain: ask it before it is time to.
+	askAgain chan struct{}
 
 	state     *State     // what it is doing now, under handsMu; nil: nothing said
 	stateLock sync.Mutex // one change of it at a time, its event included
@@ -157,7 +162,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 	b := &Body{Cfg: cfg, Redis: rdb, HTTP: client, Log: log, Counts: &Counts{},
 		mine: map[string]*sense{}, spoken: map[string]chan map[string]any{},
 		ready: make(chan struct{}), held: map[string]*thing{},
-		space: &http.Client{}, feel: make(chan struct{}, 1), changedAt: time.Now().UTC().Truncate(time.Millisecond)}
+		space: &http.Client{}, askAgain: make(chan struct{}, 1), feel: make(chan struct{}, 1), changedAt: time.Now().UTC().Truncate(time.Millisecond)}
 	b.tools.Store(&cfg.Tools)
 	// A sense's session may wait on a door for as long as an act does.
 	doorClient := &http.Client{Timeout: cfg.SpeakTimeout + 10*time.Second}
@@ -204,7 +209,7 @@ func New(cfg Config, rdb *redis.Client, client *http.Client, log *slog.Logger) *
 // stay put while the senses' sessions come and go.
 func (b *Body) Self() Self {
 	s := Self{ID: b.Cfg.ID.String(), Name: b.Cfg.Name, Appearance: b.Cfg.Appearance, Ears: []Ear{}, Eyes: []Eye{},
-		State: b.State(), Held: b.HeldThings()}
+		State: b.State(), Held: b.HeldThings(), Hands: b.Cfg.Hands}
 	if o := b.organs.ear; o != nil {
 		v := o.view()
 		s.Ears = append(s.Ears, Ear{AudioIn: v.Address, HearingIn: b.readyURL("ear"), Open: v.Open, Sense: v.Sense, Session: v.Session, Taps: v.Taps})
@@ -249,6 +254,10 @@ func (b *Body) live(ctx context.Context) {
 	if b.within != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); b.feeling(ctx) }()
+	}
+	if b.Cfg.SpaceURL != "" {
+		wg.Add(1)
+		go func() { defer wg.Done(); b.keepHands(ctx) }()
 	}
 	for _, s := range b.senses() {
 		wg.Add(1)

@@ -21,16 +21,8 @@ type Self struct {
 	Mouth       *Mouth  `json:"mouth"`
 	// State is what it is doing now; nil: nothing said.
 	State *Doing `json:"state,omitempty"`
-	// Held is what it holds as it knows it (body CONTRACT §2.8), by id; nil
-	// when nobody told it.
-	Held []Held `json:"held"`
-}
-
-// Held is a thing a body holds, as far as space reads it.
-type Held struct {
-	ID          string `json:"id"`
-	Description string `json:"description,omitempty"`
-	MCP         string `json:"mcp,omitempty"`
+	// Hands is how many things it can hold; 0: it says no bound.
+	Hands int `json:"hands,omitempty"`
 }
 
 // Organ is an ear or an eye: where it takes input, whether it is open, and
@@ -211,7 +203,7 @@ func Scene(loc Location, organ, me string, here []Here, things []Thing) []Record
 		sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
 		for _, t := range ts {
 			if t.Location == loc.Name {
-				out = append(out, on(visitOf(mine, t.Lies), ThingSeen(organ, t))...)
+				out = append(out, on(visitOf(mine, t.Since), ThingSeen(organ, t))...)
 			}
 		}
 		for _, o := range byName(here) {

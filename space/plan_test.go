@@ -75,7 +75,7 @@ func TestSceneArrivalsPerSense(t *testing.T) {
 		{"eve", "tavern", &Self{Description: "an old woman with a lantern"}, at(5)},
 	}
 	things := []Thing{
-		{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone on the table"},{"type":"image_url","image_url":{"url":"` + img + `"}}]`), Location: "tavern", Lies: at(6)},
+		{ID: "phone", Appearance: json.RawMessage(`[{"type":"text","text":"a phone on the table"},{"type":"image_url","image_url":{"url":"` + img + `"}}]`), Location: "tavern", Since: at(6)},
 		{ID: "key", Appearance: Words("a key"), Location: "square"},
 		{ID: "ring", Appearance: Words("a ring"), HeldBy: "bob"},
 	}
@@ -188,7 +188,6 @@ func TestLocationCheck(t *testing.T) {
 	}
 	for _, o := range []Occupant{
 		{Name: "A", Location: "tavern", Body: "http://bodies:8080/bodies/a"},
-		{Name: "a", Body: "http://bodies:8080/bodies/a"},
 		{Name: "a", Location: "tavern", Body: "bodies:8080"},
 	} {
 		if _, err := CheckOccupant(o); err == nil {

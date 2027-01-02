@@ -8,7 +8,8 @@ name: space-things
 # things.sh is the application and the heads: it registers the phone with
 # its server.json, puts bodies in locations, and has them pick it up, give
 # it, drop it; whoever runs the world breaks it. With SCENE=dozing it is dozing.sh
-# instead: one dozes off at a desk in front of another.
+# instead: one dozes off at a desk in front of another. truth.sh runs its own scene
+# on it, stopping and starting what is here.
 #   docker compose -f space/showcase/things.yaml up --build --abort-on-container-exit --exit-code-from demo
 #   docker compose -f space/showcase/things.yaml down -v
 services:
@@ -97,5 +98,5 @@ services:
     depends_on:
       space: {condition: service_healthy}
       bodies: {condition: service_healthy}
-    volumes: [./things.sh:/things.sh:ro, ./dozing.sh:/dozing.sh:ro, ./lib.py:/lib.py:ro]
+    volumes: [./things.sh:/things.sh:ro, ./dozing.sh:/dozing.sh:ro, ./truth.py:/truth.py:ro, ./lib.py:/lib.py:ro]
     entrypoint: ["sh", "/${SCENE:-things}.sh"]

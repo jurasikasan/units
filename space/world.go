@@ -66,6 +66,7 @@ type World struct {
 	Counts      Counts
 	mu          sync.Mutex
 	here        map[string]*state
+	read        atomic.Bool  // here is what the store has: nothing is done before
 	errLast     atomic.Value // string
 }
 
@@ -93,7 +94,8 @@ func (st *state) seen() json.RawMessage {
 	return st.looks
 }
 
-// NewWorld is a world with nobody in it until Reload.
+// NewWorld is a world that reads who is in it at Reload, or before the first
+// thing done in it.
 func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
 	return &World{Store: st, Pub: pub, Follow: f, Log: log,
 		Client: &http.Client{Timeout: 10 * time.Second}, here: map[string]*state{}}
@@ -102,19 +104,33 @@ func NewWorld(st Store, pub Publisher, f Follower, log *slog.Logger) *World {
 var (
 	errGone    = errors.New("the body is not on its host")
 	errNoSense = errors.New("no sense behind the organ")
-	errRefused = errors.New("refused") // an organ closed, a gift not taken
+	errRefused = errors.New("refused") // an organ closed
 )
 
 // Reload is space's start: every occupant as kept, its stream followed from
 // now, its body asked; every mouth paired anew, and what is there sent to
 // every occupant's every perceiving organ, as a look_around of each.
 func (w *World) Reload(ctx context.Context) error {
-	occs, err := w.Store.Occupants(ctx)
-	if err != nil {
-		return err
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.reload(ctx)
+}
+
+// ready has who is in the world read before anything is done in it: a store that
+// failed at the start leaves no world with nobody in it. Under w.mu.
+func (w *World) ready(ctx context.Context) error {
+	if w.read.Load() {
+		return nil
+	}
+	return w.reload(context.WithoutCancel(ctx))
+}
+
+func (w *World) reload(ctx context.Context) error {
+	occs, err := w.Store.Occupants(ctx)
+	if err != nil {
+		w.fail("occupants unread", err)
+		return err
+	}
 	w.here = map[string]*state{}
 	for _, o := range occs {
 		st := &state{occ: o, owed: map[string]bool{}}
@@ -130,9 +146,9 @@ func (w *World) Reload(ctx context.Context) error {
 			st.self.Mouth.Words = nil
 		}
 	}
+	w.read.Store(true)
 	w.pairAll(ctx)
 	for _, st := range w.sorted() {
-		w.tellAll(ctx, st)
 		w.look(ctx, st, st.self.Perceiving())
 	}
 	w.Log.Info("reloaded", "occupants", len(occs))
@@ -148,6 +164,10 @@ func (w *World) turn(ctx context.Context) (context.Context, func(), error) {
 		w.mu.Unlock()
 		return nil, nil, fmt.Errorf("not begun: %w", err)
 	}
+	if err := w.ready(ctx); err != nil {
+		w.mu.Unlock()
+		return nil, nil, err
+	}
 	return context.WithoutCancel(ctx), w.mu.Unlock, nil
 }
 
@@ -161,15 +181,20 @@ func (w *World) refused(err error, about ...any) {
 }
 
 // PutOccupant is an occupant come in, or moved, by whoever runs the world
-// (its PUT): prev is where it was. Kept and done under the one lock, so an
+// (its PUT): prev is where it was. No location: where it is, or, come back into
+// the world, where it was; so to ask that it be in the world never moves it. Kept and done under the one lock, so an
 // act that moves it (go) comes before or after, never between. The same again
 // waits for nobody and does nothing.
 func (w *World) PutOccupant(ctx context.Context, o Occupant) (now Occupant, prev *Occupant, err error) {
-	if is, err := w.Store.Occupant(ctx, o.Name); err == nil && is.Location == o.Location && is.Body == o.Body {
+	if is, err := w.Store.Occupant(ctx, o.Name); err == nil && w.read.Load() &&
+		(o.Location == "" || is.Location == o.Location) && (o.Body == "" || is.Body == o.Body) {
 		return is, &is, nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ready(ctx); err != nil {
+		return Occupant{}, nil, err
+	}
 	now, prev, err = w.Store.PutOccupant(ctx, o)
 	if err == nil && (prev == nil || prev.Location != now.Location || prev.Body != now.Body) {
 		w.enter(ctx, now, prev, put)
@@ -190,9 +215,6 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 	was := w.here[now.Name]
 	if was != nil {
 		st.self = was.self
-		if was.occ.Body != now.Body {
-			w.untell(ctx, was) // its things go with it, to its body where it is now
-		}
 		if was.occ.Location == now.Location {
 			st.looks = was.seen()
 		}
@@ -210,7 +232,9 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 	}
 	w.Log.Info("entered", "body", now.Name, "location", now.Location, "made", st.self != nil)
 	w.pairAll(ctx)
-	w.tellAll(ctx, st)
+	if was == nil || was.occ.Body != now.Body {
+		w.handsChanged(ctx, st)
+	}
 	if how.came != "" {
 		w.showDone(ctx, st, how.came)
 	}
@@ -218,18 +242,21 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 }
 
 // DeleteOccupant is an occupant gone out of the world (its DELETE): its mouth
-// unpaired, the others' mouths unpaired from its ear. ErrNotFound when it was
-// not in it.
+// unpaired, the others' mouths unpaired from its ear. Where it was is kept, and
+// what it holds. ErrNotFound when it was not in it.
 func (w *World) DeleteOccupant(ctx context.Context, name string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.ready(ctx); err != nil {
+		return err
+	}
 	o, err := w.Store.DeleteOccupant(ctx, name)
 	if err != nil {
 		return err
 	}
 	w.publish(ctx, TypeLeft, o)
 	st := w.here[o.Name]
-	w.untell(ctx, st)
+	w.handsChanged(ctx, st) // in no world, it holds what nobody can say
 	delete(w.here, o.Name)
 	w.Follow.Unfollow(o.Name)
 	if st != nil && st.self != nil && st.self.Mouth != nil {
@@ -269,6 +296,9 @@ func (w *World) showDone(ctx context.Context, st *state, what string) {
 func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.ready(ctx) != nil {
+		return
+	}
 	st := w.here[body]
 	if st == nil {
 		return
@@ -286,7 +316,6 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		st.self, st.owed = &d.Body, map[string]bool{}
 		w.Log.Info("made", "body", body)
 		w.pairAll(ctx)
-		w.tellAll(ctx, st)
 		w.arrive(ctx, st)
 	case "body.let-go":
 		w.Counts.Events.Add(1)
@@ -397,6 +426,9 @@ func (w *World) look(ctx context.Context, st *state, organs []string) {
 func (w *World) Reconcile(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.ready(ctx) != nil {
+		return
+	}
 	var arrived []*state
 	for _, st := range w.sorted() {
 		self, err := w.self(ctx, st)
@@ -412,9 +444,6 @@ func (w *World) Reconcile(ctx context.Context) {
 		}
 	}
 	w.pairAll(ctx)
-	for _, st := range w.sorted() {
-		w.tellAll(ctx, st)
-	}
 	for _, st := range arrived {
 		w.arrive(ctx, st)
 	}

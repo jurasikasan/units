@@ -73,8 +73,13 @@ func main() {
 	go func() {
 		// A restart is a hard reload: everything paired, what is there sent
 		// to every occupant's every perceiving organ.
-		if err := world.Reload(ctx); err != nil {
-			log.Error("reload failed: occupants unread", "err", err.Error())
+		for err := world.Reload(ctx); err != nil; err = world.Reload(ctx) {
+			log.Error("reload failed, trying again", "err", err.Error())
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
 		}
 		go streams.Run(ctx, world.BodyEvent)
 		t := time.NewTicker(every)

@@ -32,9 +32,11 @@ type Thing struct {
 	// the world, kept, sent to the holder's body, never told.
 	Headers map[string]string `json:"-"`
 	Made    time.Time         `json:"made_at"`
-	// Lies is since when it lies in Location, for the mark of a visit
-	// (visitOf); of a held thing, since when it does not lie anywhere.
-	Lies time.Time `json:"-"`
+	// Since is since when it lies, or is held, where it is: for the mark of a
+	// visit (visitOf), and for its holder to know it was out of its hands.
+	Since time.Time `json:"-"`
+	// GivenBy is who gave it to its holder; empty when nobody did.
+	GivenBy string `json:"-"`
 }
 
 // A thing's states.
@@ -103,14 +105,15 @@ func (t Thing) Check() (Thing, error) {
 	return t, nil
 }
 
-// ToHolder is a thing as its holder's body is told it (body CONTRACT §2.8):
+// ToHolder is a thing as its holder's body is told it, asking (CONTRACT §6.3):
 // what it looks like in words and, when it works, where its MCP is reached.
 type ToHolder struct {
-	ID          string            `json:"id,omitempty"`
+	ID          string            `json:"id"`
 	Description string            `json:"description,omitempty"`
 	MCP         string            `json:"mcp,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
-	By          string            `json:"by,omitempty"` // who gives it
+	By          string            `json:"by,omitempty"` // who gave it
+	Since       time.Time         `json:"since"`
 }
 
 // reach is where t's server is reached: its streamable-http remote's url, and
@@ -167,7 +170,7 @@ func (t Thing) toHolder() ToHolder {
 	if t.State == Whole && t.Server != nil {
 		g, _ = t.reach() // held to its shape when it was put
 	}
-	g.ID, g.Description = t.ID, inWords(t.Appearance)
+	g.ID, g.Description, g.By, g.Since = t.ID, inWords(t.Appearance), t.GivenBy, t.Since
 	return g
 }
 

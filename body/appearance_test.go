@@ -44,7 +44,7 @@ func TestSpecAppearance(t *testing.T) {
 		t.Fatalf("none: %s %v", cfg.Appearance, err)
 	}
 	self, _ := json.Marshal(Self{Name: "olaf"})
-	if string(self) != `{"id":"","name":"olaf","ears":null,"eyes":null,"held":null}` {
+	if string(self) != `{"id":"","name":"olaf","ears":null,"eyes":null,"held":null,"hands":0}` {
 		t.Fatalf("self with no appearance: %s", self)
 	}
 
