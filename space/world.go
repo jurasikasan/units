@@ -139,6 +139,27 @@ func (w *World) Reload(ctx context.Context) error {
 	return nil
 }
 
+// turn waits for the one lock, for an act a body asks for. Who stopped waiting
+// before it came has nothing done (the error); once begun an act is done whole,
+// whoever asked still there or not.
+func (w *World) turn(ctx context.Context) (context.Context, func(), error) {
+	w.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		w.mu.Unlock()
+		return nil, nil, fmt.Errorf("not begun: %w", err)
+	}
+	return context.WithoutCancel(ctx), w.mu.Unlock, nil
+}
+
+// refused counts and logs an act that was refused.
+func (w *World) refused(err error, about ...any) {
+	var why Refusal
+	if errors.As(err, &why) {
+		w.Counts.Refused.Add(1)
+		w.Log.Info("refused", append(about, "why", string(why))...)
+	}
+}
+
 // PutOccupant is an occupant come in, or moved, by whoever runs the world
 // (its PUT): prev is where it was. Kept and done under the one lock, so an
 // act that moves it (go) comes before or after, never between. The same again
@@ -183,6 +204,9 @@ func (w *World) enter(ctx context.Context, now Occupant, prev *Occupant, how goi
 	w.follow(ctx, now.Name) // before asking the body: a body.made after this is read
 	if self, err := w.self(ctx, st); err == nil || errors.Is(err, errGone) {
 		st.self = self
+	}
+	if how.afoot && st.self != nil {
+		st.self.State = nil // its body says so once it has its answer
 	}
 	w.Log.Info("entered", "body", now.Name, "location", now.Location, "made", st.self != nil)
 	w.pairAll(ctx)
@@ -342,17 +366,10 @@ func (w *World) BodyEvent(ctx context.Context, body, typ string, data []byte) {
 		if err := json.Unmarshal(data, &d); err != nil || d.IsError || d.Thing != "" {
 			return
 		}
-		switch d.Tool {
-		case "look_around", "go":
-		default:
+		if d.Tool != "look_around" {
 			return
 		}
 		w.Counts.Events.Add(1)
-		if d.Tool == "go" {
-			w.known(ctx, st) // its eye, for a refusal
-			w.walk(ctx, st, d.Args)
-			return
-		}
 		if !w.known(ctx, st) {
 			return
 		}

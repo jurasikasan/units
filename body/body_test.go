@@ -300,6 +300,8 @@ type fakeSpeaking struct {
 	stops     []string             // the sessions stop was called on
 	growing   map[string]string    // a request opened with more → its text so far (speaking's §2.2)
 	appends   []map[string]any
+	fails     bool // no phrase is synthesised to its end; saidOf is what went out of it
+	saidOf    string
 	asked     int  // appends to no request: the body asking after its session
 	down      bool // it answers nobody
 }
@@ -445,10 +447,14 @@ func (f *fakeSpeaking) complete(pub events.Redis, id, rid, text string) {
 		if still { // cut, it is over: what plays now is another's
 			delete(f.playing, id)
 		}
+		cause := "normal"
+		if f.fails {
+			cause, text = "error", f.saidOf
+		}
 		f.mu.Unlock()
 		if still {
 			_ = pub.Publish(context.Background(), events.Event{Type: "speechsynth.speak-complete", Subject: id,
-				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": "normal", "spoken": text}})
+				Data: map[string]any{"session_id": id, "request_id": rid, "completion_cause": cause, "spoken": text}})
 		}
 	}()
 }
@@ -1183,10 +1189,10 @@ func TestToolsSkipTurnAndSelfResource(t *testing.T) {
 		return out
 	}
 	cs := client(t, a.srv.URL)
-	if got := names(cs); !equal(got, []string{"fall_asleep", "go", "set_state", "skip_turn", "speak_aloud"}) {
+	if got := names(cs); !equal(got, []string{"fall_asleep", "set_state", "skip_turn", "speak_aloud"}) {
 		t.Fatalf("tools: %v", got)
 	}
-	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"fall_asleep", "go", "set_state", "skip_turn"}) {
+	if got := names(client(t, quiet.srv.URL)); !equal(got, []string{"fall_asleep", "set_state", "skip_turn"}) {
 		t.Fatalf("a body without a mouth: %v", got)
 	}
 

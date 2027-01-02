@@ -80,8 +80,8 @@ type Config struct {
 	// The units' MCP endpoints; an empty one is a sense (or a mouth) the body
 	// does not have.
 	HearingURL, SightURL, ProprioceptionURL, SpeakingURL string
-	// SpaceURL is where things are moved for it; empty: it picks up, drops and
-	// gives nothing.
+	// SpaceURL is where things are moved for it, and it itself; empty: it picks
+	// up, drops and gives nothing, and goes nowhere.
 	SpaceURL string
 	// Hands is how many things it holds by picking up and being given; 0: no
 	// bound.

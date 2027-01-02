@@ -113,9 +113,12 @@ var ErrNotHere = errors.New("no such occupant")
 // move is a thing moved by one in the world, asked for by its body (CONTRACT
 // §6.2): under the one lock, so of two who reach for the same one has it.
 // Those there see it done. A Refusal: nothing moved.
-func (w *World) move(ctx context.Context, by, id string, how func(st *state, t Thing, found bool) (Thing, error)) (Thing, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+func (w *World) move(ctx context.Context, by, id string, how func(ctx context.Context, st *state, t Thing, found bool) (Thing, error)) (Thing, error) {
+	ctx, done, err := w.turn(ctx)
+	if err != nil {
+		return Thing{}, err
+	}
+	defer done()
 	st := w.here[by]
 	if st == nil {
 		return Thing{}, fmt.Errorf("%w: %s", ErrNotHere, by)
@@ -124,19 +127,15 @@ func (w *World) move(ctx context.Context, by, id string, how func(st *state, t T
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Thing{}, err
 	}
-	now, err := how(st, t, err == nil)
-	var why Refusal
-	if errors.As(err, &why) {
-		w.Counts.Refused.Add(1)
-		w.Log.Info("refused", "body", by, "thing", id, "why", string(why))
-	}
+	now, err := how(ctx, st, t, err == nil)
+	w.refused(err, "body", by, "thing", id)
 	return now, err
 }
 
 // Take is by taking a thing that lies where it is. One it has already, its
 // body not knowing (an answer lost), is its still.
 func (w *World) Take(ctx context.Context, id, by string) (Thing, error) {
-	return w.move(ctx, by, id, func(st *state, t Thing, found bool) (Thing, error) {
+	return w.move(ctx, by, id, func(ctx context.Context, st *state, t Thing, found bool) (Thing, error) {
 		if found && t.HeldBy == by {
 			return t, nil
 		}
@@ -155,7 +154,7 @@ func (w *World) Take(ctx context.Context, id, by string) (Thing, error) {
 
 // Drop is by putting down what it holds, where it is.
 func (w *World) Drop(ctx context.Context, id, by string) (Thing, error) {
-	return w.move(ctx, by, id, func(st *state, t Thing, found bool) (Thing, error) {
+	return w.move(ctx, by, id, func(ctx context.Context, st *state, t Thing, found bool) (Thing, error) {
 		if !found || t.HeldBy != by {
 			return t, notHeld(id)
 		}
@@ -173,7 +172,7 @@ func (w *World) Drop(ctx context.Context, id, by string) (Thing, error) {
 // Give is by giving what it holds to another there, whose body takes it or
 // does not.
 func (w *World) Give(ctx context.Context, id, by, to string) (Thing, error) {
-	return w.move(ctx, by, id, func(st *state, t Thing, found bool) (Thing, error) {
+	return w.move(ctx, by, id, func(ctx context.Context, st *state, t Thing, found bool) (Thing, error) {
 		other := w.here[to]
 		switch {
 		case !found || t.HeldBy != by:

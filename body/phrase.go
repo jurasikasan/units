@@ -2,6 +2,7 @@ package body
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 	"unicode"
@@ -170,6 +171,9 @@ func (b *Body) speakPhrase(ctx context.Context, m phraseMeta, text, traceparent 
 				return s, speakIn{Text: p.all()}, err
 			})
 			s, _ := res.(Spoken)
+			if errors.Is(err, errGivenUp) { // who stopped it is there to be told
+				s, err = Spoken{CompletionCause: "cancelled", Listeners: b.listeners()}, nil
+			}
 			p.finish(s, err)
 			p.cancel()
 			time.AfterFunc(phraseKeep, func() {

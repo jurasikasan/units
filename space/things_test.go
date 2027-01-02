@@ -26,11 +26,14 @@ func phone(where map[string]any) map[string]any {
 	return t
 }
 
-// act is a body's act as space comes to know it: go and look_around off its
-// stream; pick_up, drop and give asked of space by the body, which then does
-// with its own hands what the answer says. It answers the refusal, or "".
+// act is a body's act as space comes to know it: look_around off its stream;
+// go, pick_up, drop and give asked of space by the body, which then does with
+// its own hands what the answer says. It answers the refusal, or "".
 func (r *rig) act(body, tool string, args map[string]string) string {
 	r.t.Helper()
+	if tool == "go" {
+		return r.goes(body, r.where(body).Location, args["exit"])
+	}
 	path, ok := map[string]string{"pick_up": "take", "drop": "drop", "give": "give"}[tool]
 	if !ok {
 		r.event(body, "body.act-complete", map[string]any{"tool": tool, "args": args, "result": args, "is_error": false})

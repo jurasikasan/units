@@ -22,13 +22,14 @@ import (
 // fakeSpace is whoever plays space: it answers what a body asks of it.
 type fakeSpace struct {
 	mu     sync.Mutex
-	asked  []string // "take coffee-1 by a", "give coffee-1 by a to b"
+	asked  []string // "take coffee-1 by a", "give coffee-1 by a to b", "a goes from inn by door"
+	at     string   // where whoever asks is
 	answer func(how, thing string) (int, string)
 	srv    *httptest.Server
 }
 
 func newFakeSpace(t *testing.T) *fakeSpace {
-	f := &fakeSpace{answer: func(how, thing string) (int, string) {
+	f := &fakeSpace{at: "inn", answer: func(how, thing string) (int, string) {
 		if how == "take" {
 			return http.StatusOK, `{"id": "` + thing + `", "description": "a ` + thing + `"}`
 		}
@@ -51,9 +52,34 @@ func newFakeSpace(t *testing.T) *fakeSpace {
 		w.WriteHeader(code)
 		_, _ = io.WriteString(w, out)
 	})
+	m.HandleFunc("GET /occupants/{body}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"name": r.PathValue("body"), "location": f.at})
+	})
+	m.HandleFunc("POST /occupants/{body}/go", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ From, Exit string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		f.asked = append(f.asked, r.PathValue("body")+" goes from "+in.From+" by "+in.Exit)
+		answer := f.answer
+		f.mu.Unlock()
+		code, out := answer("go", in.Exit)
+		if code == http.StatusNoContent {
+			code, out = http.StatusOK, `{"location": "street"}`
+		}
+		w.WriteHeader(code)
+		_, _ = io.WriteString(w, out)
+	})
 	f.srv = httptest.NewServer(m)
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+func (f *fakeSpace) moves(to string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.at = to
 }
 
 func (f *fakeSpace) answers(a func(how, thing string) (int, string)) {

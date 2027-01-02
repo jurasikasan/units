@@ -1072,7 +1072,7 @@ func (m *Mind) think(thought, ctx context.Context, ps []Percept, pol *Policy, on
 			before(nil)
 		}
 	}
-	if act != nil && !act.cutOff {
+	if act != nil {
 		notes.write([]Entry{m.answerEntry(act)})
 	}
 	thread, written, seqs := notes.close()
@@ -1158,10 +1158,10 @@ type Act struct {
 	// Traceparent is the brain's own, sent with the act (§2.5); empty when
 	// the act was not called (bad arguments).
 	Traceparent string
-	// cutOff: the brain was let go before the body answered, so what came of it
-	// is not known.
-	cutOff bool
 }
+
+// errLetGo is why the act of a brain let go was not waited for to its end.
+var errLetGo = errors.New("the brain is let go")
 
 // PictureUnseen follows the line of a percept whose frame is not sent and
 // that has no words of its own (CONTRACT §2.3).
@@ -1246,15 +1246,29 @@ func (m *Mind) choose(a Answer, tools []openai.ChatCompletionToolUnionParam) (*A
 }
 
 // perform does an act chosen on the body and fills in what came of it; one
-// with no arguments (nil) is not done.
+// with no arguments (nil) is not done. A brain let go meanwhile still learns
+// how it ended: one that gives way is broken off at once, any other if it has
+// not ended in lastDeed.
 func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignored int) {
 	if args != nil {
 		timeout := m.Cfg.ActTimeout
 		if timeout <= 0 {
 			timeout = DefaultActTimeout
 		}
-		actx, cancel := context.WithTimeout(ctx, timeout)
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		ictx, interrupt := context.WithCancelCause(actx)
+		if ctx.Err() != nil {
+			interrupt(errLetGo)
+		}
+		letGo := context.AfterFunc(ctx, func() {
+			if !act.GivesWay {
+				select {
+				case <-ictx.Done():
+				case <-time.After(lastDeed):
+				}
+			}
+			interrupt(errLetGo)
+		})
 		m.att.acting(interrupt, act.GivesWay)
 		var result string
 		var isError bool
@@ -1264,16 +1278,26 @@ func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignor
 			m.markOwn(tp)
 			act.Traceparent = tp
 			result, isError, err = m.Body.Act(ictx, act.Name, args, tp)
-		} else { // what it gives way to has come already
-			m.gaveWay(context.Cause(ictx).Error())
+		} else {
+			if why := context.Cause(ictx); !errors.Is(why, errLetGo) { // what it gives way to has come already
+				m.gaveWay(why.Error())
+			}
 			err = ictx.Err()
 		}
+		letGo()
 		m.att.acting(nil, false)
 		cause := context.Cause(ictx)
-		act.Interrupted = errors.Is(cause, errInterrupted)
+		stopped := errors.Is(cause, errLetGo)
+		act.Interrupted = stopped || errors.Is(cause, errInterrupted)
 		interrupt(nil)
 		cancel()
 		switch {
+		case err != nil && stopped && act.Traceparent == "":
+			result, isError = "Not begun: you were stopped.", true
+		case err != nil && stopped && (act.GivesWay || act.Name == Mouth):
+			result, isError = "Broken off before its end: you were stopped.", true
+		case err != nil && stopped:
+			result, isError = "Broken off: you were stopped before it was known how it ended.", true
 		case err != nil && act.Interrupted && act.GivesWay && act.Traceparent == "":
 			result, isError = "Not begun: "+cause.Error()+".", true
 		case err != nil && act.Interrupted && act.GivesWay:
@@ -1285,7 +1309,7 @@ func (m *Mind) perform(ctx context.Context, act *Act, args map[string]any, ignor
 		case err != nil:
 			result, isError = err.Error(), true
 		}
-		act.Result, act.IsError, act.cutOff = result, isError, err != nil && ctx.Err() != nil
+		act.Result, act.IsError = result, isError
 	}
 	act.Ended = m.now()
 	m.Counts.Acts.Add(1)

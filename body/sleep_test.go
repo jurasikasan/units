@@ -152,14 +152,14 @@ func TestOneSleepsUntilItsNameIsSaid(t *testing.T) {
 	s := newSleeper(t)
 	s.says("tikhon", "good night")
 	eventually(t, "talk heard awake", func() bool { return strings.HasSuffix(s.percepts(), "* good night") })
-	offered(t, s.head, "fall_asleep", "go", "look_around", "set_state", "skip_turn")
+	offered(t, s.head, "fall_asleep", "look_around", "set_state", "skip_turn")
 
 	out := call(t, s.head, "fall_asleep", map[string]any{"text": "her head on the desk"})
 	if st, _ := out["state"].(map[string]any); st["text"] != "asleep, her head on the desk" || st["asleep"] != true {
 		t.Fatalf("fall_asleep: %v", out)
 	}
 	offered(t, s.head, wakeUp)
-	for _, tool := range []string{"set_state", "go", "skip_turn", "fall_asleep"} {
+	for _, tool := range []string{"set_state", "skip_turn", "fall_asleep"} {
 		if got := does(t, s.head, tool, map[string]any{}); !strings.HasPrefix(got, "asleep: ") {
 			t.Fatalf("%s asleep: %q", tool, got)
 		}
@@ -179,7 +179,7 @@ func TestOneSleepsUntilItsNameIsSaid(t *testing.T) {
 	s.says("tikhon", "A! Get up.")
 	eventually(t, "awake", func() bool { return !s.asleep() })
 	eventually(t, "what woke it heard", func() bool { return strings.HasSuffix(s.percepts(), "* A! Get up.") })
-	offered(t, s.head, "fall_asleep", "go", "look_around", "set_state", "skip_turn")
+	offered(t, s.head, "fall_asleep", "look_around", "set_state", "skip_turn")
 	want := "* | * good night | act-start fall_asleep | state-changed | fell-asleep itself | act-complete fall_asleep | " +
 		"state-changed | woke words urn:body:tikhon: | * A! Get up."
 	if got := s.percepts(); got != want {
@@ -247,7 +247,7 @@ func TestTheHostPutsToSleepAndWakes(t *testing.T) {
 	s.body.actLock.Lock()
 	waited := make(chan string, 1)
 	go func() {
-		res, err := s.head.CallTool(context.Background(), &mcp.CallToolParams{Name: "go", Arguments: map[string]any{"exit": "door"}})
+		res, err := s.head.CallTool(context.Background(), &mcp.CallToolParams{Name: "look_around"})
 		if err != nil {
 			waited <- err.Error()
 			return

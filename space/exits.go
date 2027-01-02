@@ -62,40 +62,55 @@ func (l Location) exitBack(to string) string {
 
 // going is how one moved, as the others are to see it: left by those where
 // it was, came by those where it is now ("": only its appearance tells them).
-type going struct{ left, came string }
+// afoot: it went itself, and what it was doing is over (body CONTRACT §2.9).
+type going struct {
+	left, came string
+	afoot      bool
+}
 
 // put is a move by whoever runs the world: no way it went is seen.
 var put = going{left: hasLeft}
 
-// walk answers go(exit) (body CONTRACT §2.3) read off the actor's stream:
-// through the exit into the other location, or refused to the actor's eye.
-func (w *World) walk(ctx context.Context, st *state, args json.RawMessage) {
-	var a struct {
-		Exit string `json:"exit"`
+// Go is by going through an exit of the location it began to in, from, asked
+// for by its body (CONTRACT §6.5). Done, it is where the exit leads; a Refusal:
+// it is where it was. One moved elsewhere before its turn came goes nowhere: an
+// exit of that name there is another exit.
+func (w *World) Go(ctx context.Context, by, from, exit string) (Occupant, error) {
+	ctx, done, err := w.turn(ctx)
+	if err != nil {
+		return Occupant{}, err
 	}
-	_ = json.Unmarshal(args, &a)
-	from := st.occ.Location
-	w.Log.Info("acts", "body", st.occ.Name, "tool", "go", "exit", a.Exit)
+	defer done()
+	st := w.here[by]
+	if st == nil {
+		return Occupant{}, fmt.Errorf("%w: %s", ErrNotHere, by)
+	}
+	now, err := w.walk(ctx, st, from, exit)
+	w.refused(err, "body", by, "exit", exit)
+	return now, err
+}
+
+func (w *World) walk(ctx context.Context, st *state, from, exit string) (Occupant, error) {
+	if st.occ.Location != from {
+		return Occupant{}, Refusal("You are not in " + from + " any more, and did not go through its " + exit + ".")
+	}
 	loc, err := w.Store.Location(ctx, from)
 	if err != nil {
-		w.fail("location unread", err, "location", from)
-		return
+		return Occupant{}, err
 	}
-	e, ok := loc.exit(a.Exit)
+	e, ok := loc.exit(exit)
 	if !ok {
-		w.refuse(ctx, st, "There is no exit called "+a.Exit+" here.")
-		return
+		return Occupant{}, Refusal("There is no exit called " + exit + " here.")
 	}
 	now, prev, err := w.Store.PutOccupant(ctx, Occupant{Name: st.occ.Name, Location: e.To, Body: st.occ.Body})
 	if errors.Is(err, ErrUnknownLocation) {
-		w.refuse(ctx, st, "The "+e.Name+" leads nowhere.")
-		return
+		return Occupant{}, Refusal("The " + e.Name + " leads nowhere.")
 	}
 	if err != nil {
-		w.fail("occupant not kept", err, "body", st.occ.Name)
-		return
+		return Occupant{}, err
 	}
-	how := going{left: "leaves by " + e.Name, came: "comes in"}
+	w.Log.Info("goes", "body", st.occ.Name, "exit", exit)
+	how := going{left: "leaves by " + e.Name, came: "comes in", afoot: true}
 	there, err := w.Store.Location(ctx, e.To)
 	if err != nil {
 		w.fail("location unread", err, "location", e.To)
@@ -103,16 +118,9 @@ func (w *World) walk(ctx context.Context, st *state, args json.RawMessage) {
 	if back := there.exitBack(from); back != "" {
 		how.came += " by " + back
 	}
-	w.enter(ctx, now, prev, how)
-}
-
-// refuse tells the actor's eye why its act was not done, from the location
-// itself. An eye closed or with no sense behind it never learns: nothing is
-// owed.
-func (w *World) refuse(ctx context.Context, st *state, why string) {
-	w.Counts.Refused.Add(1)
-	w.Log.Info("refused", "body", st.occ.Name, "why", why)
-	if eye := st.self.organ("eye"); eye != nil && eye.Sense {
-		w.sendTo(ctx, st, "eye", []Record{{BaseName: placeSender(st.occ.Location), Name: "description", String: why}})
+	if doing := st.self.doing(); doing != "" { // it got up first
+		w.showDone(ctx, st, "is no longer: "+doing)
 	}
+	w.enter(ctx, now, prev, how)
+	return now, nil
 }

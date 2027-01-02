@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,8 +58,7 @@ type Handed struct {
 	To    string `json:"to,omitempty"`
 }
 
-// Going is go's answer: the exit asked, at once. Whether it led anywhere is
-// the world's: the place come to is perceived, or why it was not.
+// Going is go's answer: through the exit. The place come to is perceived.
 type Going struct {
 	Exit string `json:"exit"`
 }
@@ -338,6 +338,9 @@ func (b *Body) utter(ctx context.Context, p *phrase, n int, traceparent string) 
 			cause, _ := d["completion_cause"].(string)
 			b.Log.Info("mouth: spoken", "session", session, "request_id", requestID, "spoken", spoken,
 				"completion_cause", cause, "targets", b.organs.mouth.targetIDs(), "silent", silent)
+			if cause == "error" && strings.TrimSpace(spoken) == "" {
+				return Spoken{Listeners: n}, errors.New("speaking: the voice failed, and nothing was said")
+			}
 			return Spoken{Spoken: spoken, CompletionCause: cause, Listeners: n}, nil
 		case <-feeding:
 			var more string
@@ -403,6 +406,10 @@ func idleC(feeding <-chan struct{}, idle *time.Timer) <-chan time.Time {
 	return idle.C
 }
 
+// errGivenUp is an act whose caller cancelled it before its turn came: it is
+// not done, and no act on the stream.
+var errGivenUp = errors.New("cancelled: given up before its turn came, and not done")
+
 // act runs one act under the body's one lock and reports it on its stream.
 func (b *Body) act(ctx context.Context, tool string, args any, traceparent string, do func() (any, error)) (any, error) {
 	return b.actOn(ctx, "", tool, args, traceparent, do)
@@ -427,6 +434,9 @@ func (b *Body) actGrowing(ctx context.Context, tool string, args any, traceparen
 func (b *Body) actCore(ctx context.Context, thing, tool string, args any, traceparent string, do func() (any, any, error)) (any, error) {
 	b.actLock.Lock()
 	defer b.actLock.Unlock()
+	if ctx.Err() != nil {
+		return nil, errGivenUp
+	}
 	if b.asleep() && (thing != "" || tool != wakeUp) {
 		return nil, errAsleep // it fell asleep while the act waited its turn
 	}

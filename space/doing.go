@@ -54,8 +54,10 @@ func (w *World) stateChanged(ctx context.Context, st *state, data []byte) {
 	if !w.known(ctx, st) {
 		return
 	}
+	over := st.self.State == nil && d.State == nil // one who went away: seen where it was
 	st.self.State = d.State
 	switch {
+	case over:
 	case d.State != nil:
 		w.showDone(ctx, st, "is now: "+d.State.Text)
 	case d.Was != nil:

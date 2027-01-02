@@ -3,7 +3,7 @@
 
 unit: space
 kind: service
-summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) and exits, each leading to another location, on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' and things' appearances — content parts — to the eyes by the same table) — on coming in, on a body made anew, on a sense attached, on a look_around, on waking — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; a body asks to take, drop or give one and is answered, or refused in words; a holder's body is told what it holds otherwise, and may refuse a gift. go (through an exit) is read off the bodies' streams, a refusal told to the actor's eye. What a body says it is doing (its state) is shown to the others there once, when it changes, and on a look around in the location's own record.
+summary: Knows where bodies are and makes them perceive by it. Locations with their sources (each of a sense — hearing, sight — with OpenAI content parts) and exits, each leading to another location, on its own Postgres, seeded from a file; occupants put in them and taken out through its API, each move told on space_events. In a location every mouth is paired with every other ear; what is there is sent to each perceiving organ's ready bus as SenML (hearing → ear, sight → eye, others' and things' appearances — content parts — to the eyes by the same table) — on coming in, on a body made anew, on a sense attached, on a look_around, on waking — read off the bodies' own streams; a restart sends everything again, a slow reconcile fixes pairings. Things (an MCP Registry server.json, optional) lie in a location, seen there, or are held; a body asks to take, drop or give one and is answered, or refused in words; a holder's body is told what it holds otherwise, and may refuse a gift. So it asks to go through an exit. What a body says it is doing (its state) is shown to the others there once, when it changes, and on a look around in the location's own record.
 contract: CONTRACT.md
 maturity: probe
 
@@ -19,6 +19,7 @@ provides:
       - GET /occupants/{body}
       - PUT /occupants/{body}          # {location, body: the body's URL}: came in, or moved
       - DELETE /occupants/{body}       # left the world; what it holds it holds still
+      - POST /occupants/{body}/go      # {from, exit}: a body goes through an exit; 200 the occupant, 409 {error} refused in words
       - GET /things                    # ?location=, ?held_by=
       - GET /things/{id}               # never a header's value
       - PUT /things/{id}               # {appearance (content parts; description read for one release), state, location | held_by, server: server.json, headers}
