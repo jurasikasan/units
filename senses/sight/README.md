@@ -155,7 +155,6 @@ portrait asked again and described (the door counts its calls, `GET /calls`).
 bash check.sh
 ```
 
-Tests take ffmpeg from `PATH`; `check.sh` says whether it is there. Without it (or
-without libx264, which the sending side of one test uses) the tests through real ffmpeg
-skip, and the RTP, timing, sampling and session logic is still tested through a fake
-decoder. No model and no artifact_store are needed: both are faked over HTTP.
+Tests take ffmpeg from `PATH`; without it (or without libx264, which
+the sending side of one test uses) the tests through real ffmpeg skip and `check.sh` fails.
+The RTP, timing, sampling and session logic is tested through a fake decoder. No model and no artifact_store are needed: both are faked over HTTP.

@@ -37,7 +37,7 @@ func TestReadY4M(t *testing.T) {
 
 // h264 makes an Annex B stream with ffmpeg: frames pictures, a dark scene
 // then a bright one. The test is skipped where ffmpeg or its H.264 encoder
-// is not (check.sh says so); the decoding logic around it is tested with a
+// is not (check.sh fails then); the decoding logic around it is tested with a
 // fake decoder in package sight.
 func h264(t *testing.T, frames int) []byte {
 	t.Helper()
