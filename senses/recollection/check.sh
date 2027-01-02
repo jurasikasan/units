@@ -36,20 +36,11 @@ if command -v golangci-lint &>/dev/null; then
   run "lint" golangci-lint run ./...
 fi
 
-# Following streams is tested over a real Redis; one is started here when
-# nobody named one and docker is there. Without either that test skips.
-RD=""
-if [ -z "${RECOLLECTION_TEST_REDIS_ADDR:-}" ] && command -v docker >/dev/null 2>&1; then
-  RD=$(docker run -d --rm -p 127.0.0.1::6379 redis:7-alpine 2>/dev/null || true)
-  if [ -n "$RD" ]; then
-    trap 'docker rm -f "$RD" >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$RD" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
-    export RECOLLECTION_TEST_REDIS_ADDR="$(docker port "$RD" 6379 | head -1)"
-  fi
-fi
-[ -n "${RECOLLECTION_TEST_REDIS_ADDR:-}" ] || echo "  - no Redis: the live stream test will skip"
+# Following streams is tested over a real Redis. A test skipped is a failure.
+. ../../scripts/test_services.sh
+service redis RECOLLECTION_TEST_REDIS_ADDR
 
-run "test" go test -race -count=1 ./...
+run "test" python3 ../../scripts/go_tests.py -race -count=1 ./...
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

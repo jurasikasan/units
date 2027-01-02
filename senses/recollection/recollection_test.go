@@ -340,11 +340,12 @@ func TestWhatMarksNobodyIsPassedOver(t *testing.T) {
 }
 
 // The whole way over a real Redis when RECOLLECTION_TEST_REDIS_ADDR names one;
-// check.sh starts one when docker is there.
+// check.sh starts one.
 func TestOverRedis(t *testing.T) {
 	addr := os.Getenv("RECOLLECTION_TEST_REDIS_ADDR")
 	if addr == "" {
-		t.Skip("RECOLLECTION_TEST_REDIS_ADDR not set")
+		fmt.Println("RECOLLECTION_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
+		t.Skip("RECOLLECTION_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
 	}
 	door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(r.URL.Query()["mark"], "sight:"+tikhon) {
