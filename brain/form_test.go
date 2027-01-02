@@ -43,6 +43,7 @@ func zone(t *testing.T, name string) *time.Location {
 }
 
 func TestLineInAFormAndAZone(t *testing.T) {
+	t.Parallel()
 	f, kyiv := form(t, lab()), zone(t, "Europe/Kyiv")
 	// Half past eleven at night in UTC is the next day in Kyiv.
 	at := time.Date(2026, 12, 27, 23, 30, 5, 0, time.UTC)
@@ -77,6 +78,7 @@ func TestLineInAFormAndAZone(t *testing.T) {
 }
 
 func TestFormsRefused(t *testing.T) {
+	t.Parallel()
 	one := func(format, with, without string) *FormSpec {
 		return &FormSpec{Time: format, Channels: map[string]ChannelForm{"hearing": {WithSender: with, WithoutSender: without}}}
 	}
@@ -113,6 +115,7 @@ func TestFormsRefused(t *testing.T) {
 
 // Whatever directive writes the time, the head is known again in a thought.
 func TestEveryDirectiveIsStrippedAgain(t *testing.T) {
+	t.Parallel()
 	times := []time.Time{
 		time.Date(2026, 1, 2, 3, 4, 5, 6e6, time.UTC), time.Date(2026, 12, 31, 23, 59, 58, 999e6, time.UTC),
 		time.Date(2027, 5, 9, 0, 0, 0, 0, time.UTC),
@@ -141,6 +144,7 @@ func TestEveryDirectiveIsStrippedAgain(t *testing.T) {
 }
 
 func TestStripTheFormsHead(t *testing.T) {
+	t.Parallel()
 	f := form(t, lab())
 	bare := form(t, &FormSpec{Time: "%R", Channels: map[string]ChannelForm{"*": {WithSender: "{time} {sender} {what}"}}})
 	for _, tc := range []struct {
@@ -170,6 +174,7 @@ func TestStripTheFormsHead(t *testing.T) {
 }
 
 func TestSendersOfRecalledPercepts(t *testing.T) {
+	t.Parallel()
 	words := func(sender, text string, more ...Block) Entry {
 		return Entry{Sender: sender, Kind: "create", Content: append([]Block{{Type: "text", Text: text}}, more...)}
 	}
@@ -193,6 +198,7 @@ func TestSendersOfRecalledPercepts(t *testing.T) {
 }
 
 func TestTheUnitsPromptNamesTheZone(t *testing.T) {
+	t.Parallel()
 	kyiv := zone(t, "Europe/Kyiv")
 	if got := promptIn("I know (UTC).\n\n"+DefaultPrompt, kyiv); !strings.HasPrefix(got, "I know (UTC).\n\n") ||
 		!strings.Contains(got, "perceived (Europe/Kyiv)") || strings.Count(got, "(UTC)") != 1 {
@@ -204,6 +210,7 @@ func TestTheUnitsPromptNamesTheZone(t *testing.T) {
 }
 
 func TestZonesAndFormsRefusedByTheHost(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{}, nil, slog.Default())
 	for _, s := range []Spec{{Timezone: "Local"}, {Timezone: "Europe/Atlantis"}, {Timezone: "UTC+2"},
 		{Form: &FormSpec{Time: "%R", Channels: map[string]ChannelForm{"*": {WithoutSender: "{what}"}}}}} {
@@ -217,6 +224,7 @@ func TestZonesAndFormsRefusedByTheHost(t *testing.T) {
 // The zone changes while a thought waits for its answer: the thought goes on,
 // and memory gets the line the model was shown; the next is in the new zone.
 func TestAZoneChangeLeavesTheThoughtInFlight(t *testing.T) {
+	t.Parallel()
 	var f *Form
 	r := newRigWith(t, func(c *Config) { f = form(t, lab()); c.Form = f; c.ModelTimeout = 30 * time.Second },
 		func(r *rig) {
@@ -273,6 +281,7 @@ func TestAZoneChangeLeavesTheThoughtInFlight(t *testing.T) {
 // gives the one in place, another form makes the brain anew, and a new voice
 // then takes a number memory does not hold.
 func TestHostZoneAndForm(t *testing.T) {
+	t.Parallel()
 	threads, model := &fakeThreads{}, &fakeModel{}
 	ts, ms := httptest.NewServer(threads), httptest.NewServer(model)
 	defer ts.Close()

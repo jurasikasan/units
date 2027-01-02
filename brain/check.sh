@@ -38,21 +38,13 @@ fi
 
 # The model, threads and artifact_store are fakes in the tests (httptest),
 # each answering only the routes CONTRACT.md names. The streams are a real
-# Redis: a consumer group's resume is Redis's own behaviour. One is started
-# here when nobody named one and docker is there; without either, the stream
-# tests skip and say so.
-RD=""
-if [ -z "${BRAIN_TEST_REDIS_ADDR:-}" ] && command -v docker >/dev/null 2>&1; then
-  RD=$(docker run -d --rm -p 127.0.0.1::6379 redis:7-alpine 2>/dev/null || true)
-  if [ -n "$RD" ]; then
-    trap 'docker rm -f "$RD" >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$RD" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
-    export BRAIN_TEST_REDIS_ADDR="$(docker port "$RD" 6379 | head -1)"
-  fi
-fi
-[ -n "${BRAIN_TEST_REDIS_ADDR:-}" ] || echo "  - no Redis: the live stream tests will skip"
+# Redis: a consumer group's resume is Redis's own behaviour. A test skipped is
+# a failure, but for the one that plays a live model (README).
+. ../scripts/test_services.sh
+service redis BRAIN_TEST_REDIS_ADDR
 
-run "test" go test -race -count=1 ./...
+[ -n "${BRAIN_TEST_MODEL_URL:-}" ] || echo "  - no BRAIN_TEST_MODEL_URL: TestSpokenToLive, a live model's, is skipped"
+run "test" python3 ../scripts/go_tests.py --may-skip TestSpokenToLive -race -count=1 ./...
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

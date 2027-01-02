@@ -291,13 +291,15 @@ func TestNoDecoderStillTakesWords(t *testing.T) {
 
 // The real thing, where ffmpeg is: ffmpeg sends a generated video over RTP
 // (with its RTCP sender reports) to video_in, and ffmpeg decodes it in sight.
-// Skipped where ffmpeg or its H.264 encoder is not; check.sh says so.
+// Skipped where ffmpeg or its H.264 encoder is not; check.sh fails then.
 func TestVideoThroughFFmpeg(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not on PATH")
+		fmt.Println("ffmpeg is not on PATH, SKIPPED: the video is not tested")
+		t.Skip("ffmpeg is not on PATH, SKIPPED: the video is not tested")
 	}
 	if out, _ := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output(); !strings.Contains(string(out), "libx264") {
-		t.Skip("ffmpeg has no libx264 to send H.264 with")
+		fmt.Println("ffmpeg has no libx264 to send H.264 with, SKIPPED: the video is not tested")
+		t.Skip("ffmpeg has no libx264 to send H.264 with, SKIPPED: the video is not tested")
 	}
 	h := newHarness(t, nil)
 	id := h.open(t, Options{})

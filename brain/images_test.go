@@ -83,6 +83,7 @@ func newRouter(t *testing.T, m *fakeModel) (*routerDoor, string) {
 // key refused, a door that is not LiteLLM — is no pictures. A policy that
 // says is not asked about.
 func TestImagesResolvedByTheRouter(t *testing.T) {
+	t.Parallel()
 	d, url := newRouter(t, &fakeModel{})
 	plain := httptest.NewServer(&fakeModel{}) // an engine: no /model/info
 	t.Cleanup(plain.Close)
@@ -182,6 +183,7 @@ func partsOf(req map[string]any) (texts []string, images int) {
 // does not invent it — and thinks rather than failing on a 400. Memory keeps
 // the frames either way.
 func TestFramesGoOnlyToAModelThatSees(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, model string
 		images      *bool
@@ -242,6 +244,7 @@ func TestFramesGoOnlyToAModelThatSees(t *testing.T) {
 // when its policy changes, not when the same spec is put again. The policy
 // as answered shows images as resolved and how, never the key.
 func TestHostAsksTheRouterOncePerPolicy(t *testing.T) {
+	t.Parallel()
 	threads := httptest.NewServer(&fakeThreads{})
 	t.Cleanup(threads.Close)
 	d, url := newRouter(t, &fakeModel{})

@@ -35,6 +35,7 @@ func (r *rig) woken(text string) {
 // while the act is done or once it was answered; what she heard before is let
 // go; what wakes her, and the telling of it, start a thought.
 func TestFallingAsleepEndsTheRow(t *testing.T) {
+	t.Parallel()
 	for _, late := range []bool{false, true} {
 		t.Run(fmt.Sprint("late ", late), func(t *testing.T) {
 			body := sleepyBody()
@@ -77,6 +78,7 @@ func TestFallingAsleepEndsTheRow(t *testing.T) {
 
 // What wakes her while the thought she fell asleep in still ends is kept.
 func TestWokenBeforeTheThoughtEnded(t *testing.T) {
+	t.Parallel()
 	body := sleepyBody()
 	var r *rig
 	body.during = func(_ context.Context, tool string) {
@@ -97,6 +99,7 @@ func TestWokenBeforeTheThoughtEnded(t *testing.T) {
 // Put to sleep while the model thinks: the thought is withdrawn and not made
 // again; a state it held is told again on waking.
 func TestPutToSleepMidThought(t *testing.T) {
+	t.Parallel()
 	r := newRigWith(t, nil, func(r *rig) { r.model.hold = make(chan struct{}) })
 	r.room(1, "a lamp")
 	eventually(t, "the model asked", func() bool { return r.model.held.Load() == 1 })
@@ -117,6 +120,7 @@ func TestPutToSleepMidThought(t *testing.T) {
 // An answer in and held is not acted once she sleeps, and what held it, its
 // end never heard, does not hold the thought on waking.
 func TestPutToSleepHeld(t *testing.T) {
+	t.Parallel()
 	body := sleepyBody()
 	r := rowRig(t, 4, body, callsInTurn("pick_up"), func(c *Config) {
 		c.Attention = map[string]Level{"hearing": Reframe}
@@ -142,6 +146,7 @@ func TestPutToSleepHeld(t *testing.T) {
 
 // Somebody else's act that put her to sleep is no news to her asleep.
 func TestPutToSleepThroughHerBody(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	r.fellAsleep()
 	r.send("/bodies/ann", "body.act-complete", map[string]any{"tool": "fall_asleep", "started_at": stamp(time.Now()), "ended_at": stamp(time.Now())})
@@ -154,6 +159,7 @@ func TestPutToSleepThroughHerBody(t *testing.T) {
 
 // A realtime seat keeps its turn, with waking up in it, and what was perceived.
 func TestAsleepAtARealtimeSeat(t *testing.T) {
+	t.Parallel()
 	body := sleepyBody()
 	r, door := liveRig(t, body, nil)
 	r.hearNow("u1", "good night")

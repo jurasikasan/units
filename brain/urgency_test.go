@@ -29,6 +29,7 @@ func thinkingRig(t *testing.T, body *fakeBody) *rig {
 }
 
 func TestParseUrgency(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]struct {
 		u    Urgency
 		said bool
@@ -49,6 +50,7 @@ func TestParseUrgency(t *testing.T) {
 }
 
 func TestTheRecognitionRaisesAndDoesNotLower(t *testing.T) {
+	t.Parallel()
 	said := func(u Urgency) Event { return Event{Urgency: u, UrgencySaid: true} }
 	for _, c := range []struct {
 		start *begun
@@ -73,6 +75,7 @@ func TestTheRecognitionRaisesAndDoesNotLower(t *testing.T) {
 
 // What an urgency does to a channel's own level, and at a seat.
 func TestAttentionOfAnUrgency(t *testing.T) {
+	t.Parallel()
 	m := &Mind{Cfg: Config{Attention: map[string]Level{"door": Interrupt, "hearing.speech": Reframe}}}
 	plain, seat := &Policy{}, &Policy{Seat: true}
 	for _, c := range []struct {
@@ -101,6 +104,7 @@ func TestAttentionOfAnUrgency(t *testing.T) {
 // Nothing in flight: low starts no thought and goes with the next; high and
 // critical start one, on a channel that starts none itself.
 func TestUrgencyWithNothingInFlight(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, func(c *Config) { c.MaxWait = 200 * time.Millisecond })
 	r.signal("s-1", "foil rustles", "low")
 	time.Sleep(500 * time.Millisecond)
@@ -129,6 +133,7 @@ func TestUrgencyWithNothingInFlight(t *testing.T) {
 // A thought in flight: low and an event that says nothing wait for the next;
 // high and critical start it over, and nothing of its answer is acted.
 func TestUrgencyWithAThoughtInFlight(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		urgency  string
 		reframed bool
@@ -162,6 +167,7 @@ func TestUrgencyWithAThoughtInFlight(t *testing.T) {
 
 // An act in flight: only critical cancels it.
 func TestUrgencyWithAnActInFlight(t *testing.T) {
+	t.Parallel()
 	body := &slowBody{}
 	r := newRigWith(t, nil, func(r *rig) {
 		r.model.answer = func(k int) map[string]any {
@@ -194,6 +200,7 @@ func TestUrgencyWithAnActInFlight(t *testing.T) {
 
 // A phrase open, nothing in flight: high waits for its end, or for max wait.
 func TestHighWaitsForTheOpenPhrase(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil) // max wait 2s
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	r.speechStart("utt-1", now)
@@ -213,6 +220,7 @@ func TestHighWaitsForTheOpenPhrase(t *testing.T) {
 
 // A phrase open, a thought in flight: high withdraws it once the phrase is over.
 func TestHighWithdrawsAtThePhrasesEnd(t *testing.T) {
+	t.Parallel()
 	r := thinkingRig(t, &fakeBody{})
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	r.speechStart("utt-2", now)
@@ -230,6 +238,7 @@ func TestHighWithdrawsAtThePhrasesEnd(t *testing.T) {
 // neither its answer while open nor by its end; with a thought in flight it
 // is withdrawn at once. A later onset holds the thought as any.
 func TestCriticalPassesTheOpenPhrase(t *testing.T) {
+	t.Parallel()
 	for _, inFlight := range []bool{false, true} {
 		name := "idle"
 		if inFlight {
@@ -271,6 +280,7 @@ func TestCriticalPassesTheOpenPhrase(t *testing.T) {
 
 // The answer of a thought critical started is acted with the phrase still open.
 func TestCriticalActsOverTheOpenPhrase(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := attentionRig(t, body)
 	close(r.model.hold)
@@ -289,6 +299,7 @@ func TestCriticalActsOverTheOpenPhrase(t *testing.T) {
 // At a seat: high waits, critical stops acts only; a turn stays under the
 // person's fingers.
 func TestUrgencyAtASeat(t *testing.T) {
+	t.Parallel()
 	for _, u := range []string{"high", "critical"} {
 		t.Run(u, func(t *testing.T) {
 			body := &fakeBody{}

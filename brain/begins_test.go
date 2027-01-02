@@ -111,6 +111,7 @@ func aThread() []Entry {
 }
 
 func TestACutAtEveryEntry(t *testing.T) {
+	t.Parallel()
 	m := &Mind{Cfg: Config{Self: self}}
 	thread := aThread()
 	told := func(es []Entry) []map[string]any { return asMaps(t, m.recallMessages(es)) }
@@ -187,6 +188,7 @@ func TestACutAtEveryEntry(t *testing.T) {
 // What is near is a percept of half of what the cut leaves; past it nothing is
 // let go of.
 func TestWhereTheRecallBegins(t *testing.T) {
+	t.Parallel()
 	me, other := self.String(), hearsAs.String()
 	thread := func(percepts ...int64) (es []Entry) {
 		for seq := int64(1); seq <= 24; seq++ {
@@ -218,6 +220,7 @@ func TestWhereTheRecallBegins(t *testing.T) {
 // than the recall, then somebody speaks. No request would be refused, none
 // lacks the act just done, and the row is not broken by a cut.
 func TestALongRowIsRecalled(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ high, low int }{{8, 4}, {7, 3}, {3, 2}, {2, 2}, {6, 0}} {
 		const row = 12
 		body := &handyBody{}

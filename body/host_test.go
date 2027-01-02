@@ -51,6 +51,7 @@ func clientAt(t *testing.T, endpoint string) *mcp.ClientSession {
 // Bodies are made, kept, made anew and let go through the API; each lives
 // under /bodies/{name}/; the host keeps none of them across a restart.
 func TestHostMakesAndLetsGoBodies(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -135,12 +136,21 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 
 	// UNIT-145: space reads a body's life on its stream instead of asking:
 	// made, its sense attached, made anew (the old ear's sense left with the
-	// old body, said by nothing but body.made), let go.
+	// old body, said by nothing but body.made), let go. body.made may come
+	// after its first body.sense-attached (CONTRACT).
+	inPairs := func(life []string) []string {
+		for i := 0; i+1 < len(life); i += 2 {
+			if life[i] == senseAttached && life[i+1] == bodyMade {
+				life[i], life[i+1] = bodyMade, senseAttached
+			}
+		}
+		return life
+	}
 	want := []string{bodyMade, senseAttached, bodyMade, senseAttached}
-	if got := lifeOf(t, rdb, "body_a_events"); !equal(got, want) {
+	if got := inPairs(lifeOf(t, rdb, "body_a_events")); !equal(got, want) {
 		t.Fatalf("a's life: %v, want %v", got, want)
 	}
-	if got := lifeOf(t, rdb, "body_b_events"); !equal(got, []string{bodyMade, senseAttached, bodyLetGo}) {
+	if got := inPairs(lifeOf(t, rdb, "body_b_events")); !equal(got, []string{bodyMade, senseAttached, bodyLetGo}) {
 		t.Fatalf("b's life: %v", got)
 	}
 	var made []map[string]any
@@ -169,6 +179,7 @@ func TestHostMakesAndLetsGoBodies(t *testing.T) {
 }
 
 func TestHostRefusesASpec(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	r := startHost(t, rdb, "bodies", HostConfig{HearingURL: "http://127.0.0.1:1/"})
 	r.srv = httptest.NewServer(r.host.Handler())
@@ -199,6 +210,7 @@ func TestHostRefusesASpec(t *testing.T) {
 // paired by whoever plays space — here the test — A's mouth reaches B's ear,
 // and through it B's hearing session.
 func TestHostBodiesHearEachOther(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()

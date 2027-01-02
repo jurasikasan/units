@@ -22,6 +22,7 @@ func (r *rig) room(n int, texts ...string) {
 // Told once and long out of the recall, the kitchen reaches the model again on
 // a look around; still recalled, it is a repeat.
 func TestAStateOutOfTheRecallIsToldAgain(t *testing.T) {
+	t.Parallel()
 	for _, low := range []int{0, 3} {
 		r := newRig(t, func(c *Config) { c.Recall, c.RecallLow = 6, low })
 		thoughts := func(n int) {
@@ -69,6 +70,7 @@ func TestAStateOutOfTheRecallIsToldAgain(t *testing.T) {
 // Looking around again and again in an unchanged room ends, though the recall
 // is smaller than the room.
 func TestLookingAroundMakesNoLoop(t *testing.T) {
+	t.Parallel()
 	for _, acts := range []int{1, 4} {
 		body := &handyBody{}
 		var r *rig
@@ -104,6 +106,7 @@ func TestLookingAroundMakesNoLoop(t *testing.T) {
 // policy, or out of its buffer. One that waits, or is being thought about, is
 // a repeat.
 func TestAStateNobodyWasToldIsNew(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	pol := r.mind.Policy()
 	r.mind.SetPolicy(nil)
@@ -126,6 +129,7 @@ func TestAStateNobodyWasToldIsNew(t *testing.T) {
 
 // The buffers tell a telling that its percept was dropped.
 func TestADroppedStateIsLost(t *testing.T) {
+	t.Parallel()
 	b := &Buffers{KeepDefault: time.Second, Max: 1, Counts: &Counts{}}
 	at := time.Now()
 	add := func(after time.Duration) *telling {

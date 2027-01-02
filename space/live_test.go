@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -19,7 +20,8 @@ import (
 func TestPGStore(t *testing.T) {
 	dsn := os.Getenv("SPACE_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("SPACE_TEST_DATABASE_URL not set")
+		fmt.Println("SPACE_TEST_DATABASE_URL not set, SKIPPED: bash check.sh starts a Postgres and runs it")
+		t.Skip("SPACE_TEST_DATABASE_URL not set, SKIPPED: bash check.sh starts a Postgres and runs it")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
@@ -243,7 +245,8 @@ func TestPGStore(t *testing.T) {
 func TestStreams(t *testing.T) {
 	addr := os.Getenv("SPACE_TEST_REDIS_ADDR")
 	if addr == "" {
-		t.Skip("SPACE_TEST_REDIS_ADDR not set")
+		fmt.Println("SPACE_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
+		t.Skip("SPACE_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -290,11 +293,13 @@ func TestStreams(t *testing.T) {
 	add("t2", "body.let-go")
 	same(t, "a stream followed later is read too", wait(2)[1], `t2 body.let-go {"organ":"ear"}`)
 	s.Unfollow("t2")
-	time.Sleep(1200 * time.Millisecond)
+	// A read begun before that still takes t2; once t1's next entry is in, every read is a later one.
+	add("t1", "body.sense-detached")
+	wait(3)
 	add("t2", "body.made")
 	add("t1", "body.let-go")
-	got := wait(3)
-	same(t, "unfollowed: not read", got[2], `t1 body.let-go {"organ":"ear"}`)
+	got := wait(4)
+	same(t, "unfollowed: not read", got[3], `t1 body.let-go {"organ":"ear"}`)
 	// An entry is acknowledged once it was handled, which is when it is seen here.
 	var left int64
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {

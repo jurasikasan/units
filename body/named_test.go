@@ -12,6 +12,7 @@ import (
 // UNIT-277: a mouth paired as somebody says so on every packet to that
 // target, in an RTP header extension (CNAME, RFC 7941), and to no other.
 func TestTheMouthIsNamedToATarget(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	speaking := &fakeSpeaking{rdb: rdb}
 	sp := speaking.server()
@@ -69,6 +70,7 @@ func TestTheMouthIsNamedToATarget(t *testing.T) {
 // Its own voice is its own by either name hearing may call it: its SSRC, or
 // what it was paired as.
 func TestOwnVoice(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := (&fakeSpeaking{rdb: rdb}).server()
 	defer sp.Close()

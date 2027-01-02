@@ -14,6 +14,7 @@ import (
 // same started_at in both; a held thing's calls too, the thing named; a call
 // refused before it runs gets neither.
 func TestAnActsStartIsTold(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a", SpaceURL: "http://space.test"})
 	head := client(t, a.srv.URL)

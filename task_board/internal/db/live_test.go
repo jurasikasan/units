@@ -16,7 +16,7 @@ func livePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TASK_BOARD_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("TASK_BOARD_TEST_DATABASE_URL not set")
+		t.Skip("TASK_BOARD_TEST_DATABASE_URL not set, SKIPPED: bash check.sh starts a Postgres and runs it")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)

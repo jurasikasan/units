@@ -9,6 +9,7 @@ import (
 // UNIT-155: a spec's appearance is content parts, carried as given; a
 // description is read for one release as one text part; both is bad_spec.
 func TestSpecAppearance(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{}, nil, nil, nil)
 	img := "data:image/jpeg;base64,/9j/4AAQ"
 	parts := `[{"type": "text", "text": "a broad-shouldered man with a red beard"},

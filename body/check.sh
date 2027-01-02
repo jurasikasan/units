@@ -38,21 +38,12 @@ fi
 
 # hearing, sight and speaking are fakes in the tests (httptest MCP servers
 # built with the SDK), each answering only the tools CONTRACT.md names. The
-# streams are a real Redis: what crosses them is the point. One is started
-# here when nobody named one and docker is there; without either, the stream
-# tests skip and say so.
-RD=""
-if [ -z "${BODY_TEST_REDIS_ADDR:-}" ] && command -v docker >/dev/null 2>&1; then
-  RD=$(docker run -d --rm -p 127.0.0.1::6379 redis:7-alpine 2>/dev/null || true)
-  if [ -n "$RD" ]; then
-    trap 'docker rm -f "$RD" >/dev/null 2>&1' EXIT
-    for _ in $(seq 60); do docker exec "$RD" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
-    export BODY_TEST_REDIS_ADDR="$(docker port "$RD" 6379 | head -1)"
-  fi
-fi
-[ -n "${BODY_TEST_REDIS_ADDR:-}" ] || echo "  - no Redis: the live stream tests will skip"
+# streams are a real Redis: what crosses them is the point. A test skipped is
+# a failure.
+. ../scripts/test_services.sh
+service redis BODY_TEST_REDIS_ADDR
 
-run "test" go test -race -count=1 ./...
+run "test" python3 ../scripts/go_tests.py -race -count=1 ./...
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then

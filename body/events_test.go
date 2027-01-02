@@ -66,6 +66,7 @@ func next(t *testing.T, ch <-chan sseEvent) sseEvent {
 // A head outside sees over HTTP what the body's stream carries — a percept
 // and an act — from now, from an id, and from after Last-Event-ID.
 func TestEventsOverHTTP(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -124,6 +125,7 @@ func TestEventsOverHTTP(t *testing.T) {
 }
 
 func TestEventsRefusals(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a"})
 	for path, code := range map[string]int{
@@ -142,6 +144,7 @@ func TestEventsRefusals(t *testing.T) {
 }
 
 func TestCloudEvent(t *testing.T) {
+	t.Parallel()
 	got := CloudEvent(map[string]any{"ce_type": "x.y", "data": `{"a":1}`, "other": "z"})
 	raw, _ := json.Marshal(got)
 	if string(raw) != `{"data":{"a":1},"type":"x.y"}` {

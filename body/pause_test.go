@@ -73,6 +73,7 @@ const line = "hello, who is there?"
 // It waits through one speaker and the next, who begins within the pause;
 // nothing reaches speaking meanwhile.
 func TestAPhraseWaitsForAPause(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("5s"), HostConfig{})
 	r.begins(t, "utt-1", pasha)
 	got := r.say(context.Background(), line)
@@ -100,6 +101,7 @@ func TestAPhraseWaitsForAPause(t *testing.T) {
 // No pause in time: it says so in words, with who was speaking, in the shape
 // of before; nothing was said, and the act carries it.
 func TestNoPauseInTime(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("300ms"), HostConfig{})
 	r.begins(t, "utt-1", pasha)
 	out := call(t, r.cs, "speak_aloud", map[string]any{"text": line})
@@ -117,6 +119,7 @@ func TestNoPauseInTime(t *testing.T) {
 }
 
 func TestWhoWasSpeaking(t *testing.T) {
+	t.Parallel()
 	for want, who := range map[string][]string{
 		"somebody was":                       {"0000a11c"},
 		"somebody was ":                      nil,
@@ -131,6 +134,7 @@ func TestWhoWasSpeaking(t *testing.T) {
 // Off, by the spec or the host, is as before: at once, with no reason. A
 // spec's word is before the host's.
 func TestPauseWaitOffAndWhoseItIs(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("0s"), HostConfig{PauseWait: time.Minute})
 	r.begins(t, "utt-1", pasha)
 	out := call(t, r.cs, "speak_aloud", map[string]any{"text": line})
@@ -161,6 +165,7 @@ func TestPauseWaitOffAndWhoseItIs(t *testing.T) {
 // Cancelled while it waits, or its body let go: over at once, nothing said;
 // the act behind it has its turn.
 func TestAWaitIsCancelled(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("1m"), HostConfig{})
 	r.begins(t, "utt-1", pasha)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -197,6 +202,7 @@ func TestAWaitIsCancelled(t *testing.T) {
 // Whoever was speaking is gone with no end of it: the ear's session closed
 // frees the wait; and one everybody left says it to nobody.
 func TestASpeakerGoneWithoutAnEnd(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("1m"), HostConfig{})
 	r.begins(t, "utt-1", pasha)
 	got := r.say(context.Background(), line)
@@ -217,6 +223,7 @@ func TestASpeakerGoneWithoutAnEnd(t *testing.T) {
 // Cut before a word of it was out, it is said again after them; cut with
 // some of it spoken, it is over, as ever.
 func TestCutBeforeAWordWaitsAgain(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("5s"), HostConfig{})
 	r.speaking.speakFor, r.speaking.wordAfter = 400*time.Millisecond, 200*time.Millisecond
 	got := r.say(context.Background(), line)
@@ -242,6 +249,7 @@ func TestCutBeforeAWordWaitsAgain(t *testing.T) {
 // A phrase that grows waits too: its pieces are taken meanwhile and said
 // together, whatever was handed on before it was cut.
 func TestAGrowingPhraseWaits(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("5s"), HostConfig{})
 	r.speaking.wordAfter = time.Minute // cut whenever: nothing of it is out
 	r.begins(t, "utt-1", pasha)
@@ -268,6 +276,7 @@ func TestAGrowingPhraseWaits(t *testing.T) {
 // Three who begin at the same moment, each heard by the others only a while
 // after: all are cut before a word, part, and are said whole.
 func TestBodiesThatBeginTogetherPart(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -354,6 +363,7 @@ func TestBodiesThatBeginTogetherPart(t *testing.T) {
 
 // The bound comes in the middle of the pause, nobody speaking: it is said.
 func TestTheBoundCutsThePauseShort(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, waiting("500ms"), HostConfig{})
 	r.begins(t, "utt-1", pasha)
 	got := r.say(context.Background(), line)

@@ -12,6 +12,7 @@ func percept(ch string, start, end int) Percept {
 // A percept lives for its channel's lifetime on that channel's own clock:
 // a newer percept of the same channel ages it, another channel's does not.
 func TestBuffersExpireOnTheChannelsClock(t *testing.T) {
+	t.Parallel()
 	c := &Counts{}
 	b := &Buffers{Keep: map[string]time.Duration{"sight": time.Second}, KeepDefault: 4 * time.Second, Counts: c}
 	b.Add(percept("sight", 0, 0))
@@ -32,6 +33,7 @@ func TestBuffersExpireOnTheChannelsClock(t *testing.T) {
 }
 
 func TestBuffersAreBounded(t *testing.T) {
+	t.Parallel()
 	c := &Counts{}
 	b := &Buffers{KeepDefault: time.Hour, Max: 3, Counts: c}
 	for i := 0; i < 5; i++ {
@@ -45,6 +47,7 @@ func TestBuffersAreBounded(t *testing.T) {
 
 // Take gives everything in perception order, whatever order it came in.
 func TestTakeOrdersByPerceptionTime(t *testing.T) {
+	t.Parallel()
 	b := &Buffers{KeepDefault: time.Hour, Counts: &Counts{}}
 	b.Add(percept("sight", 300, 300))
 	b.Add(percept("hearing", 0, 600))
@@ -59,6 +62,7 @@ func TestTakeOrdersByPerceptionTime(t *testing.T) {
 }
 
 func TestBind(t *testing.T) {
+	t.Parallel()
 	n := func(ms [][]Percept) []int {
 		var out []int
 		for _, m := range ms {
@@ -93,6 +97,7 @@ func TestBind(t *testing.T) {
 }
 
 func TestParseConfig(t *testing.T) {
+	t.Parallel()
 	closed, err := ParseGate("sight:closed, hearing:open")
 	if err != nil || !closed["sight"] || closed["hearing"] {
 		t.Fatalf("%v %v", closed, err)

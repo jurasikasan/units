@@ -11,6 +11,7 @@ import (
 // last one right; each change is one event, in order, the same again none; the
 // body shows it, its own sense is told it beside the hands, and a go ends it.
 func TestWhatTheBodyIsDoing(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	in := newFakeWithin(t, rdb)
 	a := startBody(t, rdb, Config{Name: "a", ProprioceptionURL: in.srv.URL})

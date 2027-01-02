@@ -12,6 +12,7 @@ type probeKey struct{}
 // keeps the head's protocol version there), but stops when the head's
 // request stops and keeps its deadline.
 func TestDetachedDropsValuesKeepsCancelAndDeadline(t *testing.T) {
+	t.Parallel()
 	parent, cancelParent := context.WithTimeout(context.WithValue(context.Background(), probeKey{}, "2026-07-28"), time.Minute)
 	defer cancelParent()
 	ctx, cancel := detached(parent)

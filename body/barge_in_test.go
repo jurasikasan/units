@@ -13,6 +13,7 @@ import (
 // barge-in and how much was spoken. Its own voice heard back does not cut
 // it, and a body without barge_in talks on.
 func TestBargeIn(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()

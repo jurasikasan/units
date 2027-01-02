@@ -21,6 +21,7 @@ const (
 // Each request ends with what is so as it is made: true after it changed,
 // told once however long it is so, and in no memory.
 func TestEachThoughtIsToldWhatIsSoNow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	body.says("[]")
 	r := rowRig(t, 1, body, callsInTurn("skip_turn"), nil)
@@ -53,6 +54,7 @@ func TestEachThoughtIsToldWhatIsSoNow(t *testing.T) {
 // Several senses say it each in a message of its own, a gated one none; going
 // on from an act's answer, they come after it.
 func TestSeveralSensesSayWhatIsSoNow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	body.says(`[{"channel": "within", "text": "You are dry now."}, {"channel": "smell", "text": "It smells of smoke."}, {"channel": "touch", "text": "The floor is cold."}, {"channel": "sight", "text": " "}]`)
 	r := rowRig(t, 3, body, callsInTurn("look_around", "skip_turn"), func(c *Config) { c.Closed = map[string]bool{"smell": true} })
@@ -71,6 +73,7 @@ func TestSeveralSensesSayWhatIsSoNow(t *testing.T) {
 // A body whose senses say nothing, one that has no such resource and one that
 // is gone: nothing is said.
 func TestNothingIsSaidOfNow(t *testing.T) {
+	t.Parallel()
 	none, null := &handyBody{}, &handyBody{}
 	none.says("[]")
 	null.says("null")
@@ -106,6 +109,7 @@ func textOf(m map[string]any) string {
 // A turn that stands is made anew when what is so changes, with nothing
 // perceived: the telling last, under an id of its own until the next change.
 func TestLiveWhatIsSoNowChanges(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	body.says(states(saysDry, 0))
 	r, door := liveRig(t, body, nil)
@@ -132,6 +136,7 @@ func TestLiveWhatIsSoNowChanges(t *testing.T) {
 
 // It starts no thought by itself.
 func TestWhatIsSoNowStartsNoThought(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	body.says(states(saysWet, 0))
 	r := rowRig(t, 3, body, callsInTurn("skip_turn"), nil)

@@ -51,6 +51,7 @@ func same(t *testing.T, who string, s *sink, port byte, want [][]byte) {
 }
 
 func TestATapOnTheEar(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -128,6 +129,7 @@ func TestATapOnTheEar(t *testing.T) {
 
 // The eye takes a stream and packs, and so does its tap: either or both.
 func TestATapOnTheEye(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sight := &fakeSense{kind: "sight"}
 	ss := sight.server()
@@ -179,7 +181,7 @@ func TestATapOnTheEye(t *testing.T) {
 
 // Nobody at the address, and one who takes a pack and never answers: hearing
 // gets all of it, no later than with no tap.
-func TestATapGoneOrStuckCostsTheSenseNothing(t *testing.T) {
+func TestATapGoneOrStuckCostsTheSenseNothing(t *testing.T) { // not parallel: it holds a tap to 200 ms
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -230,6 +232,7 @@ func TestATapGoneOrStuckCostsTheSenseNothing(t *testing.T) {
 
 // A body made anew is tapped by nobody and says so; the same spec keeps them.
 func TestTapsGoWithTheBody(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -267,6 +270,7 @@ func TestTapsGoWithTheBody(t *testing.T) {
 }
 
 func TestATapRefused(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()

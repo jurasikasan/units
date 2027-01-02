@@ -93,7 +93,7 @@ func TestRedisDownDoesNotFailAppend(t *testing.T) {
 func TestAnnouncedOnStream(t *testing.T) {
 	addr := os.Getenv("THREADS_TEST_REDIS_ADDR")
 	if addr == "" {
-		t.Skip("THREADS_TEST_REDIS_ADDR not set")
+		t.Skip("THREADS_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
 	}
 	ctx := context.Background()
 	client := redis.NewClient(&redis.Options{Addr: addr})

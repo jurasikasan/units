@@ -14,6 +14,7 @@ import (
 // Once that input's recognition-complete came, a phrase plays as before. Its
 // own voice's onset does not hold it back; a body without barge_in talks on.
 func TestNoPhraseOverAnOpenInput(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()

@@ -23,6 +23,7 @@ func scanAll(args string, n int) (*textScanner, string, []string) {
 // escapes, \u sequences and surrogate pairs split across pieces, raw UTF-8
 // split mid-rune, keys before and after, nested values skipped.
 func TestTextScanner_SameAsJSON(t *testing.T) {
+	t.Parallel()
 	for _, args := range []string{
 		`{"text":"Добрый день. Ваш заказ готов."}`,
 		`{"text": "line\none \"quoted\" \\ back\/slash \t tab"}`,
@@ -57,6 +58,7 @@ func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "\uFFFD") == s }
 
 // The text comes out while the arguments are still being written.
 func TestTextScanner_GivesTextBeforeTheEnd(t *testing.T) {
+	t.Parallel()
 	s := &textScanner{}
 	if got := s.Feed(`{"text":"Добрый д`); got != "Добрый д" || !s.Started() || s.Done() {
 		t.Fatalf("first fragment: %q", got)
@@ -71,6 +73,7 @@ func TestTextScanner_GivesTextBeforeTheEnd(t *testing.T) {
 
 // Keys after the text are noted; they do not reach the sound.
 func TestTextScanner_LateKeys(t *testing.T) {
+	t.Parallel()
 	s, got, _ := scanAll(`{"voice":"a","text":"hi","voice2":"b","n":1}`, 3)
 	if got != "hi" || strings.Join(s.Late(), ",") != "voice2,n" {
 		t.Fatalf("got %q, late %v", got, s.Late())
@@ -79,6 +82,7 @@ func TestTextScanner_LateKeys(t *testing.T) {
 
 // Not an object, or a text that is not a string: not read early.
 func TestTextScanner_Fails(t *testing.T) {
+	t.Parallel()
 	for _, args := range []string{`["text"]`, `"hello"`, `{"text": 42}`, `{"text": null}`, `{"text" "x"}`, `nonsense`} {
 		if s, got, _ := scanAll(args, 2); !s.Failed() || got != "" {
 			t.Fatalf("%s: got %q, failed %v", args, got, s.Failed())

@@ -11,6 +11,7 @@ import (
 // ignored and counted as any type it does not read (§2.1), and the act is
 // perceived once, by its completion.
 func TestBodyActStartIsIgnoredAndCounted(t *testing.T) {
+	t.Parallel()
 	ev, err := ParseEvent(fields(t, "/bodies/a", "body.act-start", map[string]any{
 		"act_id": "4a1e…", "tool": "speak_aloud", "args": map[string]any{"text": "hi"}, "started_at": stamp(ms(0)),
 	}), ms(0))

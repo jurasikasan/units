@@ -13,6 +13,7 @@ import (
 )
 
 func TestToolFilter(t *testing.T) {
+	t.Parallel()
 	for what, c := range map[string]struct {
 		spec string
 		has  []string
@@ -72,6 +73,7 @@ func unknown(t *testing.T, cs *mcp.ClientSession, name string, args any) {
 // body, its sense session and its hold stay, and the next list is the new
 // one. A refused call is no act.
 func TestTheToolsABodyHas(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{Senses: []string{"hearing"},
 		Tools: &ToolFilter{Deny: []string{"pick_up", "drop", "give", "go", "look_around", "set_state", "fall_asleep", "phone__dial"}}}, HostConfig{SpaceURL: "http://space.test"})
 	base := r.srv.URL + "/bodies/a"
@@ -124,6 +126,7 @@ func TestTheToolsABodyHas(t *testing.T) {
 // A phrase begun is finished though speak_aloud is closed meanwhile; a new
 // one is refused.
 func TestAPhraseBegunOutlivesTheFilter(t *testing.T) {
+	t.Parallel()
 	r := newPhraseRig(t, Spec{}, HostConfig{})
 	more(t, r.cs, "p1", "Good")
 	if err := r.b.SetTools(ToolFilter{Deny: []string{"speak_aloud"}}); err != nil {
@@ -138,6 +141,7 @@ func TestAPhraseBegunOutlivesTheFilter(t *testing.T) {
 }
 
 func TestASpecsToolsRefused(t *testing.T) {
+	t.Parallel()
 	h := startHost(t, testRedis(t), "bodies", HostConfig{})
 	srv := httptest.NewServer(h.host.Handler())
 	t.Cleanup(srv.Close)

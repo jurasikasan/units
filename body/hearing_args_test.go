@@ -13,6 +13,7 @@ import (
 // given — on the first open and on every reopen —, idle_timeout_ms staying
 // the body's; every event of the session the body opened reaches its stream.
 func TestHearingOpensAsTheSpecSays(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing"}
 	hs := hearing.server()
@@ -76,6 +77,7 @@ func TestHearingOpensAsTheSpecSays(t *testing.T) {
 // hearing's own words, nothing made and nothing left open; a body already
 // there under that name stays as it was.
 func TestHearingRefusesTheSpec(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	hearing := &fakeSense{kind: "hearing", refuse: func(in map[string]any) error {
 		if r, _ := in["recognize"].([]any); len(r) > 0 && r[0] == "smell" {

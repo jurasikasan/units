@@ -41,6 +41,7 @@ func (p *published) of(typ string) []events.Event {
 // and tokens, the act by name and the traceparent sent with it, the thread
 // and the entries written — after memory is written; no texts.
 func TestBrainThoughtPublished(t *testing.T) {
+	t.Parallel()
 	body, out := &fakeBody{}, &published{}
 	r := newRigWith(t, func(c *Config) { c.Quiet = map[string]bool{"sight": true} }, func(r *rig) {
 		r.model.answer = func(int) map[string]any {
@@ -106,6 +107,7 @@ func TestBrainThoughtPublished(t *testing.T) {
 // change withdrew it after the model was asked — each a brain.no-thought
 // with its reason, the model and, once asked, model_ms.
 func TestBrainNoThoughtPublished(t *testing.T) {
+	t.Parallel()
 	out := &published{}
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "down", http.StatusInternalServerError)
@@ -149,6 +151,7 @@ func TestBrainNoThoughtPublished(t *testing.T) {
 // The brain's own stream (UNIT-213), on a real Redis: brain_<name>_events,
 // ce_source /brains/<name>, the envelope of contracts/events.md.
 func TestLiveOutbox(t *testing.T) {
+	t.Parallel()
 	c := liveRedis(t)
 	stream := StreamFor("outbox-test")
 	c.Del(context.Background(), stream)

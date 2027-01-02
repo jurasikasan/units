@@ -220,6 +220,7 @@ func ids(hs []Held) string {
 // What the body does with its own hands: room is its own to say, before space
 // is asked; space's refusal is the act's answer; done, it is in the hands.
 func TestTheBodysOwnHands(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
 	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL + "/", Hands: 2})
@@ -271,6 +272,7 @@ func TestTheBodysOwnHands(t *testing.T) {
 // Told by whoever plays space: a gift is refused by full hands, the world's
 // word is not; the whole is how things are; out of the world nothing is known.
 func TestToldWhatItHolds(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a", Hands: 2})
 	tell := func(method, path string, body any) int {
@@ -318,6 +320,7 @@ func TestToldWhatItHolds(t *testing.T) {
 // What space says of a thing while it is being asked about it is newer than
 // its answer; a place is kept for a thing being picked up.
 func TestToldWhileAsking(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
 	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, Hands: 1})
@@ -350,6 +353,7 @@ func TestToldWhileAsking(t *testing.T) {
 // act of its own; what the sense says is so now is body://now, never what was
 // so before.
 func TestTheSenseOfItself(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
 	in := newFakeWithin(t, rdb)

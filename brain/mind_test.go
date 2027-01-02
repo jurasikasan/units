@@ -330,6 +330,7 @@ func userParts(t *testing.T, req map[string]any) []map[string]any {
 // picture fetched by its digest and sent as a data URL, the thought in the
 // log with both times and the lag, memory written with occurred.
 func TestOneMomentThroughEveryWall(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	jpeg := []byte("\xff\xd8 a picture \xff\xd9")
 	sha := r.store.put(jpeg)
@@ -413,6 +414,7 @@ func TestOneMomentThroughEveryWall(t *testing.T) {
 
 // A start whose recognition never comes holds the tick only BRAIN_MAX_WAIT.
 func TestMaxWaitFiresPastAnOpenStart(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, func(c *Config) { c.MaxWait = 300 * time.Millisecond })
 	now := time.Now().UTC()
 	r.startHearing("utt-9", now)
@@ -427,6 +429,7 @@ func TestMaxWaitFiresPastAnOpenStart(t *testing.T) {
 // One thought in flight: what comes while it is made waits, and goes into
 // the next one, with the first recalled from memory before it.
 func TestOneThoughtAtATimeAndRecall(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	r.model.delay = 300 * time.Millisecond
 	now := time.Now().UTC()
@@ -464,6 +467,7 @@ func TestOneThoughtAtATimeAndRecall(t *testing.T) {
 // threads down and a frame that cannot be fetched: the thought still goes
 // to the log, the picture is said to be missing, the loop goes on.
 func TestOutagesDoNotStopThinking(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	r.threads.mu.Lock()
 	r.threads.down = true
@@ -491,6 +495,7 @@ func TestOutagesDoNotStopThinking(t *testing.T) {
 // A closed gate drops a channel before the buffer; a type the brain does not
 // read is counted and dropped; an event delivered twice is taken once.
 func TestGateIgnoredAndDuplicates(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, func(c *Config) { c.Closed = map[string]bool{"sight": true}; c.MaxWait = 200 * time.Millisecond })
 	now := time.Now().UTC()
 	r.see("obs-1", "a hall", now, "")
@@ -517,6 +522,7 @@ func TestGateIgnoredAndDuplicates(t *testing.T) {
 
 // A thread is found again by the brain's subject: a restart keeps memory.
 func TestMemoryFindsItsThreadAgain(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(&fakeThreads{})
 	defer ts.Close()
 	ctx := context.Background()
@@ -543,6 +549,7 @@ func TestMemoryFindsItsThreadAgain(t *testing.T) {
 // UNIT-142: two named senders and one RTP voice are three sources a model
 // tells apart; the same voice again is the same label, a new one the next.
 func TestSourcesToldApart(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	heard := func(id, from, text string, at time.Time) {
 		r.send("/bodies/ann/hearing", "speechrecog.recognition-complete", map[string]any{
@@ -593,6 +600,7 @@ func TestSourcesToldApart(t *testing.T) {
 // new and ticks. A voice with no name, or a percept with no source, is never
 // a repeat.
 func TestRepeatsDropped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	sha := r.store.put([]byte("the shop"))
 	seen := func(id, from, text, frame string, at time.Time) {
@@ -659,6 +667,7 @@ func TestRepeatsDropped(t *testing.T) {
 // named clock that says the same line after each pause is heard each time.
 // An occurrence between two equal states does not make the second new.
 func TestOccurrencesAreNeverRepeats(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
 	n := 0
@@ -692,6 +701,7 @@ func TestOccurrencesAreNeverRepeats(t *testing.T) {
 // what it sees did — is no repeat; on the same visit it is, marked or not.
 // The mark is never told, for an input type with no renderer either.
 func TestAnotherVisitIsNoRepeat(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	t0 := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
 	n := 0
@@ -731,6 +741,7 @@ func TestAnotherVisitIsNoRepeat(t *testing.T) {
 // a tone's start holds the tick as speech's does; a voice's embedding is
 // empty, counted.
 func TestWordlessRecognitionsThoughtAbout(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	line := func(typ string, data map[string]any) {
@@ -773,6 +784,7 @@ func TestWordlessRecognitionsThoughtAbout(t *testing.T) {
 // kept for minutes, go with the thought a cue starts, in perception order
 // (UNIT-214).
 func TestAQuietChannelWaitsForACue(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, func(c *Config) {
 		c.Quiet = map[string]bool{"hearing": true}
 		c.Keep = map[string]time.Duration{"hearing": 5 * time.Minute}

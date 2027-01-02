@@ -14,6 +14,7 @@ import (
 // UNIT-283: a recall that stands still between cuts.
 
 func TestWindowFirst(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		w           Window
 		last, first int64
@@ -62,6 +63,7 @@ func within(prefix, of []string) bool {
 // new; a cut parts no call from its answer; a brain made anew on the same
 // thread goes on from the same start.
 func TestTheRecallStandsStill(t *testing.T) {
+	t.Parallel()
 	marks := func(c *Config) { c.Recall, c.RecallLow = 14, 5 }
 	setup := func(r *rig) {
 		r.model.answer = func(k int) map[string]any {
@@ -117,6 +119,7 @@ func TestTheRecallStandsStill(t *testing.T) {
 // The tokens a provider took from its cache are in the log line and the
 // passport when it tells them, a 0 too, streamed or not; else in neither.
 func TestCachedTokensTold(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, details := range []map[string]any{nil, {"cached_tokens": 0}, {"cached_tokens": 96}} {
 			usage := map[string]any{"prompt_tokens": 120, "completion_tokens": 9, "total_tokens": 129}
@@ -155,6 +158,7 @@ func TestCachedTokensTold(t *testing.T) {
 }
 
 func TestSpecTakesRecallLow(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{Prompt: "p"}, nil, nil)
 	hundred := 100
 	if b, err := h.Build("a", Spec{Senses: []string{"s"}, Recall: &hundred, RecallLow: 40}); err != nil || b.Cfg.Window() != (Window{100, 40}) {

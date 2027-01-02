@@ -50,6 +50,7 @@ func within(t *testing.T, what string, ch <-chan struct{}, d time.Duration) {
 // The thing's _meta is on the body's listing; a call its caller cancels is
 // cancelled at the thing, whose tools stay; the next act does not wait.
 func TestALastingActIsCancelledAtTheThing(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string]*mcp.StreamableHTTPOptions{
 		"with sessions": {PropagateRequestCancellation: true},
 		"stateless":     {Stateless: true, PropagateRequestCancellation: true},
@@ -97,6 +98,7 @@ func TestALastingActIsCancelledAtTheThing(t *testing.T) {
 // Taken from the hand in the middle of an act, a thing ends the act, and whoever
 // takes it does not wait.
 func TestAThingTakenInTheMiddleOfAnAct(t *testing.T) {
+	t.Parallel()
 	rdb := testRedis(t)
 	a := startBody(t, rdb, Config{Name: "a"})
 	book := newSlowThing(t, &mcp.StreamableHTTPOptions{PropagateRequestCancellation: true})
