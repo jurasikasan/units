@@ -170,7 +170,7 @@ An act with no answer yet at the journal's end waits for the next run, as does w
 | memory answers `409` or `404` to a version: the card was changed or forgotten meanwhile | it is thought over again as it is now, 3 times in all; then the run stops | `card_changing` |
 | an answer cut short | its whole statements are taken | |
 | an answer with none | asked again, 3 times in all, once if it was cut; then in pieces of some 3500 characters, each twice. A piece still unread is left, and told in `passed_over`. The next run begins with it, and passes it over for good if it is unread again while others are read | |
-| 15 unreadable in a row, or none yet readable when all were asked | the run stops, the stretch stays open | `model_unreadable` |
+| 15 unreadable in a row, or none yet readable when all were asked; those of nights before do not count | the run stops, the stretch stays open | `model_unreadable` |
 | `429`, a quota | waited for: 10 s, 20, 40, then a minute each, or as the door says, by `Retry-After` or in words; up to `CONSOLIDATION_PATIENCE` a question. A longer wait is not begun | `model_busy` |
 | no answer, a `5xx` | waited for, 2 s and 8 s, 3 requests in all | `model_silent` |
 | any other `4xx` of the model's door | the run stops at once | `model_refused` |

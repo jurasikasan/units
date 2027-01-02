@@ -120,6 +120,7 @@ func (r *run) goThrough(ctx context.Context) error {
 	if err := r.comeBack(ctx, self); err != nil {
 		return err
 	}
+	r.mind.mute = 0 // what was unread before says nothing of the new day: it will show whether the model is mute
 	end, err := r.journal.end(ctx, r.req.Thread)
 	if err != nil {
 		return err
@@ -454,7 +455,7 @@ func (r *run) attempt(ctx context.Context, a attempt) error {
 			if a.shorter {
 				return err
 			}
-			if !r.mind.heard && s.self {
+			if !r.mind.heard && s.self && !a.back {
 				return errMute // all were asked, and nothing was read
 			}
 			if a.back && !r.mind.heard {
@@ -533,7 +534,11 @@ func (r *run) comeBack(ctx context.Context, self *subject) error {
 			return err
 		}
 		for _, l := range left {
-			if err := r.comeBackTo(ctx, self, c, cards, l); err != nil {
+			err := r.comeBackTo(ctx, self, c, cards, l)
+			if errors.Is(err, errMute) {
+				return nil // the rest of them another night
+			}
+			if err != nil {
 				return err
 			}
 		}

@@ -655,6 +655,54 @@ func TestFalseLineInANotebook(t *testing.T) {
 	assert.True(t, asked)
 }
 
+// What nobody can read of a night before does not hold up the next: the owner's own stretch, or so
+// many of them that the model seems mute.
+func TestUnreadHoldsUpNobody(t *testing.T) {
+	question := func(r *http.Request) string {
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		return string(b)
+	}
+	w := newWorld(t, 40)
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		return strings.Contains(question(r), "in mind about yourself") && rubbish(rw)
+	}
+	st := w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	require.Equal(t, []PassedOver{{"self", 1, 40, true}}, st.PassedOver)
+	w.threads.Append(sample.Journal()[40:69]...)
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		return strings.Contains(question(r), "I am Nora. What is this place") && rubbish(rw)
+	}
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, 69, st.Through)
+	require.NotEmpty(t, st.PassedOver)
+	for _, p := range st.PassedOver {
+		assert.False(t, p.Again, "unread twice, while the rest is read")
+	}
+
+	w = newWorld(t, 0)
+	n := muteAfter
+	for i := 1; i <= n; i++ {
+		w.append(percept(i, "sight", fmt.Sprint("b", i), fmt.Sprintf("urn:body:b%d:", i), fmt.Sprintf("at 15:21 you see b%d: old", i)))
+	}
+	w.wrap = func(rw http.ResponseWriter, r *http.Request) bool {
+		q := question(r)
+		return strings.Contains(q, ": old") && !strings.Contains(q, "in mind about yourself") && rubbish(rw)
+	}
+	for range n { // each night the model is given up for mute, and the next one goes on
+		if st = w.run(); st.State == "done" {
+			break
+		}
+	}
+	require.Equal(t, "done", st.State, st.Error)
+	w.append(percept(n+1, "sight", "lida", "urn:body:lida:", "at 15:21 you see lida: new"))
+	st = w.run()
+	require.Equal(t, "done", st.State, st.Error)
+	assert.Equal(t, n+1, st.Through)
+}
+
 func TestTwoSourcesOneCard(t *testing.T) {
 	w := newWorld(t, 40)
 	r, err := http.Post(w.url, "application/json", strings.NewReader(
