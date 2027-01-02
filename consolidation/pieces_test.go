@@ -158,6 +158,26 @@ func TestReadAgain(t *testing.T) {
 	assert.Empty(t, ls[0].word)
 }
 
+// What is perceived of nobody and nothing named, a day at a lake, goes to the owner's own card.
+func TestWithNoSource(t *testing.T) {
+	ls := newReader(me, nil, nil).read([]Entry{
+		percept(1, "proprioception", "", "", "at 11:00 you feel: You set off: the lake."),
+		percept(2, "sight", "", "", "at 11:30 you see: a heron on a pole"),
+		percept(3, "hearing", "", "", "at 11:40 you hear: a boat knocks at the pier"),
+		percept(4, "sight", "bruno", "urn:body:bruno:", "at 15:21 you see bruno: a beard"),
+		percept(5, "sight", "bruno", "urn:body:bruno:", "at 15:22 you see bruno: a hat"),
+	})
+	got, through := (&subject{self: true}).occurs(ls, 5, maxEvidence)
+	require.Len(t, got, 3)
+	assert.Equal(t, 5, through)
+	assert.Len(t, met(ls, nil), 1, "and no card of a lake")
+	_, ev := question(&subject{self: true}, "j", "", nil, got)
+	var n Tally
+	out := rewrite(nil, ev, []statement{{"lived", "I saw a heron at the lake.", []int{1, 2}, nil}}, &subject{self: true}, &n)
+	require.Len(t, out, 1)
+	assert.Equal(t, "seen", out[0].By)
+}
+
 func TestSettled(t *testing.T) {
 	c, a := entry(2, me, Block{Type: "tool_call", ID: "x"}), entry(4, me, Block{Type: "tool_result", CallID: "x"})
 	assert.Equal(t, 1, settled([]Entry{{Seq: 1}, c, {Seq: 3}}))

@@ -65,8 +65,8 @@ same. `404`: none since this process began.
 ### 2.1 Of whom
 
 Of every `source` perceived in the stretch, as [the brain](../brain/CONTRACT.md) writes it beside a
-percept (§2.4 there); of whoever has a card and was spoken of by name; and of the owner. Not of an
-RTP SSRC, which names another tomorrow.
+percept (§2.4 there), but an RTP SSRC, which names another tomorrow; of whoever has a card and was
+spoken of by name; and of the owner, what was perceived with no `source` too.
 
 **A place and its parts are one.** `urn:space:<place>:<part>:`, a door, a hum, goes to the card of `urn:space:<place>:`, unless the part has a card already.
 
@@ -98,7 +98,7 @@ rests on. From them, not from the model:
 
 `rests_on` is the entries named, and the sources of an old line named. What rests on nothing is not
 written. What a place sounds like is `seen`: only its source, `urn:space:…`, tells a hum from speech.
-What an act answered is `seen` too, a message read off a phone among it.
+What an act answered is `seen`, a message read off a phone too.
 
 **An act** is seen to be done; what it says in words is the owner's word, whatever the tool: a page,
 a message, its state. Of its arguments' strings a name is one piece of plain ASCII with no stop at its

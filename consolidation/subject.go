@@ -235,8 +235,9 @@ const (
 )
 
 // occurs is the lines where the subject is, each with the one before it and two after: what it
-// was an answer to, and what came of it. For the owner it is its own doings, each with the one
-// before, and with what was said to it right after: there it is put right. They are cut where the question would be over most characters; through is the last
+// was an answer to, and what came of it. For the owner it is its own doings and what was perceived
+// with no source, each with the one before, and with what was said to it right after: there it is
+// put right. They are cut where the question would be over most characters; through is the last
 // entry covered, and the rest is for the next question.
 func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	keep := make([]bool, len(ls))
@@ -247,8 +248,8 @@ func (s *subject) occurs(ls []line, end, most int) (out []line, through int) {
 	some := false
 	for i, l := range ls {
 		if s.self {
-			if !l.mine {
-				continue
+			if !l.mine && l.source != "" {
+				continue // of somebody; what is of nobody that can be named happened to the owner
 			}
 		} else if !s.in(l) {
 			continue
