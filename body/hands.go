@@ -28,8 +28,9 @@ import (
 // offers its tools on its own /mcp under the thing's prefix (<thing>__<tool>),
 // records every call as its act, and carries what the thing shows — its
 // resources, as they are updated — to its eye, the thing named as the source
-// (urn:thing:<id>:). Where a thing is and who has it is space's, which tells
-// the body what it holds; what the body does itself is in reach.go.
+// (urn:thing:<id>:). Where a thing is and who has it is space's: the body asks
+// it what it holds (reach.go). On a host with no space, whoever runs it is the one
+// who knows, and tells the body (Put, Take, PutAll, Untell).
 
 // DefaultThingCheck is how often a held thing is asked for its tools: how
 // soon one gone silent is noticed, and a changed list seen without a word.
@@ -70,10 +71,10 @@ func CheckExit(name string) error {
 // thing lying in a location.
 func ThingURN(id string) string { return "urn:thing:" + id + ":" }
 
-// Given is a thing as whoever plays space tells it to its holder: what it
+// Given is a thing as its holder is told it: what it
 // looks like in words and, when it can be used, where its MCP is and the
 // headers it is reached with (kept in memory only, never told). By is who
-// gives it; empty, it is the world's word.
+// gave it; empty, nobody did.
 type Given struct {
 	ID          string            `json:"id,omitempty"`
 	Description string            `json:"description,omitempty"`
@@ -126,7 +127,8 @@ type thing struct {
 	look   chan struct{} // tools/list_changed or resources/list_changed came
 
 	mu      sync.Mutex
-	looks   string // its description
+	looks   string    // its description
+	since   time.Time // in the hands since then, as space has it
 	cs      *mcp.ClientSession
 	listed  string   // the last tool list mounted, as JSON: unchanged, nothing is redone
 	mounted []string // its tools on the body's /mcp
@@ -190,15 +192,9 @@ func (g *Given) check() error {
 // ErrFull is a gift the hands have no room for.
 var ErrFull = errors.New("full")
 
-// full: the hands take no more of what one picks up or is given; a thing being
-// picked up has its place already. Under handsMu, as the three after it.
-func (b *Body) full() bool {
-	n := len(b.held)
-	if b.asked != nil && b.asked.take {
-		n++
-	}
-	return b.Cfg.Hands > 0 && n >= b.Cfg.Hands
-}
+// full: the hands take no more of what one is given. Under handsMu, as the
+// three after it.
+func (b *Body) full() bool { return b.Cfg.Hands > 0 && len(b.held) >= b.Cfg.Hands }
 
 func (b *Body) heldIDs() []string { return slices.Sorted(maps.Keys(b.held)) }
 
@@ -233,6 +229,76 @@ func (b *Body) have(g Given) (fresh bool, err error) {
 	return old == nil, nil
 }
 
+// holds is what the hands hold, whole, as space answered: what they had beside it
+// goes, what they lacked comes. What came or went since its last answer, but by
+// the body's own act, happened to the body: its sense is told, and it wakes one
+// who sleeps. The first answer is how things are.
+func (b *Body) holds(hs []holding) error {
+	want := map[string]bool{}
+	for i := range hs {
+		if err := hs[i].check(); err != nil {
+			return fmt.Errorf("space: %v", err)
+		}
+		want[hs[i].ID] = true
+	}
+	told := func(context.Context) {}
+	b.stateLock.Lock()
+	defer b.stateLock.Unlock()
+	defer func() { told(context.Background()) }()
+	b.handsMu.Lock()
+	defer b.handsMu.Unlock()
+	first, was := !b.told, b.inHands()
+	var news []change
+	var why []waking
+	for _, id := range b.heldIDs() {
+		if want[id] {
+			continue
+		}
+		t := b.held[id]
+		if id != b.own {
+			news, why = append(news, change{What: "taken", Thing: inHand{ID: id, Description: t.described()}}), append(why, wasTaken(id))
+		}
+		b.release(t)
+		b.Log.Info("hands: gone", "thing", id)
+	}
+	for _, h := range hs {
+		old := b.held[h.ID]
+		if _, err := b.have(h.Given); err != nil {
+			return err
+		}
+		came := old == nil || !old.since.Equal(h.Since) // out of the hands and back is come too
+		b.held[h.ID].since = h.Since
+		if came && (h.ID != b.own || h.By != "") {
+			news, why = append(news, change{What: "put", Thing: inHand{ID: h.ID, Description: h.Description}, By: h.By}), append(why, wasPut(h.Given))
+		}
+	}
+	b.told = true
+	if first {
+		news = nil
+	}
+	if len(news) > 0 {
+		if t := b.wakes(why[0]); t != nil {
+			told = t
+		}
+	}
+	if first || len(news) > 0 || !slices.Equal(was, b.inHands()) {
+		b.changed(news...)
+	}
+	return nil
+}
+
+// wasPut and wasTaken are what wakes one whose hands were touched.
+func wasPut(g Given) waking {
+	if g.By != "" {
+		return waking{by: byHand, source: "urn:body:" + g.By + ":", why: g.By + " gave you the " + g.ID}
+	}
+	return waking{by: byHand, why: "the " + g.ID + " was put in your hand"}
+}
+
+func wasTaken(id string) waking {
+	return waking{by: byHand, why: "the " + id + " was taken from your hand"}
+}
+
 // Put is a thing come to the body's hands by somebody else's doing: given by
 // another (By), and refused when they are full (ErrFull), or put there by the
 // world, whose word is never refused. One held already is told anew. One put
@@ -252,19 +318,13 @@ func (b *Body) Put(g Given) (fresh bool, err error) {
 		return false, ErrFull
 	}
 	if was != nil && was.described() == g.Description && was.mcp == g.MCP && maps.Equal(was.headers, g.Headers) {
-		b.meanwhile(g.ID, true)
 		return false, nil
 	}
 	if fresh, err = b.have(g); err != nil {
 		return false, err
 	}
-	b.meanwhile(g.ID, true)
 	if fresh {
-		w := waking{by: byHand, why: "the " + g.ID + " was put in your hand"}
-		if g.By != "" {
-			w.source, w.why = "urn:body:"+g.By+":", g.By+" gave you the "+g.ID
-		}
-		if t := b.wakes(w); t != nil {
+		if t := b.wakes(wasPut(g)); t != nil {
 			told = t
 		}
 		b.changed(change{What: "put", Thing: inHand{ID: g.ID, Description: g.Description}, By: g.By})
@@ -272,13 +332,6 @@ func (b *Body) Put(g Given) (fresh bool, err error) {
 		b.changed()
 	}
 	return fresh, nil
-}
-
-// meanwhile notes what is told of a thing space is being asked about.
-func (b *Body) meanwhile(id string, held bool) {
-	if a := b.asked; a != nil && (id == "" || a.thing == id) {
-		a.put, a.taken = held, !held
-	}
 }
 
 // Take is a thing gone from the body's hands by nobody's act of its own: its
@@ -292,17 +345,12 @@ func (b *Body) Take(id string) bool {
 	defer b.handsMu.Unlock()
 	t := b.held[id]
 	if t == nil {
-		if a := b.asked; a != nil && a.take && a.thing == id {
-			b.meanwhile(id, false) // picked up, and gone before it was known
-			return true
-		}
 		return false
 	}
-	b.meanwhile(id, false)
 	looks := t.described()
 	b.release(t)
 	b.Log.Info("hands: taken", "thing", id)
-	if t := b.wakes(waking{by: byHand, why: "the " + id + " was taken from your hand"}); t != nil {
+	if t := b.wakes(wasTaken(id)); t != nil {
 		told = t
 	}
 	b.changed(change{What: "taken", Thing: inHand{ID: id, Description: looks}})
@@ -350,10 +398,12 @@ func (b *Body) PutAll(gs []Given) error {
 func (b *Body) Untell() {
 	b.handsMu.Lock()
 	defer b.handsMu.Unlock()
+	if !b.told {
+		return
+	}
 	for _, t := range b.held {
 		b.release(t)
 	}
-	b.meanwhile("", false)
 	b.told = false
 	b.Log.Info("hands: nobody tells what they hold")
 	b.changed()
@@ -375,7 +425,7 @@ func (b *Body) dropAll() {
 	}
 }
 
-// HeldThings is what the body holds, by id; nil when nobody told it.
+// HeldThings is what the body holds, by id; nil when nobody says.
 func (b *Body) HeldThings() []Held {
 	b.handsMu.Lock()
 	defer b.handsMu.Unlock()

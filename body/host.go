@@ -721,7 +721,7 @@ func (h *Host) Handler() *http.ServeMux {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	// What the body holds, told by whoever plays space (CONTRACT §2.8).
+	// What the body holds (CONTRACT §2.8).
 	held := func(pattern string, do func(b *Body, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			b := h.Body(r.PathValue("name"))
@@ -735,6 +735,8 @@ func (h *Host) Handler() *http.ServeMux {
 				w.WriteHeader(http.StatusNoContent)
 			case errors.Is(err, ErrFull):
 				http.Error(w, "The hands of "+b.Cfg.Name+" are full.", http.StatusConflict)
+			case strings.HasPrefix(err.Error(), "no_space"), strings.HasPrefix(err.Error(), "space_knows"):
+				http.Error(w, err.Error(), http.StatusConflict)
 			case strings.HasPrefix(err.Error(), "bad_argument"):
 				http.Error(w, err.Error(), http.StatusBadRequest)
 			case strings.HasPrefix(err.Error(), "not_found"):
@@ -759,7 +761,23 @@ func (h *Host) Handler() *http.ServeMux {
 		return read(r, in)
 	}
 	const sleeps = "asleep: it sleeps, and is seen asleep until it wakes"
-	held("PUT /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
+	held("POST /bodies/{name}/held", func(b *Body, r *http.Request) error {
+		if b.Cfg.SpaceURL == "" {
+			return errors.New("no_space: there is no space to ask: tell it what it holds")
+		}
+		b.Told(r.Context())
+		return nil
+	})
+	// Where there is a space it alone knows, and nobody else tells.
+	tells := func(pattern string, do func(b *Body, r *http.Request) error) {
+		held(pattern, func(b *Body, r *http.Request) error {
+			if b.Cfg.SpaceURL != "" {
+				return errors.New("space_knows: what it holds is asked of space: move the thing there")
+			}
+			return do(b, r)
+		})
+	}
+	tells("PUT /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
 		var g Given
 		if err := read(r, &g); err != nil {
 			return err
@@ -768,13 +786,13 @@ func (h *Host) Handler() *http.ServeMux {
 		_, err := b.Put(g)
 		return err
 	})
-	held("DELETE /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
+	tells("DELETE /bodies/{name}/held/{thing}", func(b *Body, r *http.Request) error {
 		if !b.Take(r.PathValue("thing")) {
 			return errors.New("not_found: it holds no such thing")
 		}
 		return nil
 	})
-	held("PUT /bodies/{name}/held", func(b *Body, r *http.Request) error {
+	tells("PUT /bodies/{name}/held", func(b *Body, r *http.Request) error {
 		var in struct {
 			Things []Given `json:"things"`
 		}
@@ -783,7 +801,7 @@ func (h *Host) Handler() *http.ServeMux {
 		}
 		return b.PutAll(in.Things)
 	})
-	held("DELETE /bodies/{name}/held", func(b *Body, _ *http.Request) error {
+	tells("DELETE /bodies/{name}/held", func(b *Body, _ *http.Request) error {
 		b.Untell()
 		return nil
 	})

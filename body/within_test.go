@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,23 +20,96 @@ import (
 	"github.com/jurasikasan/units/shared/events"
 )
 
-// fakeSpace is whoever plays space: it answers what a body asks of it.
+// fakeSpace is whoever plays space: it alone knows what whoever asks holds, moves
+// it when asked, and answers what a test has it answer.
 type fakeSpace struct {
 	mu     sync.Mutex
 	asked  []string // "take coffee-1 by a", "give coffee-1 by a to b", "a goes from inn by door"
-	at     string   // where whoever asks is
+	at     string   // where whoever asks is; empty: in no world
+	hands  int      // what it can hold
+	things []holding
+	n      int  // how many things came to its hands so far
+	down   bool // it answers nothing
+	looks  int  // how often it was asked what they hold
 	answer func(how, thing string) (int, string)
 	srv    *httptest.Server
 }
 
+// puts is a thing come to the hands, or another there; takes, one gone.
+func (f *fakeSpace) puts(g Given) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.put(g)
+}
+
+func (f *fakeSpace) put(g Given) {
+	f.n++
+	h := holding{g, time.Unix(int64(f.n), 0).UTC()}
+	f.things = append(slices.DeleteFunc(f.things, func(o holding) bool { return o.ID == g.ID }), h)
+}
+
+func (f *fakeSpace) takes(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.things = slices.DeleteFunc(f.things, func(o holding) bool { return o.ID == id })
+}
+
+func (f *fakeSpace) stops(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+}
+
+func (f *fakeSpace) looked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.looks
+}
+
+// moved is a move as space does it (space CONTRACT §6.2).
+func (f *fakeSpace) moved(how, id string) (int, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	no := func(why string) (int, string) { return http.StatusConflict, `{"error": "` + why + `"}` }
+	var ids []string
+	for _, h := range f.things {
+		ids = append(ids, h.ID)
+	}
+	slices.Sort(ids)
+	switch held := slices.Contains(ids, id); {
+	case how == "take" && held:
+		return no("You hold the " + id + " already.")
+	case how == "take" && f.hands > 0 && len(ids) >= f.hands:
+		return no("Your hands are full: you hold " + strings.Join(ids, ", ") + ".")
+	case how == "take":
+		f.put(Given{ID: id, Description: "a " + id})
+	case how == "go":
+	case !held:
+		return no("You hold no " + id + ".")
+	default:
+		f.things = slices.DeleteFunc(f.things, func(o holding) bool { return o.ID == id })
+	}
+	return http.StatusNoContent, ""
+}
+
 func newFakeSpace(t *testing.T) *fakeSpace {
-	f := &fakeSpace{at: "inn", answer: func(how, thing string) (int, string) {
-		if how == "take" {
-			return http.StatusOK, `{"id": "` + thing + `", "description": "a ` + thing + `"}`
-		}
-		return http.StatusNoContent, ""
-	}}
+	f := &fakeSpace{at: "inn", things: []holding{}}
+	f.answer = f.moved
 	m := http.NewServeMux()
+	m.HandleFunc("GET /occupants/{body}/held", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.looks++
+		if f.down {
+			http.Error(w, `{"error": "store: something behind space failed"}`, http.StatusBadGateway)
+			return
+		}
+		if f.at == "" {
+			http.Error(w, `{"error": "not_found: not found"}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"things": f.things})
+	})
 	m.HandleFunc("POST /things/{id}/{how}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ By, To string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -235,6 +309,18 @@ func does(t *testing.T, head *mcp.ClientSession, tool string, args map[string]an
 	return ""
 }
 
+// lastOf is the data of the last entry of a type on a stream.
+func lastOf(t *testing.T, rdb *redis.Client, stream, typ string) (d map[string]any) {
+	t.Helper()
+	for _, e := range entries(t, rdb, stream) {
+		if e["ce_type"] == typ {
+			d = nil
+			_ = json.Unmarshal([]byte(e["data"].(string)), &d)
+		}
+	}
+	return d
+}
+
 func ids(hs []Held) string {
 	var out []string
 	for _, h := range hs {
@@ -243,12 +329,13 @@ func ids(hs []Held) string {
 	return strings.Join(out, " ")
 }
 
-// What the body does with its own hands: room is its own to say, before space
-// is asked; space's refusal is the act's answer; done, it is in the hands.
+// What the body does with its own hands: each act is asked of space, whose
+// refusal is the act's answer, room too; done, it is in the hands, as space has it.
 func TestTheBodysOwnHands(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
+	sp.hands = 2
 	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL + "/", Hands: 2})
 	head := client(t, a.srv.URL)
 	thing := func(id string) map[string]any { return map[string]any{"thing": id} }
@@ -259,10 +346,9 @@ func TestTheBodysOwnHands(t *testing.T) {
 		}
 	}
 
-	if s := getSelf(t, a.srv.URL); s.Held != nil {
-		t.Fatalf("nobody told it what it holds: %v", s.Held)
+	if s := getSelf(t, a.srv.URL); s.Hands != 2 {
+		t.Fatalf("how many fit is its own to say: %d", s.Hands)
 	}
-	check("drop, not knowing: asked all the same", does(t, head, "drop", thing("cup")), "")
 	check("pick_up", does(t, head, "pick_up", thing("cup")), "")
 	check("again", does(t, head, "pick_up", thing("cup")), "You hold the cup already.")
 	check("a second", does(t, head, "pick_up", thing("key")), "")
@@ -270,7 +356,7 @@ func TestTheBodysOwnHands(t *testing.T) {
 	check("give what it has not", does(t, head, "give", map[string]any{"thing": "lamp", "to": "b"}), "You hold no lamp.")
 	check("give", does(t, head, "give", map[string]any{"thing": "key", "to": "b"}), "")
 	check("held", ids(a.body.HeldThings()), "cup")
-	check("asked of space", strings.Join(sp.was(), "; "), "drop cup by a; take cup by a; take key by a; give key by a to b")
+	check("asked of space", strings.Join(sp.was(), "; "), "take cup by a; take cup by a; take key by a; take lamp by a; give lamp by a to b; give key by a to b")
 
 	sp.answers(func(string, string) (int, string) {
 		return http.StatusConflict, `{"error": "Nothing called ship can be picked up here."}`
@@ -282,6 +368,14 @@ func TestTheBodysOwnHands(t *testing.T) {
 	if got := does(t, head, "give", map[string]any{"thing": "cup", "to": "B B"}); !strings.HasPrefix(got, "bad_argument: to") {
 		t.Fatalf("give to no name: %s", got)
 	}
+	// Refused or not, it learns what is so: what it thought it held is gone.
+	sp.takes("cup")
+	sp.answers(sp.moved)
+	check("drop what is not there any more", does(t, head, "drop", thing("cup"))+ids(a.body.HeldThings()), "You hold no cup.")
+	// An answer lost: the thing moved, and that is what the hands hold.
+	sp.answers(func(how, id string) (int, string) { sp.moved(how, id); return http.StatusBadGateway, "lost" })
+	check("the answer lost", does(t, head, "pick_up", thing("cup")), "space: 502 lost")
+	eventually(t, "it holds the cup all the same", func() bool { return ids(a.body.HeldThings()) == "cup" })
 
 	// Each is one act on the stream, a refused one an error with its words.
 	errs := 0
@@ -295,7 +389,84 @@ func TestTheBodysOwnHands(t *testing.T) {
 	}
 }
 
-// Told by whoever plays space: a gift is refused by full hands, the world's
+// UNIT-329: the body keeps no word of its own for what it holds. It asks when it
+// is made, when it is told that it is another now, and by itself, so a word lost
+// is made good; what space answered last stands while it is silent; and after a
+// restart of either they agree.
+func TestSpaceKnowsWhatItHolds(t *testing.T) {
+	t.Parallel()
+	rdb := testRedis(t)
+	sp := newFakeSpace(t)
+	sp.puts(Given{ID: "cup", Description: "a cup"})
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, Hands: 1})
+	held := func(what, want string) {
+		t.Helper()
+		eventually(t, what, func() bool { h := a.body.HeldThings(); return h != nil && ids(h) == want })
+	}
+	word := func() {
+		t.Helper()
+		if code, raw := do(t, http.MethodPost, a.srv.URL+"/bodies/a/held", nil); code != http.StatusNoContent {
+			t.Fatalf("told that it is another: %d %s", code, raw)
+		}
+	}
+	held("made, it asks", "cup")
+	sp.puts(Given{ID: "key", By: "b"})
+	word()
+	if got := ids(a.body.HeldThings()); got != "cup key" {
+		t.Fatalf("told, and answered: it holds %q, more than it has room for when space says so", got)
+	}
+	sp.takes("cup")
+	held("no word came of it", "key")
+	for _, c := range []struct{ method, path string }{{"PUT", ""}, {"DELETE", ""}, {"PUT", "/rope"}, {"DELETE", "/key"}} {
+		if code, raw := do(t, c.method, a.srv.URL+"/bodies/a/held"+c.path, map[string]any{}); code != http.StatusConflict || !strings.HasPrefix(string(raw), "space_knows: ") {
+			t.Fatalf("somebody else tells it, %s held%s: %d %s", c.method, c.path, code, raw)
+		}
+	}
+
+	sp.stops(true)
+	n := sp.looked()
+	word()
+	eventually(t, "silent, it is asked again", func() bool { return sp.looked() > n+2 })
+	if got := ids(a.body.HeldThings()); got != "key" {
+		t.Fatalf("while space is silent: %q", got)
+	}
+	sp.takes("key")
+	sp.puts(Given{ID: "lamp"})
+	sp.stops(false)
+	held("space back, they agree", "lamp")
+
+	if _, _, err := a.host.Put("a", Spec{Language: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	a.body = a.host.Body("a")
+	held("the body made anew, they agree", "lamp")
+
+	head := clientAt(t, a.srv.URL+"/bodies/a/mcp")
+	for _, c := range []struct {
+		what, why string
+		do        func()
+	}{
+		{"given", "b gave you the key", func() { sp.puts(Given{ID: "key", By: "b"}) }},
+		{"taken", "the key was taken from your hand", func() { sp.takes("key") }},
+	} {
+		call(t, head, "fall_asleep", nil)
+		c.do()
+		word()
+		if d := lastOf(t, rdb, "body_a_events", woke); a.body.State() != nil || d["by"] != "hand" || !strings.Contains(d["text"].(string), c.why) {
+			t.Fatalf("%s, a sleeper wakes: %v", c.what, d)
+		}
+	}
+
+	sp.moves("")
+	word()
+	if h := a.body.HeldThings(); h != nil {
+		t.Fatalf("in no world nobody says what it holds: %v", h)
+	}
+	sp.moves("inn")
+	held("back in the world", "lamp")
+}
+
+// On a host with no space whoever runs it tells: a gift is refused by full hands, the world's
 // word is not; the whole is how things are; out of the world nothing is known.
 func TestToldWhatItHolds(t *testing.T) {
 	t.Parallel()
@@ -343,35 +514,43 @@ func TestToldWhatItHolds(t *testing.T) {
 	}
 }
 
-// What space says of a thing while it is being asked about it is newer than
-// its answer; a place is kept for a thing being picked up.
-func TestToldWhileAsking(t *testing.T) {
+// A thing may come or go again before the body has space's answer to its own act:
+// what holds is what is so when it asks, and only what was not its act is news.
+func TestMovedWhileAsking(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
-	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, Hands: 1})
+	in := newFakeWithin(t, rdb)
+	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, ProprioceptionURL: in.srv.URL})
 	head := client(t, a.srv.URL)
-	sp.answers(func(_, thing string) (int, string) {
-		if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/key", map[string]any{"by": "b"}); code != http.StatusConflict {
-			t.Errorf("a gift while the hand reaches out: %d", code)
-		}
-		if code, _ := do(t, http.MethodDelete, a.srv.URL+"/bodies/a/held/"+thing, nil); code != http.StatusNoContent {
-			t.Errorf("taken at once: %d", code)
-		}
-		return http.StatusOK, `{"id": "` + thing + `"}`
+	word := func() { do(t, http.MethodPost, a.srv.URL+"/bodies/a/held", nil) }
+	sp.answers(func(how, id string) (int, string) {
+		defer word()
+		defer sp.takes(id)
+		return sp.moved(how, id)
 	})
 	if got := does(t, head, "pick_up", map[string]any{"thing": "cup"}); got != "" || ids(a.body.HeldThings()) != "" {
 		t.Fatalf("picked up and taken: %q, holds %q", got, ids(a.body.HeldThings()))
 	}
-	do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/cup", map[string]any{})
-	sp.answers(func(_, thing string) (int, string) {
-		if code, _ := do(t, http.MethodPut, a.srv.URL+"/bodies/a/held/"+thing, map[string]any{"by": "b"}); code != http.StatusNoContent {
-			t.Errorf("given back at once: %d", code)
-		}
-		return http.StatusNoContent, ""
+	sp.puts(Given{ID: "cup", Description: "a cup", By: "b"})
+	word()
+	eventually(t, "given", func() bool { return in.last() == `holds: cup (a cup); put cup by "b"` })
+	n := len(in.told())
+	sp.answers(func(how, id string) (int, string) {
+		defer word()
+		defer sp.puts(Given{ID: id, Description: "a cup", By: "b"})
+		return sp.moved(how, id)
 	})
 	if got := does(t, head, "give", map[string]any{"thing": "cup", "to": "b"}); got != "" || ids(a.body.HeldThings()) != "cup" {
 		t.Fatalf("given and given back: %q, holds %q", got, ids(a.body.HeldThings()))
+	}
+	eventually(t, "it knows that it was given back", func() bool { return len(in.told()) > n && in.last() == `holds: cup (a cup); put cup by "b"` })
+	sp.answers(sp.moved)
+	n = len(in.told())
+	does(t, head, "drop", map[string]any{"thing": "cup"})
+	eventually(t, "its own act is no news", func() bool { return len(in.told()) > n })
+	if got := in.last(); got != "holds:" {
+		t.Fatalf("dropped: %q", got)
 	}
 }
 
@@ -382,13 +561,14 @@ func TestTheSenseOfItself(t *testing.T) {
 	t.Parallel()
 	rdb := testRedis(t)
 	sp := newFakeSpace(t)
+	sp.at = "" // in no world yet
 	in := newFakeWithin(t, rdb)
 	a := startBody(t, rdb, Config{Name: "a", SpaceURL: sp.srv.URL, Hands: 2, ProprioceptionURL: in.srv.URL})
 	head := client(t, a.srv.URL)
-	tell := func(method, path string, body any) {
+	told := func() {
 		t.Helper()
-		if code, raw := do(t, method, a.srv.URL+"/bodies/a/held"+path, body); code != http.StatusNoContent {
-			t.Fatalf("%s held%s: %d %s", method, path, code, raw)
+		if code, raw := do(t, http.MethodPost, a.srv.URL+"/bodies/a/held", nil); code != http.StatusNoContent {
+			t.Fatalf("POST held: %d %s", code, raw)
 		}
 	}
 	last := func(want string) {
@@ -404,22 +584,25 @@ func TestTheSenseOfItself(t *testing.T) {
 	eventually(t, "its sense told", func() bool { return len(in.told()) == 1 })
 	last("")
 	now("")
-	tell(http.MethodPut, "", map[string]any{"things": []any{}})
+	sp.moves("inn")
+	told()
 	now("proprioception: holds:")
 	if got := does(t, head, "pick_up", map[string]any{"thing": "cup"}); got != "" {
 		t.Fatal(got)
 	}
 	now("proprioception: holds: cup (a cup)")
 	last("holds: cup (a cup)")
-	tell(http.MethodPut, "/key", map[string]any{"description": "a key", "by": "b"})
+	sp.puts(Given{ID: "key", Description: "a key", By: "b"})
+	told()
 	last(`holds: cup (a cup) key (a key); put key by "b"`)
-	tell(http.MethodDelete, "/cup", nil)
+	sp.takes("cup")
+	told()
 	last(`holds: key (a key); taken cup by ""`)
 	now("proprioception: holds: key (a key)")
-	told := len(in.told())
-	tell(http.MethodPut, "", map[string]any{"things": []any{map[string]any{"id": "key", "description": "a key"}}})
-	if a.body.Now(context.Background()); len(in.told()) != told {
-		t.Fatalf("the same again is nothing new: %v", in.told()[told:])
+	was := len(in.told())
+	told()
+	if a.body.Now(context.Background()); len(in.told()) != was {
+		t.Fatalf("the same again is nothing new: %v", in.told()[was:])
 	}
 
 	// What it says passes on to the body's stream, under its channel.
@@ -429,15 +612,16 @@ func TestTheSenseOfItself(t *testing.T) {
 			n++
 		}
 	}
-	if n != told {
-		t.Fatalf("republished %d of %d", n, told)
+	if n != was {
+		t.Fatalf("republished %d of %d", n, was)
 	}
 
 	// A sense that says nothing of a change: silence, not what was.
 	in.mu.Lock()
 	in.mute = true
 	in.mu.Unlock()
-	tell(http.MethodDelete, "/key", nil)
+	sp.takes("key")
+	told()
 	began := time.Now()
 	now("")
 	if d := time.Since(began); d < nowWait/2 || d > 4*nowWait {

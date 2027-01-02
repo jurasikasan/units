@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,93 +13,136 @@ import (
 	"time"
 )
 
-// The body's own acts with its hands and on its feet (CONTRACT §2.3): whether
-// there is room is the body's to say, whether the thing moves, or the body, is
-// space's, so each is asked of it and answered with what came of it.
+// The body's own acts with its hands and on its feet (CONTRACT §2.3): where
+// things are, and the body, is space's alone to know, so each act is asked of it
+// and answered with what came of it, and what the hands hold is asked of it too.
 
 // spaceWait bounds one asking of space, which may itself ask another body.
 const spaceWait = 20 * time.Second
 
-// asking is a thing space is being asked to move for this body. Space may
-// say something newer of it before its answer is read: that is what holds.
-type asking struct {
-	thing string
-	take  bool // it comes to the hands: a place in them is kept for it
-	put   bool // meanwhile told: held
-	taken bool // meanwhile told: not held
-}
+// askWait bounds one asking of what the hands hold: space may be waiting for it.
+const askWait = 5 * time.Second
 
 // refusal is why an act was not done, in words for the one who acts.
 type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-// PickUp takes a thing that lies where the body is into its hands.
+// PickUp takes a thing that lies where the body is into its hands; Drop puts a
+// held one down there; Give gives it to another there.
 func (b *Body) PickUp(ctx context.Context, id, traceparent string) error {
-	b.handsMu.Lock()
-	switch {
-	case b.held[id] != nil:
-		b.handsMu.Unlock()
-		return refusal("You hold the " + id + " already.")
-	case b.full():
-		names := strings.Join(b.heldIDs(), ", ")
-		b.handsMu.Unlock()
-		return refusal("Your hands are full: you hold " + names + ".")
-	}
-	a := &asking{thing: id, take: true}
-	b.asked = a
-	b.handsMu.Unlock()
-
-	var g Given
-	err := b.askSpace(ctx, id, "take", map[string]string{"by": b.Cfg.Name}, traceparent, &g)
-	b.handsMu.Lock()
-	defer b.handsMu.Unlock()
-	b.asked = nil
-	if err != nil || a.taken {
-		return err
-	}
-	g.ID, g.By = id, ""
-	if err := g.check(); err != nil {
-		return err
-	}
-	if _, err := b.have(g); err != nil {
-		return err
-	}
-	b.changed()
-	return nil
+	return b.move(ctx, id, "take", map[string]string{"by": b.Cfg.Name}, traceparent)
 }
 
-// Drop puts a held thing down where the body is; Give gives it to another
-// there.
 func (b *Body) Drop(ctx context.Context, id, traceparent string) error {
-	return b.part(ctx, id, "drop", map[string]string{"by": b.Cfg.Name}, traceparent)
+	return b.move(ctx, id, "drop", map[string]string{"by": b.Cfg.Name}, traceparent)
 }
 
 func (b *Body) Give(ctx context.Context, id, to, traceparent string) error {
-	return b.part(ctx, id, "give", map[string]string{"by": b.Cfg.Name, "to": to}, traceparent)
+	return b.move(ctx, id, "give", map[string]string{"by": b.Cfg.Name, "to": to}, traceparent)
 }
 
-// part is a thing leaving the hands by the body's own act. A body nobody has
-// told what it holds asks all the same: space knows.
-func (b *Body) part(ctx context.Context, id, how string, in map[string]string, traceparent string) error {
-	b.handsMu.Lock()
-	if b.told && b.held[id] == nil {
-		b.handsMu.Unlock()
-		return refusal("You hold no " + id + ".")
+// move is a thing moved by the body's own act: space does it or says why not,
+// and is asked what the hands hold after it, done or refused.
+func (b *Body) move(ctx context.Context, id, how string, in map[string]string, traceparent string) error {
+	b.moving(id)
+	defer b.moving("")
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spaceWait)
+	defer cancel()
+	err := b.callSpace(sctx, http.MethodPost, "/things/"+url.PathEscape(id)+"/"+how, in, traceparent, nil)
+	var no refusal
+	if err != nil && !errors.As(err, &no) {
+		poke(b.askAgain) // it may have been done
+		return err
 	}
-	a := &asking{thing: id}
-	b.asked = a
-	b.handsMu.Unlock()
+	b.Told(ctx)
+	return err
+}
 
-	err := b.askSpace(ctx, id, how, in, traceparent, nil)
+// moving is the thing the body is moving by an act of its own: that it comes or
+// goes is no news to it.
+func (b *Body) moving(id string) {
 	b.handsMu.Lock()
 	defer b.handsMu.Unlock()
-	b.asked = nil
-	if t := b.held[id]; err == nil && !a.put && t != nil {
-		b.release(t)
-		b.changed()
+	b.own = id
+}
+
+// holding is a thing in the hands as space has it: By gave it, and it is there
+// since Since.
+type holding struct {
+	Given
+	Since time.Time `json:"since"`
+}
+
+// AskHands asks space what the hands hold, and that is what they hold: the body
+// has no other word for it. In no world, nobody says. One asking at a time, so
+// what is heard of a change is what was so after it. While space does not answer
+// nothing moves either, and what it answered last stands.
+func (b *Body) AskHands(ctx context.Context) error {
+	b.askLock.Lock()
+	defer b.askLock.Unlock()
+	var all struct {
+		Things []holding `json:"things"`
 	}
-	return err
+	err := b.callSpace(ctx, http.MethodGet, "/occupants/"+b.Cfg.Name+"/held", nil, "", &all)
+	var out nowhere
+	switch {
+	case errors.As(err, &out):
+		b.Untell()
+		return nil
+	case err != nil:
+		return err
+	case all.Things == nil:
+		return errors.New("space: it does not say what the hands hold")
+	}
+	return b.holds(all.Things)
+}
+
+// Told is the word that the hands hold something else now: space is asked what.
+// When it does not say, it is asked again.
+func (b *Body) Told(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askWait)
+	defer cancel()
+	if err := b.AskHands(ctx); err != nil {
+		b.Log.Warn("hands: space does not say what they hold, asking again", "err", err.Error())
+		poke(b.askAgain)
+	}
+}
+
+// keepHands asks space what the hands hold when the body is made, and again and
+// again until ctx ends: whatever word of it was lost, by either one's restart too.
+func (b *Body) keepHands(ctx context.Context) {
+	silent := false
+	for {
+		actx, cancel := context.WithTimeout(ctx, askWait)
+		err := b.AskHands(actx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		wait := b.Cfg.ThingCheck
+		if err != nil {
+			wait = b.Cfg.Retry
+			b.Counts.Errors.Add(1)
+			if !silent {
+				b.Log.Warn("hands: space does not say what they hold, asking until it does", "err", err.Error())
+			}
+		}
+		silent = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.askAgain:
+			if silent { // not at once: it has just not answered
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(b.Cfg.Retry):
+				}
+			}
+		case <-time.After(wait):
+		}
+	}
 }
 
 // whereabouts is the location the body is in, as space has it now: the body
@@ -107,6 +151,8 @@ func (b *Body) whereabouts(ctx context.Context, traceparent string) (string, err
 	var at struct {
 		Location string `json:"location"`
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spaceWait)
+	defer cancel()
 	err := b.callSpace(ctx, http.MethodGet, "/occupants/"+b.Cfg.Name, nil, traceparent, &at)
 	return at.Location, err
 }
@@ -116,7 +162,9 @@ func (b *Body) whereabouts(ctx context.Context, traceparent string) (string, err
 // now: put to sleep meanwhile, it sleeps. Refused, it does what it did.
 func (b *Body) Go(ctx context.Context, from, exit, traceparent string) error {
 	was := b.State()
-	if err := b.callSpace(ctx, http.MethodPost, "/occupants/"+b.Cfg.Name+"/go", map[string]string{"from": from, "exit": exit}, traceparent, nil); err != nil {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spaceWait)
+	defer cancel()
+	if err := b.callSpace(sctx, http.MethodPost, "/occupants/"+b.Cfg.Name+"/go", map[string]string{"from": from, "exit": exit}, traceparent, nil); err != nil {
 		return err
 	}
 	if b.State() == was {
@@ -125,17 +173,13 @@ func (b *Body) Go(ctx context.Context, from, exit, traceparent string) error {
 	return nil
 }
 
-// askSpace asks space to move a thing.
-func (b *Body) askSpace(ctx context.Context, id, how string, in any, traceparent string, out any) error {
-	return b.callSpace(ctx, http.MethodPost, "/things/"+url.PathEscape(id)+"/"+how, in, traceparent, out)
-}
+// nowhere is space's answer about a body that is in no world.
+type nowhere struct{ error }
 
 // callSpace is one call of space. Its refusal (409) is in words for the one
-// who acts, answered as they are. Once asked it is waited for, whoever called
+// who acts, answered as they are. An act once asked is waited for, whoever called
 // having gone or not: the thing, or the body, may have moved.
 func (b *Body) callSpace(ctx context.Context, method, path string, in any, traceparent string, out any) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spaceWait)
-	defer cancel()
 	var raw []byte
 	if in != nil {
 		raw, _ = json.Marshal(in)
@@ -167,7 +211,11 @@ func (b *Body) callSpace(ctx context.Context, method, path string, in any, trace
 		if resp.StatusCode == http.StatusConflict && no.Error != "" {
 			return refusal(no.Error)
 		}
-		return fmt.Errorf("space: %d %s", resp.StatusCode, bytes.TrimSpace(answer))
+		err := fmt.Errorf("space: %d %s", resp.StatusCode, bytes.TrimSpace(answer))
+		if resp.StatusCode == http.StatusNotFound && strings.HasPrefix(no.Error, "not_found") {
+			return nowhere{err}
+		}
+		return err
 	}
 	if out == nil {
 		return nil
