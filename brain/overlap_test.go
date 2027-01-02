@@ -82,6 +82,7 @@ func toldDuring(t *testing.T, body *longBody, first map[string]any) (asked, reme
 }
 
 func TestToldWhileSaying(t *testing.T) {
+	t.Parallel()
 	asked, remembered := toldDuring(t, &longBody{}, map[string]any{"role": "assistant", "content": phrase})
 	want := `(while you were saying "Hello, I am calling from the phone company about your contract, and I need your…") [`
 	if !strings.HasPrefix(asked, want) || !strings.HasSuffix(asked, ` hearing] "Алло, кто это?"`) {
@@ -93,6 +94,7 @@ func TestToldWhileSaying(t *testing.T) {
 }
 
 func TestToldWhileSayingCut(t *testing.T) {
+	t.Parallel()
 	asked, _ := toldDuring(t, &longBody{cut: true}, map[string]any{"role": "assistant", "content": phrase})
 	want := `(while you were saying "Hello, I am calling from the phone company about your contract, and I need your…", cut after "Hello, I am") [`
 	if !strings.HasPrefix(asked, want) {
@@ -101,6 +103,7 @@ func TestToldWhileSayingCut(t *testing.T) {
 }
 
 func TestToldWhileDoing(t *testing.T) {
+	t.Parallel()
 	asked, _ := toldDuring(t, &longBody{}, map[string]any{"role": "assistant", "content": "",
 		"tool_calls": []any{toolCall("call_1", "walk", `{}`)}})
 	if !strings.HasPrefix(asked, "(while you were doing walk) [") {
@@ -109,6 +112,7 @@ func TestToldWhileDoing(t *testing.T) {
 }
 
 func TestToldWhileDeciding(t *testing.T) {
+	t.Parallel()
 	asked, remembered := toldDuring(t, nil, map[string]any{"role": "assistant", "content": "hm"})
 	if !strings.HasPrefix(asked, "(while you were deciding what to do) [") || remembered != asked {
 		t.Fatalf("told: %q, remembered %q", asked, remembered)
@@ -118,6 +122,7 @@ func TestToldWhileDeciding(t *testing.T) {
 // A percept that overlaps neither is told as ever; one that overlaps the
 // act is told against the act, though it overlaps the thought too.
 func TestOverlapWhichSpan(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	m := &Mind{}
 	m.lastThought.start, m.lastThought.end = at, at.Add(3*time.Second)

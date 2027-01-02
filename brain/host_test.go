@@ -55,6 +55,7 @@ func startHost(t *testing.T, threads string) (*Host, string) {
 // it perceives and does not think; the same spec changes nothing, another
 // makes it anew and it finds its memory again; DELETE lets it go.
 func TestHostBrainAndItsPolicy(t *testing.T) {
+	t.Parallel()
 	threads := &fakeThreads{}
 	ts := httptest.NewServer(threads)
 	defer ts.Close()
@@ -188,6 +189,7 @@ func TestHostBrainAndItsPolicy(t *testing.T) {
 // name, its stream is kept again. The env's brain keeps both; a retention
 // of 0 keeps the stream for ever.
 func TestLettingGoLeavesNoGroupAndARetention(t *testing.T) {
+	t.Parallel()
 	h, base := startHost(t, "http://127.0.0.1:1")
 	c, bg := h.Redis, context.Background()
 	set := func(retention time.Duration, def string) {
@@ -268,6 +270,7 @@ func TestLettingGoLeavesNoGroupAndARetention(t *testing.T) {
 }
 
 func TestHostRefusesASpec(t *testing.T) {
+	t.Parallel()
 	h, base := startHost(t, "http://127.0.0.1:1")
 	good := PolicySpec{ModelURL: "http://m/v1", Model: "x"}
 	for what, spec := range map[string]any{
@@ -297,6 +300,7 @@ func TestHostRefusesASpec(t *testing.T) {
 
 // A body at …/bodies/<name> gives its MCP and its stream.
 func TestBuildFromABodyURL(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{}, nil, slog.Default())
 	b, err := h.Build("a", Spec{Body: "http://bodies:8080/bodies/alice/"})
 	if err != nil || b.BodyMCP != "http://bodies:8080/bodies/alice/mcp" || len(b.Senses) != 1 ||
@@ -308,6 +312,7 @@ func TestBuildFromABodyURL(t *testing.T) {
 // UNIT-133: self is who the mind is, put before how a mind works — the
 // host's prompt when the spec names none, the spec's when it does.
 func TestSelfComesBeforeThePrompt(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{Prompt: "how a mind works"}, nil, slog.Default())
 	for _, c := range []struct {
 		spec Spec
@@ -326,6 +331,7 @@ func TestSelfComesBeforeThePrompt(t *testing.T) {
 }
 
 func TestPolicyReframe(t *testing.T) {
+	t.Parallel()
 	p, err := BuildPolicy(&PolicySpec{ModelURL: "http://seat:8080/v1", Model: "bob", Reframe: true})
 	if err != nil || !p.Reframe {
 		t.Fatalf("%+v %v", p, err)

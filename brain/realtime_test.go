@@ -196,6 +196,7 @@ func must[T any](v T, err error) T {
 // answering; each once, in order, by the same id in every turn, and in memory
 // as it came, however long it is read.
 func TestLiveAFeedNobodyAnswers(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, func(c *Config) { c.KeepDefault, c.Quiet = 100*time.Millisecond, map[string]bool{"sight": true} })
 	r.turn(door, "a turn with nothing perceived", func(t *seatTurn) bool { return true })
 	now := time.Now().UTC()
@@ -248,6 +249,7 @@ func TestLiveAFeedNobodyAnswers(t *testing.T) {
 // done; what is heard meanwhile; each done once, in order, and paired with its
 // answer in the turn and in what a model recalls after.
 func TestLiveActsWhenever(t *testing.T) {
+	t.Parallel()
 	going := make(chan struct{})
 	body := &handyBody{during: func(_ context.Context, tool string) {
 		if tool == Mouth {
@@ -312,6 +314,7 @@ func TestLiveActsWhenever(t *testing.T) {
 // Nothing happening: one turn, held; nothing in memory. A turn grown old is
 // asked for anew, and that is not an entry either.
 func TestLiveAQuietRoom(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, nil)
 	first := r.turn(door, "a turn", func(t *seatTurn) bool { return true })
 	time.Sleep(1200 * time.Millisecond)
@@ -330,6 +333,7 @@ func TestLiveAQuietRoom(t *testing.T) {
 // A door that is down is asked again after a while, not in a loop, and what
 // is perceived meanwhile is remembered, and told when it is back.
 func TestLiveTheDoorIsDown(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, nil)
 	r.turn(door, "a turn", func(t *seatTurn) bool { return true })
 	door.mu.Lock()
@@ -353,6 +357,7 @@ func TestLiveTheDoorIsDown(t *testing.T) {
 // Memory down: the feed goes on, and every line is written when it is back,
 // once, in order, though an answer to a write was lost.
 func TestLiveMemoryIsDown(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, nil)
 	r.turn(door, "a turn", func(t *seatTurn) bool { return true })
 	r.hearNow("u0", "line 0")
@@ -383,6 +388,7 @@ func TestLiveMemoryIsDown(t *testing.T) {
 // or not. A percept nobody was shown is thought about by who comes next. The
 // ids are memory's: another seat after has the same.
 func TestLiveTheModeChangedAlive(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, func(c *Config) { c.KeepDefault = 100 * time.Millisecond })
 	live := *r.mind.Policy()
 	r.model.hold = make(chan struct{})
@@ -414,6 +420,7 @@ func TestLiveTheModeChangedAlive(t *testing.T) {
 // A picture is before the person with its words until they answer, and in
 // words from then on; a state told again is a repeat here too.
 func TestLivePicturesAndRepeats(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, nil)
 	sha := r.store.put([]byte("a face"))
 	r.turn(door, "a turn", func(t *seatTurn) bool { return true })
@@ -437,6 +444,7 @@ func TestLivePicturesAndRepeats(t *testing.T) {
 
 // A turn holds the recall window, and never drops what no turn has shown.
 func TestLiveTheWindow(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, nil, func(c *Config) { c.Recall, c.RecallLow = 6, 3 })
 	r.turn(door, "a turn", func(t *seatTurn) bool { return true })
 	for i := range 12 {
@@ -462,6 +470,7 @@ func TestLiveTheWindow(t *testing.T) {
 }
 
 func TestLiveIsASeats(t *testing.T) {
+	t.Parallel()
 	p, err := BuildPolicy(&PolicySpec{ModelURL: "http://seat:8080/v1", Model: "ann", Realtime: true, Stream: true})
 	if err != nil || !p.Realtime || !p.Seat || p.Stream {
 		t.Fatalf("%+v, %v", p, err)
@@ -474,6 +483,7 @@ func TestLiveIsASeats(t *testing.T) {
 
 // What is at interrupt stops an act there as anywhere, and holds no turn.
 func TestLiveAnActIsInterrupted(t *testing.T) {
+	t.Parallel()
 	over := make(chan struct{}) // a stateless body is not told of a cancel: let it go when the test ends
 	defer close(over)
 	r, door := liveRig(t, &handyBody{during: func(_ context.Context, tool string) {
@@ -498,6 +508,7 @@ func TestLiveAnActIsInterrupted(t *testing.T) {
 // is dropped, given away or dead, with nothing perceived: the held turn offers
 // what the body has within two seconds, and there is nothing else new in it.
 func TestLiveTheToolsChange(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{only: []string{"skip_turn"}}
 	r, door := liveRig(t, body, nil)
 	offers := func(want string) func(*seatTurn) bool {
@@ -540,6 +551,7 @@ func TestLiveTheToolsChange(t *testing.T) {
 // A body that does not answer changes nothing; one that answers again, or for
 // the first time, has its tools offered.
 func TestLiveTheBodyIsGoneAndBack(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{only: []string{"skip_turn"}}
 	body.gone.Store(true)
 	r, door := liveRig(t, body, nil)

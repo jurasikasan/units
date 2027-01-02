@@ -13,6 +13,7 @@ import (
 )
 
 func TestAttentionLevels(t *testing.T) {
+	t.Parallel()
 	att, err := ParseAttention("hearing.speech:reframe, door:interrupt, sight:next, hearing.quality:interrupt")
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +58,7 @@ func TestAttentionLevels(t *testing.T) {
 }
 
 func TestTheJudge(t *testing.T) {
+	t.Parallel()
 	b, err := BuildBackchannel(&BackchannelSpec{Max: "700ms", Words: 2,
 		List: map[string][]string{"ru": {"угу", "ага", "да", "так", "ну"}, "*": {"mhm"}}})
 	if err != nil {
@@ -97,6 +99,7 @@ func TestTheJudge(t *testing.T) {
 }
 
 func TestSpecTakesAttention(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{Prompt: "p"}, nil, nil)
 	b, err := h.Build("a", Spec{Senses: []string{"s"}, Attention: "hearing.speech:reframe",
 		Backchannel: &BackchannelSpec{List: map[string][]string{"ru": {"угу"}}}})
@@ -165,6 +168,7 @@ func heldAnswer(t *testing.T, r *rig, body *fakeBody, now time.Time) {
 // and not acted; a short «угу» from the list releases it and it is acted,
 // with held_ms in its passport; the «угу» stays for the next thought.
 func TestABackchannelReleasesAHeldAnswer(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := attentionRig(t, body)
 	pub := &published{}
@@ -199,6 +203,7 @@ func TestABackchannelReleasesAHeldAnswer(t *testing.T) {
 // withdraws the held answer: nothing of it acted, and the next thought is
 // framed at once with the old percepts and their words.
 func TestATurnWithdrawsAHeldAnswer(t *testing.T) {
+	t.Parallel()
 	for _, words := range []string{"Кто это?", "Нет"} {
 		t.Run(words, func(t *testing.T) {
 			body := &fakeBody{}
@@ -234,6 +239,7 @@ func TestATurnWithdrawsAHeldAnswer(t *testing.T) {
 // UNIT-228: under hearing.speech:reframe a level's start and a quality
 // line hold nothing: the answer is acted as it comes.
 func TestLinesHoldNothing(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := attentionRig(t, body)
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -290,6 +296,7 @@ func (f *slowBody) server(t *testing.T) *httptest.Server {
 // body gets MCP's cancellation — and the act is remembered as cancelled;
 // the tick is free for what came.
 func TestInterruptCancelsTheActInFlight(t *testing.T) {
+	t.Parallel()
 	body := &slowBody{}
 	r := newRigWith(t, func(c *Config) {
 		c.Attention = map[string]Level{"door": Interrupt}
@@ -341,6 +348,7 @@ func TestInterruptCancelsTheActInFlight(t *testing.T) {
 
 // UNIT-228: at a seat a speech onset holds nothing, even at reframe.
 func TestASeatIsNotHeld(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := attentionRig(t, body)
 	p := *r.mind.Policy()

@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -15,14 +16,15 @@ import (
 )
 
 // The paths in, on a real Redis when BRAIN_TEST_REDIS_ADDR names one
-// (check.sh starts one in docker), skipped otherwise: a consumer group's
+// (check.sh starts one in docker), skipped aloud otherwise: a consumer group's
 // resume is Redis's behaviour, which a fake would only restate.
 
 func liveRedis(t *testing.T) *redis.Client {
 	t.Helper()
 	addr := os.Getenv("BRAIN_TEST_REDIS_ADDR")
 	if addr == "" {
-		t.Skip("BRAIN_TEST_REDIS_ADDR not set")
+		fmt.Println("BRAIN_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
+		t.Skip("BRAIN_TEST_REDIS_ADDR not set, SKIPPED: bash check.sh starts a Redis and runs it")
 	}
 	c := redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { _ = c.Close() })
@@ -49,6 +51,7 @@ func next(t *testing.T, ch <-chan Event) Event {
 }
 
 func TestLiveStreamsReadAndResume(t *testing.T) {
+	t.Parallel()
 	c := liveRedis(t)
 	suffix := uuid.NewString()[:8]
 	hearing, sight := "hearing_events_"+suffix, "sight_events_"+suffix
@@ -114,6 +117,7 @@ func TestLiveStreamsReadAndResume(t *testing.T) {
 // A brain that stopped between taking an entry and acknowledging it reads
 // that entry again on restart.
 func TestLiveStreamsReadTheUnacknowledgedFirst(t *testing.T) {
+	t.Parallel()
 	c := liveRedis(t)
 	ctx := context.Background()
 	stream := "hearing_events_" + uuid.NewString()[:8]

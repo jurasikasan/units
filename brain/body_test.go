@@ -75,6 +75,7 @@ func bodyRig(t *testing.T, body *fakeBody, answer func(k int) map[string]any) *r
 // goes to the log and memory, never back to the model within the thought;
 // the next thought recalls the act as a call and its result.
 func TestOneActPerThought(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := bodyRig(t, body, func(k int) map[string]any {
 		if k == 1 {
@@ -188,6 +189,7 @@ func TestOneActPerThought(t *testing.T) {
 // call with arguments that are not an object is not done, and remembered as
 // a failed act.
 func TestABodyDownAndBadArguments(t *testing.T) {
+	t.Parallel()
 	down := newRigWith(t, nil, func(r *rig) { r.mind.Body = &Body{URL: "http://127.0.0.1:1/mcp"} })
 	now := time.Now().UTC()
 	down.hear("utt-1", "hello", now.Add(-time.Second), now)
@@ -228,6 +230,7 @@ func TestABodyDownAndBadArguments(t *testing.T) {
 
 // Without a body nothing is offered: the brain thinks as before.
 func TestWithoutABodyNothingIsOffered(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, nil)
 	now := time.Now().UTC()
 	r.hear("utt-1", "hello", now.Add(-time.Second), now)
@@ -242,6 +245,7 @@ func TestWithoutABodyNothingIsOffered(t *testing.T) {
 // that call with no words beside it (UNIT-160) — and its result, recalled as
 // any act. A body with no mouth makes the same words a skip.
 func TestWordsWithoutACallAreSpokenAloud(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := bodyRig(t, body, func(k int) map[string]any {
 		return map[string]any{"role": "assistant", "content": "  Hello, who is there?  "}
@@ -311,6 +315,7 @@ func TestWordsWithoutACallAreSpokenAloud(t *testing.T) {
 // Recall says in words what cannot go to the API as a call and its result:
 // a call whose result was cut off, a result whose call was.
 func TestRecallOfActsCutByTheWindow(t *testing.T) {
+	t.Parallel()
 	m := &Mind{Cfg: Config{Self: self}}
 	me, other := self.String(), hearsAs.String()
 	es := []Entry{
@@ -347,6 +352,7 @@ func TestRecallOfActsCutByTheWindow(t *testing.T) {
 // and are passed over; an act someone else did through the body is a
 // percept of channel body, thought about and remembered as the body's.
 func TestOwnActsAndTheBodysOthers(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := bodyRig(t, body, func(k int) map[string]any {
 		if k == 1 {
@@ -399,6 +405,7 @@ func TestOwnActsAndTheBodysOthers(t *testing.T) {
 // their line heads, so it cannot pass for a percept when recalled; its log
 // counts them. Words beside a call stay the thought.
 func TestStampsStrippedFromAThought(t *testing.T) {
+	t.Parallel()
 	body := &fakeBody{}
 	r := bodyRig(t, body, func(int) map[string]any {
 		return map[string]any{"role": "assistant",

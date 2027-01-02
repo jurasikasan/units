@@ -29,6 +29,7 @@ func stamp(t time.Time) string { return t.Format("2006-01-02T15:04:05.000Z") }
 
 // A sense is known by its events' shape alone: any resource, any source.
 func TestParseRecognitionOfAnySense(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ source, typ, channel string }{
 		{"/senses/hearing", "speechrecog.recognition-complete", "hearing"},
 		{"/senses/sight", "sightrecog.recognition-complete", "sight"},
@@ -55,6 +56,7 @@ func TestParseRecognitionOfAnySense(t *testing.T) {
 }
 
 func TestParseFrame(t *testing.T) {
+	t.Parallel()
 	ev, err := ParseEvent(fields(t, "/senses/sight", "sightrecog.recognition-complete", map[string]any{
 		"request_id": "obs-1", "text": "a corridor", "read": "EXIT", "input_type": "video",
 		"started_at": stamp(ms(0)), "ended_at": stamp(ms(0)),
@@ -83,6 +85,7 @@ func TestParseFrame(t *testing.T) {
 }
 
 func TestParseStartAndIgnored(t *testing.T) {
+	t.Parallel()
 	ev, err := ParseEvent(fields(t, "/senses/hearing", "speechrecog.start-of-input", map[string]any{
 		"request_id": "r-1", "started_at": stamp(ms(0)),
 	}), ms(0))
@@ -111,6 +114,7 @@ func TestParseStartAndIgnored(t *testing.T) {
 }
 
 func TestParseMalformed(t *testing.T) {
+	t.Parallel()
 	cases := map[string]map[string]any{
 		"no source":      {"ce_type": "x.recognition-complete", "ce_id": "1", "data": "{}"},
 		"no id":          {"ce_type": "x.recognition-complete", "ce_source": "/s", "data": "{}"},
@@ -129,6 +133,7 @@ func TestParseMalformed(t *testing.T) {
 var today *Form
 
 func TestLine(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		p    Percept
 		want string
@@ -147,6 +152,7 @@ func TestLine(t *testing.T) {
 }
 
 func TestSources(t *testing.T) {
+	t.Parallel()
 	var s Sources
 	at := func(ch, from, input string) string {
 		return s.Label(Percept{Channel: ch, From: from, InputType: input})
@@ -213,6 +219,7 @@ func TestSources(t *testing.T) {
 // UNIT-262: whom a label names is remembered: a brain made anew calls a named
 // sender as its memory does, whichever it perceives first, and nobody else so.
 func TestLabelsOutliveTheBrain(t *testing.T) {
+	t.Parallel()
 	const sofia, tokyo, kyiv = "urn:space:sofia:sign:", "urn:space:tokyo:sign:", "urn:space:kyiv:sign:"
 	var s Sources
 	var memory []Entry
@@ -252,6 +259,7 @@ func TestLabelsOutliveTheBrain(t *testing.T) {
 }
 
 func TestParseSource(t *testing.T) {
+	t.Parallel()
 	ev, err := ParseEvent(fields(t, "/bodies/a/hearing", "speechrecog.recognition-complete", map[string]any{
 		"request_id": "r", "text": "hi", "source": "urn:zone:tavern:bard:", "started_at": "2026-11-29T06:21:38.862Z"}), ms(0))
 	if err != nil || ev.Percept.From != "urn:zone:tavern:bard:" {
@@ -263,6 +271,7 @@ func TestParseSource(t *testing.T) {
 // documented scalar fields (UNIT-219); arrays never go; a voice's embedding
 // is empty; speech and sight with no words stay empty.
 func TestToldWithoutWords(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		typ  string
 		data map[string]any

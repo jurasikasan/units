@@ -177,6 +177,7 @@ func playScene(t *testing.T, door *sceneDoor, model string) *scene {
 // A stand-in that would look about for ever: its last act is an answer, and
 // then it is still.
 func TestSpokenToAnswersWithItsLastAct(t *testing.T) {
+	t.Parallel()
 	door := &sceneDoor{scripted: 3}
 	door.then = func(w http.ResponseWriter, body []byte) {
 		var req map[string]any
@@ -214,6 +215,7 @@ func TestSpokenToAnswersWithItsLastAct(t *testing.T) {
 // used up as it was and only the last act the model's own. An answer aloud or a
 // skip_turn in nine of ten, each way.
 func TestSpokenToLive(t *testing.T) {
+	t.Parallel()
 	url, model := os.Getenv("BRAIN_TEST_MODEL_URL"), os.Getenv("BRAIN_TEST_MODEL")
 	if url == "" || model == "" {
 		t.Skip("no BRAIN_TEST_MODEL_URL and BRAIN_TEST_MODEL")

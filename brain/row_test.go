@@ -153,6 +153,7 @@ func lastMessage(req map[string]any) map[string]any {
 
 // Off, by default and at 1: one act, and stillness until a percept.
 func TestOffAnActStartsNothing(t *testing.T) {
+	t.Parallel()
 	for _, acts := range []int{0, 1} {
 		body := &handyBody{}
 		r := rowRig(t, acts, body, callsInTurn("phone__read"), nil)
@@ -170,6 +171,7 @@ func TestOffAnActStartsNothing(t *testing.T) {
 // A chat is read, its answer starts the next thought as the request's last
 // message, the reply is sent; skip_turn ends the row.
 func TestReadThenSendThenSkip(t *testing.T) {
+	t.Parallel()
 	body, out := &handyBody{}, &published{}
 	r := newRigWith(t, func(c *Config) { c.ActsInRow, c.Recall, c.MaxWait = 4, 20, 200*time.Millisecond }, func(r *rig) {
 		r.model.answer = callsInTurn("phone__read", "phone__send", "skip_turn")
@@ -212,6 +214,7 @@ func TestReadThenSendThenSkip(t *testing.T) {
 // A promise said aloud goes on into the act promised; the mouth is withheld
 // until somebody else is heard, and calling it all the same is no act.
 func TestAPromiseThenTheAlarmAndNoMoreTalk(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 6, body, callsInTurn("speak_aloud", "phone__set_alarm", "speak_aloud"), nil)
 	r.hearNow("u1", "take my cake out at 13:08")
@@ -234,6 +237,7 @@ func TestAPromiseThenTheAlarmAndNoMoreTalk(t *testing.T) {
 
 // Words with no call, the mouth withheld, are not said and end the row.
 func TestWordsAfterSpeakingAreNotSaid(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 4, body, func(int) map[string]any {
 		return map[string]any{"role": "assistant", "content": "And another thing."}
@@ -247,6 +251,7 @@ func TestWordsAfterSpeakingAreNotSaid(t *testing.T) {
 
 // A body that can only speak and skip costs no second call.
 func TestATalkerIsNotAskedAgain(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{only: []string{"speak_aloud", "skip_turn"}}
 	r := rowRig(t, 4, body, callsInTurn("speak_aloud"), nil)
 	r.hearNow("u1", "hello")
@@ -259,6 +264,7 @@ func TestATalkerIsNotAskedAgain(t *testing.T) {
 // A model that never stops is stopped by the bound, though its calls differ;
 // a percept begins the count anew.
 func TestTheBound(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 3, body, callsInTurn("look_around", "phone__read", "phone__send", "look_around", "phone__read", "phone__send"),
 		func(c *Config) { c.MaxWait = 100 * time.Millisecond })
@@ -275,6 +281,7 @@ func TestTheBound(t *testing.T) {
 // thought as ever, and does not begin the count anew: once at the bound, one
 // thought a percept and no more.
 func TestWhatItsOwnActBringsDoesNotResetTheBound(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	var r *rig
 	scenes := 0
@@ -303,6 +310,7 @@ func TestWhatItsOwnActBringsDoesNotResetTheBound(t *testing.T) {
 // What an act may have brought about, by when it began, what it is and who
 // tells it (UNIT-278).
 func TestWhatAnActBrings(t *testing.T) {
+	t.Parallel()
 	at := time.Now().Truncate(time.Millisecond).Add(700 * time.Microsecond)
 	const soon, late = 1500 * time.Millisecond, 5 * time.Second // the act takes 1 s, max wait is 3 s
 	voice := Percept{Channel: "hearing", InputType: "speech", From: "3735928559"}
@@ -353,6 +361,7 @@ func TestWhatAnActBrings(t *testing.T) {
 // news for certain; a scene that comes late, after another act, is still the
 // first act's.
 func TestWhatBeginsTheCount(t *testing.T) {
+	t.Parallel()
 	at := time.Now()
 	m := &Mind{Cfg: Config{MaxWait: 3 * time.Second, Quiet: map[string]bool{"smell": true}}}
 	m.row.done = []*doneAct{
@@ -384,6 +393,7 @@ func TestWhatBeginsTheCount(t *testing.T) {
 // Run 24 of the lab: at the bound with a refused act, a stranger's message on
 // the phone in hand comes within max wait of it, and is read and answered.
 func TestAMessageAtTheBoundIsAnswered(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 2, body, callsInTurn("look_around", "pick_up", "phone__read", "phone__send", "skip_turn"), nil)
 	r.see("s0", "a cat", time.Now().UTC(), "")
@@ -401,6 +411,7 @@ func TestAMessageAtTheBoundIsAnswered(t *testing.T) {
 // The same act answered the same with nothing perceived between ends the row;
 // with another answer, or other arguments, it goes on to the bound.
 func TestTheSameActAnsweredTheSameEndsTheRow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 6, body, callsInTurn("phone__set_alarm", "look_around"), nil)
 	r.see("s1", "a cat", time.Now().UTC(), "")
@@ -423,6 +434,7 @@ func TestTheSameActAnsweredTheSameEndsTheRow(t *testing.T) {
 }
 
 func TestSameAct(t *testing.T) {
+	t.Parallel()
 	a := Act{Name: "x", Args: json.RawMessage(`{"a":1,"b":2}`), Result: "r"}
 	same, args, result, failed := a, a, a, a
 	same.Args = json.RawMessage(`{ "b": 2, "a": 1 }`)
@@ -435,6 +447,7 @@ func TestSameAct(t *testing.T) {
 // The policy's acts_in_row goes over the spec's, both ways, alive, and does
 // not end the thought in flight.
 func TestThePolicysActsInRow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 1, body, func(k int) map[string]any {
 		return callsInTurn([]string{"phone__read", "phone__send", "look_around"}[(k-1)%3])(k)
@@ -464,6 +477,7 @@ func TestThePolicysActsInRow(t *testing.T) {
 
 // Turned off with an act's answer waiting: the row is let go, nothing is asked.
 func TestTurnedOffMidRow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := rowRig(t, 4, body, callsInTurn("phone__read", "phone__send"), func(c *Config) { c.Settle = 300 * time.Millisecond })
 	r.hearNow("u1", "hm")
@@ -477,6 +491,7 @@ func TestTurnedOffMidRow(t *testing.T) {
 // What is perceived during the act is in the next thought, after its answer,
 // and that thought is an ordinary one, mouth and all.
 func TestAPerceptMeanwhileIsInTheNextThought(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	var r *rig
 	var once sync.Once
@@ -496,6 +511,7 @@ func TestAPerceptMeanwhileIsInTheNextThought(t *testing.T) {
 
 // A phrase cut by a barge-in is not gone on from: their words come.
 func TestACutPhraseIsNotGoneOnFrom(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{cut: true}
 	r := rowRig(t, 4, body, callsInTurn("speak_aloud"), nil)
 	r.hearNow("u1", "hello")
@@ -505,6 +521,7 @@ func TestACutPhraseIsNotGoneOnFrom(t *testing.T) {
 // An input at interrupt cancels an act in the middle of a row, and the row
 // ends there; what was said starts the next thought.
 func TestAnInterruptEndsTheRow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	hold := make(chan struct{})
 	defer close(hold) // before the servers are closed, which wait for it
@@ -530,6 +547,7 @@ func TestAnInterruptEndsTheRow(t *testing.T) {
 // A thought that goes on is held and withdrawn as any: words at reframe while
 // the model is asked again are in the thought framed anew.
 func TestReframeInARow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := newRigWith(t, func(c *Config) {
 		c.ActsInRow, c.Recall, c.ModelTimeout = 4, 20, 30*time.Second
@@ -554,6 +572,7 @@ func TestReframeInARow(t *testing.T) {
 // A policy changed while it goes on: the thought is withdrawn, and the new
 // policy goes on from the same act.
 func TestAPolicyChangeInARow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := newRigWith(t, func(c *Config) { c.ActsInRow, c.Recall, c.ModelTimeout = 4, 20, 30*time.Second }, func(r *rig) {
 		r.model.hold = make(chan struct{})
@@ -577,6 +596,7 @@ func TestAPolicyChangeInARow(t *testing.T) {
 
 // With no memory of the act there is no answer to go on from.
 func TestNoMemoryNoRow(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{}
 	r := newRigWith(t, func(c *Config) { c.ActsInRow = 4 }, func(r *rig) {
 		r.threads.down = true
@@ -593,6 +613,7 @@ func TestNoMemoryNoRow(t *testing.T) {
 // A quiet channel's percept taken by a thought that then was not asked for
 // waits for the next one, not lost.
 func TestStillKeepsQuietPercepts(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{only: []string{"speak_aloud", "skip_turn"}}
 	var r *rig
 	var once sync.Once
@@ -610,6 +631,7 @@ func TestStillKeepsQuietPercepts(t *testing.T) {
 // Under a policy that streams the mouth is withheld all the same: a second
 // phrase is not handed on as it is written.
 func TestStreamedInARow(t *testing.T) {
+	t.Parallel()
 	model := &fakeStream{script: func(int) []step {
 		return []step{callStart(0, "call_s", "speak_aloud", `{"text":"I'll take it out"}`, 0), done()}
 	}}
@@ -629,6 +651,7 @@ func TestStreamedInARow(t *testing.T) {
 }
 
 func TestSpecTakesActsInRow(t *testing.T) {
+	t.Parallel()
 	h := NewHost(HostConfig{Prompt: "p"}, nil, nil)
 	one := 1
 	if b, err := h.Build("a", Spec{Senses: []string{"s"}, ActsInRow: 4}); err != nil || b.Cfg.ActsInRow != 4 {
@@ -649,6 +672,7 @@ func TestSpecTakesActsInRow(t *testing.T) {
 // While somebody waits for an answer, the same act answered the same does not
 // end the row but brings its last act on; spoken or skipped, a row is as ever.
 func TestWhoSpokeIsAnsweredBeforeTheRowEnds(t *testing.T) {
+	t.Parallel()
 	const all = "look_around phone__read phone__send phone__set_alarm pick_up skip_turn speak_aloud"
 	for _, c := range []struct {
 		name        string
@@ -679,6 +703,7 @@ func TestWhoSpokeIsAnsweredBeforeTheRowEnds(t *testing.T) {
 // model asked once more, streamed or not; the refused call is not remembered,
 // and both requests are paid for.
 func TestTheLastActIsAskedOnceMore(t *testing.T) {
+	t.Parallel()
 	r := rowRig(t, 2, &handyBody{}, callsInTurn("look_around", "pick_up", "speak_aloud"), nil)
 	r.model.usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}
 	r.hearNow("u1", "is it a man's or a woman's?")
@@ -719,6 +744,7 @@ func TestTheLastActIsAskedOnceMore(t *testing.T) {
 
 // A body with no mouth cannot answer: its row is as any.
 func TestSpokenToWithNoMouth(t *testing.T) {
+	t.Parallel()
 	body := &handyBody{only: []string{"look_around", "phone__read", "skip_turn"}}
 	r := rowRig(t, 2, body, callsInTurn("look_around", "phone__read"), nil)
 	r.hearNow("u1", "hello")
@@ -731,6 +757,7 @@ func TestSpokenToWithNoMouth(t *testing.T) {
 // What an act brings starts the last thought as well as its answer does, and a
 // model that failed had no last act: who spoke is answered by the next.
 func TestTheLastActIsStillOwed(t *testing.T) {
+	t.Parallel()
 	m := &Mind{Cfg: Config{MaxWait: time.Second}, Counts: &Counts{}, Log: slog.New(slog.DiscardHandler)}
 	m.row = row{max: 2, acts: 1, owes: true, done: []*doneAct{{start: time.Now(), end: time.Now(), tool: "look_around"}}}
 	scene := []Percept{{Channel: "sight", From: "urn:space:hall:", IsState: true, Started: time.Now().Add(10 * time.Millisecond)}}

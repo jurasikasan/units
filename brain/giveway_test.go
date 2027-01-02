@@ -64,6 +64,7 @@ func (r *rig) answers() string {
 // It is broken off as the speech begins; memory says by whom; the thought comes
 // with the words, at any length of row and any attention.
 func TestALastingActGivesWayToSpeech(t *testing.T) {
+	t.Parallel()
 	for _, acts := range []int{1, 4} {
 		body := lastingBody(10 * time.Second)
 		r := reading(t, body, acts, nil, "book__read", "speak_aloud", "skip_turn")
@@ -89,6 +90,7 @@ func TestALastingActGivesWayToSpeech(t *testing.T) {
 // marked one through its own voice, a channel that starts no thought, what is
 // no speech, and a backchannel, with its start or without.
 func TestWhatBreaksNothingOff(t *testing.T) {
+	t.Parallel()
 	bc, _ := BuildBackchannel(&BackchannelSpec{List: map[string][]string{"*": {"mhm"}}})
 	for name, c := range map[string]struct {
 		tool string
@@ -136,6 +138,7 @@ func TestWhatBreaksNothingOff(t *testing.T) {
 // Where there are backchannels: by its words, or when it has gone on for longer
 // than a start is believed.
 func TestALastingActWhereThereAreBackchannels(t *testing.T) {
+	t.Parallel()
 	bc, _ := BuildBackchannel(&BackchannelSpec{List: map[string][]string{"*": {"mhm"}}})
 	tune := func(c *Config) { c.Backchannel, c.MaxWait = bc, 600*time.Millisecond }
 	r := reading(t, lastingBody(10*time.Second), 1, tune, "book__read", "skip_turn")
@@ -155,6 +158,7 @@ func TestALastingActWhereThereAreBackchannels(t *testing.T) {
 // A percept at high, and one that cancels any act, told in words; an act that is
 // not marked is cancelled as ever.
 func TestALastingActAndUrgency(t *testing.T) {
+	t.Parallel()
 	r := reading(t, lastingBody(10*time.Second), 1, nil, "book__read", "skip_turn")
 	r.signal("s1", "a bell", "high")
 	eventually(t, "broken off", func() bool {
@@ -172,6 +176,7 @@ func TestALastingActAndUrgency(t *testing.T) {
 
 // Spoken to while the model still thinks: the page is not begun.
 func TestALastingActIsNotBegunWhenSomebodySpoke(t *testing.T) {
+	t.Parallel()
 	body := lastingBody(10 * time.Second)
 	r := newRigWith(t, func(c *Config) { c.ActsInRow, c.Recall = 4, 20 }, func(r *rig) {
 		r.model.answer = callsInTurn("book__read", "speak_aloud", "skip_turn")
@@ -192,6 +197,7 @@ func TestALastingActIsNotBegunWhenSomebodySpoke(t *testing.T) {
 // Broken off by a noise, with no words: the row goes on from it, and not before
 // the voice has ended, however long it lasts.
 func TestALastingActBrokenOffByNothing(t *testing.T) {
+	t.Parallel()
 	body := lastingBody(10 * time.Second)
 	r := reading(t, body, 4, func(c *Config) { c.MaxWait = 200 * time.Millisecond }, "book__read", "skip_turn")
 	r.speaks("u1", pasha, "start-of-input", nil)
@@ -206,6 +212,7 @@ func TestALastingActBrokenOffByNothing(t *testing.T) {
 
 // Asleep, nobody reads.
 func TestALastingActAndSleep(t *testing.T) {
+	t.Parallel()
 	r := reading(t, lastingBody(10*time.Second), 4, nil, "book__read", "skip_turn")
 	r.fellAsleep()
 	eventually(t, "broken off", func() bool { return r.answers() == "Broken off before its end: you fell asleep." })
@@ -213,6 +220,7 @@ func TestALastingActAndSleep(t *testing.T) {
 }
 
 func TestALastingActOverItsTime(t *testing.T) {
+	t.Parallel()
 	r := reading(t, lastingBody(10*time.Second), 1, func(c *Config) { c.ActTimeout = 300 * time.Millisecond }, "book__read", "skip_turn")
 	eventually(t, "over", func() bool { return r.answers() == "Broken off before its end: it took too long." })
 }
@@ -221,6 +229,7 @@ func TestALastingActOverItsTime(t *testing.T) {
 // refused, the same tools still offered, and may be taken up again after she
 // has answered, or has let it pass.
 func TestWhoSpokeIsAnsweredBeforeALastingAct(t *testing.T) {
+	t.Parallel()
 	for _, instead := range []string{"speak_aloud", "skip_turn"} {
 		for _, stream := range []bool{false, true} {
 			body := lastingBody(300 * time.Millisecond)
@@ -260,6 +269,7 @@ func TestWhoSpokeIsAnsweredBeforeALastingAct(t *testing.T) {
 
 // She insists: the row ends, and the next percept finds nobody waiting.
 func TestALastingActInsistedOn(t *testing.T) {
+	t.Parallel()
 	body := lastingBody(50 * time.Millisecond)
 	r := rowRig(t, 4, body, callsInTurn("book__read", "book__read", "book__read", "skip_turn"), nil)
 	r.hearNow("u1", "what is the goose's name?")
@@ -274,6 +284,7 @@ func TestALastingActInsistedOn(t *testing.T) {
 // It is not refused where no row could come back to it, to a person at a seat,
 // with no mouth to answer, and when nobody spoke.
 func TestALastingActIsNotPutOff(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		acts int
 		tune func(*rig, *handyBody)
@@ -309,6 +320,7 @@ func TestALastingActIsNotPutOff(t *testing.T) {
 
 // At a realtime seat the same, and the turn goes on.
 func TestALastingActAtARealtimeSeat(t *testing.T) {
+	t.Parallel()
 	r, door := liveRig(t, lastingBody(10*time.Second), nil)
 	r.turn(door, "a turn", func(s *seatTurn) bool { return strings.Contains(toolNames(s.req), "book__read") })
 	eventually(t, "answered", func() bool { return door.says("book__read", "") })

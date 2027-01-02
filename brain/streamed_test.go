@@ -240,6 +240,7 @@ func rememberedAct(t *testing.T, r *rig) (call, result map[string]any) {
 // keeps the call as the model wrote it and the result as the body said it;
 // the passport has first_token_ms and first_spoken_ms.
 func TestStreamedSpeechGoesOutAsItIsWritten(t *testing.T) {
+	t.Parallel()
 	model := &fakeStream{script: func(k int) []step {
 		if k > 1 {
 			return []step{words("thought", 0), done()}
@@ -306,6 +307,7 @@ func TestStreamedSpeechGoesOutAsItIsWritten(t *testing.T) {
 // done whole at the end, the calls after the first are ignored and counted;
 // speak_aloud whose arguments are not an object is not said, bad_arguments.
 func TestStreamedOtherCalls(t *testing.T) {
+	t.Parallel()
 	model := &fakeStream{script: func(k int) []step {
 		switch k {
 		case 1:
@@ -342,6 +344,7 @@ func TestStreamedOtherCalls(t *testing.T) {
 // with what was handed on, the act remembered, no retry; one that fails
 // before any is a thought that did not happen, as today.
 func TestStreamFailsMidway(t *testing.T) {
+	t.Parallel()
 	model := &fakeStream{script: func(k int) []step {
 		return []step{callStart(0, "c1", "speak_aloud", `{"text":"Добрый день. Ваш`, 0), {"!", 100 * time.Millisecond}}
 	}}
@@ -382,6 +385,7 @@ func TestStreamFailsMidway(t *testing.T) {
 // first piece an onset does not touch it; a barge-in told by the body
 // stops the stream, and the act is what the body said.
 func TestStreamedHoldAndCut(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	t.Run("withdrawn before a word", func(t *testing.T) {
 		model := &fakeStream{script: func(k int) []step {
@@ -459,6 +463,7 @@ func attentionTune(c *Config) {
 
 // An interrupt cancels the phrase in flight: the body is told to stop it.
 func TestStreamedInterrupt(t *testing.T) {
+	t.Parallel()
 	model := &fakeStream{script: func(k int) []step {
 		if k > 1 {
 			return []step{words("thought", 0), done()}
@@ -492,6 +497,7 @@ func TestStreamedInterrupt(t *testing.T) {
 // Case 8: a policy that does not stream, and a seat, ask as before; a door
 // that answers a streamed request with a whole completion is read.
 func TestNotStreamedAndAPlainAnswer(t *testing.T) {
+	t.Parallel()
 	if p, _ := BuildPolicy(&PolicySpec{ModelURL: "http://seat/v1", Model: "bob", Seat: true, Stream: true}); p.Stream {
 		t.Fatal("a seat streams")
 	}

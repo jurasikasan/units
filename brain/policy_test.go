@@ -13,6 +13,7 @@ import (
 // channel's lifetime dropped and counted — and the next thought goes to the
 // new policy. The same policy put again is no change.
 func TestAPolicyChangeWithdrawsTheThoughtInFlight(t *testing.T) {
+	t.Parallel()
 	r := newRigWith(t, func(c *Config) {
 		c.Keep = map[string]time.Duration{"hearing": time.Second}
 		c.ModelTimeout = 30 * time.Second
@@ -142,6 +143,7 @@ func heldThenHeard(t *testing.T, reframe bool) (*rig, [][]string) {
 // in flight (the seat sees its caller go) and the next request carries the
 // old percepts and the new — the old ones whatever their channel's lifetime.
 func TestReframeWithdrawsAndCarries(t *testing.T) {
+	t.Parallel()
 	r, reqs := heldThenHeard(t, true)
 	if r.model.withdrawn.Load() != 1 {
 		t.Fatalf("withdrawn at the model: %d", r.model.withdrawn.Load())
@@ -165,6 +167,7 @@ func TestReframeWithdrawsAndCarries(t *testing.T) {
 // Without the knob nothing changes: the held thought is answered as it
 // was framed, and what came meanwhile is the next thought.
 func TestNoReframeWithoutTheKnob(t *testing.T) {
+	t.Parallel()
 	r, reqs := heldThenHeard(t, false)
 	if r.model.withdrawn.Load() != 0 {
 		t.Fatal("a thought withdrawn without the knob")
@@ -172,6 +175,7 @@ func TestNoReframeWithoutTheKnob(t *testing.T) {
 	if len(reqs[0]) != 1 || !strings.HasSuffix(reqs[0][0], `"anybody here?"`) || !strings.HasSuffix(reqs[1][len(reqs[1])-1], `"I am here."`) {
 		t.Fatalf("requests: %q", reqs)
 	}
+	eventually(t, "both answers taken", func() bool { return r.mind.Counts.Thoughts.Load() >= 2 })
 	if c := r.mind.Counts.Snapshot(); c["reframed"] != 0 || c["thoughts"] != 2 {
 		t.Fatalf("counts: %v", c)
 	}
